@@ -33,7 +33,7 @@ class ConversationStateTest {
         try {
             val script = """
                 import assert from 'node:assert/strict';
-                import { createModels, fauxProvider, fauxAssistantMessage } from '@earendil-works/pi-ai';
+                import { createModels, fauxProvider, fauxAssistantMessage, getSupportedThinkingLevels, clampThinkingLevel } from '@earendil-works/pi-ai';
                 import { SettingsManager } from '@earendil-works/pi-coding-agent';
                 import { openConversation } from '/opt/mybot/durable.mjs';
                 import { ConversationCommands } from '/opt/mybot/session.mjs';
@@ -43,6 +43,7 @@ class ConversationStateTest {
                   { id: 'second', input: ['text', 'image'] },
                 ] });
                 const models = createModels();
+                const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
                 models.setProvider(faux.provider);
                 models.getAvailableSnapshot = () => faux.models;
                 const model = faux.getModel();
@@ -50,11 +51,11 @@ class ConversationStateTest {
                   defaultProvider: model.provider, defaultModel: model.id,
                   retry: { enabled: false }, compaction: { enabled: false },
                 }, { projectTrusted: true });
-                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, extensions: [] });
+                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, thinking, extensions: [] });
                 const events = [];
                 const failures = [];
                 const commands = new ConversationCommands(durable, new SessionImages(process.env.PI_CODING_AGENT_DIR), models,
-                  event => events.push(event), error => failures.push(error));
+                  event => events.push(event), error => failures.push(error), thinking);
                 const delivery = Promise.withResolvers();
                 const blocked = Promise.withResolvers();
                 const response = Promise.withResolvers();

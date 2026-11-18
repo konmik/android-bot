@@ -17,7 +17,6 @@ import java.util.UUID
 import java.util.zip.ZipFile
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.backup.SessionBackup
@@ -86,13 +85,16 @@ class BackupFailureTest {
     }
 
     @Test
-    fun corruptSessionDatabaseFailsWithoutLeavingATemporarySnapshot() {
+    fun anUncheckpointedSessionDatabaseFailsWithoutChangingItsFiles() {
         val directory = directory()
         try {
             val files = File(directory, "files").apply { mkdirs() }
-            File(files, "linux/data/sessions/chat/state.sqlite").apply { parentFile!!.mkdirs(); writeText("not a database") }
-            createBackupArchive(files, File(directory, "backup.zip"), ProjectsState()).assertFailure()
-            assertFalse(directory.listFiles()!!.any { it.name.startsWith("database-") })
+            val database = File(files, "linux/data/sessions/chat/state.sqlite").apply { parentFile!!.mkdirs(); writeText("database") }
+            val journal = File(database.path + "-wal").apply { writeText("pending data") }
+            val failure = createBackupArchive(files, File(directory, "backup.zip"), ProjectsState()).assertFailure()
+            assertEquals("A conversation database has pending journal files.", failure)
+            assertEquals("database", database.readText())
+            assertEquals("pending data", journal.readText())
         } finally {
             directory.deleteRecursively()
         }

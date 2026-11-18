@@ -713,7 +713,7 @@ class ProviderModelsClientTest {
     }
 
     @Test
-    fun providerRequestsWaitForProjectContextAndUseItsProject() = runBlocking {
+    fun providerRequestsWaitForProjectContextAndUseItsProject() = runBlocking<Unit> {
         val context = CompletableDeferred<ProviderContext>()
         val actual = ProviderContext("session", "/projects/real-project")
         Transport().use { transport ->

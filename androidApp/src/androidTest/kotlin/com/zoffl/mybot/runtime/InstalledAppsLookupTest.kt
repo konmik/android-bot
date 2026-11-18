@@ -58,7 +58,7 @@ class InstalledAppsLookupTest {
                 import assert from 'node:assert/strict';
                 import { execFileSync } from 'node:child_process';
                 import { Type } from 'typebox';
-                import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
+                import { createModels, fauxProvider, fauxAssistantMessage, fauxText, fauxToolCall, getSupportedThinkingLevels, clampThinkingLevel } from '@earendil-works/pi-ai';
                 import { SettingsManager } from '@earendil-works/pi-coding-agent';
                 import { defineExtension, defineTool, hook, GenerationTask } from '@earendil-works/pi-durable';
                 import { createPhoneExtension } from '/opt/mybot/phone.mjs';
@@ -76,6 +76,7 @@ class InstalledAppsLookupTest {
                 assert.equal(before.active, false);
                 const faux = fauxProvider();
                 const models = createModels();
+                const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
                 models.setProvider(faux.provider);
                 models.getAvailableSnapshot = () => faux.models;
                 const model = faux.getModel();
@@ -85,9 +86,9 @@ class InstalledAppsLookupTest {
                 }, { projectTrusted: true });
                 const phone = createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask,
                   request, displayPolicy: 'VirtualOnly' });
-                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, extensions: [phone] });
+                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, thinking, extensions: [phone] });
                 const commands = new ConversationCommands(durable, new SessionImages(process.env.PI_CODING_AGENT_DIR), models,
-                  () => {}, error => { throw error; });
+                  () => {}, error => { throw error; }, thinking);
                 let apps;
                 try {
                   faux.setResponses([

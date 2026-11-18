@@ -257,7 +257,7 @@ class ChatInputTest {
     }
 
     @Test
-    fun loadingSessionAllowsFocusedDraftAndSubmitsAfterReady() {
+    fun loadingSessionCanQueueADraftAndKeepsTheComposerFocused() {
         val sent = mutableListOf<String>()
         val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
         compose.setContent { ChatScreen(state.value, sent::add) }
@@ -267,18 +267,18 @@ class ChatInputTest {
         editor.assertIsFocused()
         editor.performTextInput("Draft while loading")
         editor.assertTextEquals("Draft while loading")
-        send.assertIsNotEnabled()
+        send.assertIsEnabled()
         editor.performImeAction()
-        editor.performKeyInput { pressKey(Key.Enter) }
-        compose.runOnIdle { assertEquals(emptyList<String>(), sent) }
+        compose.runOnIdle { assertEquals(listOf("Draft while loading"), sent) }
         editor.assertIsFocused()
-        editor.assertTextEquals("Draft while loading")
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
+        editor.performTextInput("Next draft")
         compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
         editor.assertIsFocused()
-        editor.assertTextEquals("Draft while loading")
+        editor.assertTextEquals("Next draft")
         send.assertIsEnabled()
         send.performClick()
-        compose.runOnIdle { assertEquals(listOf("Draft while loading"), sent) }
+        compose.runOnIdle { assertEquals(listOf("Draft while loading", "Next draft"), sent) }
         editor.assertIsFocused()
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
     }

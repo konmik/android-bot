@@ -104,7 +104,7 @@ class AdbPairingService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (status.lifecycle is PairingLifecycle.Ready || status.lifecycle is PairingLifecycle.Waiting) {
+        if (status.lifecycle is PairingLifecycle.Waiting) {
             builder.addAction(Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
                 .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
                 .build())

@@ -18,7 +18,7 @@ import com.zoffl.mybot.gateway.backup.createBackupArchive
 
 class SessionBackupTest {
     @Test
-    fun linuxBackupSnapshotsLiveWalAndExcludesCredentialsAndRuntime() {
+    fun linuxBackupRejectsLiveWalThenArchivesTheClosedDatabase() {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
@@ -35,20 +35,21 @@ class SessionBackupTest {
                 live.execSQL("CREATE TABLE messages (content TEXT)")
                 live.execSQL("INSERT INTO messages VALUES ('actual conversation')")
                 assertTrue(File(database.path + "-wal").isFile)
-                createBackupArchive(source, output, ProjectsState(), "chat").assertSuccess()
-                ZipFile(output).use { zip ->
-                    val names = zip.entries().asSequence().map { it.name }.toSet()
-                    assertFalse(names.any { it.endsWith("-wal") || it.endsWith("-shm") || "auth.json" in it || "usr/" in it || "old.jsonl" in it })
-                    assertTrue("workspace/hello.py" in names)
-                    assertTrue("projects/demo/source.txt" in names)
-                    val metadata = JSONObject(zip.getInputStream(zip.getEntry("projects.json")).bufferedReader().use { it.readText() })
-                    assertEquals("embedded-linux", metadata.getString("runtime"))
-                    val restored = File(directory, "restored.sqlite")
-                    zip.getInputStream(zip.getEntry("sessions/chat/session.sqlite")).use { input -> restored.outputStream().use { input.copyTo(it) } }
-                    SQLiteDatabase.openDatabase(restored.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                        db.rawQuery("PRAGMA integrity_check", null).use { assertTrue(it.moveToFirst()); assertEquals("ok", it.getString(0)) }
-                        db.rawQuery("SELECT content FROM messages", null).use { assertTrue(it.moveToFirst()); assertEquals("actual conversation", it.getString(0)) }
-                    }
+                createBackupArchive(source, output, ProjectsState(), "chat").assertFailure()
+            }
+            createBackupArchive(source, output, ProjectsState(), "chat").assertSuccess()
+            ZipFile(output).use { zip ->
+                val names = zip.entries().asSequence().map { it.name }.toSet()
+                assertFalse(names.any { it.endsWith("-wal") || it.endsWith("-shm") || "auth.json" in it || "usr/" in it || "old.jsonl" in it })
+                assertTrue("workspace/hello.py" in names)
+                assertTrue("projects/demo/source.txt" in names)
+                val metadata = JSONObject(zip.getInputStream(zip.getEntry("projects.json")).bufferedReader().use { it.readText() })
+                assertEquals("embedded-linux", metadata.getString("runtime"))
+                val restored = File(directory, "restored.sqlite")
+                zip.getInputStream(zip.getEntry("sessions/chat/session.sqlite")).use { input -> restored.outputStream().use { input.copyTo(it) } }
+                SQLiteDatabase.openDatabase(restored.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    db.rawQuery("PRAGMA integrity_check", null).use { assertTrue(it.moveToFirst()); assertEquals("ok", it.getString(0)) }
+                    db.rawQuery("SELECT content FROM messages", null).use { assertTrue(it.moveToFirst()); assertEquals("actual conversation", it.getString(0)) }
                 }
             }
         } finally {
@@ -189,7 +190,7 @@ class SessionBackupTest {
     }
 
     @Test
-    fun archiveSnapshotsAnInternalDatabaseLinkWithoutASqliteExtension() {
+    fun archiveCopiesAClosedDatabaseThroughAnInternalAlias() {
         val directory = testDirectory()
         try {
             val source = File(directory, "files").apply { mkdirs() }
@@ -200,14 +201,15 @@ class SessionBackupTest {
                 assertTrue(live.enableWriteAheadLogging())
                 live.execSQL("CREATE TABLE messages (content TEXT)")
                 live.execSQL("INSERT INTO messages VALUES ('linked conversation')")
-                createBackupArchive(source, output, ProjectsState()).assertSuccess()
-                val restored = File(directory, "restored.sqlite")
-                ZipFile(output).use { zip ->
-                    zip.getInputStream(zip.getEntry("sessions/chat/database-link")).use { input -> restored.outputStream().use { input.copyTo(it) } }
-                }
-                SQLiteDatabase.openDatabase(restored.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                    db.rawQuery("SELECT content FROM messages", null).use { assertTrue(it.moveToFirst()); assertEquals("linked conversation", it.getString(0)) }
-                }
+                createBackupArchive(source, output, ProjectsState()).assertFailure()
+            }
+            createBackupArchive(source, output, ProjectsState()).assertSuccess()
+            val restored = File(directory, "restored.sqlite")
+            ZipFile(output).use { zip ->
+                zip.getInputStream(zip.getEntry("sessions/chat/database-link")).use { input -> restored.outputStream().use { input.copyTo(it) } }
+            }
+            SQLiteDatabase.openDatabase(restored.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT content FROM messages", null).use { assertTrue(it.moveToFirst()); assertEquals("linked conversation", it.getString(0)) }
             }
         } finally {
             directory.deleteRecursively()

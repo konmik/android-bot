@@ -9,6 +9,7 @@ import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.service.device.HiddenAppServer
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -95,13 +96,14 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
         val active = checkNotNull(connection) { "Hidden helper coverage is not connected." }
         val output = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
         check(output.isDirectory || output.mkdirs()) { "Could not create coverage output directory." }
+        val helperClass = HiddenAppServer::class.java.name.replace('.', '/')
         output.resolve("hidden-helper-$id-${UUID.randomUUID()}.ec").outputStream().use { data ->
             val writer = ExecutionDataWriter(data)
             var helperCovered = false
             active.reader.setSessionInfoVisitor(writer)
             active.reader.setExecutionDataVisitor { execution ->
                 writer.visitClassExecution(execution)
-                if (execution.name == "com/zoffl/mybot/device/HiddenAppServer" && execution.probes.any { it }) helperCovered = true
+                if (execution.name == helperClass && execution.probes.any { it }) helperCovered = true
             }
             active.remote?.let { remote ->
                 remote.visitDumpCommand(true, false)

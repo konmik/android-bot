@@ -3,6 +3,7 @@ package com.zoffl.mybot.runtime
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.os.Process as AndroidProcess
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
@@ -32,10 +33,14 @@ import org.koin.core.context.GlobalContext
 class AgentHostFilesystemRuntimeTest {
     @Test
     fun linuxProcessesReadAndWriteAndroidDownloadsThroughHost(): Unit = runBlocking {
-        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
         val permissions = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
         assertTrue(Manifest.permission.MANAGE_EXTERNAL_STORAGE in permissions)
-        assertTrue("Enable all-files access before running this test", Environment.isExternalStorageManager())
+        val permissionResult = ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(
+            "appops set --uid ${app.packageName} MANAGE_EXTERNAL_STORAGE allow",
+        )).bufferedReader().use { it.readText() }
+        assertTrue(permissionResult, Environment.isExternalStorageManager())
         val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).canonicalFile
         assertTrue(downloads.isDirectory)
         val file = File(downloads, "mybot-host-test-${UUID.randomUUID()}.txt")

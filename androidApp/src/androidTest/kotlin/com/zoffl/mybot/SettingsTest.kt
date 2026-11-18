@@ -484,11 +484,9 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Search models").performTextReplacement("SeCoNd MoDeL")
         compose.onNodeWithText("Second model").assertIsDisplayed()
         closeSoftKeyboard()
-        compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithContentDescription("Search models").assert(hasText("SeCoNd MoDeL"))
         compose.onNodeWithText("First model").assertDoesNotExist()
-        compose.onNodeWithText("Second model").assertIsDisplayed()
+        compose.onNodeWithText("Second model").assertIsDisplayed().assertIsNotSelected()
         compose.onNodeWithContentDescription("Search models").performTextReplacement("missing-model")
         compose.onNodeWithText("No models found.").assertIsDisplayed()
         compose.onNodeWithText("Second model").assertDoesNotExist()
@@ -527,17 +525,14 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         openDefaultModel()
         val backBefore = compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()
-        val addProviderBefore = compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()
         compose.onNodeWithText("Second model").performClick()
-        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
-        compose.onNodeWithContentDescription("Search models").assertIsEnabled()
+        compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
+        compose.onNodeWithContentDescription("Search models").assertIsDisplayed().assertIsNotEnabled()
         Assert.assertTrue("Back must not blink while saving the default",
             backBefore.sameAs(compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()))
         compose.onNodeWithText("First model").performTouchInput { click() }
-        compose.onNodeWithText("Add provider").performTouchInput { click() }
-        compose.onNodeWithText("Add provider").assertIsEnabled()
-        compose.onNodeWithText("First model").assertIsSelected().assertIsEnabled()
-        compose.onNodeWithText("Second model").assertIsNotSelected().assertIsEnabled()
+        compose.onNodeWithText("First model").assertIsSelected().assertIsNotEnabled()
+        compose.onNodeWithText("Second model").assertIsNotSelected().assertIsNotEnabled()
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.runOnIdle {
             assertEquals(listOf(second.ref), selected)
@@ -548,10 +543,9 @@ class SettingsTest {
             response.complete(catalog.copy(defaultModel = second.ref))
         }
         compose.onNodeWithText("Second model").assertIsSelected().assertIsEnabled()
-        compose.onNodeWithText("First model").assertIsNotSelected()
+        compose.onNodeWithText("First model").assertIsNotSelected().assertIsEnabled()
+        compose.onNodeWithContentDescription("Search models").assertIsEnabled()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
-        Assert.assertTrue("Add provider returns unchanged after saving the default",
-            addProviderBefore.sameAs(compose.onNodeWithText("Add provider").captureToImage().asAndroidBitmap()))
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.runOnIdle {
@@ -1347,7 +1341,7 @@ class SettingsTest {
     }
 
     @Test
-    fun backupRejectsRunningActionsWithoutStartingATransfer() {
+    fun backupCompletesWhileChatStartsOrResponds() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
         var backups = 0
         compose.setContent {
@@ -1356,18 +1350,18 @@ class SettingsTest {
                 onSend = {},
                 onBackup = onBackup@{
                     backups++
-                    Result.Success("backup.tar.gz")
+                    Result.Success("backup-$backups.tar.gz")
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
         openSettings()
-        for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding)) {
+        for ((index, phase) in listOf(ChatPhase.Starting, ChatPhase.Responding).withIndex()) {
             compose.runOnIdle { state.value = ChatState(phase = phase) }
             compose.onNodeWithText("Back up now").performScrollTo().performClick()
-            compose.onNodeWithText("Actions are running. Wait until they finish before backing up.")
+            compose.onNodeWithText("Backup saved as backup-${index + 1}.tar.gz.")
                 .performScrollTo().assertExists()
-            compose.runOnIdle { assertEquals(0, backups) }
+            compose.runOnIdle { assertEquals(index + 1, backups) }
         }
     }
 

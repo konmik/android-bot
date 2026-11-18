@@ -14,6 +14,8 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.attribute.BasicFileAttributes
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
@@ -90,7 +92,7 @@ class SessionBackup(private val application: Application, ioDispatcher: Coroutin
 
 fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsState, defaultSessionId: String? = null): Result<Unit, String> {
     val root = File(filesDirectory, "linux/data")
-    val metadata = BackupMetadata(version = 2,
+    val metadata = BackupMetadata(version = 2, runtime = "embedded-linux",
         selectedId = projects.selectedId, defaultSessionId = defaultSessionId,
         projects = projects.projects)
     val roots = listOf("sessions", "projects", "workspace").map { it to File(root, it) }
@@ -111,23 +113,40 @@ fun createBackupArchive(filesDirectory: File, output: File, projects: ProjectsSt
 @Serializable
 private data class BackupMetadata(
     val version: Int = 1,
+    val runtime: String,
     val selectedId: String?,
     val defaultSessionId: String?,
     val projects: List<Project>,
 )
 
+private val sqliteSidecarSuffixes = listOf("-wal", "-shm", "-journal")
+
+private fun excludeSessionEntry(file: File): Boolean =
+    file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous") ||
+        sqliteSidecarSuffixes.any { file.name.endsWith(".sqlite$it") }
+
+private fun hasSessionJournal(file: File): Boolean = file.extension == "sqlite" &&
+    sqliteSidecarSuffixes.any { Files.exists(File(file.path + it).toPath(), NOFOLLOW_LINKS) }
+
 private fun addBackupEntry(zip: ZipOutputStream, file: File, name: String, root: File, sessionFiles: Boolean = false, ancestors: Set<File> = emptySet()): Result<Unit, String> {
-    if (sessionFiles && file.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return Result.Success(Unit)
+    if (sessionFiles && excludeSessionEntry(file)) return Result.Success(Unit)
     return captureResult("Could not read a backup entry.") {
     val source = file.canonicalFile
     if (!source.toPath().startsWith(root.toPath())) return Result.Failure("Backup cannot include symbolic links outside its source folders.")
-    if (sessionFiles && source.name in setOf("auth.json", "auth.json.bak", "auth.json.new", "auth.json.previous")) return Result.Success(Unit)
+    if (sessionFiles && excludeSessionEntry(source)) return Result.Success(Unit)
     if ('\\' in file.name) return Result.Failure("Backup encountered an unsupported file name.")
     if (!source.isDirectory && !source.isFile) return Result.Failure("Backup encountered an unreadable file.")
     if (source.isDirectory && source in ancestors) return Result.Failure("Backup cannot include symbolic link cycles.")
     zip.putNextEntry(ZipEntry(if (source.isDirectory) name.trimEnd('/') + "/" else name))
     if (source.isFile) {
-        source.inputStream().use { it.copyTo(zip) }
+        if (sessionFiles && hasSessionJournal(source)) return Result.Failure("A conversation database has pending journal files.")
+        val before = Files.readAttributes(source.toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (!before.isRegularFile) return Result.Failure("Backup encountered an unreadable file.")
+        val copied = source.inputStream().use { it.copyTo(zip) }
+        val after = Files.readAttributes(source.toPath(), BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+        if (!after.isRegularFile || copied != before.size() || before.size() != after.size() ||
+            before.lastModifiedTime() != after.lastModifiedTime() || before.fileKey() != after.fileKey() ||
+            sessionFiles && hasSessionJournal(source)) return Result.Failure("A file changed during backup.")
     }
     zip.closeEntry()
     if (source.isDirectory) {

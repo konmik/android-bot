@@ -150,9 +150,11 @@ class AdbPairingServiceLifecycleTest {
     @Test
     fun aReplyWithoutRemoteInputReportsAnErrorAndInvalidatesItsOldCancelAction() = runTest {
         withService { service, setup, pairing ->
+            assertFalse(notification(service).actions.any { it.remoteInputs.orEmpty().isNotEmpty() })
             start(service)
             runCurrent()
             val pair = action(service, "Enter pairing code")
+            assertEquals(AdbPairingService.CODE, pair.remoteInputs.single().resultKey)
             val oldCancel = action(service, "Cancel")
             deliver(service, pair)
             runCurrent()
