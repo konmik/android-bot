@@ -6,9 +6,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.chat.CameraCaptures
-import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
-import com.zoffl.mybot.gateway.chat.ChatImagePresentation
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -39,7 +36,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -54,7 +50,6 @@ data class ChatUiState(
     val composer: ChatComposerState = ChatComposerState(),
     val context: ChatContextState,
     val requests: ChatRequestsState = ChatRequestsState(),
-    val images: Map<ChatImageRequest, ChatImagePresentation> = emptyMap(),
 )
 
 data class ChatTopBarState(
@@ -272,7 +267,6 @@ class ChatViewModel(
     dictationSessions: DictationSessions,
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
-    private val imagePreviews: CachedChatImagePreviews,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
@@ -544,24 +538,6 @@ class ChatViewModel(
             ))
         }
         return allowed
-    }
-
-    fun imageVisible(request: ChatImageRequest) {
-        val previous = mutableState.getAndUpdate {
-            if (request in it.images) it
-            else it.copy(images = it.images + (request to ChatImagePresentation.Loading))
-        }
-        if (request in previous.images) return
-        viewModelScope.launch {
-            val presentation = try {
-                imagePreviews.presentation(request).getOrElse { ChatImagePresentation.Failed(it) }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                ChatImagePresentation.Failed("Could not load image.")
-            }
-            mutableState.update { it.copy(images = it.images + (request to presentation)) }
-        }
     }
 
     fun canSubmitNow(): Boolean = !isDictating() && commandContext().map { (_, current) ->

@@ -1,12 +1,13 @@
 package com.zoffl.mybot.chat
 
-import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
+import coil3.SingletonImageLoader
+import coil3.decode.DataSource
+import coil3.request.ErrorResult
+import coil3.request.SuccessResult
 import com.zoffl.mybot.gateway.chat.StoredChatImages
+import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.ui.chat.chatImageRequest
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -77,7 +78,6 @@ class ChatImagesTest {
     fun imagePresentationsHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
         val attachments = ChatAttachmentStore(context)
-        val previews = CachedChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("display-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -89,16 +89,10 @@ class ChatImagesTest {
             }
             try {
                 val image = attachments.save(session, source, "png", "image/png").assertSuccess()
-                for ((fullSize, maxDimension) in listOf(false to 512, true to 1536)) {
-                    val presentation = previews.presentation(ChatImageRequest(image, fullSize)).assertSuccess()
-                    val png = Base64.decode(presentation.pngBase64, Base64.DEFAULT)
-                    val decoded = requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
-                    try {
-                        assertEquals(minOf(width, maxDimension), decoded.width)
-                        assertEquals(minOf(width, maxDimension) / 2, decoded.height)
-                    } finally {
-                        decoded.recycle()
-                    }
+                for ((fullSize, maxDimension) in listOf(true to 1536, false to 512)) {
+                    val decoded = loadImage(image, fullSize).image
+                    assertEquals(minOf(width, maxDimension), decoded.width)
+                    assertEquals(minOf(width, maxDimension) / 2, decoded.height)
                 }
             } finally {
                 source.delete()
@@ -111,7 +105,6 @@ class ChatImagesTest {
         val session = "image-test-${System.nanoTime()}"
         val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = CachedChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("opaque-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -136,7 +129,6 @@ class ChatImagesTest {
         val session = "image-test-${System.nanoTime()}"
         val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = CachedChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         val png = File.createTempFile("alpha-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(1600, 10, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
@@ -167,7 +159,6 @@ class ChatImagesTest {
     fun finalImageSurvivesAnotherFailedImportAndPreviewUsesMemory() = runBlocking {
         val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
         val attachments = ChatAttachmentStore(context)
-        val previews = CachedChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
         val session = "image-test-${System.nanoTime()}"
         val source = File.createTempFile("cache-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
@@ -178,11 +169,12 @@ class ChatImagesTest {
             val image = images.import(session, Uri.fromFile(source)).assertSuccess()
             assertEquals(image, images.import(session, Uri.fromFile(source)).assertSuccess())
             val finalFile = attachments.file(image).assertSuccess()
-            val request = ChatImageRequest(image)
-            val concurrent = coroutineScope { List(16) { async { previews.presentation(request).assertSuccess() } }.awaitAll() }
-            val preview = concurrent.first()
-            concurrent.forEach { assertSame(preview, it) }
-            assertSame(preview, previews.presentation(request).assertSuccess())
+            val preview = loadImage(image)
+            val cached = loadImage(image)
+            assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
+            assertSame(preview.image, cached.image)
+            val invalid = chatImageRequest(context, image.copy(path = "/invalid-image-reference"))
+            assertTrue(SingletonImageLoader.get(context).execute(invalid) is ErrorResult)
             source.writeText("invalid image")
             images.import(session, Uri.fromFile(source)).assertFailure()
             assertTrue(finalFile.isFile)
@@ -190,5 +182,11 @@ class ChatImagesTest {
         } finally {
             source.delete()
         }
+    }
+
+    private suspend fun loadImage(image: ChatImage, fullSize: Boolean = false): SuccessResult {
+        val result = SingletonImageLoader.get(context).execute(chatImageRequest(context, image, fullSize))
+        if (result is ErrorResult) throw AssertionError("Could not load the fixture image.", result.throwable)
+        return result as SuccessResult
     }
 }

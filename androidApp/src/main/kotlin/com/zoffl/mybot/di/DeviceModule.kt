@@ -1,6 +1,5 @@
 package com.zoffl.mybot.di
 
-import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -45,7 +44,6 @@ fun deviceModule() = module {
     singleOf(::DeviceSocketServer)
     singleOf(::ChatAttachmentStore)
     singleOf(::CameraCaptures)
-    singleOf(::CachedChatImagePreviews)
     singleOf(::StoredChatImages)
     singleOf(::ProcessMonitor)
     singleOf(::DiskMonitor)

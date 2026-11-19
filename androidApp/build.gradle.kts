@@ -32,6 +32,7 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.compose.material.icons.core)
     implementation(libs.compose.ui)
+    implementation(libs.coil.compose)
     implementation(libs.androidx.lifecycle.runtimeCompose)
     implementation(libs.markdown.renderer)
     implementation(libs.markdown.renderer.m3)

@@ -7,10 +7,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -23,22 +21,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
-import com.zoffl.mybot.gateway.chat.ChatImagePresentation
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.ui.chat.ToolTimeline
 import com.zoffl.mybot.ui.chat.toolTimeline
-import com.zoffl.mybot.util.Result
 import java.io.File
-import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.koin.mp.KoinPlatform
 
 class ToolTimelineDetailsTest {
     @get:Rule
@@ -53,20 +45,7 @@ class ToolTimelineDetailsTest {
     @Composable
     private fun TestToolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?) {
         val timeline = remember(tools, precedingScreenshotTool) { toolTimeline(tools, precedingScreenshotTool) }
-        val previews = remember { KoinPlatform.getKoin().get<CachedChatImagePreviews>() }
-        val images = remember { mutableStateMapOf<ChatImageRequest, ChatImagePresentation>() }
-        val scope = rememberCoroutineScope()
-        ToolTimeline(timeline, images) { request ->
-            if (request !in images) {
-                images[request] = ChatImagePresentation.Loading
-                scope.launch {
-                    images[request] = when (val result = previews.presentation(request)) {
-                        is Result.Success -> result.value
-                        is Result.Failure -> ChatImagePresentation.Failed(result.error)
-                    }
-                }
-            }
-        }
+        ToolTimeline(timeline)
     }
 
     @Test
@@ -362,6 +341,25 @@ class ToolTimelineDetailsTest {
         compose.onNodeWithContentDescription("Attached image").performScrollTo().performClick()
         waitForScreenshot()
         compose.onNodeWithText("Close preview").performClick()
+    }
+
+    @Test
+    fun unavailableAttachmentShowsLoadError() {
+        val image = ChatImage("/sessions/missing-${System.nanoTime()}/attachments/image.png", "image/png")
+        compose.setContent {
+            MaterialTheme {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                    TestToolTimeline(listOf(ChatTool("missing-image", "bash", "", null, listOf(image), ChatToolStatus.Complete)), null)
+                }
+            }
+        }
+
+        compose.onNodeWithText("Run command").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Could not load image.").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Could not load image.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Attached image").assertDoesNotExist()
     }
 
     @Test

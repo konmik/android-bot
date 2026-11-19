@@ -42,12 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
 
 @Composable
 fun ChatUiState.ChatPromptComposer(
     editorValue: TextFieldValue,
-    onImageVisible: (ChatImageRequest) -> Unit,
     onEditorValueChange: (TextFieldValue) -> Unit,
     onRemoveAttachment: (ChatImage) -> Unit,
     onSend: () -> Unit,
@@ -77,8 +75,7 @@ fun ChatUiState.ChatPromptComposer(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(attachments, key = { it.path }) { image ->
                             Column {
-                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    images = images, onImageVisible = onImageVisible)
+                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
                                 TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
                             }
                         }

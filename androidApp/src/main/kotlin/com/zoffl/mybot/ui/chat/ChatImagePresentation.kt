@@ -1,67 +1,118 @@
 package com.zoffl.mybot.ui.chat
 
-import android.graphics.BitmapFactory
-import android.util.Base64
+import android.content.Context
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.key
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.gateway.chat.ChatImagePresentation
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.ImageRequest
+import coil3.size.Precision
+import coil3.size.Scale
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun ChatImagePreview(
     image: ChatImage,
     modifier: Modifier = Modifier,
     backgroundColor: Color,
-    images: Map<ChatImageRequest, ChatImagePresentation>,
-    onImageVisible: (ChatImageRequest) -> Unit,
 ) {
-    val request = ChatImageRequest(image)
-    LaunchedEffect(request, onImageVisible) { onImageVisible(request) }
-    val rendered = rememberRenderedChatImage(images[request])
-    Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
-        if (rendered is Result.Success) {
-            Image(rendered.value, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+    ChatImageRenderer(
+        image = image,
+        modifier = modifier.size(width = 320.dp, height = 240.dp),
+        contentDescription = "Attached image",
+        backgroundColor = backgroundColor,
+    )
+}
+
+@Composable
+fun ToolScreenshot(
+    image: ChatImage,
+    normalizedClickPosition: Pair<Float, Float>?,
+    modifier: Modifier,
+) {
+    val markerColor = MaterialTheme.colorScheme.primary
+    ChatImageRenderer(
+        image = image,
+        modifier = modifier.height(560.dp),
+        contentDescription = "Device screenshot",
+        backgroundColor = MaterialTheme.colorScheme.surface,
+        fullSize = true,
+    ) { imageWidth, imageHeight ->
+        if (normalizedClickPosition != null) {
+            Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
+                val scale = minOf(size.width / imageWidth, size.height / imageHeight)
+                val width = imageWidth * scale
+                val height = imageHeight * scale
+                val center = Offset(
+                    (size.width - width) / 2 + normalizedClickPosition.first * width,
+                    (size.height - height) / 2 + normalizedClickPosition.second * height,
+                )
+                drawCircle(markerColor.copy(alpha = 0.22f), 12.dp.toPx(), center)
+                drawCircle(markerColor, 12.dp.toPx(), center, style = Stroke(2.dp.toPx()))
+                drawCircle(markerColor, 3.dp.toPx(), center)
+            }
         }
-        if (rendered is Result.Failure) Text(rendered.error, color = MaterialTheme.colorScheme.error)
-        LoadingLayer(rendered == null, Modifier.matchParentSize(), backgroundColor = backgroundColor)
     }
 }
 
 @Composable
-fun rememberRenderedChatImage(presentation: ChatImagePresentation?): Result<ImageBitmap, String>? = when (presentation) {
-    null, ChatImagePresentation.Loading -> null
-    is ChatImagePresentation.Failed -> Result.Failure(presentation.message)
-    is ChatImagePresentation.Ready -> key(presentation) {
-        produceState<Result<ImageBitmap, String>?>(null) {
-            value = withContext(Dispatchers.Default) {
-                captureResult("Could not load image.") {
-                    val bytes = Base64.decode(presentation.pngBase64, Base64.NO_WRAP)
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                        ?: return@withContext Result.Failure("Could not load image.")
-                    bitmap.asImageBitmap()
-                }
-            }
-        }.value
+private fun ChatImageRenderer(
+    image: ChatImage,
+    modifier: Modifier,
+    contentDescription: String,
+    backgroundColor: Color,
+    fullSize: Boolean = false,
+    overlay: @Composable (imageWidth: Int, imageHeight: Int) -> Unit = { _, _ -> },
+) {
+    val context = LocalContext.current
+    val request = remember(context, image, fullSize) {
+        chatImageRequest(context, image, fullSize)
     }
+    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Fit)
+    val state by painter.state.collectAsState()
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when (val current = state) {
+            is AsyncImagePainter.State.Success -> {
+                Image(painter, contentDescription = contentDescription, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                val loaded = current.result.image
+                overlay(loaded.width, loaded.height)
+            }
+            is AsyncImagePainter.State.Error -> Text("Could not load image.", color = MaterialTheme.colorScheme.error)
+            else -> Unit
+        }
+        val loading = state is AsyncImagePainter.State.Loading || state == AsyncImagePainter.State.Empty
+        LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = backgroundColor)
+    }
+}
+
+fun chatImageRequest(context: Context, image: ChatImage, fullSize: Boolean = false): ImageRequest {
+    val maxDimension = if (fullSize) 1536 else 512
+    return ImageRequest.Builder(context)
+        .data(image)
+        .size(maxDimension)
+        .scale(Scale.FIT)
+        .precision(Precision.INEXACT)
+        .memoryCacheKeyExtra("maxDimension", maxDimension.toString())
+        .build()
 }

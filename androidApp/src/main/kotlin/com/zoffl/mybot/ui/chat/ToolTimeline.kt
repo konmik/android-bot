@@ -38,16 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.zoffl.mybot.gateway.chat.ChatImagePresentation
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 
 @Composable
-fun ToolTimeline(
-    timeline: ToolTimelineState,
-    images: Map<ChatImageRequest, ChatImagePresentation>,
-    onImageVisible: (ChatImageRequest) -> Unit,
-) {
+fun ToolTimeline(timeline: ToolTimelineState) {
     var expandedSteps by rememberSaveable { mutableStateOf(listOf<String>()) }
     var expandedGroups by rememberSaveable { mutableStateOf(listOf<String>()) }
     val lineColor = MaterialTheme.colorScheme.outlineVariant
@@ -73,7 +67,7 @@ fun ToolTimeline(
                     group.header?.let { header ->
                         val statusCount = group.steps.count { it.header.status == header.status }
                         ToolStepHeader(header, expanded, group.steps.size, statusCount = statusCount,
-                            groupedBlock = true, images = images, onImageVisible = onImageVisible) {
+                            groupedBlock = true) {
                             expandedGroups = if (expanded) expandedGroups - group.key else expandedGroups + group.key
                         }
                     }
@@ -96,8 +90,6 @@ fun ToolTimeline(
                                     onSelectImage = { selectedImage = it },
                                     groupedCall = grouped,
                                     groupedBlock = groupedTimeline,
-                                    images = images,
-                                    onImageVisible = onImageVisible,
                                 )
                             }
                         }
@@ -111,7 +103,7 @@ fun ToolTimeline(
             Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     TextButton(onClick = { selectedImage = null }) { Text("Close preview") }
-                    ToolScreenshot(selection.image, selection.normalizedClickPosition, Modifier.fillMaxWidth().heightIn(max = 600.dp), images, onImageVisible)
+                    ToolScreenshot(selection.image, selection.normalizedClickPosition, Modifier.fillMaxWidth().heightIn(max = 600.dp))
                 }
             }
         }
@@ -126,8 +118,6 @@ private fun ToolStepHeader(
     statusCount: Int? = null,
     groupedCall: Boolean = false,
     groupedBlock: Boolean = false,
-    images: Map<ChatImageRequest, ChatImagePresentation>,
-    onImageVisible: (ChatImageRequest) -> Unit,
     onToggleExpansion: () -> Unit,
 ) {
     Row(
@@ -140,7 +130,7 @@ private fun ToolStepHeader(
             if (header.thumbnail != null) {
                 ChatImagePreview(
                     header.thumbnail, Modifier.size(width = 30.dp, height = 42.dp).clip(RoundedCornerShape(5.dp)),
-                    backgroundColor = MaterialTheme.colorScheme.surface, images = images, onImageVisible = onImageVisible,
+                    backgroundColor = MaterialTheme.colorScheme.surface,
                 )
             } else {
                 Surface(color = MaterialTheme.colorScheme.surface) { ToolStepIcon(header.kind) }
@@ -194,13 +184,11 @@ private fun ToolStepRow(
     onSelectImage: (ToolImage) -> Unit,
     groupedCall: Boolean,
     groupedBlock: Boolean,
-    images: Map<ChatImageRequest, ChatImagePresentation>,
-    onImageVisible: (ChatImageRequest) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth()) {
         ToolStepHeader(
             step.header, expanded, groupedCall = groupedCall, groupedBlock = groupedBlock,
-            images = images, onImageVisible = onImageVisible, onToggleExpansion = onToggleExpansion,
+            onToggleExpansion = onToggleExpansion,
         )
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -213,7 +201,7 @@ private fun ToolStepRow(
                     Box(Modifier.clip(RoundedCornerShape(10.dp)).clickable { onSelectImage(ToolImage(thumbnail)) }) {
                         ChatImagePreview(
                             thumbnail, Modifier.size(width = 96.dp, height = 144.dp),
-                            backgroundColor = MaterialTheme.colorScheme.surface, images = images, onImageVisible = onImageVisible,
+                            backgroundColor = MaterialTheme.colorScheme.surface,
                         )
                     }
                 }
@@ -223,7 +211,7 @@ private fun ToolStepRow(
                     Box(Modifier.clickable { onSelectImage(ToolImage(image)) }) {
                         ChatImagePreview(
                             image, Modifier.size(width = 96.dp, height = 144.dp),
-                            backgroundColor = MaterialTheme.colorScheme.surface, images = images, onImageVisible = onImageVisible,
+                            backgroundColor = MaterialTheme.colorScheme.surface,
                         )
                     }
                 }

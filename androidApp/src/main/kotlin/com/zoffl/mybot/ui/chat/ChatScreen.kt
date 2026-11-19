@@ -62,7 +62,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.mikepenz.markdown.m3.Markdown
@@ -150,7 +149,6 @@ fun ChatContent(
     }
     val actionScope = rememberCoroutineScope()
     screenState.ChatConversationLayout(
-        onImageVisible = chatModel::imageVisible,
         awaitingSubmittedTurn = awaitingSubmittedTurn,
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
         onRequestOlderMessages = { actionScope.launch { chatModel.loadOlder() } },
@@ -191,7 +189,6 @@ fun ChatContent(
             }
             screenState.ChatPromptComposer(
                 editorValue = editorValue,
-                onImageVisible = chatModel::imageVisible,
                 onEditorValueChange = { value ->
                     selectionStart = value.selection.start
                     selectionEnd = value.selection.end
@@ -219,7 +216,6 @@ fun ChatContent(
 
 @Composable
 private fun ChatUiState.ChatConversationLayout(
-    onImageVisible: (ChatImageRequest) -> Unit,
     awaitingSubmittedTurn: Boolean,
     onSubmittedTurnShown: () -> Unit,
     onRequestOlderMessages: () -> Unit,
@@ -546,9 +542,9 @@ private fun ChatUiState.ChatConversationLayout(
                                                     submittedPlacement?.takeIf { row.role == ChatRole.User && it.turnKey == item.key && it.bubbleHeight != coordinates.size.height }?.let {
                                                         submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
                                                     }
-                                                }, backgroundColor = MaterialTheme.colorScheme.background, images = images, onImageVisible = onImageVisible)
+                                                }, backgroundColor = MaterialTheme.colorScheme.background)
                                             }
-                                            is ChatTimelineRow.Tools -> ToolTimeline(row.timeline, images, onImageVisible)
+                                            is ChatTimelineRow.Tools -> ToolTimeline(row.timeline)
                                         }
                                     }
                                 }
