@@ -122,11 +122,11 @@ class ViewModelGraphTest {
             assertEquals("/projects/graph-project", cwd)
             val route = model<ChatRouteViewModel>(owner, scope, bundleOf("project-folder" to id))
             val composer = model<ChatViewModel>(owner, scope, bundleOf("cwd" to cwd, "route-id" to route.state.value.routeId))
-            assertEquals(cwd, composer.state.value.chat.cwd)
-            assertEquals("Graph project", composer.state.value.projectName)
+            assertEquals(cwd, composer.state.value.history.cwd)
+            assertEquals("Graph project", composer.state.value.topBar.title)
             composer.editPrompt(ChatDraftPrompt("Unsent draft"))
             runCurrent()
-            assertEquals("Unsent draft", composer.state.value.composer.prompt.text)
+            assertEquals("Unsent draft", composer.state.value.composer.draft.prompt.text)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import android.net.Uri
 import com.zoffl.mybot.ui.viewModelArguments
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.activity.compose.LocalActivity
@@ -40,10 +41,15 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 fun ImageAttachmentMenu(
     routeId: String?,
     cwd: String?,
+    state: ChatAttachmentMenuState,
     enabled: Boolean,
-    composerState: ChatComposerState,
-    viewModel: ChatViewModel,
     lastChatClearId: String?,
+    currentChatClearId: () -> String?,
+    onImagePicked: (Uri) -> Unit,
+    onCameraResult: (String, Boolean) -> Unit,
+    onPrepareCameraCapture: () -> CameraCaptureTarget?,
+    onImagePickerLaunchFailed: (String?) -> Unit,
+    onCameraLaunchFailed: (String, String?) -> Unit,
 ): Unit = key(routeId, cwd) {
     var menuExpanded by remember { mutableStateOf(false) }
     var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }
@@ -55,18 +61,18 @@ fun ImageAttachmentMenu(
         val outputPath = pendingCameraOutputPath
         pendingCameraOutputPath = null
         awaitingImagePickerResult = false
-        if (outputPath != null) viewModel.onCameraResult(outputPath, photoTaken = false)
+        if (outputPath != null) onCameraResult(outputPath, false)
     }
 
     fun discardRequestsAfterChatClear() {
-        val chatClearId = viewModel.state.value.lastChatClearId ?: return
+        val chatClearId = currentChatClearId() ?: return
         if (chatClearId == handledChatClearId) return
         handledChatClearId = chatClearId
         discardPendingAttachmentRequests()
     }
 
     LaunchedEffect(lastChatClearId) { discardRequestsAfterChatClear() }
-    DisposableEffect(viewModel, activity) {
+    DisposableEffect(onCameraResult, activity) {
         onDispose {
             if (activity?.isChangingConfigurations != true) discardPendingAttachmentRequests()
         }
@@ -75,16 +81,16 @@ fun ImageAttachmentMenu(
         discardRequestsAfterChatClear()
         val wasAwaitingPickerResult = awaitingImagePickerResult
         awaitingImagePickerResult = false
-        if (wasAwaitingPickerResult && uri != null) viewModel.onImagePicked(uri)
+        if (wasAwaitingPickerResult && uri != null) onImagePicked(uri)
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
         discardRequestsAfterChatClear()
         val outputPath = pendingCameraOutputPath
         pendingCameraOutputPath = null
-        if (outputPath != null) viewModel.onCameraResult(outputPath, photoTaken)
+        if (outputPath != null) onCameraResult(outputPath, photoTaken)
     }
     Box {
-        IconButton(onClick = { menuExpanded = true }, enabled = enabled && !composerState.attachmentImportInProgress && cwd != null, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = { menuExpanded = true }, enabled = enabled, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = "Attach image")
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -96,25 +102,25 @@ fun ImageAttachmentMenu(
                     imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 } catch (failure: Exception) {
                     awaitingImagePickerResult = false
-                    viewModel.onImagePickerLaunchFailed(failure.message)
+                    onImagePickerLaunchFailed(failure.message)
                 }
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 menuExpanded = false
                 discardRequestsAfterChatClear()
                 if (pendingCameraOutputPath != null) return@DropdownMenuItem
-                val captureTarget = viewModel.prepareCameraCapture() ?: return@DropdownMenuItem
+                val captureTarget = onPrepareCameraCapture() ?: return@DropdownMenuItem
                 pendingCameraOutputPath = captureTarget.path
                 try {
                     cameraLauncher.launch(captureTarget.uri)
                 } catch (failure: Exception) {
                     pendingCameraOutputPath = null
-                    viewModel.onCameraLaunchFailed(captureTarget.path, failure.message)
+                    onCameraLaunchFailed(captureTarget.path, failure.message)
                 }
             })
         }
     }
-    composerState.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable

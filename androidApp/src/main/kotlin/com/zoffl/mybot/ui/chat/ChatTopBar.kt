@@ -30,29 +30,23 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
 
 @Composable
 fun ChatTopBar(
-    activity: PiActivity,
-    activityMessage: String?,
-    thinkingLevel: ThinkingLevel,
-    title: String,
+    state: ChatTopBarState,
     bannerMessage: String?,
+    controlEnabled: Boolean,
     onBack: () -> Unit,
-    showStopButton: Boolean,
-    canStop: Boolean,
-    canClear: Boolean,
-    onStop: () -> Unit,
-    onClear: () -> Unit,
+    onControl: (ChatControl) -> Unit,
 ) {
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
     val background = MaterialTheme.colorScheme.background
     val statusStyle = MaterialTheme.typography.labelSmall
-    val statusMessage = activityMessage?.takeIf { activity != PiActivity.Idle }.orEmpty()
+    val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle }.orEmpty()
     Column(
         Modifier.fillMaxWidth().drawBehind {
             val fadeHeight = size.height + 44.dp.toPx()
@@ -79,14 +73,14 @@ fun ChatTopBar(
             }
             Column(Modifier.weight(1f)) {
                 Text(
-                    title,
+                    state.title,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleLarge,
                 )
                 Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (statusMessage.isNotEmpty()) {
-                        PiStatus(activity, thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
+                        PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
                     }
                     Text(
                         statusMessage,
@@ -100,16 +94,16 @@ fun ChatTopBar(
                     )
                 }
             }
-            if (showStopButton) {
+            if (state.control == ChatControl.Stop) {
                 Surface(shape = shape, color = MaterialTheme.colorScheme.errorContainer, shadowElevation = 2.dp) {
-                    IconButton(onClick = onStop, enabled = canStop, modifier = Modifier.size(48.dp),
+                    IconButton(onClick = { onControl(state.control) }, enabled = controlEnabled, modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
                         Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
                     }
                 }
             } else {
                 Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                    IconButton(onClick = onClear, enabled = canClear, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { onControl(state.control) }, enabled = controlEnabled, modifier = Modifier.size(48.dp)) {
                         Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
                     }
                 }

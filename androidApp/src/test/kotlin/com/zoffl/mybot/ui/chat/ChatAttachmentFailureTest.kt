@@ -68,11 +68,11 @@ class ChatAttachmentFailureTest {
         model.onChatContentShown()
         model.onCameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
-        assertEquals("Image could not be decoded", model.state.value.attachmentError)
-        assertFalse(model.state.value.hasActiveAttachmentImport)
+        assertEquals("Image could not be decoded", model.state.value.composer.attachmentMenu.error)
+        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         model.onImagePicked(picked)
-        assertEquals(listOf(image), model.state.value.draft.attachments)
-        assertNull(model.state.value.attachmentError)
+        assertEquals(listOf(image), model.state.value.composer.draft.attachments)
+        assertNull(model.state.value.composer.attachmentMenu.error)
     }
 
     @Test
@@ -89,10 +89,10 @@ class ChatAttachmentFailureTest {
         model.onChatContentShown()
         model.onCameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
-        assertEquals("Could not attach the image.", model.state.value.attachmentError)
-        assertFalse(model.state.value.hasActiveAttachmentImport)
+        assertEquals("Could not attach the image.", model.state.value.composer.attachmentMenu.error)
+        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         model.onImagePicked(picked)
-        assertEquals("Image is too large", model.state.value.attachmentError)
+        assertEquals("Image is too large", model.state.value.composer.attachmentMenu.error)
     }
 
     @Test
@@ -113,11 +113,11 @@ class ChatAttachmentFailureTest {
         model.onImagePicked(picked)
         second.complete(Result.Failure("Current failure"))
         runCurrent()
-        assertEquals("Current failure", model.state.value.attachmentError)
+        assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
         first.complete(Result.Failure("Retired failure"))
         runCurrent()
-        assertEquals("Current failure", model.state.value.attachmentError)
-        assertFalse(model.state.value.hasActiveAttachmentImport)
+        assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
+        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         assertFalse(retiredFile.exists())
     }
 
@@ -127,7 +127,7 @@ class ChatAttachmentFailureTest {
         model.onChatContentShown()
         model.onImagePickerLaunchFailed("Previous failure")
         model.onChatContentDisposed(discardDraft = true, recreatingActivity = true)
-        assertNull(model.state.value.attachmentError)
+        assertNull(model.state.value.composer.attachmentMenu.error)
     }
 
     @Test
@@ -139,7 +139,7 @@ class ChatAttachmentFailureTest {
         }
         model.onChatContentShown()
         model.onCameraResult(intermediate.path, true)
-        assertTrue(model.state.value.hasActiveAttachmentImport)
+        assertTrue(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         store.clear()
         runCurrent()
         assertTrue(cancelled)

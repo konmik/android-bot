@@ -102,14 +102,14 @@ class ChatRouteViewModelTest {
         val composer = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             route = routes[route.state.value.routeId].assertSuccess().state)
         composer.editPrompt(ChatDraftPrompt("Draft"))
-        assertTrue(composer.state.value.projectOpeningInProgress)
+        assertTrue(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertFalse(composer.canSubmitNow())
         route.resume()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertFalse(composer.state.value.projectOpeningInProgress)
+        assertFalse(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertTrue(composer.canSubmitNow())
-        assertEquals("Draft", composer.state.value.composer.prompt.text)
+        assertEquals("Draft", composer.state.value.composer.draft.prompt.text)
         assertTrue(composer.canSubmitNow())
     }
 

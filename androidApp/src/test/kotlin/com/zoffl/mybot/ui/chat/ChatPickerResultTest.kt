@@ -61,8 +61,8 @@ class ChatPickerResultTest {
             model.onImagePicked(uri)
             runCurrent()
             assertEquals(1, input.reads)
-            assertEquals("Image unavailable", model.state.value.composer.attachmentError)
-            assertFalse(model.state.value.composer.attachmentImportInProgress)
+            assertEquals("Image unavailable", model.state.value.composer.attachmentMenu.error)
+            assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         } finally { store.clear() }
     }
 
@@ -76,7 +76,7 @@ class ChatPickerResultTest {
             model.onImagePickerLaunchFailed("Picker unavailable")
             runCurrent()
 
-            assertEquals("Picker unavailable", model.state.value.composer.attachmentError)
+            assertEquals("Picker unavailable", model.state.value.composer.attachmentMenu.error)
         } finally { store.clear() }
     }
 
@@ -97,7 +97,7 @@ class ChatPickerResultTest {
             runCurrent()
 
             assertEquals(0, input.reads)
-            assertNull(model.state.value.composer.attachmentError)
+            assertNull(model.state.value.composer.attachmentMenu.error)
         } finally { store.clear() }
     }
 

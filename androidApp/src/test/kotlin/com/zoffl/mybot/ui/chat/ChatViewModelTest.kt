@@ -73,14 +73,14 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { actions.add(it); true }))
         model.editPrompt(ChatDraftPrompt("Keep this draft"))
-        assertTrue(model.state.value.canStop)
+        assertTrue(model.state.value.isControlEnabled(ChatControl.Stop))
         model.stop()
         runCurrent()
         assertEquals(listOf(ChatControl.Stop), actions)
-        assertEquals("Keep this draft", model.state.value.composer.prompt.text)
+        assertEquals("Keep this draft", model.state.value.composer.draft.prompt.text)
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready)) }
-        assertFalse(model.state.value.canStop)
-        assertTrue(model.state.value.canClear)
+        assertFalse(model.state.value.isControlEnabled(ChatControl.Stop))
+        assertTrue(model.state.value.isControlEnabled(ChatControl.Clear))
     }
 
     @Test
@@ -92,21 +92,21 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { actions.add(it); false }), chat = Result.Success(state))
         model.editPrompt(ChatDraftPrompt("Keep the failed clear draft"))
-        assertFalse(model.state.value.canClear)
+        assertFalse(model.state.value.isControlEnabled(ChatControl.Clear))
         model.clearChat()
         runCurrent()
         assertTrue(actions.isEmpty())
         state.value = state.value.copy(scheduled = 0)
-        assertTrue(model.state.value.canClear)
+        assertTrue(model.state.value.isControlEnabled(ChatControl.Clear))
         model.clearChat()
         runCurrent()
         assertEquals(listOf(ChatControl.Clear), actions)
-        assertEquals("Control failed.", model.state.value.routeOrOperationError)
-        assertEquals("Keep the failed clear draft", model.state.value.composer.prompt.text)
+        assertEquals("Control failed.", model.state.value.let { chatBannerMessage(it.context, it.commands) })
+        assertEquals("Keep the failed clear draft", model.state.value.composer.draft.prompt.text)
         state.value = state.value.copy(chat = state.value.chat.copy(pendingControl = ChatControl.Clear))
-        assertFalse(model.state.value.canSubmit)
-        assertFalse(model.state.value.canClear)
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.sendEnabled)
+        assertFalse(model.state.value.isControlEnabled(ChatControl.Clear))
+        assertFalse(model.state.value.steerEnabled)
     }
 
     @Test
@@ -121,13 +121,13 @@ class ChatViewModelTest {
             try {
                 model.editPrompt(ChatDraftPrompt("Original draft"))
                 model.clearChat()
-                assertFalse(model.state.value.canClear)
-                assertEquals("Original draft", model.state.value.composer.prompt.text)
+                assertFalse(model.state.value.isControlEnabled(ChatControl.Clear))
+                assertEquals("Original draft", model.state.value.composer.draft.prompt.text)
                 if (editDuringClear) model.editPrompt(ChatDraftPrompt("Later draft"))
                 receipt.complete(true)
                 runCurrent()
-                assertEquals(if (editDuringClear) "Later draft" else "", model.state.value.composer.prompt.text)
-                assertTrue(model.state.value.canClear)
+                assertEquals(if (editDuringClear) "Later draft" else "", model.state.value.composer.draft.prompt.text)
+                assertTrue(model.state.value.isControlEnabled(ChatControl.Clear))
             } finally { store.clear() }
         }
     }
@@ -149,7 +149,7 @@ class ChatViewModelTest {
             receipt.complete(true)
             assertFalse(submission.await())
             assertEquals(emptyList<String>(), prompts)
-            assertEquals("", model.state.value.composer.prompt.text)
+            assertEquals("", model.state.value.composer.draft.prompt.text)
         } finally { store.clear() }
     }
 
@@ -159,31 +159,31 @@ class ChatViewModelTest {
         val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", isOpeningProject = false, routeId = "fixture"))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}), route = route)
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         model.editPrompt(ChatDraftPrompt("  "))
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         model.editPrompt(ChatDraftPrompt("Use a smaller change"))
-        assertTrue(model.state.value.canSteer)
+        assertTrue(model.state.value.steerEnabled)
         assertFalse(model.canSubmitNow())
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Ready, ChatPhase.Failed)) {
             service.update { it.copy(chat = it.chat.copy(phase = phase)) }
-            assertFalse(model.state.value.canSteer)
+            assertFalse(model.state.value.steerEnabled)
             assertFalse(model.steer())
         }
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, agentBusy = false)) }
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         service.update { it.copy(chat = it.chat.copy(agentBusy = true)) }
         route.value = route.value.copy(isOpeningProject = true)
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         route.value = route.value.copy(isOpeningProject = false, setupRequired = true)
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         route.value = route.value.copy(setupRequired = false)
-        assertTrue(model.state.value.canSteer)
+        assertTrue(model.state.value.steerEnabled)
         service.update { it.copy(searchSettings = Readiness.NotSetUp) }
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(cwd = "/projects/second")) }
-        assertFalse(model.state.value.canSteer)
-        assertEquals("Use a smaller change", model.state.value.composer.prompt.text)
+        assertFalse(model.state.value.steerEnabled)
+        assertEquals("Use a smaller change", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -195,14 +195,14 @@ class ChatViewModelTest {
             chat = Result.Success(session),
             actions = mockChatActions({}, null, {}, steer = { prompts.add(it); true }))
         model.editPrompt(ChatDraftPrompt("Keep the draft"))
-        assertTrue(model.state.value.canSteer)
+        assertTrue(model.state.value.steerEnabled)
 
         session.value = session.value.copy(availability = SessionAvailability.Suspended)
 
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         assertFalse(model.steer())
         assertTrue(prompts.isEmpty())
-        assertEquals("Keep the draft", model.state.value.composer.prompt.text)
+        assertEquals("Keep the draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -214,13 +214,13 @@ class ChatViewModelTest {
             actions = mockChatActions({}, null, {}, steer = { prompt -> prompts.add(prompt); accepted.await(); true }))
         model.editPrompt(ChatDraftPrompt("First instruction"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.steer() }
-        assertFalse(model.state.value.canSteer)
+        assertFalse(model.state.value.steerEnabled)
         model.editPrompt(ChatDraftPrompt("Later instruction"))
         accepted.complete(Unit)
         assertTrue(first.await())
         assertEquals(listOf(ChatPrompt("First instruction", emptyList())), prompts)
-        assertEquals("Later instruction", model.state.value.composer.prompt.text)
-        assertTrue(model.state.value.canSteer)
+        assertEquals("Later instruction", model.state.value.composer.draft.prompt.text)
+        assertTrue(model.state.value.steerEnabled)
     }
 
     @Test
@@ -233,14 +233,14 @@ class ChatViewModelTest {
         val text = "  Keep the original spacing  "
         model.editPrompt(ChatDraftPrompt(text))
         assertFalse(model.steer())
-        assertEquals(text, model.state.value.composer.prompt.text)
+        assertEquals(text, model.state.value.composer.draft.prompt.text)
         accepted = true
         assertTrue(model.steer())
-        assertEquals("", model.state.value.composer.prompt.text)
+        assertEquals("", model.state.value.composer.draft.prompt.text)
         assertEquals(listOf(text, text), prompts.map { it.text })
         service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt(text, emptyList()), error = "Steering rejected") }
-        assertEquals(text, model.state.value.composer.prompt.text)
-        assertEquals(ChatPhase.Responding, model.state.value.chat.phase)
+        assertEquals(text, model.state.value.composer.draft.prompt.text)
+        assertEquals(ChatPhase.Responding, model.state.value.history.phase)
     }
 
     @Test
@@ -265,12 +265,12 @@ class ChatViewModelTest {
                     if (steering) model.steer() else model.submit()
                 }
                 runCurrent()
-                assertEquals(text, model.state.value.chat.rejectedPrompt?.text)
+                assertEquals(text, model.state.value.composer.rejectedPrompt?.text)
 
                 receipt.complete(Unit)
                 assertTrue(submission.await())
                 runCurrent()
-                assertEquals(draft, model.state.value.composer.prompt)
+                assertEquals(draft, model.state.value.composer.draft.prompt)
             } finally { store.clear() }
         }
     }
@@ -295,7 +295,7 @@ class ChatViewModelTest {
             receipt.complete(Unit)
             assertTrue(submission.await())
             runCurrent()
-            assertEquals("", model.state.value.composer.prompt.text)
+            assertEquals("", model.state.value.composer.draft.prompt.text)
         } finally { store.clear() }
     }
 
@@ -313,12 +313,12 @@ class ChatViewModelTest {
         }, {}))
         model.editPrompt(ChatDraftPrompt("First draft"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
-        assertFalse(model.state.value.canSubmit)
+        assertFalse(model.state.value.sendEnabled)
         model.editPrompt(ChatDraftPrompt("Later draft"))
         accepted.complete(Unit)
         assertTrue(first.await())
         assertEquals(listOf("First draft"), prompts)
-        assertEquals("Later draft", model.state.value.composer.prompt.text)
+        assertEquals("Later draft", model.state.value.composer.draft.prompt.text)
         assertTrue(model.canSubmitNow())
     }
 
@@ -334,16 +334,16 @@ class ChatViewModelTest {
         try {
             model.editPrompt(ChatDraftPrompt("Send first"))
             val sending = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
-            assertFalse(model.state.value.canSubmit)
-            assertTrue(model.state.value.canClear)
+            assertFalse(model.state.value.sendEnabled)
+            assertTrue(model.state.value.isControlEnabled(ChatControl.Clear))
 
             model.clearChat()
             runCurrent()
-            assertFalse(model.state.value.canClear)
+            assertFalse(model.state.value.isControlEnabled(ChatControl.Clear))
             assertTrue(controls.isEmpty())
 
             service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Responding, agentBusy = true) }
-            assertTrue(model.state.value.canStop)
+            assertTrue(model.state.value.isControlEnabled(ChatControl.Stop))
             model.stop()
             runCurrent()
             assertFalse(sending.isCompleted)
@@ -353,7 +353,7 @@ class ChatViewModelTest {
             assertTrue(sending.await())
             runCurrent()
             service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Ready, agentBusy = false) }
-            assertTrue(model.state.value.canClear)
+            assertTrue(model.state.value.isControlEnabled(ChatControl.Clear))
             assertEquals(listOf(ChatControl.Stop), controls)
         } finally { store.clear() }
     }
@@ -372,7 +372,7 @@ class ChatViewModelTest {
         assertTrue(model.canSubmitNow())
         accepted.complete(Unit)
         assertTrue(model.submit())
-        assertEquals("", model.state.value.composer.prompt.text)
+        assertEquals("", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -410,14 +410,14 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, mockChatActions(sent::add, null, {}))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            assertEquals("Project name", model.state.value.projectName)
-            assertEquals(ChatPhase.Ready, model.state.value.chat.phase)
+            assertEquals("Project name", model.state.value.topBar.title)
+            assertEquals(ChatPhase.Ready, model.state.value.history.phase)
             model.editPrompt(ChatDraftPrompt("Send once"))
             assertTrue(model.submit())
             assertFalse(model.submit())
             assertEquals(listOf("Send once"), sent)
             runCurrent()
-            assertEquals("", model.state.value.composer.prompt.text)
+            assertEquals("", model.state.value.composer.draft.prompt.text)
         } finally { store.clear() }
     }
 
@@ -426,14 +426,14 @@ class ChatViewModelTest {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         model.editPrompt(ChatDraftPrompt("Ready to send"))
-        assertFalse(model.state.value.canSubmit)
+        assertFalse(model.state.value.sendEnabled)
         service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
             device = Readiness.Ready(DeviceControlState()),
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))) }
-        assertTrue(model.state.value.canSubmit)
+        assertTrue(model.state.value.sendEnabled)
         service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/other")) }
-        assertFalse(model.state.value.canSubmit)
-        assertEquals("Ready to send", model.state.value.composer.prompt.text)
+        assertFalse(model.state.value.sendEnabled)
+        assertEquals("Ready to send", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -443,11 +443,11 @@ class ChatViewModelTest {
         model.editPrompt(ChatDraftPrompt("Keep this draft"))
         service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
         service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Responding, error = "Background progress") }
-        assertEquals(ChatPhase.Responding, model.state.value.chat.phase)
-        assertEquals("Background progress", model.state.value.chat.error)
-        assertEquals("/projects/first", model.state.value.chat.cwd)
-        assertEquals("Keep this draft", model.state.value.composer.prompt.text)
-        assertFalse(model.state.value.canSubmit)
+        assertEquals(ChatPhase.Responding, model.state.value.history.phase)
+        assertEquals("Background progress", model.state.value.composer.error)
+        assertEquals("/projects/first", model.state.value.history.cwd)
+        assertEquals("Keep this draft", model.state.value.composer.draft.prompt.text)
+        assertFalse(model.state.value.sendEnabled)
     }
 
     @Test
@@ -467,7 +467,7 @@ class ChatViewModelTest {
         model.toggleDictation()
         model.loadOlder()
         assertFalse(model.submit())
-        assertEquals("The chat context is unavailable.", model.state.value.contextError)
+        assertEquals("The chat context is unavailable.", model.state.value.context.error)
         assertEquals(0, sends)
         assertEquals(0, history)
         assertEquals(0, availabilityChecks)
@@ -483,8 +483,8 @@ class ChatViewModelTest {
         first.editPrompt(ChatDraftPrompt("Retained draft", TextRange(3)))
         store.clear()
         val reopened = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
-        assertEquals(ChatDraftPrompt("Retained draft", TextRange(3)), reopened.state.value.composer.prompt)
-        assertFalse(reopened.state.value.composer.attachmentImportInProgress)
+        assertEquals(ChatDraftPrompt("Retained draft", TextRange(3)), reopened.state.value.composer.draft.prompt)
+        assertFalse(reopened.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
     }
 
     @Test
@@ -508,9 +508,9 @@ class ChatViewModelTest {
         model.editPrompt(ChatDraftPrompt("Keep this draft"))
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, error = "Working")) }
 
-        assertEquals(ChatPhase.Responding, model.state.value.chat.phase)
-        assertEquals("Working", model.state.value.chat.error)
-        assertEquals("Keep this draft", model.state.value.composer.prompt.text)
+        assertEquals(ChatPhase.Responding, model.state.value.history.phase)
+        assertEquals("Working", model.state.value.composer.error)
+        assertEquals("Keep this draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -519,9 +519,9 @@ class ChatViewModelTest {
         val first = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         service.update { it.copy(chat = ChatState(cwd = "/projects/second", rejectedPrompt = ChatPrompt("Other draft", emptyList()))) }
 
-        assertEquals("", first.state.value.composer.prompt.text)
+        assertEquals("", first.state.value.composer.draft.prompt.text)
         val second = createChatViewModel(SavedStateHandle(), "/projects/second", service, actions = mockChatActions({}, null, {}))
-        assertEquals("Other draft", second.state.value.composer.prompt.text)
+        assertEquals("Other draft", second.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -529,13 +529,13 @@ class ChatViewModelTest {
         val rejected = ChatPrompt("Rejected draft", emptyList())
         val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first", rejectedPrompt = rejected)))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
-        assertEquals("Rejected draft", model.state.value.composer.prompt.text)
+        assertEquals("Rejected draft", model.state.value.composer.draft.prompt.text)
         model.editPrompt(ChatDraftPrompt())
         service.update { it.copy(projects = it.projects.copy(error = "Unrelated project error")) }
-        assertEquals("", model.state.value.composer.prompt.text)
+        assertEquals("", model.state.value.composer.draft.prompt.text)
         service.update { it.copy(chat = it.chat.copy(rejectedPrompt = null)) }
         service.update { it.copy(chat = it.chat.copy(rejectedPrompt = rejected)) }
-        assertEquals("Rejected draft", model.state.value.composer.prompt.text)
+        assertEquals("Rejected draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -547,9 +547,9 @@ class ChatViewModelTest {
         val first = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         service.update { it.copy(chat = ChatState(cwd = "/projects/second", rejectedPrompt = ChatPrompt("Other project", emptyList())),
             projects = it.projects.copy(selectedFolder = secondProject.folder)) }
-        assertEquals("", first.state.value.composer.prompt.text)
+        assertEquals("", first.state.value.composer.draft.prompt.text)
         val second = createChatViewModel(SavedStateHandle(), "/projects/second", service, actions = mockChatActions({}, null, {}))
-        assertEquals("Other project", second.state.value.composer.prompt.text)
+        assertEquals("Other project", second.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -561,11 +561,11 @@ class ChatViewModelTest {
             actions = mockChatActions({ error("Expected image submission") }, { text, images -> sent.add(ChatPrompt(text, images)); true }, {}))
         model.editPrompt(ChatDraftPrompt("Explain this photo", TextRange(7)))
 
-        assertTrue(model.state.value.canAttachImages)
+        assertTrue(model.state.value.canAddChatAttachment())
         assertTrue(model.submit())
         assertEquals(listOf(ChatPrompt("Explain this photo", listOf(image))), sent)
-        assertEquals("", model.state.value.composer.prompt.text)
-        assertTrue(model.state.value.composer.attachments.isEmpty())
+        assertEquals("", model.state.value.composer.draft.prompt.text)
+        assertTrue(model.state.value.composer.draft.attachments.isEmpty())
     }
 
     @Test
@@ -576,8 +576,8 @@ class ChatViewModelTest {
         model.editPrompt(ChatDraftPrompt("Keep this draft", TextRange(4, 9)))
 
         assertFalse(model.submit())
-        assertEquals(ChatDraftPrompt("Keep this draft", TextRange(4, 9)), model.state.value.composer.prompt)
-        assertEquals(listOf(image), model.state.value.composer.attachments)
+        assertEquals(ChatDraftPrompt("Keep this draft", TextRange(4, 9)), model.state.value.composer.draft.prompt)
+        assertEquals(listOf(image), model.state.value.composer.draft.attachments)
     }
 
     @Test
@@ -599,7 +599,7 @@ class ChatViewModelTest {
         session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Responding))
         assertFalse(model.submit())
         session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Starting))
-        assertTrue(model.state.value.canSubmit)
+        assertTrue(model.state.value.sendEnabled)
         session.value = session.value.copy(pending = true)
         assertFalse(model.submit())
         session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Ready), pending = false)
@@ -609,7 +609,7 @@ class ChatViewModelTest {
         assertFalse(model.submit())
 
         assertTrue(sent.isEmpty())
-        assertEquals("Draft", model.state.value.composer.prompt.text)
+        assertEquals("Draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -620,10 +620,10 @@ class ChatViewModelTest {
 
         val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
 
-        assertEquals(ChatDraftPrompt("Restored draft", TextRange(12, 3)), restored.state.value.composer.prompt)
-        assertEquals(listOf(image), restored.state.value.composer.attachments)
+        assertEquals(ChatDraftPrompt("Restored draft", TextRange(12, 3)), restored.state.value.composer.draft.prompt)
+        assertEquals(listOf(image), restored.state.value.composer.draft.attachments)
         restored.removeAttachment(image)
-        assertTrue(createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {})).state.value.composer.attachments.isEmpty())
+        assertTrue(createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {})).state.value.composer.draft.attachments.isEmpty())
     }
 
     @Test
@@ -631,13 +631,13 @@ class ChatViewModelTest {
         val service = TestComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt("Rejected text", listOf(image))) }
-        assertEquals("Rejected text", model.state.value.composer.prompt.text)
-        assertEquals(TextRange(13), model.state.value.composer.prompt.selection)
-        assertEquals(listOf(image), model.state.value.composer.attachments)
+        assertEquals("Rejected text", model.state.value.composer.draft.prompt.text)
+        assertEquals(TextRange(13), model.state.value.composer.draft.prompt.selection)
+        assertEquals(listOf(image), model.state.value.composer.draft.attachments)
 
         model.editPrompt(ChatDraftPrompt("New draft"))
         service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt("Late rejection", emptyList())) }
-        assertEquals("New draft", model.state.value.composer.prompt.text)
+        assertEquals("New draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -648,8 +648,8 @@ class ChatViewModelTest {
         model.onChatContentDisposed(discardDraft = true)
 
         val retired = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
-        assertEquals("", retired.state.value.composer.prompt.text)
-        assertTrue(retired.state.value.composer.attachments.isEmpty())
+        assertEquals("", retired.state.value.composer.draft.prompt.text)
+        assertTrue(retired.state.value.composer.draft.attachments.isEmpty())
     }
 
     @Test
@@ -666,8 +666,8 @@ class ChatViewModelTest {
         model.loadOlder()
         assertEquals(0, sent)
         assertEquals(0, loads)
-        assertEquals("/projects/first", model.state.value.chat.cwd)
-        assertEquals("Keep this draft", model.state.value.composer.prompt.text)
+        assertEquals("/projects/first", model.state.value.history.cwd)
+        assertEquals("Keep this draft", model.state.value.composer.draft.prompt.text)
     }
 
     @Test
@@ -694,3 +694,12 @@ class ChatViewModelTest {
     }
 
 }
+
+private fun ChatUiState.isControlEnabled(expectedControl: ChatControl): Boolean =
+    topBar.control == expectedControl && isChatControlEnabled()
+
+private val ChatUiState.sendEnabled: Boolean
+    get() = composer.action == ChatPromptAction.Send && isChatPromptActionEnabled()
+
+private val ChatUiState.steerEnabled: Boolean
+    get() = composer.action == ChatPromptAction.Steer && isChatPromptActionEnabled()

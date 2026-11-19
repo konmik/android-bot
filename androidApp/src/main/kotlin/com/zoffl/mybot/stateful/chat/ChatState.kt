@@ -92,62 +92,65 @@ data class ChatState(
         get() = items.map { it.row }
 
     val items: List<ChatItem>
-        get() = buildList {
-            val calls = messages.flatMap { it.content.filterIsInstance<ChatContent.ToolCall>() }.associateBy { it.id }
-            val results = messages.filter { it.role == ChatRole.Tool && it.toolCallId != null }.associateBy { it.toolCallId }
-            val shown = mutableSetOf<String>()
-            fun tool(call: ChatContent.ToolCall?, result: ChatMessage?, key: String) {
-                val id = call?.id ?: result?.toolCallId ?: key
-                if (!shown.add(id)) return
-                val entry = ChatTool(
-                    id = id,
-                    name = call?.name?.takeIf { it.isNotBlank() } ?: result?.toolName.orEmpty(),
-                    arguments = call?.arguments.orEmpty(),
-                    output = result?.text,
-                    images = result?.content?.filterIsInstance<ChatContent.Image>()?.map { it.image }.orEmpty(),
-                    status = when {
-                        result == null -> ChatToolStatus.Running
-                        result.isError -> ChatToolStatus.Failed
-                        else -> ChatToolStatus.Complete
-                    },
-                )
-                val last = lastOrNull()
-                val tools = last?.row as? ChatRow.Tools
-                if (last != null && tools != null) this[lastIndex] = last.copy(row = tools.copy(tools = tools.tools + entry))
-                else add(ChatItem(key, ChatRow.Tools(listOf(entry))))
+        get() = messages.toChatItems()
+}
+
+fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {
+    val messages = this@toChatItems
+    val calls = messages.flatMap { it.content.filterIsInstance<ChatContent.ToolCall>() }.associateBy { it.id }
+    val results = messages.filter { it.role == ChatRole.Tool && it.toolCallId != null }.associateBy { it.toolCallId }
+    val shown = mutableSetOf<String>()
+    fun tool(call: ChatContent.ToolCall?, result: ChatMessage?, key: String) {
+        val id = call?.id ?: result?.toolCallId ?: key
+        if (!shown.add(id)) return
+        val entry = ChatTool(
+            id = id,
+            name = call?.name?.takeIf { it.isNotBlank() } ?: result?.toolName.orEmpty(),
+            arguments = call?.arguments.orEmpty(),
+            output = result?.text,
+            images = result?.content?.filterIsInstance<ChatContent.Image>()?.map { it.image }.orEmpty(),
+            status = when {
+                result == null -> ChatToolStatus.Running
+                result.isError -> ChatToolStatus.Failed
+                else -> ChatToolStatus.Complete
+            },
+        )
+        val last = lastOrNull()
+        val tools = last?.row as? ChatRow.Tools
+        if (last != null && tools != null) this[lastIndex] = last.copy(row = tools.copy(tools = tools.tools + entry))
+        else add(ChatItem(key, ChatRow.Tools(listOf(entry))))
+    }
+    for ((messageIndex, message) in messages.withIndex()) {
+        val messageKey = message.id?.let { "message:$it" } ?: "local:$messageIndex"
+        if (message.role == ChatRole.Tool) {
+            if (message.toolCallId !in calls) tool(null, results[message.toolCallId] ?: message, "$messageKey:tool:0")
+            continue
+        }
+        val text = mutableListOf<String>()
+        var textIndex = 0
+        fun flushText() {
+            val body = text.joinToString("\n")
+            if (text.isNotEmpty() && (message.role != ChatRole.Assistant || body.isNotBlank())) {
+                add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(message.role, body)))
             }
-            for ((messageIndex, message) in messages.withIndex()) {
-                val messageKey = message.id?.let { "message:$it" } ?: "local:$messageIndex"
-                if (message.role == ChatRole.Tool) {
-                    if (message.toolCallId !in calls) tool(null, results[message.toolCallId] ?: message, "$messageKey:tool:0")
-                    continue
+            text.clear()
+        }
+        for ((blockIndex, block) in message.content.withIndex()) {
+            when (block) {
+                is ChatContent.Text -> {
+                    if (text.isEmpty()) textIndex = blockIndex
+                    text.add(block.text)
                 }
-                val text = mutableListOf<String>()
-                var textIndex = 0
-                fun flushText() {
-                    val body = text.joinToString("\n")
-                    if (text.isNotEmpty() && (message.role != ChatRole.Assistant || body.isNotBlank())) {
-                        add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(message.role, body)))
-                    }
-                    text.clear()
+                is ChatContent.Image -> {
+                    flushText()
+                    add(ChatItem("$messageKey:image:$blockIndex", ChatRow.Image(message.role, block.image)))
                 }
-                for ((blockIndex, block) in message.content.withIndex()) {
-                    when (block) {
-                        is ChatContent.Text -> {
-                            if (text.isEmpty()) textIndex = blockIndex
-                            text.add(block.text)
-                        }
-                        is ChatContent.Image -> {
-                            flushText()
-                            add(ChatItem("$messageKey:image:$blockIndex", ChatRow.Image(message.role, block.image)))
-                        }
-                        is ChatContent.ToolCall -> {
-                            flushText()
-                            tool(calls[block.id], results[block.id], "$messageKey:tool:$blockIndex")
-                        }
-                    }
+                is ChatContent.ToolCall -> {
+                    flushText()
+                    tool(calls[block.id], results[block.id], "$messageKey:tool:$blockIndex")
                 }
-                if (text.isNotEmpty()) flushText()
             }
         }
+        if (text.isNotEmpty()) flushText()
+    }
 }

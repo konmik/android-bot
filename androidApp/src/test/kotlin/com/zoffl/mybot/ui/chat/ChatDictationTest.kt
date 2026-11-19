@@ -65,18 +65,18 @@ class ChatDictationTest {
             runCurrent()
             model.stop()
             runCurrent()
-            assertFalse(model.state.value.canStop)
+            assertFalse(model.state.value.let { it.topBar.control == ChatControl.Stop && it.isChatControlEnabled() })
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
             assertEquals(DictationPhase.Listening, dictation.state.value.phase)
             recognizer.transcript("spoken text")
             runCurrent()
-            assertEquals("Keep spoken text", model.state.value.composer.prompt.text)
+            assertEquals("Keep spoken text", model.state.value.composer.draft.prompt.text)
             receipt.complete(true)
             service.update { it.copy(chat = it.chat.copy(pendingControl = null)) }
             runCurrent()
-            assertTrue(model.state.value.canStop)
-            assertEquals("Keep spoken text", model.state.value.composer.prompt.text)
+            assertTrue(model.state.value.let { it.topBar.control == ChatControl.Stop && it.isChatControlEnabled() })
+            assertEquals("Keep spoken text", model.state.value.composer.draft.prompt.text)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -97,7 +97,7 @@ class ChatDictationTest {
             assertEquals(DictationPhase.Listening, dictation.state.value.phase)
             recognizer.transcript("world")
             runCurrent()
-            assertEquals("Hello world", model.state.value.composer.prompt.text)
+            assertEquals("Hello world", model.state.value.composer.draft.prompt.text)
             assertTrue(model.canSubmitNow())
             assertEquals(DictationPhase.Idle, dictation.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
@@ -122,10 +122,10 @@ class ChatDictationTest {
             runCurrent()
             assertTrue(recognizer.cancelled)
             assertTrue(recognizer.destroyed)
-            assertFalse(model.state.value.canDictate)
+            assertFalse(model.state.value.canDictateChatPrompt())
             recognizer.transcript("Late result")
             runCurrent()
-            assertEquals("Keep", model.state.value.composer.prompt.text)
+            assertEquals("Keep", model.state.value.composer.draft.prompt.text)
             assertEquals(DictationPhase.Idle, dictation.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -147,8 +147,8 @@ class ChatDictationTest {
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             recognizer.transcript("Wrong context")
             runCurrent()
-            assertEquals("Keep", model.state.value.composer.prompt.text)
-            assertFalse(model.state.value.canDictate)
+            assertEquals("Keep", model.state.value.composer.draft.prompt.text)
+            assertFalse(model.state.value.canDictateChatPrompt())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

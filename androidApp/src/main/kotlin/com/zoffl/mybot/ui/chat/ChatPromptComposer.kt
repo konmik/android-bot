@@ -1,0 +1,132 @@
+package com.zoffl.mybot.ui.chat
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.stateful.chat.ChatImage
+
+@Composable
+fun ChatPromptComposer(
+    state: ChatComposerState,
+    editorValue: TextFieldValue,
+    dictation: DictationState,
+    promptActionEnabled: Boolean,
+    dictationEnabled: Boolean,
+    onEditorValueChange: (TextFieldValue) -> Unit,
+    onRemoveAttachment: (ChatImage) -> Unit,
+    onSend: () -> Unit,
+    onSteer: () -> Unit,
+    onToggleDictation: () -> Unit,
+    onDictationResumedChanged: (Boolean) -> Unit,
+    attachmentMenu: @Composable () -> Unit,
+) {
+    val attachments = state.draft.attachments
+    val action = state.action
+    val sendEnabled = action == ChatPromptAction.Send && promptActionEnabled && !dictation.recognitionInProgress
+    val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
+    val chatShape = RoundedCornerShape(8.dp)
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp),
+    ) {
+        state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = chatShape,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
+                if (attachments.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(attachments, key = { it.path }) { image ->
+                            Column {
+                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+                                TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
+                            }
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                    BasicTextField(
+                        value = editorValue,
+                        onValueChange = onEditorValueChange,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
+                            if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
+                                if (event.type == KeyEventType.KeyDown) onSendPrompt()
+                                true
+                            } else {
+                                false
+                            }
+                        },
+                        textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        enabled = state.editorEnabled,
+                        maxLines = 5,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                        keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
+                        decorationBox = { inner ->
+                            Box {
+                                if (editorValue.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                inner()
+                            }
+                        },
+                    )
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    attachmentMenu()
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (action == ChatPromptAction.Steer) {
+                            TextButton(onClick = onSteer, enabled = promptActionEnabled && !dictation.recognitionInProgress) { Text("Steer") }
+                        }
+                        DictationButton(
+                            phase = dictation.phase,
+                            enabled = dictationEnabled,
+                            onToggle = onToggleDictation,
+                            onScreenResumedChanged = onDictationResumedChanged,
+                        )
+                        FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

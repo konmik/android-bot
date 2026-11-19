@@ -11,9 +11,11 @@ import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -48,86 +50,133 @@ data class ChatDraftState(val prompt: ChatDraftPrompt = ChatDraftPrompt(), val a
 
 data class CameraCaptureTarget(val path: String, val uri: Uri)
 
-data class ChatComposerState(
-    val prompt: ChatDraftPrompt = ChatDraftPrompt(),
-    val attachments: List<ChatImage> = emptyList(),
-    val attachmentImportInProgress: Boolean = false,
-    val attachmentError: String? = null,
+data class ChatUiState(
+    val topBar: ChatTopBarState = ChatTopBarState(),
+    val history: ChatHistoryState = ChatHistoryState(),
+    val composer: ChatComposerState = ChatComposerState(),
+    val context: ChatContextState,
+    val commands: ChatCommandsState = ChatCommandsState(),
 )
 
-data class ChatUiState(
-    val cwd: String,
-    val routeId: String,
-    val draft: ChatDraftState,
-    val dependencies: ChatScreenDependencies,
-    val queuedOperations: List<QueuedChatOperation> = emptyList(),
-    val stopRequestsInFlight: Int = 0,
-    val operationError: String? = null,
-    val lastChatClearId: String? = null,
-    val acceptsAttachmentImports: Boolean = false,
-    val activeAttachmentImportId: String? = null,
-    val attachmentError: String? = null,
-) {
-    val contextError: String? get() = dependencies.contextError
-    val chat: ChatState get() = dependencies.chat
-    val projectName: String? get() = dependencies.projectName
-    val routeOrOperationError: String? get() = dependencies.route?.error ?: operationError
-    val projectOpeningInProgress: Boolean get() = dependencies.route?.isOpeningProject == true
-    val scheduledRunCount: Int get() = dependencies.scheduledRunCount
-    val hasActiveAttachmentImport: Boolean get() = activeAttachmentImportId != null
-    val composer: ChatComposerState get() = ChatComposerState(
-        prompt = draft.prompt,
-        attachments = draft.attachments,
-        attachmentImportInProgress = hasActiveAttachmentImport,
-        attachmentError = attachmentError,
-    )
-    val canAttachImages: Boolean get() = contextError == null && queuedOperations.isEmpty() &&
-        stopRequestsInFlight == 0 && chat.pendingControl == null
-    val canDictate: Boolean get() = canUseReadyRoute() && !hasOperation(ChatOperation.Clear) &&
-        chat.phase != ChatPhase.Failed && chat.pendingControl != ChatControl.Clear
-    val canSubmit: Boolean get() = !hasOperation(ChatOperation.Send) && canSubmitPrompt()
-    val canSteer: Boolean get() = !hasOperation(ChatOperation.Steer) && canSteerPrompt()
-    val canStop: Boolean get() = stopRequestsInFlight == 0 && canStopConversation()
-    val canClear: Boolean get() = !hasOperation(ChatOperation.Clear) && canClearConversation()
+data class ChatTopBarState(
+    val title: String = "Chat",
+    val activity: PiActivity = PiActivity.Idle,
+    val activityMessage: String? = null,
+    val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
+    val control: ChatControl = ChatControl.Clear,
+)
+
+data class ChatHistoryState(
+    val cwd: String? = null,
+    val phase: ChatPhase = ChatPhase.Starting,
+    val messages: List<ChatMessage> = emptyList(),
+    val historyCursor: String? = null,
+    val hasOlderMessages: Boolean = false,
+    val loadingHistory: Boolean = false,
+    val historyError: String? = null,
+    val showLoading: Boolean = true,
+    val canHoldComposerClearance: Boolean = true,
+)
+
+data class ChatComposerState(
+    val draft: ChatDraftState = ChatDraftState(),
+    val attachmentMenu: ChatAttachmentMenuState = ChatAttachmentMenuState(),
+    val error: String? = null,
+    val rejectedPrompt: ChatPrompt? = null,
+    val editorEnabled: Boolean = true,
+    val action: ChatPromptAction = ChatPromptAction.Send,
+)
+
+enum class ChatPromptAction { Send, Steer }
+
+data class ChatAttachmentMenuState(
+    val imageImport: ChatAttachmentImport = ChatAttachmentImport.Inactive,
+    val error: String? = null,
+)
+
+sealed interface ChatAttachmentImport {
+    data object Inactive : ChatAttachmentImport
+    data object Idle : ChatAttachmentImport
+    data class Importing(val id: String) : ChatAttachmentImport
 }
 
-data class ChatScreenDependencies(
-    val chat: ChatState = ChatState(),
-    val route: ChatRouteState? = null,
-    val projectName: String? = null,
-    val contextError: String? = null,
-    val isProjectSelected: Boolean = false,
-    val setupReady: Boolean,
+data class ChatContextState(
+    val cwd: String,
+    val routeId: String,
+    val routeAccess: ChatRouteAccess = ChatRouteAccess.Unavailable,
+    val error: String? = null,
+    val openingError: String? = null,
+)
+
+enum class ChatRouteAccess { Unavailable, Opening, ControlsOnly, Ready }
+
+data class ChatCommandsState(
+    val queuedOperations: List<QueuedChatOperation> = emptyList(),
+    val stopRequestsInFlight: Int = 0,
+    val error: String? = null,
+    val lastChatClearId: String? = null,
     val isSessionOpen: Boolean = false,
     val hasPendingPrompt: Boolean = false,
     val scheduledRunCount: Int = 0,
+    val agentBusy: Boolean = false,
+    val pendingControl: ChatControl? = null,
 )
 
 enum class ChatOperation { Send, Steer, Clear }
 
 class QueuedChatOperation(val operation: ChatOperation)
 
-private fun ChatUiState.hasOperation(operation: ChatOperation): Boolean = queuedOperations.any { it.operation == operation }
+private fun ChatUiState.hasOperation(operation: ChatOperation): Boolean =
+    commands.queuedOperations.any { it.operation == operation }
 
-private fun ChatUiState.canUseRoute(): Boolean = dependencies.isProjectSelected && dependencies.route?.isOpeningProject == false
+private fun ChatUiState.canUseReadyRoute(): Boolean = context.routeAccess == ChatRouteAccess.Ready
 
-private fun ChatUiState.canUseReadyRoute(): Boolean = canUseRoute() && dependencies.setupReady && dependencies.route?.setupRequired == false
+private fun ChatUiState.hasActiveImport(): Boolean = composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing
 
-private fun ChatUiState.canEnqueueDraftPrompt(): Boolean = canUseReadyRoute() && dependencies.isSessionOpen && chat.pendingControl == null &&
-    !hasActiveAttachmentImport &&
-    (draft.prompt.text.isNotBlank() || draft.attachments.isNotEmpty())
+private fun ChatUiState.canEnqueueDraftPrompt(): Boolean = canUseReadyRoute() && commands.isSessionOpen &&
+    commands.pendingControl == null && !hasActiveImport() &&
+    (composer.draft.prompt.text.isNotBlank() || composer.draft.attachments.isNotEmpty())
 
-private fun ChatUiState.canSubmitPrompt(): Boolean = canEnqueueDraftPrompt() && scheduledRunCount == 0 && !dependencies.hasPendingPrompt &&
-    chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready)
+private fun ChatUiState.canSubmitPrompt(): Boolean = canEnqueueDraftPrompt() &&
+    commands.scheduledRunCount == 0 && !commands.hasPendingPrompt &&
+    history.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready)
 
-private fun ChatUiState.canSteerPrompt(): Boolean = canEnqueueDraftPrompt() && chat.phase == ChatPhase.Responding && chat.agentBusy
+private fun ChatUiState.canSteerPrompt(): Boolean = canEnqueueDraftPrompt() &&
+    history.phase == ChatPhase.Responding && commands.agentBusy
 
-private fun ChatUiState.canControl(): Boolean = dependencies.isSessionOpen && canUseRoute() && chat.pendingControl == null
+fun ChatUiState.canDictateChatPrompt(): Boolean =
+    canUseReadyRoute() && !hasOperation(ChatOperation.Clear) &&
+        history.phase != ChatPhase.Failed && commands.pendingControl != ChatControl.Clear
 
-private fun ChatUiState.canStopConversation(): Boolean = canControl() && chat.phase == ChatPhase.Responding
+private fun ChatUiState.canControl(): Boolean =
+    context.routeAccess in setOf(ChatRouteAccess.Ready, ChatRouteAccess.ControlsOnly) &&
+        commands.isSessionOpen && commands.pendingControl == null
 
-private fun ChatUiState.canClearConversation(): Boolean = canControl() && chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Ready) &&
-    !chat.agentBusy && !chat.loadingHistory && scheduledRunCount == 0 && !hasActiveAttachmentImport
+private fun ChatUiState.canStopConversation(): Boolean = canControl() && history.phase == ChatPhase.Responding
+
+private fun ChatUiState.canClearConversation(): Boolean = canControl() &&
+    history.phase in setOf(ChatPhase.NotStarted, ChatPhase.Ready) &&
+    !commands.agentBusy && !history.loadingHistory && commands.scheduledRunCount == 0 && !hasActiveImport()
+
+fun ChatUiState.isChatControlEnabled(): Boolean = when (topBar.control) {
+    ChatControl.Stop -> commands.stopRequestsInFlight == 0 && canStopConversation()
+    ChatControl.Clear -> !hasOperation(ChatOperation.Clear) && canClearConversation()
+}
+
+fun ChatUiState.isChatPromptActionEnabled(): Boolean = when (composer.action) {
+    ChatPromptAction.Send -> !hasOperation(ChatOperation.Send) && canSubmitPrompt()
+    ChatPromptAction.Steer -> !hasOperation(ChatOperation.Steer) && canSteerPrompt()
+}
+
+fun ChatUiState.canAddChatAttachment(): Boolean =
+    context.error == null && context.routeAccess != ChatRouteAccess.Opening && history.cwd != null &&
+        history.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) &&
+        commands.queuedOperations.isEmpty() && commands.stopRequestsInFlight == 0 &&
+        commands.pendingControl == null && !hasActiveImport()
+
+fun chatBannerMessage(context: ChatContextState, commands: ChatCommandsState): String? =
+    context.openingError ?: commands.error ?: commands.scheduledRunCount.takeIf { it > 0 }
+        ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
 
 data class ChatRouteState(
     val cwd: String? = null,
@@ -151,6 +200,79 @@ class ChatRouteViewModel(
 
 data class ProjectChatLaunch(val cwd: String, val routeId: String)
 
+private data class ChatObservation(
+    val session: ProjectSessionState,
+    val projects: ProjectChatsState,
+    val route: ChatRouteState,
+    val setupReady: Boolean,
+)
+
+private fun ChatUiState.withObservation(observation: ChatObservation): ChatUiState {
+    val (session, projects, route, setupReady) = observation
+    val conversation = session.chat
+    val responding = conversation.phase == ChatPhase.Responding
+    val routeAccess = when {
+        route.isOpeningProject -> ChatRouteAccess.Opening
+        projects.chat.cwd != context.cwd -> ChatRouteAccess.Unavailable
+        setupReady && !route.setupRequired -> ChatRouteAccess.Ready
+        else -> ChatRouteAccess.ControlsOnly
+    }
+    return copy(
+        topBar = topBar.copy(
+            title = projects.projects.projects.find { it.cwd == context.cwd }?.name ?: "Chat",
+            activity = conversation.activity,
+            activityMessage = conversation.activityMessage,
+            thinkingLevel = conversation.thinkingLevel,
+            control = if (responding) ChatControl.Stop else ChatControl.Clear,
+        ),
+        history = ChatHistoryState(
+            cwd = conversation.cwd,
+            phase = conversation.phase,
+            messages = conversation.messages,
+            historyCursor = conversation.historyCursor,
+            hasOlderMessages = conversation.hasOlderMessages,
+            loadingHistory = conversation.loadingHistory,
+            historyError = conversation.historyError,
+            showLoading = conversation.phase == ChatPhase.Starting && conversation.messages.isEmpty() || conversation.loadingHistory,
+            canHoldComposerClearance = conversation.rejectedPrompt == null && conversation.error == null &&
+                conversation.phase != ChatPhase.Failed,
+        ),
+        composer = composer.copy(
+            error = conversation.error,
+            rejectedPrompt = conversation.rejectedPrompt,
+            editorEnabled = !route.isOpeningProject && conversation.phase != ChatPhase.Failed,
+            action = if (responding) ChatPromptAction.Steer else ChatPromptAction.Send,
+        ),
+        context = context.copy(routeAccess = routeAccess, error = null, openingError = route.error),
+        commands = commands.copy(
+            isSessionOpen = session.availability == SessionAvailability.Open,
+            hasPendingPrompt = session.pending,
+            scheduledRunCount = session.scheduled,
+            agentBusy = conversation.agentBusy,
+            pendingControl = conversation.pendingControl,
+        ),
+    )
+}
+
+private fun ChatUiState.withContextError(error: String): ChatUiState = copy(
+    topBar = ChatTopBarState(),
+    history = ChatHistoryState(),
+    composer = composer.copy(
+        error = null,
+        rejectedPrompt = null,
+        editorEnabled = true,
+        action = ChatPromptAction.Send,
+    ),
+    context = ChatContextState(context.cwd, context.routeId, error = error),
+    commands = commands.copy(
+        isSessionOpen = false,
+        hasPendingPrompt = false,
+        scheduledRunCount = 0,
+        agentBusy = false,
+        pendingControl = null,
+    ),
+)
+
 class ChatViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
@@ -166,30 +288,29 @@ class ChatViewModel(
 
     init {
         viewModelScope.launch {
-            val current = state.value
-            val observations = chatContext(current.cwd, current.routeId).map { (session, route) ->
-                combine(session.state, projectChats.state, route.state, setupReadiness.state) { sessionState, projectsState, routeState, setup ->
-                    screenDependencies(current.cwd, sessionState, projectsState, routeState, setup is SetupReady)
-                }
-            }.getOrElse { error ->
-                setupReadiness.state.map { setup ->
-                    ChatScreenDependencies(contextError = error, setupReady = setup is SetupReady)
-                }
+            val context = state.value.context
+            val (session, route) = chatContext(context.cwd, context.routeId).getOrElse { error ->
+                mutableState.update { it.withContextError(error) }
+                return@launch
             }
-            observations.collect { observed -> mutableState.update { it.copy(dependencies = observed) } }
+            combine(session.state, projectChats.state, route.state, setupReadiness.state) { sessionState, projectsState, routeState, setup ->
+                ChatObservation(sessionState, projectsState, routeState, setup is SetupReady)
+            }.collect { observation ->
+                mutableState.update { it.withObservation(observation) }
+            }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             dictationSession.transcripts.collect { transcript ->
-                if (canDictateNow()) editPrompt(state.value.draft.prompt.insertDictation(transcript.text))
+                if (canDictateNow()) editPrompt(state.value.composer.draft.prompt.insertDictation(transcript.text))
             }
         }
         viewModelScope.launch {
-            state.map { it.canDictate }.distinctUntilChanged().collect(dictationSession::setEnabled)
+            state.map(ChatUiState::canDictateChatPrompt).distinctUntilChanged().collect(dictationSession::setEnabled)
         }
         viewModelScope.launch {
-            val session = projectChats.context(state.value.cwd).getOrElse { return@launch }
+            val session = projectChats.context(state.value.context.cwd).getOrElse { return@launch }
             session.state.map { it.chat.rejectedPrompt }.distinctUntilChanged().collect { rejected ->
-                val current = mutableState.value.draft
+                val current = mutableState.value.composer.draft
                 if (rejected != null && current.prompt.text.isEmpty() && current.attachments.isEmpty()) {
                     val prompt = ChatDraftPrompt(rejected.text, TextRange(rejected.text.length))
                     saveDraft(ChatDraftState(prompt, rejected.images.toList()))
@@ -202,47 +323,37 @@ class ChatViewModel(
         val cwd = checkNotNull(savedStateHandle.get<String>("cwd"))
         val routeId = checkNotNull(savedStateHandle.get<String>("route-id"))
         val setupReady = setupReadiness.state.value is SetupReady
-        val dependencies = chatContext(cwd, routeId).map { (session, route) ->
-            screenDependencies(cwd, session.state.value, projectChats.state.value, route.state.value, setupReady)
-        }.getOrElse { ChatScreenDependencies(contextError = it, setupReady = setupReady) }
-        return ChatUiState(
-            cwd = cwd,
-            routeId = routeId,
-            draft = ChatDraftState(
-                prompt = ChatDraftPrompt(savedStateHandle["prompt"] ?: "",
-                    TextRange(savedStateHandle["selectionStart"] ?: 0, savedStateHandle["selectionEnd"] ?: 0)).withClampedSelection(),
-                attachments = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
-                    .chunked(2).map { ChatImage(it[0], it[1]) },
+        val initial = ChatUiState(
+            context = ChatContextState(cwd, routeId),
+            composer = ChatComposerState(
+                draft = ChatDraftState(
+                    prompt = ChatDraftPrompt(savedStateHandle["prompt"] ?: "",
+                        TextRange(savedStateHandle["selectionStart"] ?: 0, savedStateHandle["selectionEnd"] ?: 0)).withClampedSelection(),
+                    attachments = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
+                        .chunked(2).map { ChatImage(it[0], it[1]) },
+                ),
             ),
-            dependencies = dependencies,
         )
+        return chatContext(cwd, routeId).map { (session, route) ->
+            initial.withObservation(ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReady))
+        }.getOrElse { initial.withContextError(it) }
     }
 
     private fun chatContext(cwd: String, routeId: String): Result<Pair<ProjectSession, DefaultChatRoute>, String> =
         projectChats.context(cwd).flatMap { session -> chatRouteRegistry[routeId].map { session to it } }
 
-    private fun screenDependencies(
-        cwd: String,
-        sessionState: ProjectSessionState,
-        projectsState: ProjectChatsState,
-        routeState: ChatRouteState,
-        setupReady: Boolean,
-    ): ChatScreenDependencies = ChatScreenDependencies(
-        chat = sessionState.chat,
-        route = routeState,
-        projectName = projectsState.projects.projects.find { it.cwd == cwd }?.name,
-        isProjectSelected = projectsState.chat.cwd == cwd,
-        setupReady = setupReady,
-        isSessionOpen = sessionState.availability == SessionAvailability.Open,
-        hasPendingPrompt = sessionState.pending,
-        scheduledRunCount = sessionState.scheduled,
-    )
+    private fun updateAttachmentMenu(change: (ChatAttachmentMenuState) -> ChatAttachmentMenuState) {
+        mutableState.update { current ->
+            current.copy(composer = current.composer.copy(attachmentMenu = change(current.composer.attachmentMenu)))
+        }
+    }
 
     private fun commandContext(): Result<Pair<ProjectSession, ChatUiState>, String> {
         val current = state.value
-        return chatContext(current.cwd, current.routeId).map { (session, route) ->
-            session to current.copy(dependencies = screenDependencies(current.cwd, session.state.value,
-                projectChats.state.value, route.state.value, setupReadiness.canProceed()))
+        val context = current.context
+        return chatContext(context.cwd, context.routeId).map { (session, route) ->
+            val observation = ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReadiness.canProceed())
+            session to current.withObservation(observation)
         }
     }
 
@@ -276,40 +387,42 @@ class ChatViewModel(
     }
 
     fun onChatContentShown() {
-        mutableState.update { it.copy(acceptsAttachmentImports = true) }
+        updateAttachmentMenu {
+            if (it.imageImport == ChatAttachmentImport.Inactive) it.copy(imageImport = ChatAttachmentImport.Idle) else it
+        }
     }
 
     fun onChatContentDisposed(discardDraft: Boolean = false, recreatingActivity: Boolean = false) {
         if (recreatingActivity && !discardDraft) return
-        mutableState.update { it.copy(acceptsAttachmentImports = false, activeAttachmentImportId = null, attachmentError = null) }
+        updateAttachmentMenu { ChatAttachmentMenuState() }
         if (discardDraft) saveDraft(ChatDraftState())
         dictationSession.cancel()
     }
 
     private fun showAttachmentError(message: String) {
-        mutableState.update { it.copy(attachmentError = message) }
+        updateAttachmentMenu { it.copy(error = message) }
     }
 
     private fun importImageAttachment(uri: Uri, temporaryCameraFile: File? = null) {
         val current = state.value
-        if (!current.acceptsAttachmentImports) {
+        if (current.composer.attachmentMenu.imageImport == ChatAttachmentImport.Inactive) {
             temporaryCameraFile?.delete()
             return
         }
-        val importId = UUID.randomUUID().toString()
-        mutableState.update { it.copy(activeAttachmentImportId = importId, attachmentError = null) }
+        val importing = ChatAttachmentImport.Importing(UUID.randomUUID().toString())
+        updateAttachmentMenu { it.copy(imageImport = importing, error = null) }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 coroutineScope {
                     val cancelWhenImportChanges = launch(start = CoroutineStart.UNDISPATCHED) {
-                        state.first { it.activeAttachmentImportId != importId }
+                        state.first { it.composer.attachmentMenu.imageImport != importing }
                         this@coroutineScope.cancel()
                     }
                     try {
                         ensureActive()
-                        val result = projectChats.context(current.cwd).flatMap { it.importImage(uri) }
+                        val result = projectChats.context(current.context.cwd).flatMap { it.importImage(uri) }
                         ensureActive()
-                        if (state.value.activeAttachmentImportId == importId) {
+                        if (state.value.composer.attachmentMenu.imageImport == importing) {
                             when (result) {
                                 is Result.Success -> addAttachment(result.value)
                                 is Result.Failure -> showAttachmentError(result.error)
@@ -322,42 +435,45 @@ class ChatViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (state.value.activeAttachmentImportId == importId) {
+                if (state.value.composer.attachmentMenu.imageImport == importing) {
                     showAttachmentError(failure.message ?: "Could not attach the image.")
                 }
             } finally {
                 temporaryCameraFile?.delete()
-                mutableState.update { if (it.activeAttachmentImportId == importId) it.copy(activeAttachmentImportId = null) else it }
+                updateAttachmentMenu {
+                    if (it.imageImport == importing) it.copy(imageImport = ChatAttachmentImport.Idle) else it
+                }
             }
         }
     }
 
-    fun editPrompt(prompt: ChatDraftPrompt) = saveDraft(mutableState.value.draft.copy(prompt = prompt.withClampedSelection()))
+    fun editPrompt(prompt: ChatDraftPrompt) =
+        saveDraft(mutableState.value.composer.draft.copy(prompt = prompt.withClampedSelection()))
 
     fun removeAttachment(image: ChatImage) {
-        val current = mutableState.value.draft
+        val current = mutableState.value.composer.draft
         saveDraft(current.copy(attachments = current.attachments.filterNot { it.path == image.path }))
     }
 
     private fun addAttachment(image: ChatImage) {
-        val current = mutableState.value.draft
+        val current = mutableState.value.composer.draft
         saveDraft(current.copy(attachments = current.attachments + image))
     }
 
     private fun saveDraft(next: ChatDraftState) {
-        if (mutableState.value.draft == next) return
+        if (mutableState.value.composer.draft == next) return
         savedStateHandle["prompt"] = next.prompt.text
         savedStateHandle["selectionStart"] = next.prompt.selection.start
         savedStateHandle["selectionEnd"] = next.prompt.selection.end
         savedStateHandle["attachments"] = ArrayList(next.attachments.flatMap { listOf(it.path, it.mimeType) })
-        mutableState.update { it.copy(draft = next) }
+        mutableState.update { it.copy(composer = it.composer.copy(draft = next)) }
     }
 
     private fun clearDraftIfCurrent(snapshot: ChatDraftState) {
-        if (mutableState.value.draft === snapshot) saveDraft(ChatDraftState())
+        if (mutableState.value.composer.draft === snapshot) saveDraft(ChatDraftState())
     }
 
-    private fun canDictateNow(): Boolean = commandContext().map { it.second.canDictate }.getOrElse { false }
+    private fun canDictateNow(): Boolean = commandContext().map { it.second.canDictateChatPrompt() }.getOrElse { false }
 
     private fun isDictating(): Boolean = dictationSession.state.value.recognitionInProgress
 
@@ -377,36 +493,38 @@ class ChatViewModel(
         dictationSession.setResumed(resumed)
     }
 
-    fun canSubmitNow(): Boolean = !isDictating() && commandContext().map { it.second.canSubmit }.getOrElse { false }
+    fun canSubmitNow(): Boolean = !isDictating() && commandContext().map { (_, current) ->
+        current.composer.action == ChatPromptAction.Send && current.isChatPromptActionEnabled()
+    }.getOrElse { false }
 
     suspend fun submit(): Boolean {
-        val submitted = mutableState.value.draft
+        val submitted = mutableState.value.composer.draft
         return runQueuedOperation(ChatOperation.Send) {
             val (target, current) = commandContext().getOrElse { return@runQueuedOperation false }
-            if (current.draft !== submitted || !current.canSubmitPrompt() || isDictating()) return@runQueuedOperation false
-            mutableState.update { it.copy(operationError = null) }
+            if (current.composer.draft !== submitted || !current.canSubmitPrompt() || isDictating()) return@runQueuedOperation false
+            mutableState.update { it.copy(commands = it.commands.copy(error = null)) }
             enqueueDraftPrompt(target, submitted, ProjectSession::send)
         }
     }
 
     suspend fun steer(): Boolean {
-        val submitted = mutableState.value.draft
+        val submitted = mutableState.value.composer.draft
         return runQueuedOperation(ChatOperation.Steer) {
             val (target, current) = commandContext().getOrElse { return@runQueuedOperation false }
-            if (current.draft !== submitted || !current.canSteerPrompt() || isDictating()) return@runQueuedOperation false
-            mutableState.update { it.copy(operationError = null) }
+            if (current.composer.draft !== submitted || !current.canSteerPrompt() || isDictating()) return@runQueuedOperation false
+            mutableState.update { it.copy(commands = it.commands.copy(error = null)) }
             enqueueDraftPrompt(target, submitted, ProjectSession::steer)
         }
     }
 
     private suspend fun <T> runQueuedOperation(operation: ChatOperation, run: suspend () -> T): T {
         val queued = QueuedChatOperation(operation)
-        mutableState.update { it.copy(queuedOperations = it.queuedOperations + queued) }
+        mutableState.update { it.copy(commands = it.commands.copy(queuedOperations = it.commands.queuedOperations + queued)) }
         try {
-            state.first { it.queuedOperations.firstOrNull() === queued }
+            state.first { it.commands.queuedOperations.firstOrNull() === queued }
             return run()
         } finally {
-            mutableState.update { it.copy(queuedOperations = it.queuedOperations - queued) }
+            mutableState.update { it.copy(commands = it.commands.copy(queuedOperations = it.commands.queuedOperations - queued)) }
         }
     }
 
@@ -426,7 +544,7 @@ class ChatViewModel(
     private fun recordResult(result: Result<Unit, String>): Boolean = when (result) {
         is Result.Success -> true
         is Result.Failure -> {
-            mutableState.update { it.copy(operationError = result.error) }
+            mutableState.update { it.copy(commands = it.commands.copy(error = result.error)) }
             false
         }
     }
@@ -435,11 +553,15 @@ class ChatViewModel(
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             val (target, current) = commandContext().getOrElse { return@launch }
             if (!current.canStopConversation()) return@launch
-            mutableState.update { it.copy(stopRequestsInFlight = it.stopRequestsInFlight + 1, operationError = null) }
+            mutableState.update {
+                it.copy(commands = it.commands.copy(stopRequestsInFlight = it.commands.stopRequestsInFlight + 1, error = null))
+            }
             try {
                 recordResult(target.control(ChatControl.Stop))
             } finally {
-                mutableState.update { it.copy(stopRequestsInFlight = it.stopRequestsInFlight - 1) }
+                mutableState.update {
+                    it.copy(commands = it.commands.copy(stopRequestsInFlight = it.commands.stopRequestsInFlight - 1))
+                }
             }
         }
     }
@@ -447,14 +569,21 @@ class ChatViewModel(
     fun clearChat() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (isDictating()) return@launch
-            val original = mutableState.value.draft
+            val original = mutableState.value.composer.draft
             runQueuedOperation(ChatOperation.Clear) {
                 val (target, current) = commandContext().getOrElse { return@runQueuedOperation }
                 if (!current.canClearConversation() || isDictating()) return@runQueuedOperation
-                mutableState.update { it.copy(operationError = null) }
+                mutableState.update { it.copy(commands = it.commands.copy(error = null)) }
                 if (!recordResult(target.control(ChatControl.Clear))) return@runQueuedOperation
                 val clearId = UUID.randomUUID().toString()
-                mutableState.update { it.copy(lastChatClearId = clearId, activeAttachmentImportId = null, attachmentError = null) }
+                mutableState.update {
+                    val menu = it.composer.attachmentMenu
+                    val imageImport = if (menu.imageImport is ChatAttachmentImport.Importing) ChatAttachmentImport.Idle else menu.imageImport
+                    it.copy(
+                        commands = it.commands.copy(lastChatClearId = clearId),
+                        composer = it.composer.copy(attachmentMenu = menu.copy(imageImport = imageImport, error = null)),
+                    )
+                }
                 dictationSession.cancel()
                 clearDraftIfCurrent(original)
             }
@@ -463,7 +592,7 @@ class ChatViewModel(
 
     override fun onCleared() {
         dictationSession.cancel()
-        mutableState.update { it.copy(acceptsAttachmentImports = false, activeAttachmentImportId = null) }
+        updateAttachmentMenu { it.copy(imageImport = ChatAttachmentImport.Inactive) }
     }
 }
 

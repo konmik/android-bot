@@ -69,7 +69,7 @@ class CameraRequestRecoveryTest {
         val model = chat(CameraCaptures(app))
         rejectUri = true
         assertNull(model.prepareCameraCapture())
-        assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
+        assertTrue(model.state.value.composer.attachmentMenu.error.orEmpty().isNotBlank())
         assertTrue(captures().isEmpty())
         rejectUri = false
         val capture = requireNotNull(model.prepareCameraCapture())
@@ -86,7 +86,7 @@ class CameraRequestRecoveryTest {
         try {
             val model = chat(CameraCaptures(context))
             assertNull(model.prepareCameraCapture())
-            assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
+            assertTrue(model.state.value.composer.attachmentMenu.error.orEmpty().isNotBlank())
             assertEquals("occupied", obstruction.readText())
             assertTrue(captures().isEmpty())
         } finally {
