@@ -81,7 +81,7 @@ private data class HistoryViewportAnchor(
     val visibleTurnKey: String,
     val viewportOffset: Int,
     val firstLoadedTurnKey: String?,
-    val previousHistoryCursor: String?,
+    val previousPageRevision: Long,
     val previousHistoryError: String?,
 )
 
@@ -284,7 +284,7 @@ private fun ChatUiState.ChatConversationLayout(
     }.value
     val onLoadOlderMessages: () -> Unit = {
         historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
-            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, history.historyCursor, history.historyError)
+            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, history.pageRevision, history.historyError)
         }
         onRequestOlderMessages()
     }
@@ -328,7 +328,7 @@ private fun ChatUiState.ChatConversationLayout(
         if (!useReverseHistoryLayout && history.loadingHistory &&
             (anchor == null || anchor.firstLoadedTurnKey == chronologicalTurns.firstOrNull()?.key)) {
             visibleTurnPosition?.let { (key, offset) ->
-                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, history.historyCursor, history.historyError)
+                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, history.pageRevision, history.historyError)
             }
         }
         val keys = chronologicalRows.mapTo(mutableSetOf()) { it.key }
@@ -371,7 +371,7 @@ private fun ChatUiState.ChatConversationLayout(
         previouslyAtBottom.value = stickToBottom
     }
     LaunchedEffect(historyListState, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, history.hasOlderMessages,
-        history.loadingHistory, history.historyCursor, history.historyError, historyAnchor) {
+        history.loadingHistory, history.pageRevision, history.historyError, historyAnchor) {
         val anchor = historyAnchor ?: return@LaunchedEffect
         if (history.loadingHistory) return@LaunchedEffect
         if (anchor.firstLoadedTurnKey != chronologicalTurns.firstOrNull()?.key || !history.hasOlderMessages) {
@@ -382,7 +382,7 @@ private fun ChatUiState.ChatConversationLayout(
                 historyListState.scrollToItem(index + if (history.hasOlderMessages) 1 else 0, -anchor.viewportOffset)
             }
             historyAnchor = null
-        } else if ((history.historyError != null && history.historyError != anchor.previousHistoryError) || history.historyCursor != anchor.previousHistoryCursor) {
+        } else if ((history.historyError != null && history.historyError != anchor.previousHistoryError) || history.pageRevision != anchor.previousPageRevision) {
             historyAnchor = null
         }
     }
@@ -414,7 +414,7 @@ private fun ChatUiState.ChatConversationLayout(
             historyListState.requestScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
         }
     }
-    LaunchedEffect(historyListState, useReverseHistoryLayout, history.historyCursor, history.hasOlderMessages, history.loadingHistory, history.historyError, displayedTurns.size, historyAnchor) {
+    LaunchedEffect(historyListState, useReverseHistoryLayout, history.pageRevision, history.hasOlderMessages, history.loadingHistory, history.historyError, displayedTurns.size, historyAnchor) {
         if (!useReverseHistoryLayout && history.hasOlderMessages && !history.loadingHistory && history.historyError == null && historyAnchor == null) {
             snapshotFlow {
                 historyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
@@ -439,7 +439,7 @@ private fun ChatUiState.ChatConversationLayout(
             composerContent = composerContent,
         ) { topClearance, measuredBottomClearance ->
             val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && history.phase != ChatPhase.Failed &&
-                composer.rejectedPrompt == null && composer.error == null
+                !composer.promptRejected && composer.error == null
             val bottomClearance = if (preserveComposerClearance) previousBottomClearance else measuredBottomClearance
             SideEffect { previousBottomClearance = bottomClearance }
             BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -560,9 +560,8 @@ private fun ChatUiState.ChatConversationLayout(
 
                     }
                 }
-                val startingWithoutMessages = history.phase == ChatPhase.Starting && history.timeline.messageCount == 0
-                val importingImage = composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing
-                LoadingLayer(startingWithoutMessages || history.loadingHistory || importingImage,
+                val startingWithoutMessages = history.phase == ChatPhase.Starting && !history.timeline.hasMessages
+                LoadingLayer(startingWithoutMessages || history.loadingHistory || composer.attachmentMenu.isImporting,
                     Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
             }
         }

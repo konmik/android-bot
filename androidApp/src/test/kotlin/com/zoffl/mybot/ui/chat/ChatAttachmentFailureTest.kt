@@ -69,7 +69,7 @@ class ChatAttachmentFailureTest {
         model.onCameraResult(intermediate.path, true, null)
         assertFalse(intermediate.exists())
         assertEquals("Image could not be decoded", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         model.onImagePicked(picked, null)
         assertEquals(listOf(image), model.state.value.composer.draft.attachments)
         assertNull(model.state.value.composer.attachmentMenu.error)
@@ -90,7 +90,7 @@ class ChatAttachmentFailureTest {
         model.onCameraResult(intermediate.path, true, null)
         assertFalse(intermediate.exists())
         assertEquals("Could not attach the image.", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         model.onImagePicked(picked, null)
         assertEquals("Image is too large", model.state.value.composer.attachmentMenu.error)
     }
@@ -117,7 +117,7 @@ class ChatAttachmentFailureTest {
         first.complete(Result.Failure("Retired failure"))
         runCurrent()
         assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         assertFalse(retiredFile.exists())
     }
 
@@ -139,7 +139,7 @@ class ChatAttachmentFailureTest {
         }
         model.onChatContentShown()
         model.onCameraResult(intermediate.path, true, null)
-        assertTrue(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertTrue(model.state.value.composer.attachmentMenu.isImporting)
         store.clear()
         runCurrent()
         assertTrue(cancelled)

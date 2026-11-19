@@ -62,7 +62,7 @@ class ChatPickerResultTest {
             runCurrent()
             assertEquals(1, input.reads)
             assertEquals("Image unavailable", model.state.value.composer.attachmentMenu.error)
-            assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+            assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         } finally { store.clear() }
     }
 

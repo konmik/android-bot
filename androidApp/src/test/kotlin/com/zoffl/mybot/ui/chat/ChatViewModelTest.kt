@@ -263,7 +263,7 @@ class ChatViewModelTest {
                     if (steering) model.steer() else model.submit()
                 }
                 runCurrent()
-                assertEquals(text, model.state.value.composer.rejectedPrompt?.text)
+                assertTrue(model.state.value.composer.promptRejected)
 
                 receipt.complete(Unit)
                 assertTrue(submission.await())
@@ -482,7 +482,7 @@ class ChatViewModelTest {
         store.clear()
         val reopened = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         assertEquals("Retained draft", reopened.state.value.composer.draft.text)
-        assertFalse(reopened.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(reopened.state.value.composer.attachmentMenu.isImporting)
     }
 
     @Test

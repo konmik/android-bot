@@ -123,13 +123,13 @@ class ChatAttachmentLifecycleTest {
         runCurrent()
 
         assertTrue(capture.exists())
-        assertTrue(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertTrue(model.state.value.composer.attachmentMenu.isImporting)
         model.onChatContentShown()
         imported.complete(image)
         runCurrent()
 
         assertEquals(listOf(image), model.state.value.composer.draft.attachments)
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         assertFalse(capture.exists())
     }
 
@@ -143,7 +143,7 @@ class ChatAttachmentLifecycleTest {
         runCurrent()
 
         assertFalse(capture.exists())
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         assertTrue(model.state.value.composer.draft.attachments.isEmpty())
     }
 
@@ -170,12 +170,12 @@ class ChatAttachmentLifecycleTest {
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()
 
-        assertTrue(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertTrue(model.state.value.composer.attachmentMenu.isImporting)
         assertTrue(model.state.value.composer.draft.attachments.isEmpty())
 
         current.complete(image)
         runCurrent()
-        assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
+        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
         assertEquals(listOf(image), model.state.value.composer.draft.attachments)
     }
 }

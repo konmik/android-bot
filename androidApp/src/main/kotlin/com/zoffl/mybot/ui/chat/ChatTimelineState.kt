@@ -18,7 +18,7 @@ import kotlinx.serialization.json.floatOrNull
 
 data class ChatTimelineState(
     val turns: List<ChatTurn> = emptyList(),
-    val messageCount: Int = 0,
+    val hasMessages: Boolean = false,
 )
 
 data class ChatTimelineItem(val key: String, val row: ChatTimelineRow)
@@ -75,7 +75,7 @@ fun chatTimeline(messages: List<ChatMessage>): ChatTimelineState {
         }
         ChatTimelineItem(item.key, row)
     }
-    return ChatTimelineState(chatTurns(items, userMessageKeys), messages.size)
+    return ChatTimelineState(chatTurns(items, userMessageKeys), hasMessages = messages.isNotEmpty())
 }
 
 private data class ToolStep(
