@@ -51,11 +51,11 @@ class ChatImageViewModelTest {
         var loads = 0
         val model = fixtureImage { loads++; Result.Success(first) }
         assertEquals(0, loads)
-        assertTrue(model.state.value.loading)
+        assertTrue(model.state.value.isLoadingImage)
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
         val published = model.state.value.bitmap!!
-        assertFalse(model.state.value.loading)
+        assertFalse(model.state.value.isLoadingImage)
         assertFalse(published.asAndroidBitmap().isMutable)
         first.eraseColor(Color.BLUE)
         assertEquals(Color.RED, published.asAndroidBitmap().getPixel(0, 0))
@@ -109,7 +109,7 @@ class ChatImageViewModelTest {
         val model = fixtureImage { Result.Failure("Unreadable bitmap") }
         val preview = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { model.state.collect() }
         runCurrent()
-        assertFalse(model.state.value.loading)
+        assertFalse(model.state.value.isLoadingImage)
         assertNull(model.state.value.bitmap)
         assertEquals("Could not load image.", model.state.value.error)
         preview.cancel()
@@ -123,7 +123,7 @@ class ChatImageViewModelTest {
         store.put("image", model)
         try {
             runCurrent()
-            assertFalse(model.state.value.loading)
+            assertFalse(model.state.value.isLoadingImage)
             assertNull(model.state.value.bitmap)
             assertEquals("Could not load image.", model.state.value.error)
         } finally { store.clear() }

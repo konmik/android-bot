@@ -92,13 +92,13 @@ class ChatDictationTest {
             model.editPrompt(ChatDraftPrompt("Hello", TextRange(5)))
             model.setDictationResumed(true)
             model.toggleDictation()
-            assertFalse(model.canSubmit())
+            assertFalse(model.canSubmitNow())
             runCurrent()
             assertEquals(DictationPhase.Listening, dictation.state.value.phase)
             recognizer.transcript("world")
             runCurrent()
             assertEquals("Hello world", model.state.value.composer.prompt.text)
-            assertTrue(model.canSubmit())
+            assertTrue(model.canSubmitNow())
             assertEquals(DictationPhase.Idle, dictation.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }

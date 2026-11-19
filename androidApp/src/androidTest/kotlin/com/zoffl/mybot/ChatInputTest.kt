@@ -123,12 +123,12 @@ class ChatInputTest {
                 fixtureChat(SavedStateHandle(), "/projects/missing", components.sessions, components.readiness,
                     actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
-                    route = Result.Success(MutableStateFlow(ChatRouteState(loading = false, routeId = "missing"))),
+                    route = Result.Success(MutableStateFlow(ChatRouteState(isOpeningProject = false, routeId = "missing"))),
                     dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
                     hasMicrophonePermission = { false },
                     importAttachment = { Result.Failure("Images are unavailable.") })
             }
-            ChatContent(onBack = { returns++ }, composerModel = model)
+            ChatContent(onBack = { returns++ }, chatModel = model)
         }
         compose.onNodeWithText("The chat context is unavailable.").assertIsDisplayed()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)

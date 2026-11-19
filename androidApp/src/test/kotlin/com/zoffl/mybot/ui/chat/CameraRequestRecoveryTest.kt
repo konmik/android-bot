@@ -68,13 +68,13 @@ class CameraRequestRecoveryTest {
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
         val model = chat(CameraCaptures(app))
         rejectUri = true
-        assertNull(model.requestCamera())
+        assertNull(model.prepareCameraCapture())
         assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
         assertTrue(captures().isEmpty())
         rejectUri = false
-        val capture = requireNotNull(model.requestCamera())
+        val capture = requireNotNull(model.prepareCameraCapture())
         assertEquals(listOf(File(capture.path)), captures())
-        model.cameraResult(capture.path, false)
+        model.onCameraResult(capture.path, false)
         assertTrue(captures().isEmpty())
     }
 
@@ -85,7 +85,7 @@ class CameraRequestRecoveryTest {
         every { context.cacheDir } returns obstruction
         try {
             val model = chat(CameraCaptures(context))
-            assertNull(model.requestCamera())
+            assertNull(model.prepareCameraCapture())
             assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
             assertEquals("occupied", obstruction.readText())
             assertTrue(captures().isEmpty())

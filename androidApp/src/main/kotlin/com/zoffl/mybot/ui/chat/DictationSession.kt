@@ -15,7 +15,7 @@ import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 enum class DictationPhase { Idle, Listening, Finishing }
 
 data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val error: String? = null) {
-    val busy: Boolean get() = phase != DictationPhase.Idle
+    val recognitionInProgress: Boolean get() = phase != DictationPhase.Idle
 }
 
 data class DictationTranscript(val text: String)
@@ -43,8 +43,8 @@ class DictationSession(
     private var operation: DictationOperation = DictationOperation.Idle
     private val mutableState = MutableStateFlow(DictationState())
     val state = mutableState.asStateFlow()
-    private val pendingEvents = Channel<DictationTranscript>(Channel.UNLIMITED)
-    val events: Flow<DictationTranscript> = pendingEvents.receiveAsFlow()
+    private val pendingTranscripts = Channel<DictationTranscript>(Channel.UNLIMITED)
+    val transcripts: Flow<DictationTranscript> = pendingTranscripts.receiveAsFlow()
     private var enabled = true
     private var resumed = false
 
@@ -133,7 +133,7 @@ class DictationSession(
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
                     finish()
                     if (text.isNullOrEmpty()) reportError("No speech was recognized. Try again.")
-                    else pendingEvents.trySend(DictationTranscript(text))
+                    else pendingTranscripts.trySend(DictationTranscript(text))
                 }
             }).handleFailure { fail(request, it) }
         } catch (_: RuntimeException) {

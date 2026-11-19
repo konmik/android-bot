@@ -43,11 +43,11 @@ class DictationSessionTest {
     private val observers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     @Before fun observeSession() {
         Dispatchers.setMain(dispatcher)
-        observers.launch { session.events.collect { transcripts += it.text } }
+        observers.launch { session.transcripts.collect { transcripts += it.text } }
         observers.launch {
             var previous = session.state.value
             session.state.collect { current ->
-                if (previous.busy != current.busy) busy += current.busy
+                if (previous.recognitionInProgress != current.recognitionInProgress) recognitionProgressChanges += current.recognitionInProgress
                 if (previous.error != current.error && current.error != null) errors += current.error
                 previous = current
             }
@@ -57,7 +57,7 @@ class DictationSessionTest {
 
     private val recognizers = mutableListOf<RecognizerScenario>()
     private val transcripts = mutableListOf<String>()
-    private val busy = mutableListOf<Boolean>()
+    private val recognitionProgressChanges = mutableListOf<Boolean>()
     private val errors = mutableListOf<String>()
     private var available = true
     private var availabilityFailure: RuntimeException? = null
@@ -76,13 +76,13 @@ class DictationSessionTest {
     }
 
     @Test
-    fun transcriptBeforeAnEventCollectorIsRetained() = runTest(dispatcher) {
+    fun transcriptBeforeACollectorIsRetained() = runTest(dispatcher) {
         val recognizer = RecognizerScenario()
         val pending = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
         pending.setResumed(true)
         pending.toggle(true)
         recognizer.listener.onResults(result("Retained words"))
-        assertEquals(DictationTranscript("Retained words"), pending.events.first())
+        assertEquals(DictationTranscript("Retained words"), pending.transcripts.first())
     }
 
     @Test
@@ -95,7 +95,7 @@ class DictationSessionTest {
         recognizer.listener.onResults(result("Duplicate"))
         recognizer.listener.onError(SpeechRecognizer.ERROR_NO_MATCH)
         assertEquals(listOf("Final words."), transcripts)
-        assertEquals(listOf(true, false), busy)
+        assertEquals(listOf(true, false), recognitionProgressChanges)
         assertTrue(errors.isEmpty())
         assertTrue(recognizer.destroyed)
     }
@@ -109,7 +109,7 @@ class DictationSessionTest {
         assertEquals(1, recognizer.stops)
         assertEquals(DictationPhase.Finishing, session.state.value.phase)
         assertTrue(transcripts.isEmpty())
-        assertEquals(listOf(true), busy)
+        assertEquals(listOf(true), recognitionProgressChanges)
         recognizer.listener.onResults(result("Stopped words"))
         assertEquals(listOf("Stopped words"), transcripts)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
@@ -168,7 +168,7 @@ class DictationSessionTest {
         assertTrue(recognizer.destroyed)
         assertFalse(recognizer.cancelled)
         assertTrue(transcripts.isEmpty())
-        assertEquals(listOf(true, false), busy)
+        assertEquals(listOf(true, false), recognitionProgressChanges)
     }
 
     @Test
@@ -177,7 +177,7 @@ class DictationSessionTest {
         session.toggle(false)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertTrue(recognizers.isEmpty())
-        assertTrue(busy.isEmpty())
+        assertTrue(recognitionProgressChanges.isEmpty())
         assertTrue(errors.single().contains("availability"))
         availabilityFailure = null
         session.toggle(true)
@@ -190,7 +190,7 @@ class DictationSessionTest {
         recognizerFactory = { throw IllegalStateException("Recognizer creation failed") }
         session.toggle(true)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
-        assertTrue(busy.isEmpty())
+        assertTrue(recognitionProgressChanges.isEmpty())
         assertTrue(errors.single().contains("start"))
         assertTrue(recognizers.isEmpty())
         recognizerFactory = { RecognizerScenario() }
@@ -217,7 +217,7 @@ class DictationSessionTest {
             assertEquals(reportedErrors, errors)
         }
         assertEquals(2, errors.size)
-        assertEquals(listOf(true, false, true, false), busy)
+        assertEquals(listOf(true, false, true, false), recognitionProgressChanges)
         recognizerFactory = { RecognizerScenario() }
         session.toggle(true)
         recognizers.last().listener.onResults(result("Recovered"))
@@ -240,7 +240,7 @@ class DictationSessionTest {
             assertEquals(reportedErrors, errors)
         }
         assertEquals(2, errors.size)
-        assertEquals(listOf(true, false, true, false), busy)
+        assertEquals(listOf(true, false, true, false), recognitionProgressChanges)
         session.toggle(true)
         recognizers.last().listener.onResults(result("A new recording"))
         assertEquals(listOf("A new recording"), transcripts)
@@ -255,7 +255,7 @@ class DictationSessionTest {
         }
         session.cancel()
         assertEquals(DictationPhase.Idle, session.state.value.phase)
-        assertEquals(listOf(true, false), busy)
+        assertEquals(listOf(true, false), recognitionProgressChanges)
         assertTrue(failed.cancelled)
         assertTrue(failed.destroyed)
         assertEquals(listOf("Could not cancel microphone input", "Could not release the recognizer"), errors)
@@ -274,7 +274,7 @@ class DictationSessionTest {
         assertEquals(listOf("Keep these words"), transcripts)
         assertEquals(listOf("Recognizer cleanup failed"), errors)
         assertEquals(DictationPhase.Idle, session.state.value.phase)
-        assertEquals(listOf(true, false), busy)
+        assertEquals(listOf(true, false), recognitionProgressChanges)
     }
 
     @Test
@@ -299,7 +299,7 @@ class DictationSessionTest {
         }
         assertEquals(cases.size, errors.size)
         assertTrue(transcripts.isEmpty())
-        assertFalse(busy.last())
+        assertFalse(recognitionProgressChanges.last())
     }
 
     @Test
@@ -317,7 +317,7 @@ class DictationSessionTest {
         }
         assertEquals(cases.size, errors.size)
         assertTrue(transcripts.isEmpty())
-        assertFalse(busy.last())
+        assertFalse(recognitionProgressChanges.last())
     }
 
     @Test
@@ -331,7 +331,7 @@ class DictationSessionTest {
         assertEquals(DictationPhase.Idle, session.state.value.phase)
         assertTrue(recognizer.cancelled)
         assertTrue(recognizer.destroyed)
-        assertEquals(listOf(true, false), busy)
+        assertEquals(listOf(true, false), recognitionProgressChanges)
         assertTrue(transcripts.isEmpty())
         assertTrue(errors.isEmpty())
     }
@@ -346,7 +346,7 @@ class DictationSessionTest {
         session.toggle(false)
         session.toggle(true)
         assertTrue(recognizers.isEmpty())
-        assertTrue(busy.isEmpty())
+        assertTrue(recognitionProgressChanges.isEmpty())
         assertTrue(errors.isEmpty())
         session.setResumed(true)
         session.toggle(true)

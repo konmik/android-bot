@@ -56,13 +56,13 @@ class ChatPickerResultTest {
         try {
             val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
             store.put("chat", model)
-            model.enter()
+            model.onChatContentShown()
 
-            model.pickedImage(uri)
+            model.onImagePicked(uri)
             runCurrent()
             assertEquals(1, input.reads)
             assertEquals("Image unavailable", model.state.value.composer.attachmentError)
-            assertFalse(model.state.value.composer.importingImage)
+            assertFalse(model.state.value.composer.attachmentImportInProgress)
         } finally { store.clear() }
     }
 
@@ -72,8 +72,8 @@ class ChatPickerResultTest {
         try {
             val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
             store.put("chat", model)
-            model.enter()
-            model.imagePickerLaunchFailed("Picker unavailable")
+            model.onChatContentShown()
+            model.onImagePickerLaunchFailed("Picker unavailable")
             runCurrent()
 
             assertEquals("Picker unavailable", model.state.value.composer.attachmentError)
@@ -91,9 +91,9 @@ class ChatPickerResultTest {
         try {
             val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
             store.put("chat", model)
-            model.enter()
-            model.leave(discardSession = true)
-            model.pickedImage(uri)
+            model.onChatContentShown()
+            model.onChatContentDisposed(discardDraft = true)
+            model.onImagePicked(uri)
             runCurrent()
 
             assertEquals(0, input.reads)

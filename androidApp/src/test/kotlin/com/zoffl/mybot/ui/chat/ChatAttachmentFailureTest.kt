@@ -65,12 +65,12 @@ class ChatAttachmentFailureTest {
                 else -> error("Unexpected image URI")
             }
         }
-        model.enter()
-        model.cameraResult(intermediate.path, true)
+        model.onChatContentShown()
+        model.onCameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
         assertEquals("Image could not be decoded", model.state.value.attachmentError)
-        assertFalse(model.state.value.importingImage)
-        model.pickedImage(picked)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
+        model.onImagePicked(picked)
         assertEquals(listOf(image), model.state.value.draft.attachments)
         assertNull(model.state.value.attachmentError)
     }
@@ -86,12 +86,12 @@ class ChatAttachmentFailureTest {
                 else -> error("Unexpected image URI")
             }
         }
-        model.enter()
-        model.cameraResult(intermediate.path, true)
+        model.onChatContentShown()
+        model.onCameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
         assertEquals("Could not attach the image.", model.state.value.attachmentError)
-        assertFalse(model.state.value.importingImage)
-        model.pickedImage(picked)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
+        model.onImagePicked(picked)
         assertEquals("Image is too large", model.state.value.attachmentError)
     }
 
@@ -108,25 +108,25 @@ class ChatAttachmentFailureTest {
                 else -> error("Unexpected image URI")
             }
         }
-        model.enter()
-        model.cameraResult(retiredFile.path, true)
-        model.pickedImage(picked)
+        model.onChatContentShown()
+        model.onCameraResult(retiredFile.path, true)
+        model.onImagePicked(picked)
         second.complete(Result.Failure("Current failure"))
         runCurrent()
         assertEquals("Current failure", model.state.value.attachmentError)
         first.complete(Result.Failure("Retired failure"))
         runCurrent()
         assertEquals("Current failure", model.state.value.attachmentError)
-        assertFalse(model.state.value.importingImage)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
         assertFalse(retiredFile.exists())
     }
 
     @Test
     fun discardingAConversationClearsItsAttachmentErrorDuringRecreation() = runTest {
         val model = chat { error("Unexpected image import") }
-        model.enter()
-        model.imagePickerLaunchFailed("Previous failure")
-        model.leave(discardSession = true, recreating = true)
+        model.onChatContentShown()
+        model.onImagePickerLaunchFailed("Previous failure")
+        model.onChatContentDisposed(discardDraft = true, recreatingActivity = true)
         assertNull(model.state.value.attachmentError)
     }
 
@@ -137,9 +137,9 @@ class ChatAttachmentFailureTest {
         val model = chat {
             try { awaitCancellation() } finally { cancelled = true }
         }
-        model.enter()
-        model.cameraResult(intermediate.path, true)
-        assertTrue(model.state.value.importingImage)
+        model.onChatContentShown()
+        model.onCameraResult(intermediate.path, true)
+        assertTrue(model.state.value.hasActiveAttachmentImport)
         store.clear()
         runCurrent()
         assertTrue(cancelled)

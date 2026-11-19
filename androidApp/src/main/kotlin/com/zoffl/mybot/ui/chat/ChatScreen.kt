@@ -97,9 +97,15 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.stateful.chat.ChatTool
 import androidx.compose.foundation.lazy.LazyRow
 
-private data class HistoryViewportAnchor(val key: String, val offset: Int, val firstKey: String?, val cursor: String?, val error: String?)
+private data class HistoryViewportAnchor(
+    val visibleTurnKey: String,
+    val viewportOffset: Int,
+    val firstLoadedTurnKey: String?,
+    val previousHistoryCursor: String?,
+    val previousHistoryError: String?,
+)
 
-private data class SubmittedTurnPlacement(val key: String, val index: Int, val first: Boolean, val bubbleHeight: Int?)
+private data class SubmittedTurnPlacement(val turnKey: String, val listIndex: Int, val isFirstTurn: Boolean, val bubbleHeight: Int?)
 
 @Composable
 fun ChatScreen(
@@ -121,257 +127,258 @@ fun ChatScreen(
         if (cwd == null && route.error != null) {
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
         } else if (cwd != null) {
-            ChatComposer(onBack, ChatComposerLaunch(cwd, route.routeId))
+            ProjectChatContent(onBack, ProjectChatLaunch(cwd, route.routeId))
         }
-        LoadingLayer(route.loading && cwd == null, Modifier.matchParentSize())
+        LoadingLayer(route.isOpeningProject && cwd == null, Modifier.matchParentSize())
     }
 }
 
 @Composable
-private fun ChatComposer(
+private fun ProjectChatContent(
     onBack: () -> Unit,
-    launch: ChatComposerLaunch,
+    launch: ProjectChatLaunch,
     model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.routeId}-${launch.cwd}", extras = viewModelArguments { putString("cwd", launch.cwd); putString("route-id", launch.routeId) }),
 ) {
-    ChatContent(onBack = onBack, composerModel = model)
+    ChatContent(onBack = onBack, chatModel = model)
 }
 
 @Composable
 fun ChatContent(
     onBack: () -> Unit = {},
-    composerModel: ChatViewModel,
+    chatModel: ChatViewModel,
 ) {
-    val ui by composerModel.state.collectAsState()
-    val contextError = ui.contextError
+    val screenState by chatModel.state.collectAsState()
+    val contextError = screenState.contextError
     if (contextError != null) {
         Column { Text(contextError); TextButton(onClick = onBack) { Text("Back") } }
         return
     }
-    val state = ui.chat
-    val notice = ui.notice ?: ui.scheduled.takeIf { it > 0 }?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
-    val projectName = ui.projectName
-    val changingSession = ui.changingSession
-    val cwd = state.cwd
+    val conversation = screenState.chat
+    val bannerMessage = screenState.routeOrOperationError ?: screenState.scheduledRunCount.takeIf { it > 0 }
+        ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
+    val projectName = screenState.projectName
+    val projectOpeningInProgress = screenState.projectOpeningInProgress
+    val cwd = conversation.cwd
     var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
     var previousBottomClearance by remember(cwd) { mutableStateOf(0.dp) }
     val currentCwd by rememberUpdatedState(cwd)
-    val composer = ui.composer
-    val prompt = composer.prompt
-    val attachments = composer.attachments
-    val dictation by produceState(DictationState(), composerModel) {
-        composerModel.observeDictation { value = it }
+    val composerState = screenState.composer
+    val prompt = composerState.prompt
+    val attachments = composerState.attachments
+    val dictation by produceState(DictationState(), chatModel) {
+        chatModel.observeDictation { value = it }
     }
-    val canSubmit = ui.canSubmit && !dictation.busy
+    val sendEnabled = screenState.canSubmit && !dictation.recognitionInProgress
     val activity = LocalActivity.current
-    DisposableEffect(composerModel, activity) {
-        composerModel.enter()
+    DisposableEffect(chatModel, activity) {
+        chatModel.onChatContentShown()
         onDispose {
-            composerModel.leave(discardSession = currentCwd != cwd,
-                recreating = activity?.isChangingConfigurations == true)
+            chatModel.onChatContentDisposed(discardDraft = currentCwd != cwd,
+                recreatingActivity = activity?.isChangingConfigurations == true)
         }
     }
     val actionScope = rememberCoroutineScope()
-    val submit: () -> Unit = {
-        if (canSubmit) actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
+    val onSendPrompt: () -> Unit = {
+        if (sendEnabled) actionScope.launch { if (chatModel.submit()) awaitingSubmittedTurn = true }
     }
-    val chronologicalItems = remember(state.messages) { state.items }
-    val precedingScreenshots = remember(chronologicalItems) {
+    val chronologicalRows = remember(conversation.messages) { conversation.items }
+    val precedingScreenshotToolsByRow = remember(chronologicalRows) {
         buildMap {
-            var previous: ChatTool? = null
-            for ((key, row) in chronologicalItems) {
-                previous?.let { put(key, it) }
-                (row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previous = it }
+            var previousScreenshotTool: ChatTool? = null
+            for ((key, row) in chronologicalRows) {
+                previousScreenshotTool?.let { put(key, it) }
+                (row as? ChatRow.Tools)?.tools?.lastOrNull { it.name == "phone" && it.images.isNotEmpty() }?.let { previousScreenshotTool = it }
             }
         }
     }
-    val newestKey = chronologicalItems.lastOrNull()?.key
-    var previousNewestKey by remember(cwd) { mutableStateOf(newestKey) }
-    var historyBoundary by remember(cwd) { mutableStateOf(chronologicalItems.firstOrNull()?.key) }
-    val chronologicalTurns = remember(state.messages, historyBoundary) { chatTurns(state, historyBoundary) }
-    val newestUserKey = chronologicalTurns.lastOrNull { turn ->
+    val newestRowKey = chronologicalRows.lastOrNull()?.key
+    var previousNewestRowKey by remember(cwd) { mutableStateOf(newestRowKey) }
+    var historyBoundaryRowKey by remember(cwd) { mutableStateOf(chronologicalRows.firstOrNull()?.key) }
+    val chronologicalTurns = remember(conversation.messages, historyBoundaryRowKey) { chatTurns(conversation, historyBoundaryRowKey) }
+    val newestUserTurnKey = chronologicalTurns.lastOrNull { turn ->
         when (val row = turn.rows.first().row) {
             is ChatRow.Message -> row.role == ChatRole.User
             is ChatRow.Image -> row.role == ChatRole.User
             else -> false
         }
     }?.key
-    var previousUserKey by remember(cwd) { mutableStateOf(newestUserKey) }
+    var previousUserTurnKey by remember(cwd) { mutableStateOf(newestUserTurnKey) }
     var reserveLatestTurn by remember(cwd) { mutableStateOf(false) }
     var submittedPlacement by remember(cwd) { mutableStateOf<SubmittedTurnPlacement?>(null) }
     var measuredMiddleOffset by remember(cwd) { mutableStateOf<Int?>(null) }
-    val previousLastIndex = chronologicalItems.indexOfFirst { it.key == previousNewestKey }
-    val newUserIndex = chronologicalItems.indexOfFirst { it.key == newestUserKey }
-    val submittedTurn = newestUserKey != null && newestUserKey != previousUserKey &&
-        (awaitingSubmittedTurn || previousLastIndex in 0..<newUserIndex)
-    val reservedKey = newestUserKey.takeIf { submittedTurn || reserveLatestTurn }
-    var opening by remember(cwd) { mutableStateOf(true) }
-    var openingSpace by remember(cwd) { mutableStateOf(0) }
-    var openingStable by remember(cwd) { mutableStateOf(false) }
-    val warmingUp = opening && !submittedTurn
+    val previousTailRowIndex = chronologicalRows.indexOfFirst { it.key == previousNewestRowKey }
+    val newUserRowIndex = chronologicalRows.indexOfFirst { it.key == newestUserTurnKey }
+    val hasNewSubmittedTurn = newestUserTurnKey != null && newestUserTurnKey != previousUserTurnKey &&
+        (awaitingSubmittedTurn || previousTailRowIndex in 0..<newUserRowIndex)
+    val reservedTurnKey = newestUserTurnKey.takeIf { hasNewSubmittedTurn || reserveLatestTurn }
+    var positioningInitialHistory by remember(cwd) { mutableStateOf(true) }
+    var extraTopPaddingPx by remember(cwd) { mutableStateOf(0) }
+    var initialLayoutSettled by remember(cwd) { mutableStateOf(false) }
+    val useReverseHistoryLayout = positioningInitialHistory && !hasNewSubmittedTurn
     val density = LocalDensity.current
-    val items = remember(chronologicalTurns, warmingUp) {
-        if (warmingUp) chronologicalTurns.asReversed() else chronologicalTurns
+    val displayedTurns = remember(chronologicalTurns, useReverseHistoryLayout) {
+        if (useReverseHistoryLayout) chronologicalTurns.asReversed() else chronologicalTurns
     }
-    var currentScroll by remember(cwd) { mutableStateOf(LazyListState()) }
-    val scroll = currentScroll
-    val newestIndex = chronologicalTurns.lastIndex + if (state.hasOlderMessages) 1 else 0
+    var activeHistoryListState by remember(cwd) { mutableStateOf(LazyListState()) }
+    val historyListState = activeHistoryListState
+    val lastTurnListIndex = chronologicalTurns.lastIndex + if (conversation.hasOlderMessages) 1 else 0
     val parsedMessages = remember(cwd) { mutableMapOf<String, State.Success>() }
     val measuredMessages = remember(cwd) { mutableStateMapOf<String, Pair<String, Int>>() }
-    val newestAssistant = (chronologicalItems.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
-    val newestMarkdown = key(cwd, newestKey) {
+    val newestAssistant = (chronologicalRows.lastOrNull()?.row as? ChatRow.Message)?.takeIf { it.role == ChatRole.Assistant }
+    val newestMarkdown = key(cwd, newestRowKey) {
         newestAssistant?.let { rememberMarkdownState(it.text, retainState = true, immediate = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
-    var pendingNewestKey by remember(cwd) { mutableStateOf<String?>(null) }
+    var rowKeyAwaitingScroll by remember(cwd) { mutableStateOf<String?>(null) }
     var historyAnchor by remember(cwd) { mutableStateOf<HistoryViewportAnchor?>(null) }
-    val visibleHistoryAnchor = remember(scroll) {
+    val visibleTurnPosition = remember(historyListState) {
         derivedStateOf {
-            scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
+            historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
         }
     }.value
-    val loadOlder: () -> Unit = {
-        scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
-            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
+    val onLoadOlderMessages: () -> Unit = {
+        historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
+            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, conversation.historyCursor, conversation.historyError)
         }
-        actionScope.launch { composerModel.loadOlder() }
+        actionScope.launch { chatModel.loadOlder() }
     }
-    val loading = state.phase == ChatPhase.Starting && state.messages.isEmpty() || state.loadingHistory
-    val openingLayout = if (warmingUp) scroll.layoutInfo else null
-    val openingMeasurementsReady = openingLayout != null && openingLayout.visibleItemsInfo.isNotEmpty() &&
-        openingLayout.visibleItemsInfo.all { visible ->
-            items.getOrNull(visible.index)?.rows?.all { item ->
+    val showConversationLoading = conversation.phase == ChatPhase.Starting && conversation.messages.isEmpty() || conversation.loadingHistory
+    val initialReverseLayout = if (useReverseHistoryLayout) historyListState.layoutInfo else null
+    val initialTurnMeasurementsReady = initialReverseLayout != null && initialReverseLayout.visibleItemsInfo.isNotEmpty() &&
+        initialReverseLayout.visibleItemsInfo.all { visible ->
+            displayedTurns.getOrNull(visible.index)?.rows?.all { item ->
                 val row = item.row as? ChatRow.Message
                 row?.role != ChatRole.Assistant || measuredMessages[item.key]?.first == row.text
             } ?: true
         }
-    LaunchedEffect(warmingUp, openingLayout?.viewportSize, openingMeasurementsReady) {
-        openingStable = false
-        if (warmingUp && openingMeasurementsReady) {
+    LaunchedEffect(useReverseHistoryLayout, initialReverseLayout?.viewportSize, initialTurnMeasurementsReady) {
+        initialLayoutSettled = false
+        if (useReverseHistoryLayout && initialTurnMeasurementsReady) {
             withFrameNanos { }
             withFrameNanos { }
-            openingStable = true
+            initialLayoutSettled = true
         }
     }
-    val viewportHeight = remember(scroll) {
+    val viewportHeight = remember(historyListState) {
         derivedStateOf {
-            val layout = scroll.layoutInfo
+            val layout = historyListState.layoutInfo
             layout.viewportSize.height - if (layout.reverseLayout) layout.beforeContentPadding else layout.afterContentPadding
         }
     }.value
-    val previousViewportHeight = remember(scroll) { mutableStateOf(0) }
-    val previouslyAtBottom = remember(scroll) { mutableStateOf(false) }
-    val stickToBottom = !warmingUp && !scroll.canScrollForward
-    val newestMeasured = newestAssistant == null ||
-        measuredMessages[newestKey]?.first == newestAssistant.text
+    val previousViewportHeight = remember(historyListState) { mutableStateOf(0) }
+    val previouslyAtBottom = remember(historyListState) { mutableStateOf(false) }
+    val stickToBottom = !useReverseHistoryLayout && !historyListState.canScrollForward
+    val newestAssistantMessageMeasured = newestAssistant == null ||
+        measuredMessages[newestRowKey]?.first == newestAssistant.text
     val chatShape = RoundedCornerShape(8.dp)
     SideEffect {
-        if (historyBoundary == null) historyBoundary = chronologicalItems.firstOrNull()?.key
-        if (openingStable && openingMeasurementsReady) {
-            val topItem = openingLayout.visibleItemsInfo.last()
-            val offset = topItem.offset + topItem.size - openingLayout.viewportEndOffset + openingLayout.afterContentPadding
-            openingSpace = (-offset).coerceAtLeast(0)
-            currentScroll = LazyListState(openingLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
-            opening = false
+        if (historyBoundaryRowKey == null) historyBoundaryRowKey = chronologicalRows.firstOrNull()?.key
+        if (initialLayoutSettled && initialTurnMeasurementsReady) {
+            val topItem = initialReverseLayout.visibleItemsInfo.last()
+            val offset = topItem.offset + topItem.size - initialReverseLayout.viewportEndOffset + initialReverseLayout.afterContentPadding
+            extraTopPaddingPx = (-offset).coerceAtLeast(0)
+            activeHistoryListState = LazyListState(initialReverseLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
+            positioningInitialHistory = false
         }
         val anchor = historyAnchor
-        if (!warmingUp && state.loadingHistory &&
-            (anchor == null || anchor.firstKey == chronologicalTurns.firstOrNull()?.key)) {
-            visibleHistoryAnchor?.let { (key, offset) ->
-                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, state.historyCursor, state.historyError)
+        if (!useReverseHistoryLayout && conversation.loadingHistory &&
+            (anchor == null || anchor.firstLoadedTurnKey == chronologicalTurns.firstOrNull()?.key)) {
+            visibleTurnPosition?.let { (key, offset) ->
+                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, conversation.historyCursor, conversation.historyError)
             }
         }
-        val keys = chronologicalItems.mapTo(mutableSetOf()) { it.key }
+        val keys = chronologicalRows.mapTo(mutableSetOf()) { it.key }
         parsedMessages.keys.retainAll(keys)
         measuredMessages.keys.retainAll(keys)
-        if (newestKey != null && newestMarkdownState is State.Success) {
-            parsedMessages[newestKey] = newestMarkdownState
+        if (newestRowKey != null && newestMarkdownState is State.Success) {
+            parsedMessages[newestRowKey] = newestMarkdownState
         }
-        if (!warmingUp && reservedKey == null && newestKey != previousNewestKey &&
-            newestKey != null && stickToBottom && state.phase == ChatPhase.Ready
+        if (!useReverseHistoryLayout && reservedTurnKey == null && newestRowKey != previousNewestRowKey &&
+            newestRowKey != null && stickToBottom && conversation.phase == ChatPhase.Ready
         ) {
-            pendingNewestKey = newestKey
+            rowKeyAwaitingScroll = newestRowKey
         }
-        val newestPending = newestMeasured && pendingNewestKey != null && pendingNewestKey == newestKey
-        val resizedAtBottom = !warmingUp && reservedKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
+        val canScrollToNewestRow = newestAssistantMessageMeasured && rowKeyAwaitingScroll != null && rowKeyAwaitingScroll == newestRowKey
+        val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && previouslyAtBottom.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
-        val tailSize = scroll.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
-        val submittedKey = newestUserKey.takeIf { submittedTurn || submittedPlacement != null }
-        submittedPlacement = submittedKey?.let { key ->
+        val tailSize = historyListState.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
+        val turnKeyToPlace = newestUserTurnKey.takeIf { hasNewSubmittedTurn || submittedPlacement != null }
+        submittedPlacement = turnKeyToPlace?.let { key ->
             val index = chronologicalTurns.indexOfFirst { it.key == key }
-            SubmittedTurnPlacement(key, index + if (state.hasOlderMessages) 1 else 0,
-                index == 0 && !state.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { submittedTurn })
+            SubmittedTurnPlacement(key, index + if (conversation.hasOlderMessages) 1 else 0,
+                index == 0 && !conversation.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { hasNewSubmittedTurn })
         }
         val scrollRequest = when {
             submittedPlacement != null -> null
-            newestPending -> newestIndex to tailSize
-            resizedAtBottom -> newestIndex to tailSize
+            canScrollToNewestRow -> lastTurnListIndex to tailSize
+            resizedAtBottom -> lastTurnListIndex to tailSize
             else -> null
         }
-        if (submittedTurn) {
+        if (hasNewSubmittedTurn) {
             awaitingSubmittedTurn = false
             reserveLatestTurn = true
-            opening = false
+            positioningInitialHistory = false
         }
-        scrollRequest?.let { (index, offset) -> scroll.requestScrollToItem(index, offset) }
-        if (newestPending || submittedTurn) pendingNewestKey = null
-        previousNewestKey = newestKey
-        previousUserKey = newestUserKey
+        scrollRequest?.let { (index, offset) -> historyListState.requestScrollToItem(index, offset) }
+        if (canScrollToNewestRow || hasNewSubmittedTurn) rowKeyAwaitingScroll = null
+        previousNewestRowKey = newestRowKey
+        previousUserTurnKey = newestUserTurnKey
         previousViewportHeight.value = viewportHeight
         previouslyAtBottom.value = stickToBottom
     }
-    LaunchedEffect(scroll, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, state.hasOlderMessages,
-        state.loadingHistory, state.historyCursor, state.historyError, historyAnchor) {
+    LaunchedEffect(historyListState, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, conversation.hasOlderMessages,
+        conversation.loadingHistory, conversation.historyCursor, conversation.historyError, historyAnchor) {
         val anchor = historyAnchor ?: return@LaunchedEffect
-        if (state.loadingHistory) return@LaunchedEffect
-        if (anchor.firstKey != chronologicalTurns.firstOrNull()?.key || !state.hasOlderMessages) {
-            val index = chronologicalTurns.indexOfFirst { it.key == anchor.key }
+        if (conversation.loadingHistory) return@LaunchedEffect
+        if (anchor.firstLoadedTurnKey != chronologicalTurns.firstOrNull()?.key || !conversation.hasOlderMessages) {
+            val index = chronologicalTurns.indexOfFirst { it.key == anchor.visibleTurnKey }
             if (index >= 0) {
-                val count = chronologicalTurns.size + if (state.hasOlderMessages) 1 else 0
-                snapshotFlow { scroll.layoutInfo.totalItemsCount }.first { it == count }
-                scroll.scrollToItem(index + if (state.hasOlderMessages) 1 else 0, -anchor.offset)
+                val count = chronologicalTurns.size + if (conversation.hasOlderMessages) 1 else 0
+                snapshotFlow { historyListState.layoutInfo.totalItemsCount }.first { it == count }
+                historyListState.scrollToItem(index + if (conversation.hasOlderMessages) 1 else 0, -anchor.viewportOffset)
             }
             historyAnchor = null
-        } else if ((state.historyError != null && state.historyError != anchor.error) || state.historyCursor != anchor.cursor) {
+        } else if ((conversation.historyError != null && conversation.historyError != anchor.previousHistoryError) || conversation.historyCursor != anchor.previousHistoryCursor) {
             historyAnchor = null
         }
     }
-    LaunchedEffect(scroll) {
-        scroll.interactionSource.interactions.collect { interaction ->
+    LaunchedEffect(historyListState) {
+        historyListState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) submittedPlacement = null
         }
     }
-    LaunchedEffect(cwd, scroll, submittedPlacement, measuredMiddleOffset) {
+    LaunchedEffect(cwd, historyListState, submittedPlacement, measuredMiddleOffset) {
         val target = submittedPlacement ?: return@LaunchedEffect
         val middleOffset = measuredMiddleOffset ?: return@LaunchedEffect
-        val targetTop = if (target.first) 0 else middleOffset - (target.bubbleHeight ?: 0)
-        snapshotFlow { scroll.layoutInfo }.first {
-            !it.reverseLayout && it.totalItemsCount > target.index
+        val targetTop = if (target.isFirstTurn) 0 else middleOffset - (target.bubbleHeight ?: 0)
+        snapshotFlow { historyListState.layoutInfo }.first {
+            !it.reverseLayout && it.totalItemsCount > target.listIndex
         }
-        val addedSpace = (targetTop - openingSpace).coerceAtLeast(0)
+        val addedSpace = (targetTop - extraTopPaddingPx).coerceAtLeast(0)
         if (addedSpace > 0) {
-            openingSpace += addedSpace
-            scroll.requestScrollToItem(scroll.firstVisibleItemIndex, scroll.firstVisibleItemScrollOffset + addedSpace)
+            extraTopPaddingPx += addedSpace
+            historyListState.requestScrollToItem(historyListState.firstVisibleItemIndex, historyListState.firstVisibleItemScrollOffset + addedSpace)
             withFrameNanos { }
         }
-        scroll.animateScrollToItem(target.index, openingSpace - targetTop)
-        val firstItem = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+        historyListState.animateScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
+        val firstItem = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
         val removableSpace = firstItem?.let {
-            openingSpace.coerceAtMost((-it.offset).coerceAtLeast(0))
-        } ?: openingSpace
+            extraTopPaddingPx.coerceAtMost((-it.offset).coerceAtLeast(0))
+        } ?: extraTopPaddingPx
         if (removableSpace > 0) {
-            openingSpace -= removableSpace
-            scroll.requestScrollToItem(target.index, openingSpace - targetTop)
+            extraTopPaddingPx -= removableSpace
+            historyListState.requestScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
         }
     }
-    LaunchedEffect(scroll, warmingUp, state.historyCursor, state.hasOlderMessages, state.loadingHistory, state.historyError, items.size, historyAnchor) {
-        if (!warmingUp && state.hasOlderMessages && !state.loadingHistory && state.historyError == null && historyAnchor == null) {
+    LaunchedEffect(historyListState, useReverseHistoryLayout, conversation.historyCursor, conversation.hasOlderMessages, conversation.loadingHistory, conversation.historyError, displayedTurns.size, historyAnchor) {
+        if (!useReverseHistoryLayout && conversation.hasOlderMessages && !conversation.loadingHistory && conversation.historyError == null && historyAnchor == null) {
             snapshotFlow {
-                scroll.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+                historyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
             }.first { it <= 5 }
-            loadOlder()
+            onLoadOlderMessages()
         }
     }
-    val body = TextStyle(
+    val messageTextStyle = TextStyle(
         color = MaterialTheme.colorScheme.onSurface,
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
@@ -385,16 +392,16 @@ fun ChatContent(
         ChatBody(
             modifier = Modifier.fillMaxSize().padding(insets),
             topBar = {
-                ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack,
-                    state.phase == ChatPhase.Responding, ui.canStop, ui.canClear && !dictation.busy,
-                    onStop = composerModel::stop,
-                    onClear = composerModel::clearChat)
+                ChatTopBar(conversation.activity, conversation.activityMessage, conversation.thinkingLevel, projectName ?: "Chat", bannerMessage, onBack,
+                    conversation.phase == ChatPhase.Responding, screenState.canStop, screenState.canClear && !dictation.recognitionInProgress,
+                    onStop = chatModel::stop,
+                    onClear = chatModel::clearChat)
             },
-            composer = {
+            composerContent = {
                 Column(
                     Modifier.fillMaxWidth().padding(16.dp),
                 ) {
-                    state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                    conversation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                     dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -408,13 +415,13 @@ fun ChatContent(
                                     items(attachments, key = { it.path }) { image ->
                                         Column {
                                             ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                            TextButton(onClick = { composerModel.removeAttachment(image) }) { Text("Remove") }
+                                            TextButton(onClick = { chatModel.removeAttachment(image) }) { Text("Remove") }
                                         }
                                     }
                                 }
                             }
                             Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
-                                var editing by remember(composerModel) { mutableStateOf(TextFieldValue(prompt.text, prompt.selection)) }
+                                var editing by remember(chatModel) { mutableStateOf(TextFieldValue(prompt.text, prompt.selection)) }
                                 val input = editing.takeIf { it.text == prompt.text && it.selection == prompt.selection }
                                     ?: TextFieldValue(prompt.text, prompt.selection)
                                 SideEffect { editing = input }
@@ -422,11 +429,11 @@ fun ChatContent(
                                     value = input,
                                     onValueChange = { value ->
                                         editing = value
-                                        composerModel.editPrompt(ChatDraftPrompt(value.text, value.selection))
+                                        chatModel.editPrompt(ChatDraftPrompt(value.text, value.selection))
                                     },
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
                                         if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
-                                            if (event.type == KeyEventType.KeyDown) submit()
+                                            if (event.type == KeyEventType.KeyDown) onSendPrompt()
                                             true
                                         } else {
                                             false
@@ -434,10 +441,10 @@ fun ChatContent(
                                     },
                                     textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    enabled = !changingSession && state.phase != ChatPhase.Failed,
+                                    enabled = !projectOpeningInProgress && conversation.phase != ChatPhase.Failed,
                                     maxLines = 5,
                                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                    keyboardActions = KeyboardActions(onSend = { submit() }),
+                                    keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
                                     decorationBox = { inner ->
                                         Box {
                                             if (input.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
@@ -447,25 +454,25 @@ fun ChatContent(
                                 )
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                AttachmentPicker(
-                                    routeId = ui.routeId,
+                                ImageAttachmentMenu(
+                                    routeId = screenState.routeId,
                                     cwd = cwd,
-                                    enabled = !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages,
-                                    composer = composer,
-                                    viewModel = composerModel,
-                                    lastClearId = ui.lastClearId,
+                                    enabled = !projectOpeningInProgress && conversation.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && screenState.canAttachImages,
+                                    composerState = composerState,
+                                    viewModel = chatModel,
+                                    lastChatClearId = screenState.lastChatClearId,
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    if (state.phase == ChatPhase.Responding) {
-                                        TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer && !dictation.busy) { Text("Steer") }
+                                    if (conversation.phase == ChatPhase.Responding) {
+                                        TextButton(onClick = { actionScope.launch { if (chatModel.steer()) awaitingSubmittedTurn = true } }, enabled = screenState.canSteer && !dictation.recognitionInProgress) { Text("Steer") }
                                     }
                                     DictationButton(
                                         phase = dictation.phase,
-                                        enabled = ui.canDictate,
-                                        onToggle = composerModel::toggleDictation,
-                                        onResumed = composerModel::setDictationResumed,
+                                        enabled = screenState.canDictate,
+                                        onToggle = chatModel::toggleDictation,
+                                        onScreenResumedChanged = chatModel::setDictationResumed,
                                     )
-                                    FilledIconButton(onClick = submit, enabled = canSubmit, shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                    FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                     }
                                 }
@@ -475,18 +482,18 @@ fun ChatContent(
                 }
             },
         ) { topClearance, measuredBottomClearance ->
-            val bottomClearance = if (awaitingSubmittedTurn && !submittedTurn && state.rejectedPrompt == null &&
-                state.error == null && state.phase != ChatPhase.Failed) previousBottomClearance else measuredBottomClearance
+            val bottomClearance = if (awaitingSubmittedTurn && !hasNewSubmittedTurn && conversation.rejectedPrompt == null &&
+                conversation.error == null && conversation.phase != ChatPhase.Failed) previousBottomClearance else measuredBottomClearance
             SideEffect { previousBottomClearance = bottomClearance }
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
-                val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedKey]?.second ?: 0
-                val firstTurnReserved = reservedKey == chronologicalTurns.firstOrNull()?.key && !state.hasOlderMessages
+                val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedTurnKey]?.second ?: 0
+                val firstTurnReserved = reservedTurnKey == chronologicalTurns.firstOrNull()?.key && !conversation.hasOlderMessages
                 val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
                     if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
                 }
                 SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
-                if (items.isEmpty()) {
+                if (displayedTurns.isEmpty()) {
                     Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
@@ -495,23 +502,23 @@ fun ChatContent(
                     }
                 } else {
                     LazyColumn(
-                        state = scroll,
-                        reverseLayout = warmingUp,
+                        state = historyListState,
+                        reverseLayout = useReverseHistoryLayout,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = 16.dp,
                             end = 16.dp,
-                            top = topClearance + with(density) { openingSpace.toDp() },
+                            top = topClearance + with(density) { extraTopPaddingPx.toDp() },
                             bottom = bottomClearance,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(16.dp, if (warmingUp) Alignment.Bottom else Alignment.Top),
+                        verticalArrangement = Arrangement.spacedBy(16.dp, if (useReverseHistoryLayout) Alignment.Bottom else Alignment.Top),
                     ) {
-                        if (state.hasOlderMessages && !warmingUp) {
-                            item(key = "history-loading") { HistoryStatus(state, loadOlder) }
+                        if (conversation.hasOlderMessages && !useReverseHistoryLayout) {
+                            item(key = "history-loading") { HistoryStatus(conversation, onLoadOlderMessages) }
                         }
-                        items(items, key = { it.key }) { turn ->
+                        items(displayedTurns, key = { it.key }) { turn ->
                             Column(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedKey) reservedTurnMinimumHeight else 0.dp),
+                                modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedTurnKey) reservedTurnMinimumHeight else 0.dp),
                                 verticalArrangement = Arrangement.spacedBy(20.dp),
                             ) {
                                 turn.rows.forEach { item ->
@@ -523,7 +530,7 @@ fun ChatContent(
                                                         Surface(
                                                             modifier = Modifier.padding(start = 36.dp).onPlaced { coordinates ->
                                                                 measuredMessages[item.key] = row.text to coordinates.size.height
-                                                                submittedPlacement?.takeIf { it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                                submittedPlacement?.takeIf { it.turnKey == item.key && it.bubbleHeight != coordinates.size.height }?.let {
                                                                     submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
                                                                 }
                                                             },
@@ -531,14 +538,14 @@ fun ChatContent(
                                                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                                                         ) {
                                                             SelectionContainer {
-                                                                Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = body)
+                                                                Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = messageTextStyle)
                                                             }
                                                         }
                                                     }
                                                 } else {
                                                     val content = row.text
                                                     val cachedMarkdown = parsedMessages[item.key]
-                                                    val parsedMarkdown = if (item.key == newestKey && newestMarkdownState != null) {
+                                                    val parsedMarkdown = if (item.key == newestRowKey && newestMarkdownState != null) {
                                                         newestMarkdownState
                                                     } else if (cachedMarkdown?.content == content) {
                                                         cachedMarkdown
@@ -555,16 +562,16 @@ fun ChatContent(
                                                             animations = markdownAnimations(animateTextSize = { this }),
                                                             dimens = markdownDimens(codeBackgroundCornerSize = 8.dp),
                                                             typography = markdownTypography(
-                                                                h1 = body.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
-                                                                h2 = body.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
-                                                                h3 = body.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-                                                                h4 = body.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-                                                                h5 = body.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
-                                                                h6 = body.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-                                                                text = body,
-                                                                paragraph = body,
-                                                                inlineCode = body,
-                                                                code = body.copy(fontFamily = FontFamily.Monospace),
+                                                                h1 = messageTextStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
+                                                                h2 = messageTextStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
+                                                                h3 = messageTextStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
+                                                                h4 = messageTextStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
+                                                                h5 = messageTextStyle.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
+                                                                h6 = messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
+                                                                text = messageTextStyle,
+                                                                paragraph = messageTextStyle,
+                                                                inlineCode = messageTextStyle,
+                                                                code = messageTextStyle.copy(fontFamily = FontFamily.Monospace),
                                                             ),
                                                             modifier = Modifier.fillMaxWidth().onPlaced {
                                                                 if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
@@ -579,36 +586,36 @@ fun ChatContent(
                                             is ChatRow.Image -> Box(Modifier.fillMaxWidth(), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
                                                 ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)).onPlaced { coordinates ->
                                                     if (row.role == ChatRole.User) measuredMessages[item.key] = row.image.path to coordinates.size.height
-                                                    submittedPlacement?.takeIf { row.role == ChatRole.User && it.key == item.key && it.bubbleHeight != coordinates.size.height }?.let {
+                                                    submittedPlacement?.takeIf { row.role == ChatRole.User && it.turnKey == item.key && it.bubbleHeight != coordinates.size.height }?.let {
                                                         submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
                                                     }
                                                 }, backgroundColor = MaterialTheme.colorScheme.background)
                                             }
-                                            is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshots[item.key])
+                                            is ChatRow.Tools -> ToolTimeline(row.tools, precedingScreenshotToolsByRow[item.key])
                                         }
                                     }
                                 }
                             }
                         }
-                        if (state.hasOlderMessages && warmingUp) {
-                            item(key = "history-loading") { HistoryStatus(state, loadOlder) }
+                        if (conversation.hasOlderMessages && useReverseHistoryLayout) {
+                            item(key = "history-loading") { HistoryStatus(conversation, onLoadOlderMessages) }
                         }
 
                     }
                 }
-                LoadingLayer(loading || ui.composer.importingImage, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
+                LoadingLayer(showConversationLoading || screenState.composer.attachmentImportInProgress, Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
             }
         }
     }
 }
 
 @Composable
-private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
+private fun HistoryStatus(conversation: ChatState, onLoadOlderMessages: () -> Unit) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        if (state.historyError != null) {
+        if (conversation.historyError != null) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(state.historyError, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = onLoadOlder) { Text("Retry") }
+                Text(conversation.historyError, color = MaterialTheme.colorScheme.error)
+                TextButton(onClick = onLoadOlderMessages) { Text("Retry") }
             }
         }
     }
@@ -620,14 +627,14 @@ private fun HistoryStatus(state: ChatState, onLoadOlder: () -> Unit) {
 private fun ChatBody(
     modifier: Modifier,
     topBar: @Composable () -> Unit,
-    composer: @Composable () -> Unit,
-    history: @Composable (Dp, Dp) -> Unit,
+    composerContent: @Composable () -> Unit,
+    historyContent: @Composable (Dp, Dp) -> Unit,
 ) {
     SubcomposeLayout(modifier) { constraints ->
         val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))
-        val input = subcompose("composer", composer).single().measure(constraints.copy(minHeight = 0))
+        val input = subcompose("composer", composerContent).single().measure(constraints.copy(minHeight = 0))
         val content = subcompose("history") {
-            history(header.height.toDp() + 16.dp, input.height.toDp() + 16.dp)
+            historyContent(header.height.toDp() + 16.dp, input.height.toDp() + 16.dp)
         }.single().measure(constraints)
         layout(constraints.maxWidth, constraints.maxHeight) {
             content.placeRelative(0, 0)

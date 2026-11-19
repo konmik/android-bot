@@ -59,14 +59,14 @@ private data class ToolStep(
     val label: String,
     val kind: ToolStepKind,
     val image: ChatImage? = null,
-    val click: Pair<Float, Float>? = null,
-    val type: String = tool.name,
+    val normalizedClickPosition: Pair<Float, Float>? = null,
+    val groupingKey: String = tool.name,
 )
 
-private data class ToolImage(val image: ChatImage, val click: Pair<Float, Float>? = null)
+private data class ToolImage(val image: ChatImage, val normalizedClickPosition: Pair<Float, Float>? = null)
 
 private fun ToolStep.callLabel(): String {
-    val arguments = objectValue(tool.arguments)
+    val arguments = parseJsonObject(tool.arguments)
     return when (tool.name) {
         "read", "write", "edit" -> arguments?.text("path")?.substringAfterLast('/')?.substringAfterLast('\\')
         "bash" -> arguments?.text("command")
@@ -76,7 +76,7 @@ private fun ToolStep.callLabel(): String {
     }?.takeIf { it.isNotBlank() } ?: label
 }
 
-private fun objectValue(value: String?): JsonObject? = value?.let {
+private fun parseJsonObject(value: String?): JsonObject? = value?.let {
     when (val parsed = captureResult("Invalid tool details.") { Json.parseToJsonElement(it) as? JsonObject }) {
         is Result.Success -> parsed.value
         is Result.Failure -> null
@@ -85,25 +85,25 @@ private fun objectValue(value: String?): JsonObject? = value?.let {
 
 private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.content
 
-private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): List<ToolStep> = buildList {
-    var preceding = precedingScreenshot
+private fun toolSteps(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?): List<ToolStep> = buildList {
+    var previousScreenshotTool = precedingScreenshotTool
     for (tool in tools) {
-        val arguments = objectValue(tool.arguments)
+        val arguments = parseJsonObject(tool.arguments)
         if (tool.name == "phone" && arguments?.containsKey("apps") == true) {
-            add(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, type = "phone:apps"))
+            add(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, groupingKey = "phone:apps"))
         } else if (tool.name == "phone" && (arguments != null || tool.images.isNotEmpty())) {
             val actions = (arguments?.get("actions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
             for ((index, action) in actions.withIndex()) {
                 val command = action.text("command")
                 val x = (action["x"] as? JsonPrimitive)?.floatOrNull
                 val y = (action["y"] as? JsonPrimitive)?.floatOrNull
-                val source = preceding
-                val screenshot = (objectValue(source?.output)?.get("results") as? JsonArray)
+                val screenshotTool = previousScreenshotTool
+                val screenshot = (parseJsonObject(screenshotTool?.output)?.get("results") as? JsonArray)
                     ?.filterIsInstance<JsonObject>()?.lastOrNull { it.text("command") == "screenshot" }
                     ?.get("result") as? JsonObject
                 val width = (screenshot?.get("width") as? JsonPrimitive)?.floatOrNull
                 val height = (screenshot?.get("height") as? JsonPrimitive)?.floatOrNull
-                val click = if (x != null && y != null && width != null && height != null && width > 0 && height > 0) {
+                val normalizedClickPosition = if (x != null && y != null && width != null && height != null && width > 0 && height > 0) {
                     (x / width) to (y / height)
                 } else null
                 val label = when (command) {
@@ -118,10 +118,10 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
                     else -> "Phone action"
                 }
                 add(ToolStep(tool, index, label, if (command == "tap") ToolStepKind.Click else ToolStepKind.Phone,
-                    if (command == "tap") source?.images?.firstOrNull() else null, click, "phone:$command"))
+                    if (command == "tap") screenshotTool?.images?.firstOrNull() else null, normalizedClickPosition, "phone:$command"))
             }
             if ((arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull != false || tool.images.isNotEmpty()) {
-                add(ToolStep(tool, actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), type = "phone:screenshot"))
+                add(ToolStep(tool, actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
             }
             if (actions.isEmpty() && (arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull == false && tool.images.isEmpty()) {
                 add(ToolStep(tool, 0, "Phone", ToolStepKind.Phone))
@@ -139,18 +139,18 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshot: ChatTool?): Li
             }
             add(ToolStep(tool, 0, label, ToolStepKind.Command))
         }
-        if (tool.name == "phone" && tool.images.isNotEmpty()) preceding = tool
+        if (tool.name == "phone" && tool.images.isNotEmpty()) previousScreenshotTool = tool
     }
 }
 
 @Composable
-fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
-    val steps = remember(tools, precedingScreenshot) { toolSteps(tools, precedingScreenshot) }
+fun ToolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?) {
+    val steps = remember(tools, precedingScreenshotTool) { toolSteps(tools, precedingScreenshotTool) }
     val groups = remember(steps) {
         buildList<MutableList<ToolStep>> {
             for (step in steps) {
                 val group = lastOrNull()
-                if (group?.lastOrNull()?.type == step.type) group.add(step)
+                if (group?.lastOrNull()?.groupingKey == step.groupingKey) group.add(step)
                 else add(mutableListOf(step))
             }
         }
@@ -232,7 +232,7 @@ fun ToolTimeline(tools: List<ChatTool>, precedingScreenshot: ChatTool?) {
             Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(12.dp)) {
                     TextButton(onClick = { selectedImage = null }) { Text("Close preview") }
-                    ToolScreenshot(selection.image, selection.click, Modifier.fillMaxWidth().heightIn(max = 600.dp))
+                    ToolScreenshot(selection.image, selection.normalizedClickPosition, Modifier.fillMaxWidth().heightIn(max = 600.dp))
                 }
             }
         }
@@ -249,10 +249,10 @@ private fun ToolStepHeader(
     groupedCall: Boolean = false,
     statusText: String? = null,
     groupedBlock: Boolean = false,
-    onExpand: () -> Unit,
+    onToggleExpansion: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable { onExpand() }.heightIn(min = if (groupedCall) 40.dp else if (groupedBlock) 53.dp else 48.dp)
+        Modifier.fillMaxWidth().clickable { onToggleExpansion() }.heightIn(min = if (groupedCall) 40.dp else if (groupedBlock) 53.dp else 48.dp)
             .padding(start = if (groupedCall) 45.dp else 12.dp, end = if (groupedCall) 22.dp else 12.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -300,14 +300,14 @@ private fun ToolStepHeader(
 }
 
 @Composable
-private fun ToolStepRow(step: ToolStep, expanded: Boolean, onExpand: () -> Unit, onSelectImage: (ToolImage) -> Unit, groupedCall: Boolean = false, groupedBlock: Boolean = false) {
+private fun ToolStepRow(step: ToolStep, expanded: Boolean, onToggleExpansion: () -> Unit, onSelectImage: (ToolImage) -> Unit, groupedCall: Boolean = false, groupedBlock: Boolean = false) {
     Column(Modifier.fillMaxWidth()) {
         ToolStepHeader(step, if (groupedCall) step.callLabel() else step.label, step.tool.status, expanded,
-            groupedCall = groupedCall, groupedBlock = groupedBlock, onExpand = onExpand)
+            groupedCall = groupedCall, groupedBlock = groupedBlock, onToggleExpansion = onToggleExpansion)
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 step.image?.let { image ->
-                    TextButton(onClick = { onSelectImage(ToolImage(image, step.click)) }) {
+                    TextButton(onClick = { onSelectImage(ToolImage(image, step.normalizedClickPosition)) }) {
                         Text(if (step.kind == ToolStepKind.Click) "View click" else "Open screenshot")
                     }
                     if (step.kind == ToolStepKind.Screenshot) {

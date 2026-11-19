@@ -28,16 +28,16 @@ class DefaultChatRoute(
     private val projectFolder = savedState.get<String>("project-folder")
     private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
     val state = mutableState.asStateFlow()
-    private var opening: Job? = null
-    private var entered = false
+    private var openProjectJob: Job? = null
+    private var setupWasReady = false
 
     init {
         scope.launch {
             readiness.state.collect { setup ->
-                if (setup is SetupReady) entered = true
-                else if (entered || setup is SetupPartial && setup.permissions.missing.isNotEmpty()) {
-                    opening?.cancel()
-                    mutableState.update { it.copy(setupRequired = true, loading = false) }
+                if (setup is SetupReady) setupWasReady = true
+                else if (setupWasReady || setup is SetupPartial && setup.permissions.missing.isNotEmpty()) {
+                    openProjectJob?.cancel()
+                    mutableState.update { it.copy(setupRequired = true, isOpeningProject = false) }
                 }
             }
         }
@@ -45,20 +45,20 @@ class DefaultChatRoute(
 
     fun resume() {
         if (state.value.setupRequired) return
-        opening?.cancel()
-        mutableState.update { it.copy(loading = true, error = null) }
-        opening = scope.launch {
+        openProjectJob?.cancel()
+        mutableState.update { it.copy(isOpeningProject = true, error = null) }
+        openProjectJob = scope.launch {
             try {
-                search.load().getOrElse { message -> mutableState.update { it.copy(loading = false, error = message) }; return@launch }
+                search.load().getOrElse { message -> mutableState.update { it.copy(isOpeningProject = false, error = message) }; return@launch }
                 readiness.awaitReady()
-                val cwd = sessions.select(projectFolder).getOrElse { message -> mutableState.update { it.copy(loading = false, error = message) }; return@launch }
+                val cwd = sessions.select(projectFolder).getOrElse { message -> mutableState.update { it.copy(isOpeningProject = false, error = message) }; return@launch }
                 currentCoroutineContext().ensureActive()
                 if (state.value.setupRequired) return@launch
-                mutableState.update { it.copy(cwd = cwd, loading = false, error = null) }
+                mutableState.update { it.copy(cwd = cwd, isOpeningProject = false, error = null) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                mutableState.update { it.copy(loading = false, error = error.message ?: "Could not open the project.") }
+                mutableState.update { it.copy(isOpeningProject = false, error = error.message ?: "Could not open the project.") }
             }
         }
     }

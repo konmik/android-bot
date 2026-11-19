@@ -99,7 +99,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 
 fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestComponents,
     actions: ProjectSession,
-    route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(cwd = cwd, loading = false, routeId = "fixture")),
+    route: StateFlow<ChatRouteState> = MutableStateFlow(ChatRouteState(cwd = cwd, isOpeningProject = false, routeId = "fixture")),
     dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
     hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),

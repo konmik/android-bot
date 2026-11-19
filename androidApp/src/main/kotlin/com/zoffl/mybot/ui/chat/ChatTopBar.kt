@@ -40,9 +40,9 @@ fun ChatTopBar(
     activityMessage: String?,
     thinkingLevel: ThinkingLevel,
     title: String,
-    notice: String?,
+    bannerMessage: String?,
     onBack: () -> Unit,
-    responding: Boolean,
+    showStopButton: Boolean,
     canStop: Boolean,
     canClear: Boolean,
     onStop: () -> Unit,
@@ -100,7 +100,7 @@ fun ChatTopBar(
                     )
                 }
             }
-            if (responding) {
+            if (showStopButton) {
                 Surface(shape = shape, color = MaterialTheme.colorScheme.errorContainer, shadowElevation = 2.dp) {
                     IconButton(onClick = onStop, enabled = canStop, modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
@@ -115,6 +115,6 @@ fun ChatTopBar(
                 }
             }
         }
-        notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        bannerMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

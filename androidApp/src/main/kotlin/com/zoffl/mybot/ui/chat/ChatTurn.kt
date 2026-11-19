@@ -6,20 +6,20 @@ import com.zoffl.mybot.stateful.chat.ChatState
 
 data class ChatTurn(val key: String, val rows: List<ChatItem>)
 
-fun chatTurns(state: ChatState, historyBoundary: String?): List<ChatTurn> {
-    val userMessages = state.messages.mapIndexedNotNull { index, message ->
+fun chatTurns(conversation: ChatState, historyBoundaryRowKey: String?): List<ChatTurn> {
+    val userMessageKeys = conversation.messages.mapIndexedNotNull { index, message ->
         if (message.role == ChatRole.User) message.id?.let { "message:$it" } ?: "local:$index" else null
     }.toSet()
     val turns = mutableListOf<ChatTurn>()
     var rows = mutableListOf<ChatItem>()
-    var userMessage: String? = null
-    for (item in state.items) {
+    var previousUserMessageKey: String? = null
+    for (item in conversation.items) {
         val messageKey = item.key.substringBeforeLast(':').substringBeforeLast(':')
-        val startsUserTurn = messageKey in userMessages && messageKey != userMessage
-        if (startsUserTurn || item.key == historyBoundary) {
+        val startsUserTurn = messageKey in userMessageKeys && messageKey != previousUserMessageKey
+        if (startsUserTurn || item.key == historyBoundaryRowKey) {
             if (rows.isNotEmpty()) turns.add(ChatTurn(rows.first().key, rows))
             rows = mutableListOf()
-            if (startsUserTurn) userMessage = messageKey
+            if (startsUserTurn) previousUserMessageKey = messageKey
         }
         rows.add(item)
     }

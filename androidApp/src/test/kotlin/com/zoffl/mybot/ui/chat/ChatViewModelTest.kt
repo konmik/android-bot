@@ -101,7 +101,7 @@ class ChatViewModelTest {
         model.clearChat()
         runCurrent()
         assertEquals(listOf(ChatControl.Clear), actions)
-        assertEquals("Control failed.", model.state.value.notice)
+        assertEquals("Control failed.", model.state.value.routeOrOperationError)
         assertEquals("Keep the failed clear draft", model.state.value.composer.prompt.text)
         state.value = state.value.copy(chat = state.value.chat.copy(pendingControl = ChatControl.Clear))
         assertFalse(model.state.value.canSubmit)
@@ -156,7 +156,7 @@ class ChatViewModelTest {
     @Test
     fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
         val service = steeringComponents()
-        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", loading = false, routeId = "fixture"))
+        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", isOpeningProject = false, routeId = "fixture"))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}), route = route)
         assertFalse(model.state.value.canSteer)
@@ -164,7 +164,7 @@ class ChatViewModelTest {
         assertFalse(model.state.value.canSteer)
         model.editPrompt(ChatDraftPrompt("Use a smaller change"))
         assertTrue(model.state.value.canSteer)
-        assertFalse(model.canSubmit())
+        assertFalse(model.canSubmitNow())
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Ready, ChatPhase.Failed)) {
             service.update { it.copy(chat = it.chat.copy(phase = phase)) }
             assertFalse(model.state.value.canSteer)
@@ -173,9 +173,9 @@ class ChatViewModelTest {
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, agentBusy = false)) }
         assertFalse(model.state.value.canSteer)
         service.update { it.copy(chat = it.chat.copy(agentBusy = true)) }
-        route.value = route.value.copy(loading = true)
+        route.value = route.value.copy(isOpeningProject = true)
         assertFalse(model.state.value.canSteer)
-        route.value = route.value.copy(loading = false, setupRequired = true)
+        route.value = route.value.copy(isOpeningProject = false, setupRequired = true)
         assertFalse(model.state.value.canSteer)
         route.value = route.value.copy(setupRequired = false)
         assertTrue(model.state.value.canSteer)
@@ -319,7 +319,7 @@ class ChatViewModelTest {
         assertTrue(first.await())
         assertEquals(listOf("First draft"), prompts)
         assertEquals("Later draft", model.state.value.composer.prompt.text)
-        assertTrue(model.canSubmit())
+        assertTrue(model.canSubmitNow())
     }
 
     @Test
@@ -367,9 +367,9 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, { _, _ -> accepted.await(); true }, {}))
         model.editPrompt(ChatDraftPrompt("Keep draft"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
-        assertFalse(model.canSubmit())
+        assertFalse(model.canSubmitNow())
         first.cancelAndJoin()
-        assertTrue(model.canSubmit())
+        assertTrue(model.canSubmitNow())
         accepted.complete(Unit)
         assertTrue(model.submit())
         assertEquals("", model.state.value.composer.prompt.text)
@@ -484,7 +484,7 @@ class ChatViewModelTest {
         store.clear()
         val reopened = createChatViewModel(saved, "/projects/first", service, actions = mockChatActions({}, null, {}))
         assertEquals(ChatDraftPrompt("Retained draft", TextRange(3)), reopened.state.value.composer.prompt)
-        assertFalse(reopened.state.value.composer.importingImage)
+        assertFalse(reopened.state.value.composer.attachmentImportInProgress)
     }
 
     @Test
@@ -645,7 +645,7 @@ class ChatViewModelTest {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
         val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         model.editPrompt(ChatDraftPrompt("Retired draft"))
-        model.leave(discardSession = true)
+        model.onChatContentDisposed(discardDraft = true)
 
         val retired = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertEquals("", retired.state.value.composer.prompt.text)
@@ -683,9 +683,9 @@ class ChatViewModelTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt(ChatDraftPrompt("Keep this draft"))
-            assertTrue(model.canSubmit())
+            assertTrue(model.canSubmitNow())
             service.device.value = Readiness.NotSetUp
-            assertFalse(model.canSubmit())
+            assertFalse(model.canSubmitNow())
             assertFalse(model.submit())
             model.loadOlder()
             assertEquals(0, sent)

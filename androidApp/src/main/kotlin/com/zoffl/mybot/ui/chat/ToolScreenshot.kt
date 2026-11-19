@@ -26,29 +26,29 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 @Composable
 fun ToolScreenshot(
     image: ChatImage,
-    click: Pair<Float, Float>?,
+    normalizedClickPosition: Pair<Float, Float>?,
     modifier: Modifier,
     model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", extras = viewModelArguments { putString("image-path", image.path); putString("mime-type", image.mimeType); putBoolean("full-size", true) }),
 ) {
-    val state by model.state.collectAsState()
-    val decoded = state.bitmap
+    val imageState by model.state.collectAsState()
+    val bitmap = imageState.bitmap
     val markerColor = MaterialTheme.colorScheme.primary
     Box(modifier.height(560.dp), contentAlignment = Alignment.Center) {
-        if (decoded != null) {
-            Image(decoded, contentDescription = "Device screenshot", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
-            if (click != null) {
+        if (bitmap != null) {
+            Image(bitmap, contentDescription = "Device screenshot", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            if (normalizedClickPosition != null) {
                 Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
-                    val scale = minOf(size.width / decoded.width, size.height / decoded.height)
-                    val width = decoded.width * scale
-                    val height = decoded.height * scale
-                    val center = Offset((size.width - width) / 2 + click.first * width, (size.height - height) / 2 + click.second * height)
+                    val scale = minOf(size.width / bitmap.width, size.height / bitmap.height)
+                    val width = bitmap.width * scale
+                    val height = bitmap.height * scale
+                    val center = Offset((size.width - width) / 2 + normalizedClickPosition.first * width, (size.height - height) / 2 + normalizedClickPosition.second * height)
                     drawCircle(markerColor.copy(alpha = 0.22f), 12.dp.toPx(), center)
                     drawCircle(markerColor, 12.dp.toPx(), center, style = Stroke(2.dp.toPx()))
                     drawCircle(markerColor, 3.dp.toPx(), center)
                 }
             }
         }
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        LoadingLayer(state.loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surface)
+        imageState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LoadingLayer(imageState.isLoadingImage, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surface)
     }
 }

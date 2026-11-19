@@ -70,16 +70,16 @@ class ChatAttachmentLifecycleTest {
             loads++
             Result.Success(image)
         }
-        model.enter()
-        model.leave()
+        model.onChatContentShown()
+        model.onChatContentDisposed()
         model.clearChat()
-        model.pickedImage(picked)
+        model.onImagePicked(picked)
         runCurrent()
         assertEquals(0, loads)
         assertTrue(model.state.value.draft.attachments.isEmpty())
-        model.enter()
+        model.onChatContentShown()
         model.clearChat()
-        model.pickedImage(picked)
+        model.onImagePicked(picked)
         runCurrent()
         assertEquals(1, loads)
         assertEquals(listOf(image), model.state.value.draft.attachments)
@@ -93,9 +93,9 @@ class ChatAttachmentLifecycleTest {
             loads++
             Result.Success(image)
         }
-        model.enter()
-        model.leave()
-        model.cameraResult(capture.path, true)
+        model.onChatContentShown()
+        model.onChatContentDisposed()
+        model.onCameraResult(capture.path, true)
         runCurrent()
 
         assertEquals(0, loads)
@@ -112,19 +112,19 @@ class ChatAttachmentLifecycleTest {
             assertEquals(Uri.fromFile(capture), it)
             Result.Success(imported.await())
         }
-        model.enter()
-        model.cameraResult(capture.path, true)
-        model.leave(recreating = true)
+        model.onChatContentShown()
+        model.onCameraResult(capture.path, true)
+        model.onChatContentDisposed(recreatingActivity = true)
         runCurrent()
 
         assertTrue(capture.exists())
-        assertTrue(model.state.value.importingImage)
-        model.enter()
+        assertTrue(model.state.value.hasActiveAttachmentImport)
+        model.onChatContentShown()
         imported.complete(image)
         runCurrent()
 
         assertEquals(listOf(image), model.state.value.draft.attachments)
-        assertFalse(model.state.value.importingImage)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
         assertFalse(capture.exists())
     }
 
@@ -132,13 +132,13 @@ class ChatAttachmentLifecycleTest {
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
         val model = chat { awaitCancellation() }
-        model.enter()
-        model.cameraResult(capture.path, true)
-        model.leave()
+        model.onChatContentShown()
+        model.onCameraResult(capture.path, true)
+        model.onChatContentDisposed()
         runCurrent()
 
         assertFalse(capture.exists())
-        assertFalse(model.state.value.importingImage)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
         assertTrue(model.state.value.draft.attachments.isEmpty())
     }
 
@@ -155,22 +155,22 @@ class ChatAttachmentLifecycleTest {
                 else -> error("Unexpected image URI")
             }
         }
-        model.enter()
-        model.pickedImage(previousUri)
+        model.onChatContentShown()
+        model.onImagePicked(previousUri)
         runCurrent()
-        model.leave()
-        model.enter()
-        model.pickedImage(currentUri)
+        model.onChatContentDisposed()
+        model.onChatContentShown()
+        model.onImagePicked(currentUri)
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()
 
-        assertTrue(model.state.value.importingImage)
+        assertTrue(model.state.value.hasActiveAttachmentImport)
         assertTrue(model.state.value.draft.attachments.isEmpty())
 
         current.complete(image)
         runCurrent()
-        assertFalse(model.state.value.importingImage)
+        assertFalse(model.state.value.hasActiveAttachmentImport)
         assertEquals(listOf(image), model.state.value.draft.attachments)
     }
 }

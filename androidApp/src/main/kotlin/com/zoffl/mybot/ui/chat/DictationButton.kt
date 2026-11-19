@@ -21,22 +21,22 @@ fun DictationButton(
     phase: DictationPhase,
     enabled: Boolean,
     onToggle: () -> Unit,
-    onResumed: (Boolean) -> Unit,
+    onScreenResumedChanged: (Boolean) -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(onResumed, lifecycle) {
-        onResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    DisposableEffect(onScreenResumedChanged, lifecycle) {
+        onScreenResumedChanged(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> onResumed(true)
-                Lifecycle.Event.ON_PAUSE -> onResumed(false)
+                Lifecycle.Event.ON_RESUME -> onScreenResumedChanged(true)
+                Lifecycle.Event.ON_PAUSE -> onScreenResumedChanged(false)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            onResumed(false)
+            onScreenResumedChanged(false)
         }
     }
     IconButton(

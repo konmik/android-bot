@@ -37,85 +37,84 @@ import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
-fun AttachmentPicker(
+fun ImageAttachmentMenu(
     routeId: String?,
     cwd: String?,
     enabled: Boolean,
-    composer: ChatComposerState,
+    composerState: ChatComposerState,
     viewModel: ChatViewModel,
-    lastClearId: String?,
+    lastChatClearId: String?,
 ): Unit = key(routeId, cwd) {
-    var expanded by remember { mutableStateOf(false) }
-    var pickerPending by rememberSaveable { mutableStateOf(false) }
-    var cameraPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var observedClearId by rememberSaveable { mutableStateOf(lastClearId) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }
+    var pendingCameraOutputPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var handledChatClearId by rememberSaveable { mutableStateOf(lastChatClearId) }
     val activity = LocalActivity.current
 
-    fun discardPendingRequests() {
-        val path = cameraPath
-        cameraPath = null
-        pickerPending = false
-        if (path != null) viewModel.cameraResult(path, taken = false)
+    fun discardPendingAttachmentRequests() {
+        val outputPath = pendingCameraOutputPath
+        pendingCameraOutputPath = null
+        awaitingImagePickerResult = false
+        if (outputPath != null) viewModel.onCameraResult(outputPath, photoTaken = false)
     }
 
-    fun discardClearedRequests() {
-        val clearId = viewModel.state.value.lastClearId ?: return
-        if (clearId == observedClearId) return
-        observedClearId = clearId
-        discardPendingRequests()
+    fun discardRequestsAfterChatClear() {
+        val chatClearId = viewModel.state.value.lastChatClearId ?: return
+        if (chatClearId == handledChatClearId) return
+        handledChatClearId = chatClearId
+        discardPendingAttachmentRequests()
     }
 
-    LaunchedEffect(lastClearId) { discardClearedRequests() }
+    LaunchedEffect(lastChatClearId) { discardRequestsAfterChatClear() }
     DisposableEffect(viewModel, activity) {
         onDispose {
-            if (activity?.isChangingConfigurations != true) discardPendingRequests()
+            if (activity?.isChangingConfigurations != true) discardPendingAttachmentRequests()
         }
     }
-    val busy = composer.importingImage
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        discardClearedRequests()
-        val pending = pickerPending
-        pickerPending = false
-        if (pending && uri != null) viewModel.pickedImage(uri)
+    val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        discardRequestsAfterChatClear()
+        val wasAwaitingPickerResult = awaitingImagePickerResult
+        awaitingImagePickerResult = false
+        if (wasAwaitingPickerResult && uri != null) viewModel.onImagePicked(uri)
     }
-    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
-        discardClearedRequests()
-        val path = cameraPath
-        cameraPath = null
-        if (path != null) viewModel.cameraResult(path, taken)
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
+        discardRequestsAfterChatClear()
+        val outputPath = pendingCameraOutputPath
+        pendingCameraOutputPath = null
+        if (outputPath != null) viewModel.onCameraResult(outputPath, photoTaken)
     }
     Box {
-        IconButton(onClick = { expanded = true }, enabled = enabled && !busy && cwd != null, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = { menuExpanded = true }, enabled = enabled && !composerState.attachmentImportInProgress && cwd != null, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = "Attach image")
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
-                expanded = false
-                discardClearedRequests()
-                pickerPending = true
+                menuExpanded = false
+                discardRequestsAfterChatClear()
+                awaitingImagePickerResult = true
                 try {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 } catch (failure: Exception) {
-                    pickerPending = false
-                    viewModel.imagePickerLaunchFailed(failure.message)
+                    awaitingImagePickerResult = false
+                    viewModel.onImagePickerLaunchFailed(failure.message)
                 }
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
-                expanded = false
-                discardClearedRequests()
-                if (cameraPath != null) return@DropdownMenuItem
-                val capture = viewModel.requestCamera() ?: return@DropdownMenuItem
-                cameraPath = capture.path
+                menuExpanded = false
+                discardRequestsAfterChatClear()
+                if (pendingCameraOutputPath != null) return@DropdownMenuItem
+                val captureTarget = viewModel.prepareCameraCapture() ?: return@DropdownMenuItem
+                pendingCameraOutputPath = captureTarget.path
                 try {
-                    camera.launch(capture.uri)
+                    cameraLauncher.launch(captureTarget.uri)
                 } catch (failure: Exception) {
-                    cameraPath = null
-                    viewModel.cameraLaunchFailed(capture.path, failure.message)
+                    pendingCameraOutputPath = null
+                    viewModel.onCameraLaunchFailed(captureTarget.path, failure.message)
                 }
             })
         }
     }
-    composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    composerState.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable
@@ -125,11 +124,11 @@ fun ChatImagePreview(
     backgroundColor: Color,
     model: ChatImageViewModel = koinViewModel(key = "image-preview-${image.path}", extras = viewModelArguments { putString("image-path", image.path); putString("mime-type", image.mimeType) }),
 ) {
-    val state by model.state.collectAsState()
-    val bitmap = state.bitmap
+    val imageState by model.state.collectAsState()
+    val bitmap = imageState.bitmap
     Box(modifier.size(width = 320.dp, height = 240.dp), contentAlignment = Alignment.Center) {
         if (bitmap != null) Image(bitmap, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        LoadingLayer(state.loading, Modifier.matchParentSize(), backgroundColor = backgroundColor)
+        imageState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        LoadingLayer(imageState.isLoadingImage, Modifier.matchParentSize(), backgroundColor = backgroundColor)
     }
 }
