@@ -170,7 +170,7 @@ fun ChatContent(
     }
     val actionScope = rememberCoroutineScope()
     val submit: () -> Unit = {
-        actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
+        if (ui.canSubmit) actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
     }
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {

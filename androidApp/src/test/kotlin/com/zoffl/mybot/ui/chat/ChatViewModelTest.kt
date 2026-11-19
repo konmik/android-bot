@@ -121,7 +121,6 @@ class ChatViewModelTest {
                 model.editPrompt(TextFieldValue("Original draft"))
                 val clearing = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.clearChat() }
                 assertFalse(model.state.value.assertSuccess().canClear)
-                assertFalse(model.clearChat())
                 if (editDuringClear) model.editPrompt(TextFieldValue("Later draft"))
                 clearing.cancelAndJoin()
                 receipt.complete(true)
@@ -194,7 +193,6 @@ class ChatViewModelTest {
         model.editPrompt(TextFieldValue("First instruction"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.steer() }
         assertFalse(model.state.value.assertSuccess().canSteer)
-        assertFalse(model.steer())
         model.editPrompt(TextFieldValue("Later instruction"))
         accepted.complete(Unit)
         assertTrue(first.await())
@@ -237,14 +235,50 @@ class ChatViewModelTest {
         }, {}))
         model.editPrompt(TextFieldValue("First draft"))
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
-        assertFalse(model.canSubmit())
-        assertFalse(model.submit())
+        assertFalse(model.state.value.assertSuccess().canSubmit)
         model.editPrompt(TextFieldValue("Later draft"))
         accepted.complete(Unit)
         assertTrue(first.await())
         assertEquals(listOf("First draft"), prompts)
         assertEquals("Later draft", model.state.value.assertSuccess().composer.prompt.text)
         assertTrue(model.canSubmit())
+    }
+
+    @Test
+    fun clearWaitsForSubmissionAndRechecksAvailabilityWhileStopCanRun() = runTest {
+        val service = steeringComponents()
+        service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready, agentBusy = false)) }
+        val accepted = CompletableDeferred<Unit>()
+        val controls = mutableListOf<ChatControl>()
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
+            actions = mockChatActions({ accepted.await() }, null, {}, control = { controls.add(it); true }))
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            model.editPrompt(TextFieldValue("Send first"))
+            val sending = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
+            assertFalse(model.state.value.assertSuccess().canSubmit)
+            assertTrue(model.state.value.assertSuccess().canClear)
+
+            val clearing = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.clearChat() }
+            runCurrent()
+            assertFalse(clearing.isCompleted)
+            assertFalse(model.state.value.assertSuccess().canClear)
+            assertTrue(controls.isEmpty())
+
+            service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Responding, agentBusy = true) }
+            assertTrue(model.state.value.assertSuccess().canStop)
+            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.stop() }
+            runCurrent()
+            assertTrue(stopping.isCompleted)
+            assertTrue(stopping.await())
+            assertFalse(sending.isCompleted)
+            assertEquals(listOf(ChatControl.Stop), controls)
+
+            accepted.complete(Unit)
+            assertTrue(sending.await())
+            assertFalse(clearing.await())
+            assertEquals(listOf(ChatControl.Stop), controls)
+        } finally { store.clear() }
     }
 
     @Test

@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -34,11 +35,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class ChatComposerState(
     val prompt: TextFieldValue = TextFieldValue(),
@@ -66,9 +68,13 @@ data class ChatUiState(
 private data class ChatDependencies(val chat: ChatState, val sessions: ProjectChatsState, val route: ChatRouteState,
     val scheduled: Int, val pending: Boolean, val available: Boolean)
 
-private data class ChatOperationState(val active: ChatOperation? = null, val error: String? = null)
-
-private enum class ChatOperation { Send, Steer, Stop, Clear }
+private data class ChatOperationState(
+    val sending: Int = 0,
+    val steering: Int = 0,
+    val stopping: Int = 0,
+    val clearing: Int = 0,
+    val error: String? = null,
+)
 
 private data class ChatDictationState(val session: DictationState, val operation: ChatOperationState)
 
@@ -98,25 +104,26 @@ class ChatRouteViewModel(
 data class ChatComposerLaunch(val cwd: String, val routeId: String)
 
 class ChatViewModel(
-    savedState: SavedStateHandle,
-    sessions: ProjectChats,
-    private val readiness: SetupReadiness,
-    routes: ChatRouteRegistry,
-    dictations: DictationSessions,
-    private val microphone: AndroidMicrophonePermission,
-    camera: CameraCaptures,
+    savedStateHandle: SavedStateHandle,
+    projectChats: ProjectChats,
+    private val setupReadiness: SetupReadiness,
+    chatRouteRegistry: ChatRouteRegistry,
+    dictationSessions: DictationSessions,
+    private val androidMicrophonePermission: AndroidMicrophonePermission,
+    cameraCaptures: CameraCaptures,
 ) : ViewModel() {
-    private val cwd = savedState.get<String>("cwd")!!
-    private val routeId = savedState.get<String>("route-id")!!
-    private val projects = sessions.state
-    private val conversation = sessions.context(cwd)
-    private val chat = conversation.map { it.state }
-    private val route = routes[routeId].map { it.state }
-    private val draft = ChatDraft(savedState)
-    private val attachmentSession = ChatAttachmentSession(savedState, cwd, viewModelScope, draft, conversation, camera)
-    private val dictation = dictations.create()
-    private val operations = MutableStateFlow(ChatOperationState())
-    private val setup = readiness.state
+    private val cwd: String = savedStateHandle.get<String>("cwd")!!
+    private val routeId: String = savedStateHandle.get<String>("route-id")!!
+    private val projects: StateFlow<ProjectChatsState> = projectChats.state
+    private val conversation: Result<ProjectSession, String> = projectChats.context(cwd)
+    private val chat: Result<StateFlow<ProjectSessionState>, String> = conversation.map { it.state }
+    private val route: Result<StateFlow<ChatRouteState>, String> = chatRouteRegistry[routeId].map { it.state }
+    private val draft: ChatDraft = ChatDraft(savedStateHandle)
+    private val attachmentSession: ChatAttachmentSession = ChatAttachmentSession(savedStateHandle, cwd, viewModelScope, draft, conversation, cameraCaptures)
+    private val dictation: DictationSession = dictationSessions.create()
+    private val commandQueue: Mutex = Mutex()
+    private val operations: MutableStateFlow<ChatOperationState> = MutableStateFlow(ChatOperationState())
+    private val setup: StateFlow<SetupStatus> = setupReadiness.state
     private val dependencies: Flow<Result<ChatDependencies, String>> = chat.flatMap { chat ->
         route.map { route ->
             combine(chat, projects, route) { currentChat, currentSessions, currentRoute ->
@@ -159,23 +166,25 @@ class ChatViewModel(
     private fun screenState(context: Result<ChatDependencies, String>, draft: ChatDraftState,
         attachment: ChatAttachmentState, dictation: ChatDictationState, setup: SetupStatus): Result<ChatUiState, String> = context.map { context ->
         val composer = composerState(draft, attachment, dictation.session)
+        val progress = dictation.operation
         ChatUiState(
             chat = context.chat, projectName = context.sessions.projects.projects.find { it.cwd == cwd }?.name,
-            canAttachImages = dictation.operation.active == null && context.chat.pendingControl == null,
-            changingSession = context.route.loading, notice = context.route.error ?: dictation.operation.error,
+            canAttachImages = progress.sending == 0 && progress.steering == 0 && progress.stopping == 0 && progress.clearing == 0 &&
+                context.chat.pendingControl == null,
+            changingSession = context.route.loading, notice = context.route.error ?: progress.error,
             scheduled = context.scheduled,
             composer = composer,
-            canDictate = dictation.operation.active != ChatOperation.Clear && canDictate(context.chat, context.sessions.chat.cwd == cwd, context.route, setup is SetupReady),
-            canSubmit = dictation.operation.active == null && canSubmit(context, setup is SetupReady, composer),
-            canSteer = dictation.operation.active == null && canSubmit(context, setup is SetupReady, composer, ChatOperation.Steer),
-            canStop = dictation.operation.active == null && canControl(context, composer, ChatControl.Stop),
-            canClear = dictation.operation.active == null && canControl(context, composer, ChatControl.Clear),
+            canDictate = progress.clearing == 0 && canDictate(context.chat, context.sessions.chat.cwd == cwd, context.route, setup is SetupReady),
+            canSubmit = progress.sending == 0 && canSubmit(context, setup is SetupReady, composer),
+            canSteer = progress.steering == 0 && canSteer(context, setup is SetupReady, composer),
+            canStop = progress.stopping == 0 && canStop(context),
+            canClear = progress.clearing == 0 && canClear(context, composer),
         )
     }
 
     suspend fun loadOlder() {
         val current = currentDependencies().getOrElse { return }
-        if (readiness.canProceed() &&
+        if (setupReadiness.canProceed() &&
             current.sessions.chat.cwd == cwd && !current.route.loading && !current.route.setupRequired) conversation.getOrElse { return }.loadOlder().getOrElse { return }
     }
 
@@ -216,8 +225,8 @@ class ChatViewModel(
 
     private fun currentDictationEnabled(): Boolean {
         val current = currentDependencies().getOrElse { return false }
-        return operations.value.active != ChatOperation.Clear && canDictate(current.chat, current.sessions.chat.cwd == cwd, current.route,
-            readiness.canProceed())
+        return operations.value.clearing == 0 && canDictate(current.chat, current.sessions.chat.cwd == cwd, current.route,
+            setupReadiness.canProceed())
     }
 
     private fun setDictationEnabled(enabled: Boolean) {
@@ -228,7 +237,7 @@ class ChatViewModel(
         val enabled = currentDictationEnabled()
         setDictationEnabled(enabled)
         if (!enabled) return
-        dictation.toggle(microphone.granted())
+        dictation.toggle(androidMicrophonePermission.granted())
     }
 
     fun setDictationResumed(resumed: Boolean) {
@@ -236,86 +245,118 @@ class ChatViewModel(
         dictation.setResumed(resumed)
     }
 
-    private fun canSubmit(current: ChatDependencies, ready: Boolean,
-        composer: ChatComposerState, action: ChatOperation = ChatOperation.Send): Boolean {
-        val chat = current.chat
-        return current.available && ready && current.sessions.chat.cwd == cwd &&
-            !current.route.loading && !current.route.setupRequired && chat.pendingControl == null &&
+    private fun canSendPrompt(current: ChatDependencies, ready: Boolean, composer: ChatComposerState): Boolean =
+        current.available && ready && current.sessions.chat.cwd == cwd && !current.route.loading &&
+            !current.route.setupRequired && current.chat.pendingControl == null &&
             !composer.importingImage && !composer.dictation.busy &&
-            (action != ChatOperation.Send || current.scheduled == 0 && !current.pending) &&
-            (if (action == ChatOperation.Send) chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) else chat.phase == ChatPhase.Responding && chat.agentBusy) &&
             (composer.prompt.text.isNotBlank() || composer.attachments.isNotEmpty())
-    }
 
-    private fun currentCanSubmit(action: ChatOperation = ChatOperation.Send): Boolean {
+    private fun canSubmit(current: ChatDependencies, ready: Boolean, composer: ChatComposerState): Boolean =
+        canSendPrompt(current, ready, composer) && current.scheduled == 0 && !current.pending &&
+            current.chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready)
+
+    private fun canSteer(current: ChatDependencies, ready: Boolean, composer: ChatComposerState): Boolean =
+        canSendPrompt(current, ready, composer) && current.chat.phase == ChatPhase.Responding && current.chat.agentBusy
+
+    fun canSubmit(): Boolean {
         val current = currentDependencies().getOrElse { return false }
-        return canSubmit(current, readiness.canProceed(), composer, action)
+        return operations.value.sending == 0 && canSubmit(current, setupReadiness.canProceed(), composer)
     }
 
-    fun canSubmit(): Boolean = operations.value.active == null && currentCanSubmit()
-
-    suspend fun submit(): Boolean = submit(ChatOperation.Send)
-
-    suspend fun steer(): Boolean = submit(ChatOperation.Steer)
-
-    private suspend fun submit(action: ChatOperation): Boolean {
-        val previous = operations.getAndUpdate { if (it.active != null) it else it.copy(active = action, error = null) }
-        if (previous.active != null) return false
+    suspend fun submit(): Boolean {
+        val submitted = draft.state.value
+        operations.update { it.copy(sending = it.sending + 1) }
         try {
-            if (!currentCanSubmit(action)) return false
-            val submitted = draft.state.value
-            val target = conversation.getOrElse { return false }
-            val prompt = ChatPrompt(submitted.prompt.text, submitted.attachments)
-            val result = if (action == ChatOperation.Send) target.send(prompt) else target.steer(prompt)
-            val sent = result is Result.Success
-            if (result is Result.Failure) operations.update { it.copy(error = result.error) }
-            if (sent && draft.state.value === submitted) {
-                draft.save(TextFieldValue(), emptyList())
+            return commandQueue.withLock {
+                val current = currentDependencies().getOrElse { return false }
+                val composer = composerState(submitted, attachmentSession.state.value, dictation.state.value)
+                if (!canSubmit(current, setupReadiness.canProceed(), composer)) return false
+                val target = conversation.getOrElse { return false }
+                operations.update { it.copy(error = null) }
+                completeSubmission(target.send(ChatPrompt(submitted.prompt.text, submitted.attachments)), submitted)
             }
-            return sent
         } finally {
-            operations.update { it.copy(active = null) }
+            operations.update { it.copy(sending = it.sending - 1) }
         }
     }
 
-    private fun canControl(current: ChatDependencies, composer: ChatComposerState, action: ChatControl): Boolean {
-        if (!current.available || current.sessions.chat.cwd != cwd || current.route.loading || current.chat.pendingControl != null) return false
-        return when (action) {
-            ChatControl.Stop -> current.chat.phase == ChatPhase.Responding
-            ChatControl.Clear -> current.chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Ready) && !current.chat.agentBusy && !current.chat.loadingHistory &&
-                current.scheduled == 0 && !composer.importingImage && !composer.dictation.busy
+    suspend fun steer(): Boolean {
+        val submitted = draft.state.value
+        operations.update { it.copy(steering = it.steering + 1) }
+        try {
+            return commandQueue.withLock {
+                val current = currentDependencies().getOrElse { return false }
+                val composer = composerState(submitted, attachmentSession.state.value, dictation.state.value)
+                if (!canSteer(current, setupReadiness.canProceed(), composer)) return false
+                val target = conversation.getOrElse { return false }
+                operations.update { it.copy(error = null) }
+                completeSubmission(target.steer(ChatPrompt(submitted.prompt.text, submitted.attachments)), submitted)
+            }
+        } finally {
+            operations.update { it.copy(steering = it.steering - 1) }
         }
     }
 
-    suspend fun stop(): Boolean = control(ChatControl.Stop)
+    private fun completeSubmission(result: Result<Unit, String>, submitted: ChatDraftState): Boolean {
+        if (!recordResult(result)) return false
+        clearDraftIfCurrent(submitted)
+        return true
+    }
 
-    suspend fun clearChat(): Boolean = control(ChatControl.Clear)
+    private fun clearDraftIfCurrent(original: ChatDraftState) {
+        if (draft.state.value === original) draft.save(TextFieldValue(), emptyList())
+    }
 
-    private suspend fun control(action: ChatControl): Boolean = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
-        performControl(action)
+    private fun recordResult(result: Result<Unit, String>): Boolean = when (result) {
+        is Result.Success -> true
+        is Result.Failure -> {
+            operations.update { it.copy(error = result.error) }
+            false
+        }
+    }
+
+    private fun canControl(current: ChatDependencies): Boolean =
+        current.available && current.sessions.chat.cwd == cwd && !current.route.loading && current.chat.pendingControl == null
+
+    private fun canStop(current: ChatDependencies): Boolean =
+        canControl(current) && current.chat.phase == ChatPhase.Responding
+
+    private fun canClear(current: ChatDependencies, composer: ChatComposerState): Boolean =
+        canControl(current) && current.chat.phase in setOf(ChatPhase.NotStarted, ChatPhase.Ready) &&
+            !current.chat.agentBusy && !current.chat.loadingHistory && current.scheduled == 0 &&
+            !composer.importingImage && !composer.dictation.busy
+
+    suspend fun stop(): Boolean = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
+        val current = currentDependencies().getOrElse { return@async false }
+        if (!canStop(current)) return@async false
+        val target = conversation.getOrElse { return@async false }
+        operations.update { it.copy(stopping = it.stopping + 1, error = null) }
+        try {
+            recordResult(target.control(ChatControl.Stop))
+        } finally {
+            operations.update { it.copy(stopping = it.stopping - 1) }
+        }
     }.await()
 
-    private suspend fun performControl(action: ChatControl): Boolean {
-        val operation = if (action == ChatControl.Stop) ChatOperation.Stop else ChatOperation.Clear
-        val previous = operations.getAndUpdate { if (it.active != null) it else it.copy(active = operation, error = null) }
-        if (previous.active != null) return false
+    suspend fun clearChat(): Boolean = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
+        val original = draft.state.value
+        operations.update { it.copy(clearing = it.clearing + 1) }
         try {
-            val current = currentDependencies().getOrElse { return false }
-            if (!canControl(current, composer, action)) return false
-            val original = draft.state.value
-            val result = conversation.getOrElse { return false }.control(action)
-            val completed = result is Result.Success
-            if (result is Result.Failure) operations.update { it.copy(error = result.error) }
-            if (completed && action == ChatControl.Clear) {
+            commandQueue.withLock {
+                val current = currentDependencies().getOrElse { return@async false }
+                if (!canClear(current, composer)) return@async false
+                val target = conversation.getOrElse { return@async false }
+                operations.update { it.copy(error = null) }
+                if (!recordResult(target.control(ChatControl.Clear))) return@async false
                 dictation.cancel()
                 attachmentSession.discard()
-                if (draft.state.value === original) draft.save(TextFieldValue(), emptyList())
+                clearDraftIfCurrent(original)
+                true
             }
-            return completed
         } finally {
-            operations.update { it.copy(active = null) }
+            operations.update { it.copy(clearing = it.clearing - 1) }
         }
-    }
+    }.await()
 
     override fun onCleared() {
         attachmentSession.close()
