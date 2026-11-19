@@ -4,17 +4,24 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.spyk
 import io.mockk.every
-import io.mockk.mockk
 
 import android.app.Application
 import android.content.ContextWrapper
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.chat.CameraCaptures
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.ui.TestComponents
+import com.zoffl.mybot.ui.createChatViewModel
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -31,10 +38,12 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class CameraRequestRecoveryTest {
     private val app get() = RuntimeEnvironment.getApplication()
+    private val store = ViewModelStore()
     private var rejectUri = false
 
     @Before
     fun mockCameraSharing() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
         mockkStatic(FileProvider::class)
         every { FileProvider.getUriForFile(any(), any(), any()) } answers {
             if (rejectUri) throw SecurityException("Camera sharing is unavailable")
@@ -44,19 +53,28 @@ class CameraRequestRecoveryTest {
     private fun captures() = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }
 
     @After
-    fun releaseCaptures() { unmockkStatic(FileProvider::class); captures().forEach { it.delete() } }
+    fun releaseCaptures() {
+        store.clear()
+        Dispatchers.resetMain()
+        unmockkStatic(FileProvider::class)
+        captures().forEach { it.delete() }
+    }
+
+    private fun chat(cameraCaptures: CameraCaptures): ChatViewModel =
+        createChatViewModel(SavedStateHandle(), "/projects/current", TestComponents(),
+            actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures).also { store.put("chat", it) }
 
     @Test
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(mockk()), CameraCaptures(app))
+        val model = chat(CameraCaptures(app))
         rejectUri = true
-        assertNull(session.requestCamera())
-        assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())
+        assertNull(model.requestCamera())
+        assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
         assertTrue(captures().isEmpty())
         rejectUri = false
-        val capture = requireNotNull(session.requestCamera())
+        val capture = requireNotNull(model.requestCamera())
         assertEquals(listOf(File(capture.path)), captures())
-        session.cameraResult(capture.path, false, mockk())
+        model.cameraResult(capture.path, false)
         assertTrue(captures().isEmpty())
     }
 
@@ -66,9 +84,9 @@ class CameraRequestRecoveryTest {
         val context = spyk(ContextWrapper(app))
         every { context.cacheDir } returns obstruction
         try {
-            val session = ChatAttachmentSession(backgroundScope, Result.Success(mockk()), CameraCaptures(context))
-            assertNull(session.requestCamera())
-            assertTrue(session.state.value.attachmentError.orEmpty().isNotBlank())
+            val model = chat(CameraCaptures(context))
+            assertNull(model.requestCamera())
+            assertTrue(model.state.value.attachmentError.orEmpty().isNotBlank())
             assertEquals("occupied", obstruction.readText())
             assertTrue(captures().isEmpty())
         } finally {

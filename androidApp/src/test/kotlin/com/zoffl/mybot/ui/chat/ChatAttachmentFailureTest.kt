@@ -2,22 +2,30 @@ package com.zoffl.mybot.ui.chat
 
 import android.app.Application
 import android.net.Uri
-import com.zoffl.mybot.stateful.projects.ProjectSession
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.ui.TestComponents
+import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.util.Result
-import io.mockk.coEvery
-import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -31,43 +39,60 @@ import org.robolectric.annotation.Config
 class ChatAttachmentFailureTest {
     @get:Rule val directory = TemporaryFolder()
     private val image = ChatImage("/sessions/current/attachments/image.png", "image/png")
+    private val store = ViewModelStore()
+
+    @Before
+    fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+
+    @After
+    fun tearDown() {
+        store.clear()
+        Dispatchers.resetMain()
+    }
+
+    private fun chat(importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel =
+        createChatViewModel(SavedStateHandle(), "/projects/current", TestComponents(),
+            actions = mockChatActions({}, null, {}), importAttachment = importAttachment).also { store.put("chat", it) }
 
     @Test
     fun aFailedImportRemovesItsIntermediateAndAllowsAnotherImage() = runTest {
-        val attachments = mutableListOf<ChatImage>()
         val intermediate = directory.newFile()
         val picked = Uri.parse("content://fixture/image.png")
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(intermediate)) } returns Result.Failure("Image could not be decoded")
-            coEvery { importImage(picked) } returns Result.Success(image)
+        val model = chat { uri ->
+            when (uri) {
+                Uri.fromFile(intermediate) -> Result.Failure("Image could not be decoded")
+                picked -> Result.Success(image)
+                else -> error("Unexpected image URI")
+            }
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(intermediate.path, true) { attachments += it }
+        model.enter()
+        model.cameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
-        assertEquals("Image could not be decoded", session.state.value.attachmentError)
-        assertFalse(session.state.value.importingImage)
-        session.pickedImage(picked) { attachments += it }
-        assertEquals(listOf(image), attachments)
-        assertNull(session.state.value.attachmentError)
+        assertEquals("Image could not be decoded", model.state.value.attachmentError)
+        assertFalse(model.state.value.importingImage)
+        model.pickedImage(picked)
+        assertEquals(listOf(image), model.state.value.draft.attachments)
+        assertNull(model.state.value.attachmentError)
     }
 
     @Test
     fun anUnexpectedImportFailureStillReleasesTheIntermediateFile() = runTest {
         val intermediate = directory.newFile()
         val picked = Uri.parse("content://fixture/image.png")
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(intermediate)) } throws IllegalStateException()
-            coEvery { importImage(picked) } throws IllegalArgumentException("Image is too large")
+        val model = chat { uri ->
+            when (uri) {
+                Uri.fromFile(intermediate) -> throw IllegalStateException()
+                picked -> throw IllegalArgumentException("Image is too large")
+                else -> error("Unexpected image URI")
+            }
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(intermediate.path, true, mockk())
+        model.enter()
+        model.cameraResult(intermediate.path, true)
         assertFalse(intermediate.exists())
-        assertEquals("Could not attach the image.", session.state.value.attachmentError)
-        assertFalse(session.state.value.importingImage)
-        session.pickedImage(picked, mockk())
-        assertEquals("Image is too large", session.state.value.attachmentError)
+        assertEquals("Could not attach the image.", model.state.value.attachmentError)
+        assertFalse(model.state.value.importingImage)
+        model.pickedImage(picked)
+        assertEquals("Image is too large", model.state.value.attachmentError)
     }
 
     @Test
@@ -76,47 +101,46 @@ class ChatAttachmentFailureTest {
         val second = CompletableDeferred<Result<ChatImage, String>>()
         val retiredFile = directory.newFile()
         val picked = Uri.parse("content://fixture/image.png")
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(retiredFile)) } coAnswers { withContext(NonCancellable) { first.await() } }
-            coEvery { importImage(picked) } coAnswers { second.await() }
+        val model = chat { uri ->
+            when (uri) {
+                Uri.fromFile(retiredFile) -> withContext(NonCancellable) { first.await() }
+                picked -> second.await()
+                else -> error("Unexpected image URI")
+            }
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(retiredFile.path, true, mockk())
-        session.pickedImage(picked, mockk())
+        model.enter()
+        model.cameraResult(retiredFile.path, true)
+        model.pickedImage(picked)
         second.complete(Result.Failure("Current failure"))
         runCurrent()
-        assertEquals("Current failure", session.state.value.attachmentError)
+        assertEquals("Current failure", model.state.value.attachmentError)
         first.complete(Result.Failure("Retired failure"))
         runCurrent()
-        assertEquals("Current failure", session.state.value.attachmentError)
-        assertFalse(session.state.value.importingImage)
+        assertEquals("Current failure", model.state.value.attachmentError)
+        assertFalse(model.state.value.importingImage)
         assertFalse(retiredFile.exists())
     }
 
     @Test
     fun discardingAConversationClearsItsAttachmentErrorDuringRecreation() = runTest {
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(mockk()), mockk())
-        session.enter()
-        session.imagePickerLaunchFailed("Previous failure")
-        session.leave(discardSession = true, recreating = true)
-        assertNull(session.state.value.attachmentError)
+        val model = chat { error("Unexpected image import") }
+        model.enter()
+        model.imagePickerLaunchFailed("Previous failure")
+        model.leave(discardSession = true, recreating = true)
+        assertNull(model.state.value.attachmentError)
     }
 
     @Test
     fun closingTheComposerCancelsImportAndDeletesItsIntermediateFile() = runTest {
         val intermediate = directory.newFile()
         var cancelled = false
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(intermediate)) } coAnswers {
-                try { awaitCancellation() } finally { cancelled = true }
-            }
+        val model = chat {
+            try { awaitCancellation() } finally { cancelled = true }
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(intermediate.path, true, mockk())
-        assertTrue(session.state.value.importingImage)
-        session.close()
+        model.enter()
+        model.cameraResult(intermediate.path, true)
+        assertTrue(model.state.value.importingImage)
+        store.clear()
         runCurrent()
         assertTrue(cancelled)
         assertFalse(intermediate.exists())

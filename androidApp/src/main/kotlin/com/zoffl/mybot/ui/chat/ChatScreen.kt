@@ -52,6 +52,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -157,7 +158,10 @@ fun ChatContent(
     val composer = ui.composer
     val prompt = composer.prompt
     val attachments = composer.attachments
-    val dictationError = composer.dictation.error
+    val dictation by produceState(DictationState(), composerModel) {
+        composerModel.observeDictation { value = it }
+    }
+    val canSubmit = ui.canSubmit && !dictation.busy
     val activity = LocalActivity.current
     DisposableEffect(composerModel, activity) {
         composerModel.enter()
@@ -168,7 +172,7 @@ fun ChatContent(
     }
     val actionScope = rememberCoroutineScope()
     val submit: () -> Unit = {
-        if (ui.canSubmit) actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
+        if (canSubmit) actionScope.launch { if (composerModel.submit()) awaitingSubmittedTurn = true }
     }
     val chronologicalItems = remember(state.messages) { state.items }
     val precedingScreenshots = remember(chronologicalItems) {
@@ -382,7 +386,7 @@ fun ChatContent(
             modifier = Modifier.fillMaxSize().padding(insets),
             topBar = {
                 ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack,
-                    state.phase == ChatPhase.Responding, ui.canStop, ui.canClear,
+                    state.phase == ChatPhase.Responding, ui.canStop, ui.canClear && !dictation.busy,
                     onStop = composerModel::stop,
                     onClear = composerModel::clearChat)
             },
@@ -391,7 +395,7 @@ fun ChatContent(
                     Modifier.fillMaxWidth().padding(16.dp),
                 ) {
                     state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-                    dictationError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+                    dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = chatShape,
@@ -444,7 +448,7 @@ fun ChatContent(
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 AttachmentPicker(
-                                    routeId = ui.dependencies.route?.routeId,
+                                    routeId = ui.routeId,
                                     cwd = cwd,
                                     enabled = !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages,
                                     composer = composer,
@@ -453,15 +457,15 @@ fun ChatContent(
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {
-                                        TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }
+                                        TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer && !dictation.busy) { Text("Steer") }
                                     }
                                     DictationButton(
-                                        phase = composer.dictation.phase,
+                                        phase = dictation.phase,
                                         enabled = ui.canDictate,
                                         onToggle = composerModel::toggleDictation,
                                         onResumed = composerModel::setDictationResumed,
                                     )
-                                    FilledIconButton(onClick = submit, enabled = ui.canSubmit, shape = chatShape, modifier = Modifier.size(36.dp)) {
+                                    FilledIconButton(onClick = submit, enabled = canSubmit, shape = chatShape, modifier = Modifier.size(36.dp)) {
                                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                                     }
                                 }

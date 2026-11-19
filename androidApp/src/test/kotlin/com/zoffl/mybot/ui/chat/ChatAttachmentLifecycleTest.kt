@@ -2,22 +2,33 @@ package com.zoffl.mybot.ui.chat
 
 import android.app.Application
 import android.net.Uri
-import com.zoffl.mybot.stateful.projects.ProjectSession
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.ui.TestComponentState
+import com.zoffl.mybot.ui.TestComponents
+import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.util.Result
-import io.mockk.coEvery
-import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -31,122 +42,135 @@ import org.robolectric.annotation.Config
 class ChatAttachmentLifecycleTest {
     @get:Rule val temporary = TemporaryFolder()
     private val image = ChatImage("/sessions/first/attachments/photo.png", "image/png")
+    private val store = ViewModelStore()
+
+    @Before
+    fun setUp() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+
+    @After
+    fun tearDown() {
+        store.clear()
+        Dispatchers.resetMain()
+    }
+
+    private fun chat(importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel {
+        val cwd = "/projects/first"
+        val components = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = cwd)))
+        return createChatViewModel(SavedStateHandle(), cwd, components,
+            actions = mockChatActions({}, null, {}, control = { true }), importAttachment = importAttachment)
+            .also { store.put("chat", it) }
+    }
 
     @Test
     fun discardingAttachmentsKeepsTheCurrentScreenLifecycle() = runTest {
-        val attachments = mutableListOf<ChatImage>()
         val picked = Uri.parse("content://fixture/image.png")
         var loads = 0
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
+        val model = chat {
+            assertEquals(picked, it)
+            loads++
+            Result.Success(image)
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.leave()
-        session.discard()
-        session.pickedImage(picked) { attachments += it }
+        model.enter()
+        model.leave()
+        model.clearChat()
+        model.pickedImage(picked)
         runCurrent()
         assertEquals(0, loads)
-        assertTrue(attachments.isEmpty())
-        session.enter()
-        session.discard()
-        session.pickedImage(picked) { attachments += it }
+        assertTrue(model.state.value.draft.attachments.isEmpty())
+        model.enter()
+        model.clearChat()
+        model.pickedImage(picked)
         runCurrent()
         assertEquals(1, loads)
-        assertEquals(listOf(image), attachments)
+        assertEquals(listOf(image), model.state.value.draft.attachments)
     }
 
     @Test
     fun anInactiveComposerDiscardsALateCameraResult() = runTest {
         val capture = temporary.newFile("retired-capture.jpg")
-        val attachments = mutableListOf<ChatImage>()
         var loads = 0
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(capture)) } coAnswers { loads++; Result.Success(image) }
+        val model = chat {
+            loads++
+            Result.Success(image)
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.leave()
-        session.cameraResult(capture.path, true) { attachments += it }
+        model.enter()
+        model.leave()
+        model.cameraResult(capture.path, true)
         runCurrent()
 
         assertEquals(0, loads)
-        assertTrue(attachments.isEmpty())
+        assertTrue(model.state.value.draft.attachments.isEmpty())
         assertFalse(capture.exists())
-        assertNull(session.state.value.attachmentError)
+        assertNull(model.state.value.attachmentError)
     }
 
     @Test
     fun recreatingDuringImportKeepsTheCameraImportAndItsResult() = runTest {
         val capture = temporary.newFile("recreated-capture.jpg")
         val imported = CompletableDeferred<ChatImage>()
-        val attachments = mutableListOf<ChatImage>()
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(capture)) } coAnswers { Result.Success(imported.await()) }
+        val model = chat {
+            assertEquals(Uri.fromFile(capture), it)
+            Result.Success(imported.await())
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(capture.path, true) { attachments += it }
-        session.leave(recreating = true)
+        model.enter()
+        model.cameraResult(capture.path, true)
+        model.leave(recreating = true)
         runCurrent()
 
         assertTrue(capture.exists())
-        assertTrue(session.state.value.importingImage)
-        session.enter()
+        assertTrue(model.state.value.importingImage)
+        model.enter()
         imported.complete(image)
         runCurrent()
 
-        assertEquals(listOf(image), attachments)
-        assertFalse(session.state.value.importingImage)
+        assertEquals(listOf(image), model.state.value.draft.attachments)
+        assertFalse(model.state.value.importingImage)
         assertFalse(capture.exists())
     }
 
     @Test
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
-        val attachments = mutableListOf<ChatImage>()
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(Uri.fromFile(capture)) } coAnswers { awaitCancellation() }
-        }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.cameraResult(capture.path, true) { attachments += it }
-        session.leave()
+        val model = chat { awaitCancellation() }
+        model.enter()
+        model.cameraResult(capture.path, true)
+        model.leave()
         runCurrent()
 
         assertFalse(capture.exists())
-        assertFalse(session.state.value.importingImage)
-        assertTrue(attachments.isEmpty())
+        assertFalse(model.state.value.importingImage)
+        assertTrue(model.state.value.draft.attachments.isEmpty())
     }
 
     @Test
     fun anOldImportCannotChangeTheReopenedComposersBusyStateOrImages() = runTest {
         val old = CompletableDeferred<ChatImage>()
         val current = CompletableDeferred<ChatImage>()
-        val attachments = mutableListOf<ChatImage>()
         val previousUri = Uri.parse("content://fixture/old.png")
         val currentUri = Uri.parse("content://fixture/current.png")
-        val conversation = mockk<ProjectSession> {
-            coEvery { importImage(previousUri) } coAnswers { withContext(NonCancellable) { Result.Success(old.await()) } }
-            coEvery { importImage(currentUri) } coAnswers { Result.Success(current.await()) }
+        val model = chat { uri ->
+            when (uri) {
+                previousUri -> withContext(NonCancellable) { Result.Success(old.await()) }
+                currentUri -> Result.Success(current.await())
+                else -> error("Unexpected image URI")
+            }
         }
-        val session = ChatAttachmentSession(backgroundScope, Result.Success(conversation), mockk())
-        session.enter()
-        session.pickedImage(previousUri) { attachments += it }
+        model.enter()
+        model.pickedImage(previousUri)
         runCurrent()
-        session.leave()
-        session.enter()
-        session.pickedImage(currentUri) { attachments += it }
+        model.leave()
+        model.enter()
+        model.pickedImage(currentUri)
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()
 
-        assertTrue(session.state.value.importingImage)
-        assertTrue(attachments.isEmpty())
+        assertTrue(model.state.value.importingImage)
+        assertTrue(model.state.value.draft.attachments.isEmpty())
 
         current.complete(image)
         runCurrent()
-        assertFalse(session.state.value.importingImage)
-        assertEquals(listOf(image), attachments)
+        assertFalse(model.state.value.importingImage)
+        assertEquals(listOf(image), model.state.value.draft.attachments)
     }
 }
