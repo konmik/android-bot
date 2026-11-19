@@ -18,7 +18,7 @@ data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val e
     val busy: Boolean get() = phase != DictationPhase.Idle
 }
 
-data class DictationEvent(val text: String)
+data class DictationTranscript(val text: String)
 
 private sealed interface DictationOperation {
     data object Idle : DictationOperation
@@ -43,8 +43,8 @@ class DictationSession(
     private var operation: DictationOperation = DictationOperation.Idle
     private val mutableState = MutableStateFlow(DictationState())
     val state = mutableState.asStateFlow()
-    private val pendingEvents = Channel<DictationEvent>(Channel.UNLIMITED)
-    val events: Flow<DictationEvent> = pendingEvents.receiveAsFlow()
+    private val pendingEvents = Channel<DictationTranscript>(Channel.UNLIMITED)
+    val events: Flow<DictationTranscript> = pendingEvents.receiveAsFlow()
     private var enabled = true
     private var resumed = false
 
@@ -133,7 +133,7 @@ class DictationSession(
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
                     finish()
                     if (text.isNullOrEmpty()) reportError("No speech was recognized. Try again.")
-                    else pendingEvents.trySend(DictationEvent(text))
+                    else pendingEvents.trySend(DictationTranscript(text))
                 }
             }).handleFailure { fail(request, it) }
         } catch (_: RuntimeException) {

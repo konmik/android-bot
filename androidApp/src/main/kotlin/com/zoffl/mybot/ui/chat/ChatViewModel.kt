@@ -178,8 +178,8 @@ class ChatViewModel(
             observations.collect { observed -> mutableState.update { it.copy(dependencies = observed) } }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            dictationSession.events.collect { event ->
-                if (canDictate()) editPrompt(state.value.draft.prompt.insertDictation(event.text))
+            dictationSession.events.collect { transcript ->
+                if (canDictate()) editPrompt(state.value.draft.prompt.insertDictation(transcript.text))
             }
         }
         viewModelScope.launch {

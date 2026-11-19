@@ -82,7 +82,7 @@ class DictationSessionTest {
         pending.setResumed(true)
         pending.toggle(true)
         recognizer.listener.onResults(result("Retained words"))
-        assertEquals(DictationEvent("Retained words"), pending.events.first())
+        assertEquals(DictationTranscript("Retained words"), pending.events.first())
     }
 
     @Test
