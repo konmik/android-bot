@@ -36,21 +36,21 @@ class ChatAttachmentLifecycleTest {
     @Test
     fun discardingAttachmentsKeepsTheCurrentScreenLifecycleAndDropsPendingCaptures() = runTest {
         val saved = SavedStateHandle()
-        val draft = ChatDraft(saved)
+        val attachments = mutableListOf<ChatImage>()
         val picked = Uri.parse("content://fixture/image.png")
         var loads = 0
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, Result.Success(conversation), mockk())
         session.enter()
         session.leave()
         session.discard()
         session.beginPicker("/projects/first")
-        session.pickedImage(picked)
+        session.pickedImage(picked) { attachments += it }
         runCurrent()
         assertEquals(0, loads)
-        assertTrue(draft.state.value.attachments.isEmpty())
+        assertTrue(attachments.isEmpty())
         session.enter()
         val capture = temporary.newFile("discarded-capture.jpg")
         session.beginCamera(capture.absolutePath, "/projects/first")
@@ -60,35 +60,35 @@ class ChatAttachmentLifecycleTest {
         assertNull(session.takePickerCwd())
         assertNull(session.takeCameraCapture())
         session.beginPicker("/projects/first")
-        session.pickedImage(picked)
+        session.pickedImage(picked) { attachments += it }
         runCurrent()
         assertEquals(1, loads)
-        assertEquals(listOf(image), draft.state.value.attachments)
+        assertEquals(listOf(image), attachments)
     }
 
     @Test
     fun anInactiveOrDifferentConversationCannotReceiveAnImage() = runTest {
         val firstSaved = SavedStateHandle()
         val secondSaved = SavedStateHandle()
-        val firstDraft = ChatDraft(firstSaved)
-        val secondDraft = ChatDraft(secondSaved)
+        val firstAttachments = mutableListOf<ChatImage>()
+        val secondAttachments = mutableListOf<ChatImage>()
         val picked = Uri.parse("content://fixture/image.png")
         var loads = 0
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(picked) } coAnswers { loads++; Result.Success(image) }
         }
-        val first = ChatAttachmentSession(firstSaved, "/projects/first", backgroundScope, firstDraft, Result.Success(conversation), mockk())
-        val second = ChatAttachmentSession(secondSaved, "/projects/second", backgroundScope, secondDraft, Result.Success(conversation), mockk())
+        val first = ChatAttachmentSession(firstSaved, "/projects/first", backgroundScope, Result.Success(conversation), mockk())
+        val second = ChatAttachmentSession(secondSaved, "/projects/second", backgroundScope, Result.Success(conversation), mockk())
         second.enter()
         first.beginPicker("/projects/first")
-        first.pickedImage(picked)
+        first.pickedImage(picked) { firstAttachments += it }
         second.beginPicker("/projects/first")
-        second.pickedImage(picked)
+        second.pickedImage(picked) { secondAttachments += it }
         runCurrent()
 
         assertEquals(0, loads)
-        assertTrue(firstDraft.state.value.attachments.isEmpty())
-        assertTrue(secondDraft.state.value.attachments.isEmpty())
+        assertTrue(firstAttachments.isEmpty())
+        assertTrue(secondAttachments.isEmpty())
         assertNull(first.state.value.attachmentError)
         assertNull(second.state.value.attachmentError)
     }
@@ -98,14 +98,14 @@ class ChatAttachmentLifecycleTest {
         val capture = temporary.newFile("recreated-capture.jpg")
         val imported = CompletableDeferred<ChatImage>()
         val saved = SavedStateHandle()
-        val draft = ChatDraft(saved)
+        val attachments = mutableListOf<ChatImage>()
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(Uri.fromFile(capture)) } coAnswers { Result.Success(imported.await()) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(capture.path, "/projects/first")
-        session.cameraResult(true)
+        session.cameraResult(true) { attachments += it }
         session.leave(recreating = true)
         runCurrent()
 
@@ -115,7 +115,7 @@ class ChatAttachmentLifecycleTest {
         imported.complete(image)
         runCurrent()
 
-        assertEquals(listOf(image), draft.state.value.attachments)
+        assertEquals(listOf(image), attachments)
         assertFalse(session.state.value.importingImage)
         assertFalse(capture.exists())
     }
@@ -124,20 +124,20 @@ class ChatAttachmentLifecycleTest {
     fun leavingDuringImportRemovesTheCameraIntermediateAndReleasesTheComposer() = runTest {
         val capture = temporary.newFile("capture.jpg")
         val saved = SavedStateHandle()
-        val draft = ChatDraft(saved)
+        val attachments = mutableListOf<ChatImage>()
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(Uri.fromFile(capture)) } coAnswers { awaitCancellation() }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, Result.Success(conversation), mockk())
         session.enter()
         session.beginCamera(capture.path, "/projects/first")
-        session.cameraResult(true)
+        session.cameraResult(true) { attachments += it }
         session.leave()
         runCurrent()
 
         assertFalse(capture.exists())
         assertFalse(session.state.value.importingImage)
-        assertTrue(draft.state.value.attachments.isEmpty())
+        assertTrue(attachments.isEmpty())
     }
 
     @Test
@@ -145,32 +145,32 @@ class ChatAttachmentLifecycleTest {
         val old = CompletableDeferred<ChatImage>()
         val current = CompletableDeferred<ChatImage>()
         val saved = SavedStateHandle()
-        val draft = ChatDraft(saved)
+        val attachments = mutableListOf<ChatImage>()
         val previousUri = Uri.parse("content://fixture/old.png")
         val currentUri = Uri.parse("content://fixture/current.png")
         val conversation = mockk<ProjectSession> {
             coEvery { importImage(previousUri) } coAnswers { withContext(NonCancellable) { Result.Success(old.await()) } }
             coEvery { importImage(currentUri) } coAnswers { Result.Success(current.await()) }
         }
-        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, draft, Result.Success(conversation), mockk())
+        val session = ChatAttachmentSession(saved, "/projects/first", backgroundScope, Result.Success(conversation), mockk())
         session.enter()
         session.beginPicker("/projects/first")
-        session.pickedImage(previousUri)
+        session.pickedImage(previousUri) { attachments += it }
         runCurrent()
         session.leave()
         session.enter()
         session.beginPicker("/projects/first")
-        session.pickedImage(currentUri)
+        session.pickedImage(currentUri) { attachments += it }
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()
 
         assertTrue(session.state.value.importingImage)
-        assertTrue(draft.state.value.attachments.isEmpty())
+        assertTrue(attachments.isEmpty())
 
         current.complete(image)
         runCurrent()
         assertFalse(session.state.value.importingImage)
-        assertEquals(listOf(image), draft.state.value.attachments)
+        assertEquals(listOf(image), attachments)
     }
 }

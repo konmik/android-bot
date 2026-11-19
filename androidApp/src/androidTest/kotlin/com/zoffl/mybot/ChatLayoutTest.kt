@@ -1,6 +1,8 @@
 package com.zoffl.mybot
 
 
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +16,10 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
@@ -38,6 +44,7 @@ import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -48,6 +55,31 @@ import com.zoffl.mybot.stateful.chat.CompactionReason
 class ChatLayoutTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun keyboardCompositionSurvivesDraftUpdates() {
+        val sent = mutableListOf<String>()
+        lateinit var connection: InputConnection
+        val interceptor = PlatformTextInputInterceptor { request, _ ->
+            connection = request.createInputConnection(EditorInfo())
+            awaitCancellation()
+        }
+        compose.setContent {
+            InterceptPlatformTextInput(interceptor) {
+                ChatScreen(ChatState(phase = ChatPhase.Ready), { sent.add(it) })
+            }
+        }
+        val editor = compose.onNode(hasSetTextAction())
+        editor.performClick()
+        compose.runOnIdle { assertTrue(connection.setComposingText("Dra", 1)) }
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("Dra")))
+        compose.runOnIdle { assertTrue(connection.setComposingText("Draft", 1)) }
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("Draft")))
+        compose.runOnIdle { assertTrue(connection.finishComposingText()) }
+        compose.onNodeWithContentDescription("Send").performClick()
+        compose.runOnIdle { assertEquals(listOf("Draft"), sent) }
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+    }
 
     @Test
     fun openingChatStartsAtBottomWithoutMovingAcrossFrames() {

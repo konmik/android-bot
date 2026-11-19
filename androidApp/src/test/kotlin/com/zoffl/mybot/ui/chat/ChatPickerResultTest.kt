@@ -4,7 +4,6 @@ import io.mockk.mockk
 import io.mockk.every
 
 import com.zoffl.mybot.gateway.chat.StoredChatImages
-import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Application
 import android.net.Uri
@@ -66,8 +65,8 @@ class ChatPickerResultTest {
             restored.pickedImage(uri)
             runCurrent()
             assertEquals(1, input.reads)
-            assertEquals("Image unavailable", restored.state.value.assertSuccess().composer.attachmentError)
-            assertFalse(restored.state.value.assertSuccess().composer.importingImage)
+            assertEquals("Image unavailable", restored.state.value.composer.attachmentError)
+            assertFalse(restored.state.value.composer.importingImage)
             restored.pickedImage(uri)
             runCurrent()
             assertEquals(1, input.reads)
@@ -92,7 +91,7 @@ class ChatPickerResultTest {
             runCurrent()
 
             assertEquals(0, input.reads)
-            assertEquals("Picker unavailable", model.state.value.assertSuccess().composer.attachmentError)
+            assertEquals("Picker unavailable", model.state.value.composer.attachmentError)
         } finally { store.clear() }
     }
 
@@ -115,7 +114,7 @@ class ChatPickerResultTest {
             runCurrent()
 
             assertEquals(0, input.reads)
-            assertNull(model.state.value.assertSuccess().composer.attachmentError)
+            assertNull(model.state.value.composer.attachmentError)
         } finally { store.clear() }
     }
 

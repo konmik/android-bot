@@ -84,7 +84,7 @@ class ChatViewModel(
         // do operations first
         val message = session.send(targetConversationId, input)
 
-        // update state atomically at the end, no locks needed
+        // update state atomically, preferably at the end, no locks needed
         update {
             when {
                 this is ChatState.State -> copy(messages = messages + message)
@@ -116,7 +116,8 @@ fun ChatScreen(model: ChatViewModel = koinViewModel()) {
                         // Launch and control "enabled" state directly from view layer
                         scope.launch {
                             try {
-                                model.send(state.conversationId ,input)
+                                model.send(state.conversationId, input)
+                                input = ""
                             } finally {
                                 buttonEnabled = true
                             }

@@ -4,14 +4,12 @@ import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 import io.mockk.mockk
 import io.mockk.every
 
-import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Application
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
 import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.chat.mockChatActions
@@ -61,24 +59,24 @@ class ChatDictationTest {
             actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(TextFieldValue("Keep", TextRange(4)))
+            model.editPrompt(ChatDraftPrompt("Keep", TextRange(4)))
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
             model.stop()
             runCurrent()
-            assertFalse(model.state.value.assertSuccess().canStop)
+            assertFalse(model.state.value.canStop)
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
             recognizer.transcript("spoken text")
             runCurrent()
-            assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
+            assertEquals("Keep spoken text", model.state.value.composer.prompt.text)
             receipt.complete(true)
             service.update { it.copy(chat = it.chat.copy(pendingControl = null)) }
             runCurrent()
-            assertTrue(model.state.value.assertSuccess().canStop)
-            assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
+            assertTrue(model.state.value.canStop)
+            assertEquals("Keep spoken text", model.state.value.composer.prompt.text)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -91,17 +89,17 @@ class ChatDictationTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(TextFieldValue("Hello", TextRange(5)))
+            model.editPrompt(ChatDraftPrompt("Hello", TextRange(5)))
             model.setDictationResumed(true)
             model.toggleDictation()
             assertFalse(model.canSubmit())
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
             recognizer.transcript("world")
             runCurrent()
-            assertEquals("Hello world", model.state.value.assertSuccess().composer.prompt.text)
+            assertEquals("Hello world", model.state.value.composer.prompt.text)
             assertTrue(model.canSubmit())
-            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().composer.dictation.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -115,20 +113,20 @@ class ChatDictationTest {
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(TextFieldValue("Keep"))
+            model.editPrompt(ChatDraftPrompt("Keep"))
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             runCurrent()
             assertTrue(recognizer.cancelled)
             assertTrue(recognizer.destroyed)
-            assertFalse(model.state.value.assertSuccess().canDictate)
+            assertFalse(model.state.value.canDictate)
             recognizer.transcript("Late result")
             runCurrent()
-            assertEquals("Keep", model.state.value.assertSuccess().composer.prompt.text)
-            assertEquals(DictationPhase.Idle, model.state.value.assertSuccess().composer.dictation.phase)
+            assertEquals("Keep", model.state.value.composer.prompt.text)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -142,15 +140,15 @@ class ChatDictationTest {
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(TextFieldValue("Keep"))
+            model.editPrompt(ChatDraftPrompt("Keep"))
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             recognizer.transcript("Wrong context")
             runCurrent()
-            assertEquals("Keep", model.state.value.assertSuccess().composer.prompt.text)
-            assertFalse(model.state.value.assertSuccess().canDictate)
+            assertEquals("Keep", model.state.value.composer.prompt.text)
+            assertFalse(model.state.value.canDictate)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

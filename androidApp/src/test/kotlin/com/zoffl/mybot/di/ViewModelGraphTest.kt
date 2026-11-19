@@ -6,7 +6,6 @@ import androidx.lifecycle.DEFAULT_ARGS_KEY
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import android.app.Application
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
@@ -20,6 +19,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.ui.chat.ChatDraftPrompt
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
@@ -122,11 +122,11 @@ class ViewModelGraphTest {
             assertEquals("/projects/graph-project", cwd)
             val route = model<ChatRouteViewModel>(owner, scope, bundleOf("project-folder" to id))
             val composer = model<ChatViewModel>(owner, scope, bundleOf("cwd" to cwd, "route-id" to route.state.value.routeId))
-            assertEquals(cwd, composer.state.value.assertSuccess().chat.cwd)
-            assertEquals("Graph project", composer.state.value.assertSuccess().projectName)
-            composer.editPrompt(TextFieldValue("Unsent draft"))
+            assertEquals(cwd, composer.state.value.chat.cwd)
+            assertEquals("Graph project", composer.state.value.projectName)
+            composer.editPrompt(ChatDraftPrompt("Unsent draft"))
             runCurrent()
-            assertEquals("Unsent draft", composer.state.value.assertSuccess().composer.prompt.text)
+            assertEquals("Unsent draft", composer.state.value.composer.prompt.text)
         }
     }
 

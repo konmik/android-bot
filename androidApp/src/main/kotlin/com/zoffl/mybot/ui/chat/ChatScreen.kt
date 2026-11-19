@@ -73,6 +73,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -89,7 +90,6 @@ import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -140,13 +140,11 @@ fun ChatContent(
     onBack: () -> Unit = {},
     composerModel: ChatViewModel,
 ) {
-    val result by composerModel.state.collectAsState()
-    val ui = when (val current = result) {
-        is Result.Success -> current.value
-        is Result.Failure -> {
-            Column { Text(current.error); TextButton(onClick = onBack) { Text("Back") } }
-            return
-        }
+    val ui by composerModel.state.collectAsState()
+    val contextError = ui.contextError
+    if (contextError != null) {
+        Column { Text(contextError); TextButton(onClick = onBack) { Text("Back") } }
+        return
     }
     val state = ui.chat
     val notice = ui.notice ?: ui.scheduled.takeIf { it > 0 }?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
@@ -412,9 +410,16 @@ fun ChatContent(
                                 }
                             }
                             Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                                var editing by remember(composerModel) { mutableStateOf(TextFieldValue(prompt.text, prompt.selection)) }
+                                val input = editing.takeIf { it.text == prompt.text && it.selection == prompt.selection }
+                                    ?: TextFieldValue(prompt.text, prompt.selection)
+                                SideEffect { editing = input }
                                 BasicTextField(
-                                    value = prompt,
-                                    onValueChange = composerModel::editPrompt,
+                                    value = input,
+                                    onValueChange = { value ->
+                                        editing = value
+                                        composerModel.editPrompt(ChatDraftPrompt(value.text, value.selection))
+                                    },
                                     modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp, max = 120.dp).onPreviewKeyEvent { event ->
                                         if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
                                             if (event.type == KeyEventType.KeyDown) submit()
@@ -431,14 +436,14 @@ fun ChatContent(
                                     keyboardActions = KeyboardActions(onSend = { submit() }),
                                     decorationBox = { inner ->
                                         Box {
-                                            if (prompt.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                            if (input.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
                                             inner()
                                         }
                                     },
                                 )
                             }
                             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                AttachmentPicker(cwd, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composerModel)
+                                AttachmentPicker(cwd, !changingSession && state.phase in setOf(ChatPhase.NotStarted, ChatPhase.Starting, ChatPhase.Ready) && ui.canAttachImages, composer, composerModel)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (state.phase == ChatPhase.Responding) {
                                         TextButton(onClick = { actionScope.launch { if (composerModel.steer()) awaitingSubmittedTurn = true } }, enabled = ui.canSteer) { Text("Steer") }

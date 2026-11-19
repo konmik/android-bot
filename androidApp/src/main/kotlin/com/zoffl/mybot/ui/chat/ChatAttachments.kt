@@ -29,19 +29,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 @Composable
-fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
+fun AttachmentPicker(cwd: String?, enabled: Boolean, composer: ChatComposerState, viewModel: ChatViewModel) {
     var expanded by remember { mutableStateOf(false) }
-    val result by viewModel.state.collectAsState()
-    val ui = when (val current = result) {
-        is Result.Success -> current.value
-        is Result.Failure -> return
-    }
-    val busy = ui.composer.importingImage
+    val busy = composer.importingImage
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         viewModel.pickedImage(uri)
     }
@@ -74,7 +68,7 @@ fun AttachmentPicker(cwd: String?, enabled: Boolean, viewModel: ChatViewModel) {
             })
         }
     }
-    ui.composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    composer.attachmentError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
 
 @Composable

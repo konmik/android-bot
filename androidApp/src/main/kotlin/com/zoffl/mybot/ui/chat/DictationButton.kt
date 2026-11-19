@@ -7,8 +7,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -59,17 +57,4 @@ fun DictationButton(
             modifier = Modifier.size(20.dp),
         )
     }
-}
-
-fun TextFieldValue.insertDictation(transcript: String): TextFieldValue {
-    val before = text.substring(0, selection.min)
-    val after = text.substring(selection.max)
-    fun needsSpace(left: Char?, right: Char?): Boolean = left != null && right != null &&
-        !left.isWhitespace() && !right.isWhitespace() && left !in "([{" && right !in ".,!?;:)]}"
-    val leading = if (needsSpace(before.lastOrNull(), transcript.firstOrNull())) " " else ""
-    val trailing = if (needsSpace(transcript.lastOrNull(), after.firstOrNull())) " " else ""
-    return TextFieldValue(
-        text = before + leading + transcript + trailing + after,
-        selection = TextRange(before.length + leading.length + transcript.length),
-    )
 }

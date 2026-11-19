@@ -4,7 +4,6 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.every
 
-import com.zoffl.mybot.result.assertSuccess
 
 
 import com.zoffl.mybot.ui.createChatViewModel
@@ -60,7 +59,7 @@ class ChatCameraRequestTest {
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
 
         val uri = requireNotNull(model.requestCamera("/projects/first")) {
-            model.state.value.assertSuccess().composer.attachmentError.orEmpty()
+            model.state.value.composer.attachmentError.orEmpty()
         }
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
@@ -79,13 +78,13 @@ class ChatCameraRequestTest {
         val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = CameraCaptures(app))
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         requireNotNull(model.requestCamera("/projects/first")) {
-            model.state.value.assertSuccess().composer.attachmentError.orEmpty()
+            model.state.value.composer.attachmentError.orEmpty()
         }
         val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
         model.cameraLaunchFailed("Camera unavailable")
 
         assertFalse(capture.exists())
-        assertEquals("Camera unavailable", model.state.value.assertSuccess().composer.attachmentError)
+        assertEquals("Camera unavailable", model.state.value.composer.attachmentError)
     }
 }

@@ -25,7 +25,6 @@ import com.zoffl.mybot.ui.readySearch
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
-import androidx.compose.ui.text.input.TextFieldValue
 import com.zoffl.mybot.ui.createChatRouteViewModel
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
@@ -102,15 +101,15 @@ class ChatRouteViewModelTest {
         val route = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, routes = routes)
         val composer = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             route = routes[route.state.value.routeId].assertSuccess().state)
-        composer.editPrompt(TextFieldValue("Draft"))
-        assertTrue(composer.state.value.assertSuccess().changingSession)
+        composer.editPrompt(ChatDraftPrompt("Draft"))
+        assertTrue(composer.state.value.changingSession)
         assertFalse(composer.canSubmit())
         route.resume()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertFalse(composer.state.value.assertSuccess().changingSession)
+        assertFalse(composer.state.value.changingSession)
         assertTrue(composer.canSubmit())
-        assertEquals("Draft", composer.state.value.assertSuccess().composer.prompt.text)
+        assertEquals("Draft", composer.state.value.composer.prompt.text)
         assertTrue(composer.canSubmit())
     }
 
