@@ -27,7 +27,6 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -326,37 +325,40 @@ class ChatViewModel(
             !current.chat.agentBusy && !current.chat.loadingHistory && current.scheduled == 0 &&
             !composer.importingImage && !composer.dictation.busy
 
-    suspend fun stop(): Boolean = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
-        val current = currentDependencies().getOrElse { return@async false }
-        if (!canStop(current)) return@async false
-        val target = conversation.getOrElse { return@async false }
-        operations.update { it.copy(stopping = it.stopping + 1, error = null) }
-        try {
-            recordResult(target.control(ChatControl.Stop))
-        } finally {
-            operations.update { it.copy(stopping = it.stopping - 1) }
-        }
-    }.await()
-
-    suspend fun clearChat(): Boolean = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) {
-        val original = draft.state.value
-        operations.update { it.copy(clearing = it.clearing + 1) }
-        try {
-            commandQueue.withLock {
-                val current = currentDependencies().getOrElse { return@async false }
-                if (!canClear(current, composer)) return@async false
-                val target = conversation.getOrElse { return@async false }
-                operations.update { it.copy(error = null) }
-                if (!recordResult(target.control(ChatControl.Clear))) return@async false
-                dictation.cancel()
-                attachmentSession.discard()
-                clearDraftIfCurrent(original)
-                true
+    fun stop() {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val current = currentDependencies().getOrElse { return@launch }
+            if (!canStop(current)) return@launch
+            val target = conversation.getOrElse { return@launch }
+            operations.update { it.copy(stopping = it.stopping + 1, error = null) }
+            try {
+                recordResult(target.control(ChatControl.Stop))
+            } finally {
+                operations.update { it.copy(stopping = it.stopping - 1) }
             }
-        } finally {
-            operations.update { it.copy(clearing = it.clearing - 1) }
         }
-    }.await()
+    }
+
+    fun clearChat() {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            val original = draft.state.value
+            operations.update { it.copy(clearing = it.clearing + 1) }
+            try {
+                commandQueue.withLock {
+                    val current = currentDependencies().getOrElse { return@launch }
+                    if (!canClear(current, composer)) return@launch
+                    val target = conversation.getOrElse { return@launch }
+                    operations.update { it.copy(error = null) }
+                    if (!recordResult(target.control(ChatControl.Clear))) return@launch
+                    dictation.cancel()
+                    attachmentSession.discard()
+                    clearDraftIfCurrent(original)
+                }
+            } finally {
+                operations.update { it.copy(clearing = it.clearing - 1) }
+            }
+        }
+    }
 
     override fun onCleared() {
         attachmentSession.close()

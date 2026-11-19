@@ -385,8 +385,8 @@ fun ChatContent(
             topBar = {
                 ChatTopBar(state.activity, state.activityMessage, state.thinkingLevel, projectName ?: "Chat", notice, onBack,
                     state.phase == ChatPhase.Responding, ui.canStop, ui.canClear,
-                    onStop = { actionScope.launch { composerModel.stop().let { } } },
-                    onClear = { actionScope.launch { composerModel.clearChat().let { } } })
+                    onStop = composerModel::stop,
+                    onClear = composerModel::clearChat)
             },
             composer = {
                 Column(

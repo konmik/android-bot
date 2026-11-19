@@ -78,7 +78,8 @@ class ChatViewModelTest {
             actions = mockChatActions({}, null, {}, control = { actions.add(it); true }))
         model.editPrompt(TextFieldValue("Keep this draft"))
         assertTrue(model.state.value.assertSuccess().canStop)
-        assertTrue(model.stop())
+        model.stop()
+        runCurrent()
         assertEquals(listOf(ChatControl.Stop), actions)
         assertEquals("Keep this draft", model.state.value.assertSuccess().composer.prompt.text)
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready)) }
@@ -96,11 +97,15 @@ class ChatViewModelTest {
             actions = mockChatActions({}, null, {}, control = { actions.add(it); false }), chat = Result.Success(state))
         model.editPrompt(TextFieldValue("Keep the failed clear draft"))
         assertFalse(model.state.value.assertSuccess().canClear)
-        assertFalse(model.clearChat())
+        model.clearChat()
+        runCurrent()
+        assertTrue(actions.isEmpty())
         state.value = state.value.copy(scheduled = 0)
         assertTrue(model.state.value.assertSuccess().canClear)
-        assertFalse(model.clearChat())
+        model.clearChat()
+        runCurrent()
         assertEquals(listOf(ChatControl.Clear), actions)
+        assertEquals("Control failed.", model.state.value.assertSuccess().notice)
         assertEquals("Keep the failed clear draft", model.state.value.assertSuccess().composer.prompt.text)
         state.value = state.value.copy(chat = state.value.chat.copy(pendingControl = ChatControl.Clear))
         assertFalse(model.state.value.assertSuccess().canSubmit)
@@ -109,7 +114,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun clearCompletionSurvivesCallerCancellationAndPreservesLaterEdits() = runTest {
+    fun clearCompletesAfterTheCallReturnsAndPreservesLaterEdits() = runTest {
         for (editDuringClear in listOf(false, true)) {
             val service = steeringComponents()
             service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Ready, agentBusy = false)) }
@@ -119,10 +124,10 @@ class ChatViewModelTest {
             val store = ViewModelStore().apply { put("chat", model) }
             try {
                 model.editPrompt(TextFieldValue("Original draft"))
-                val clearing = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.clearChat() }
+                model.clearChat()
                 assertFalse(model.state.value.assertSuccess().canClear)
+                assertEquals("Original draft", model.state.value.assertSuccess().composer.prompt.text)
                 if (editDuringClear) model.editPrompt(TextFieldValue("Later draft"))
-                clearing.cancelAndJoin()
                 receipt.complete(true)
                 runCurrent()
                 assertEquals(if (editDuringClear) "Later draft" else "", model.state.value.assertSuccess().composer.prompt.text)
@@ -259,24 +264,23 @@ class ChatViewModelTest {
             assertFalse(model.state.value.assertSuccess().canSubmit)
             assertTrue(model.state.value.assertSuccess().canClear)
 
-            val clearing = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.clearChat() }
+            model.clearChat()
             runCurrent()
-            assertFalse(clearing.isCompleted)
             assertFalse(model.state.value.assertSuccess().canClear)
             assertTrue(controls.isEmpty())
 
             service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Responding, agentBusy = true) }
             assertTrue(model.state.value.assertSuccess().canStop)
-            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.stop() }
+            model.stop()
             runCurrent()
-            assertTrue(stopping.isCompleted)
-            assertTrue(stopping.await())
             assertFalse(sending.isCompleted)
             assertEquals(listOf(ChatControl.Stop), controls)
 
             accepted.complete(Unit)
             assertTrue(sending.await())
-            assertFalse(clearing.await())
+            runCurrent()
+            service.updateChat("/projects/first") { it.copy(phase = ChatPhase.Ready, agentBusy = false) }
+            assertTrue(model.state.value.assertSuccess().canClear)
             assertEquals(listOf(ChatControl.Stop), controls)
         } finally { store.clear() }
     }

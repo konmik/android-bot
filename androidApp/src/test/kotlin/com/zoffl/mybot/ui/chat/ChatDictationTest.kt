@@ -27,8 +27,6 @@ import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
-import kotlinx.coroutines.async
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
 import com.zoffl.mybot.stateful.chat.ChatControl
 import kotlinx.coroutines.Dispatchers
@@ -67,7 +65,9 @@ class ChatDictationTest {
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.stop() }
+            model.stop()
+            runCurrent()
+            assertFalse(model.state.value.assertSuccess().canStop)
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
             assertEquals(DictationPhase.Listening, model.state.value.assertSuccess().composer.dictation.phase)
@@ -75,7 +75,9 @@ class ChatDictationTest {
             runCurrent()
             assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
             receipt.complete(true)
-            assertTrue(stopping.await())
+            service.update { it.copy(chat = it.chat.copy(pendingControl = null)) }
+            runCurrent()
+            assertTrue(model.state.value.assertSuccess().canStop)
             assertEquals("Keep spoken text", model.state.value.assertSuccess().composer.prompt.text)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
