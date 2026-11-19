@@ -1,0 +1,26 @@
+grid-rows: 4
+grid-columns: 2
+horizontal-gap: 120
+vertical-gap: 80
+
+classes: {
+  root: { width: 360; style: { fill: "#FFF1C2"; stroke: "#C9A227"; border-radius: 8; font-size: 24; bold: false } }
+  component: { width: 360; style: { fill: "#E3F6E8"; stroke: "#3C9D5D"; border-radius: 8; font-size: 24; bold: false } }
+  gateway: { width: 360; style: { fill: "#F2F2F2"; stroke: "#7F8C8D"; border-radius: 8; font-size: 24; bold: false } }
+  blank: { label: ""; style: { fill: transparent; stroke: transparent } }
+}
+
+ui: UI { class: root }
+service: Service { class: root }
+vm: ViewModel { class: component }
+blank1 { class: blank; width: 1; height: 1 }
+c1: Stateful component 1 { class: component }
+c2: Stateful component 2 { class: component }
+blank2 { class: blank; width: 1; height: 1 }
+gateways: Gateway { class: gateway }
+
+ui <-> vm { style.stroke: "#000000" }
+vm <-> c1 { style.stroke: "#000000" }
+service <-> c2 { style.stroke: "#000000" }
+c1 <-> c2 { style.stroke: "#000000" }
+c2 -> gateways { style.stroke: "#000000" }

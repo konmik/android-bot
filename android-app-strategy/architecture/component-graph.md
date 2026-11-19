@@ -1,35 +1,23 @@
 # Component graph architecture
 
-The application is a graph of external gateways and stateful components. ViewModels and services are roots of that graph. A ViewModel serves a screen; a service serves external events or requests.
+The app is built from components that depend on each other. These dependencies form a graph with no cycles.
 
-Screen data, user actions, and external events or requests determine which components are needed and how they connect.
+The UI and services are the roots of the graph. All work starts in a root. The UI shows screens and handles user actions. A service handles external events.
+
+Below the roots are two kinds of components:
+
+- A stateful component holds application state and publishes it. A ViewModel is a stateful component that serves one screen.
+- An external gateway talks to a system outside the app. It publishes no state.
+
+Screen data, user actions, and external events determine which components are needed and how they connect.
 
 ## Fundamental rules
 
-These rules apply throughout the codebase. Functions perform actions. Data represents action results or models state. Keep actions and data separate. Never represent actions as data, including Redux-style action objects. Never embed functions, callbacks, or promised actions in data.
+These rules apply throughout the codebase. Functions perform actions. Data represents action results or models state. Keep actions and data separate. Never represent actions as data, including Redux-style action objects. Never embed functions, callbacks, handles, or promised actions in data.
 
 ## Calls down and state up
 
-```mermaid
-flowchart TB
-    subgraph Top[" "]
-        UI["Compose"]
-        S["Service"]
-    end
-
-    VM["ViewModel"]
-    C1["Stateful component 1"]
-    C2["Stateful component 2"]
-    G["Gateways"]
-
-    UI <--> VM
-    VM <--> C1
-    S <--> C2
-    C1 <--> C2
-    C2 --> G
-
-    style Top fill:transparent,stroke:transparent
-```
+![Calls down and state up](calls-down-state-up.png)
 
 Calls flow down from consumers to their dependencies through methods. State flows up from dependencies to their consumers through state collection. Dependencies remain one-way and acyclic.
 
@@ -37,34 +25,33 @@ Calls are simple function calls that accept arguments and return result data. Fu
 
 When an action is asynchronous and the caller needs its result, use a suspend function. The caller waits for the function to complete and receives the result data when it's ready.
 
-## Gateways and stateful components
+## Gateway
 
-External gateways encapsulate IO operations and requests to external APIs. An API can run locally, as Pi and search do, and still be external to the application's component model.
+Gateways encapsulate IO operations and requests to external APIs or other entities that are external to the component graph.
 
-An external gateway can keep private implementation state, such as a session ID, connection, or pending requests. Its public API exposes operations, results, and external events. It does not publish its internal state.
+Each gateway defines its own operation contracts. Operations use coroutines and return `Result` when failures are expected.
 
-A stateful component is a kind of gateway that additionally exposes immutable application state through one read-only `StateFlow`. Mutable implementation details remain private.
+## Stateful component
 
-Each gateway defines its own operation contracts. Operations use coroutines and return `Result` when failures are expected. Operation results contain only data.
+A stateful component encapsulates a state and methods that affect the state.
+
+In the grand scheme of things, methods of a stateful component are the cause, state is a relay point, and subscribers to the state are the effect.
+
+On Android state is exposed by creating a public property with immutable state through one read-only `StateFlow`. Mutable implementation details remain private.
 
 ## Registries
 
-A component registry keeps a private collection of component or gateway instances indexed by context, such as a conversation ID. It supplies the instance required by a ViewModel or service.
+A component registry keeps a private collection of component instances indexed by context, such as a conversation ID, tab ID, etc.
 
-Roots using the same registry and context receive the same registered instance. Different contexts receive separate instances of the same component type.
-
-For example, a chat screen's ViewModel and a scheduled prompt service use the same chat registry to obtain the component for the same conversation.
-
-End component registry class names with `Registry`. See [component registries](component-registries.md).
+See [component registries](component-registry.md).
 
 ## Designing the graph
 
-- Components, including external gateways, stateful components, ViewModels, and services, must not accept, store, expose, register, or invoke callbacks. Collecting state is the only exception.
-- Start with the data and user actions required by Compose and the external events or requests handled by services.
+- Components, including external gateways, stateful components, ViewModels, and services, must not accept, store, expose, register, or invoke callbacks. Collecting state is the only exception, and it is done using collect methods.
+- Start with the data and user actions required by UI or services.
 - Let each ViewModel or service select the external gateways and stateful components needed for its purpose.
 - Define component boundaries from those requirements.
 - Reuse component types across roots. Use a shared registry to share component instances for the same context.
-- Keep dependencies flowing in one direction, without cycles.
 
 The ViewModel is the final decision maker for its screen's dependencies, orchestration, and published state. A service selects and coordinates dependencies for externally triggered work. Each root can use external gateways directly or through stateful components, according to its requirements.
 
@@ -72,21 +59,10 @@ The ViewModel is the final decision maker for its screen's dependencies, orchest
 
 State contains only immutable data. Model state using data classes and sealed interfaces to represent its different stages. State never contains references to non-data objects, including `Deferred`, resource handles, or native objects.
 
-Data classes must not contain methods. Keep behavior separate from data.
-
-- Stateful components publish immutable state that their consumers need.
-- Components can update their own state from operation results and external events.
-- The ViewModel combines the required dependency states into one immutable screen state.
-- When deriving state from dependency states, use `combine` and a pure function.
-- For dependency-derived state, use the same function for the initial state and subsequent dependency updates.
-- The published state is the destination. Never feed a component's own published state back into its `combine`.
-- Apply the same composition rules when a stateful component depends on other component states.
-- Process gateway results and external events through operations that update the relevant application state. Keep IO and commands outside pure composition functions.
+State must be modeled by data required by the view, hierarchy of data must reflect the view hierarchy.
 
 ## ViewModels and Compose
 
 Compose receives the component data it needs through the ViewModel's screen state. It renders that state and forwards application actions to the ViewModel.
 
-Compose owns layout, scrolling, focus, animations, and short lived presentation state.
-
-Lifecycle rules apply to ViewModels through existing Android lifecycle owners and coroutine scopes. Other components and gateways have no required cleanup lifecycle.
+Compose owns layout, scrolling, focus, animations, short-lived presentation state, and input state such as text boxes.
