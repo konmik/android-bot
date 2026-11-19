@@ -57,6 +57,7 @@ data class ChatUiState(
     val queuedOperations: List<QueuedChatOperation> = emptyList(),
     val stopping: Int = 0,
     val operationError: String? = null,
+    val lastClearId: String? = null,
 ) {
     val contextError: String? get() = dependencies.contextError
     val chat: ChatState get() = dependencies.chat
@@ -163,7 +164,7 @@ class ChatViewModel(
     private val conversation: Result<ProjectSession, String> = projectChats.context(cwd)
     private val chat: Result<StateFlow<ProjectSessionState>, String> = conversation.map { it.state }
     private val route: Result<StateFlow<ChatRouteState>, String> = chatRouteRegistry[routeId].map { it.state }
-    private val attachmentSession: ChatAttachmentSession = ChatAttachmentSession(savedStateHandle, cwd, viewModelScope, conversation, cameraCaptures)
+    private val attachmentSession: ChatAttachmentSession = ChatAttachmentSession(viewModelScope, conversation, cameraCaptures)
     private val dictation: DictationSession = dictationSessions.create()
     private val setup: StateFlow<SetupStatus> = setupReadiness.state
     private val dependencies: Flow<Result<ChatDependencies, String>> = chat.flatMap { chat ->
@@ -248,12 +249,11 @@ class ChatViewModel(
             current.sessions.chat.cwd == cwd && !current.route.loading && !current.route.setupRequired) conversation.getOrElse { return }.loadOlder().getOrElse { return }
     }
 
-    fun pickedImage(uri: Uri?) = attachmentSession.pickedImage(uri, ::addAttachment)
-    fun cameraResult(taken: Boolean) = attachmentSession.cameraResult(taken, ::addAttachment)
-    fun requestCamera(targetCwd: String?): String? = attachmentSession.requestCamera(targetCwd)
-    fun requestImagePicker(targetCwd: String?) = attachmentSession.requestImagePicker(targetCwd)
+    fun pickedImage(uri: Uri) = attachmentSession.pickedImage(uri, ::addAttachment)
+    fun cameraResult(path: String, taken: Boolean) = attachmentSession.cameraResult(path, taken, ::addAttachment)
+    fun requestCamera(): CameraCapture? = attachmentSession.requestCamera()
     fun imagePickerLaunchFailed(message: String?) = attachmentSession.imagePickerLaunchFailed(message)
-    fun cameraLaunchFailed(message: String?) = attachmentSession.cameraLaunchFailed(message)
+    fun cameraLaunchFailed(path: String, message: String?) = attachmentSession.cameraLaunchFailed(path, message)
     fun enter() = attachmentSession.enter()
 
     fun leave(discardSession: Boolean = false, recreating: Boolean = false) {
@@ -378,6 +378,8 @@ class ChatViewModel(
                 val target = conversation.getOrElse { return@runQueuedOperation }
                 mutableState.update { it.copy(operationError = null) }
                 if (!recordResult(target.control(ChatControl.Clear))) return@runQueuedOperation
+                val clearId = UUID.randomUUID().toString()
+                mutableState.update { it.copy(lastClearId = clearId) }
                 dictation.cancel()
                 attachmentSession.discard()
                 clearDraftIfCurrent(original)

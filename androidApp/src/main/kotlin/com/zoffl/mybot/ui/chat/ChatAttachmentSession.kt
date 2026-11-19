@@ -5,7 +5,6 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.flatMap
 import android.net.Uri
 import androidx.annotation.MainThread
-import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import java.io.File
@@ -23,11 +22,9 @@ data class ChatAttachmentState(
     val attachmentError: String? = null,
 )
 
-data class CameraCapture(val path: String, val cwd: String?)
+data class CameraCapture(val path: String, val uri: Uri)
 
 class ChatAttachmentSession(
-    private val savedState: SavedStateHandle,
-    private val cwd: String?,
     private val scope: CoroutineScope,
     private val conversation: Result<ProjectSession, String>,
     private val cameraCaptures: CameraCaptures,
@@ -38,42 +35,31 @@ class ChatAttachmentSession(
         get() = mutableState.value
         set(value) { mutableState.value = value }
 
-    fun pickedImage(uri: Uri?, onImported: (ChatImage) -> Unit) {
-        val target = takePickerCwd()
-        if (uri != null && target != null) importImage(target, uri, onImported = onImported)
+    fun pickedImage(uri: Uri, onImported: (ChatImage) -> Unit) {
+        importImage(uri, onImported = onImported)
     }
 
-    fun cameraResult(taken: Boolean, onImported: (ChatImage) -> Unit) {
-        val capture = takeCameraCapture()
-        val file = capture?.path?.let(::File)
-        val target = capture?.cwd
-        if (taken && target != null && file != null) {
-            importImage(target, Uri.fromFile(file), file, onImported)
-        } else file?.delete()
+    fun cameraResult(path: String, taken: Boolean, onImported: (ChatImage) -> Unit) {
+        val file = File(path)
+        if (taken) importImage(Uri.fromFile(file), file, onImported)
+        else file.delete()
     }
 
     @MainThread
-    fun requestCamera(targetCwd: String?): String? {
-        if (savedState.get<String>("cameraPath") != null) return null
-        val capture = cameraCaptures.create().getOrElse {
+    fun requestCamera(): CameraCapture? {
+        val (file, uri) = cameraCaptures.create().getOrElse {
             showAttachmentError(it)
             return null
         }
-        beginCamera(capture.first.absolutePath, targetCwd)
-        return capture.second.toString()
-    }
-
-    fun requestImagePicker(targetCwd: String?) {
-        beginPicker(targetCwd)
+        return CameraCapture(file.absolutePath, uri)
     }
 
     fun imagePickerLaunchFailed(message: String?) {
-        takePickerCwd()
         showAttachmentError(message ?: "Could not open the image picker.")
     }
 
-    fun cameraLaunchFailed(message: String?) {
-        takeCameraCapture()?.let { File(it.path).delete() }
+    fun cameraLaunchFailed(path: String, message: String?) {
+        File(path).delete()
         showAttachmentError(message ?: "Could not open the camera.")
     }
 
@@ -88,50 +74,21 @@ class ChatAttachmentSession(
     fun leave(discardSession: Boolean = false, recreating: Boolean = false) {
         if (recreating && !discardSession) return
         active = false
-        if (discardSession) {
-            discard()
-            return
-        }
-        importRequest = null
-        importJob?.cancel()
-        composer = ChatAttachmentState()
+        discard()
     }
 
     fun discard() {
         importRequest = null
         importJob?.cancel()
-        takeCameraCapture()?.let { File(it.path).delete() }
-        takePickerCwd()
         composer = ChatAttachmentState()
     }
 
-    fun beginPicker(targetCwd: String?) {
-        savedState["pickerCwd"] = targetCwd
-    }
-
-    fun takePickerCwd(): String? = savedState.get<String>("pickerCwd").also {
-        savedState["pickerCwd"] = null
-    }
-
-    fun beginCamera(path: String, targetCwd: String?) {
-        savedState["cameraPath"] = path
-        savedState["cameraCwd"] = targetCwd
-    }
-
-    fun takeCameraCapture(): CameraCapture? {
-        val path = savedState.get<String>("cameraPath")
-        val target = savedState.get<String>("cameraCwd")
-        savedState["cameraPath"] = null
-        savedState["cameraCwd"] = null
-        return path?.let { CameraCapture(it, target) }
-    }
-
-    fun showAttachmentError(message: String) {
+    private fun showAttachmentError(message: String) {
         composer = composer.copy(attachmentError = message)
     }
 
-    private fun importImage(targetCwd: String, uri: Uri, intermediate: File? = null, onImported: (ChatImage) -> Unit) {
-        if (!active || targetCwd != cwd) {
+    private fun importImage(uri: Uri, intermediate: File? = null, onImported: (ChatImage) -> Unit) {
+        if (!active) {
             intermediate?.delete()
             return
         }
@@ -161,6 +118,5 @@ class ChatAttachmentSession(
         active = false
         importRequest = null
         importJob?.cancel()
-        takeCameraCapture()?.let { File(it.path).delete() }
     }
 }

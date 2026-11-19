@@ -24,7 +24,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -51,24 +50,22 @@ class ChatCameraRequestTest {
     fun tearDown() { unmockkStatic(FileProvider::class); Dispatchers.resetMain() }
 
     @Test
-    fun preparingTheCameraLaunchPreservesItsCaptureForTheRestoredResult() {
-        val saved = SavedStateHandle()
+    fun preparingTheCameraLaunchReturnsTheCaptureForTheRestoredResult() {
         val app = RuntimeEnvironment.getApplication()
         val cameraCaptures = CameraCaptures(app)
-        val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
-        val existing = app.cacheDir.listFiles().orEmpty().toSet()
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
 
-        val uri = requireNotNull(model.requestCamera("/projects/first")) {
+        val capture = requireNotNull(model.requestCamera()) {
             model.state.value.composer.attachmentError.orEmpty()
         }
-        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
+        val file = File(capture.path)
 
-        assertTrue(uri.startsWith("content://"))
-        val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
-        assertNull(restored.requestCamera("/projects/first"))
-        assertTrue(capture.isFile)
-        restored.cameraResult(false)
-        assertFalse(capture.exists())
+        assertEquals("content", capture.uri.scheme)
+        assertEquals(file.name, capture.uri.lastPathSegment)
+        val restored = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
+        assertTrue(file.isFile)
+        restored.cameraResult(capture.path, false)
+        assertFalse(file.exists())
     }
 
     @Test
@@ -76,15 +73,13 @@ class ChatCameraRequestTest {
         val saved = SavedStateHandle()
         val app = RuntimeEnvironment.getApplication()
         val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = CameraCaptures(app))
-        val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        requireNotNull(model.requestCamera("/projects/first")) {
+        val capture = requireNotNull(model.requestCamera()) {
             model.state.value.composer.attachmentError.orEmpty()
         }
-        val capture = app.cacheDir.listFiles().orEmpty().single { it !in existing && it.name.startsWith("camera-") }
 
-        model.cameraLaunchFailed("Camera unavailable")
+        model.cameraLaunchFailed(capture.path, "Camera unavailable")
 
-        assertFalse(capture.exists())
+        assertFalse(File(capture.path).exists())
         assertEquals("Camera unavailable", model.state.value.composer.attachmentError)
     }
 }

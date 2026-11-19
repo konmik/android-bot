@@ -41,7 +41,6 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -642,17 +641,15 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun replacingTheCurrentSessionDiscardsItsRetiredDraftAndPendingPicker() {
+    fun replacingTheCurrentSessionDiscardsItsRetiredDraft() {
         val saved = SavedStateHandle(mapOf("attachments" to arrayListOf(image.path, image.mimeType)))
         val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         model.editPrompt(ChatDraftPrompt("Retired draft"))
-        model.requestImagePicker("/projects/first")
         model.leave(discardSession = true)
 
         val retired = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
         assertEquals("", retired.state.value.composer.prompt.text)
         assertTrue(retired.state.value.composer.attachments.isEmpty())
-        assertNull(saved.get<String>("pickerCwd"))
     }
 
     @Test

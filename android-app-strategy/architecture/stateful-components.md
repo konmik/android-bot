@@ -45,6 +45,7 @@ class ChatViewModel(
     val connection: InternetMonitor,
 ) : ViewModel() {
     // Initial state is derived from the current state of dependencies
+    // A component can have only ONE MutableStateFlow to keep all its data as immutable state
     val mutableState = MutableStateFlow<ChatState>(initialState(session.state.value, connection.state.value))
     val state = mutableState.asSharedState()
 

@@ -9,11 +9,17 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.provider.MediaStore
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -29,9 +35,13 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,7 +51,7 @@ import android.graphics.BitmapFactory
 
 class ChatAttachmentsTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun pickedImageCanBeSentWithoutTextAndRemainsVisibleAfterSending() {
@@ -58,20 +68,20 @@ class ChatAttachmentsTest {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
         val accepted = mutableStateOf(false)
         val sent = mutableListOf<Pair<String, List<ChatImage>>>()
-        Intents.init()
+        var requestCode: Int? = null
+        val owner = deferredActivityResults { code, _ -> requestCode = code }
         try {
-            Intents.intending(hasAction(MediaStore.ACTION_PICK_IMAGES)).respondWith(
-                Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri)),
-            )
             val restoration = StateRestorationTester(compose)
             restoration.setContent {
-                ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { text, images ->
-                    sent.add(text to images)
-                    if (accepted.value) state.value = state.value.copy(messages = listOf(
-                        ChatMessage(ChatRole.User, images.map { ChatContent.Image(it) }, id = "sent-image"),
-                    ))
-                    accepted.value
-                })
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                    ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { text, images ->
+                        sent.add(text to images)
+                        if (accepted.value) state.value = state.value.copy(messages = listOf(
+                            ChatMessage(ChatRole.User, images.map { ChatContent.Image(it) }, id = "sent-image"),
+                        ))
+                        accepted.value
+                    })
+                }
             }
             val attach = compose.onNodeWithContentDescription("Attach image")
             val editorBounds = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
@@ -82,6 +92,10 @@ class ChatAttachmentsTest {
             attach.performClick()
             compose.onNodeWithText("Take photo").assertIsDisplayed()
             compose.onNodeWithText("Pick image").performClick()
+            restoration.emulateSavedInstanceStateRestore()
+            compose.runOnIdle {
+                assertTrue(owner.activityResultRegistry.dispatchResult(requireNotNull(requestCode), Activity.RESULT_OK, Intent().setData(uri)))
+            }
             compose.waitUntil(10_000) {
                 runCatching { compose.onNodeWithContentDescription("Attached image").fetchSemanticsNode() }.isSuccess
             }
@@ -105,7 +119,6 @@ class ChatAttachmentsTest {
                 assertTrue(ChatAttachmentStore(context).file(sent[1].second.single()).assertSuccess().isFile)
             }
         } finally {
-            Intents.release()
             resolver.delete(uri, null, null)
             File(context.filesDir, "linux/data/sessions/$sessionId").deleteRecursively()
         }
@@ -118,24 +131,45 @@ class ChatAttachmentsTest {
         val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         val sent = mutableListOf<ChatImage>()
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
-        Intents.init()
+        var requestCode: Int? = null
+        var captureUri: Uri? = null
+        var launchCount = 0
+        val owner = deferredActivityResults { code, input ->
+            requestCode = code
+            captureUri = input as Uri
+            launchCount++
+        }
+        var recreating = false
+        val activity = mockk<Activity> { every { isChangingConfigurations } answers { recreating } }
         try {
-            Intents.intending(hasAction(MediaStore.ACTION_IMAGE_CAPTURE)).respondWithFunction { intent ->
-                val output = requireNotNull(intent.getParcelableExtra(MediaStore.EXTRA_OUTPUT, Uri::class.java))
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner, LocalActivity provides activity) {
+                    ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { _, images ->
+                        sent.addAll(images)
+                        state.value = state.value.copy(phase = ChatPhase.Responding)
+                        true
+                    })
+                }
+            }
+            val attach = compose.onNodeWithContentDescription("Attach image")
+            attach.performClick()
+            compose.onNodeWithText("Take photo").performClick()
+            compose.runOnIdle {
+                val output = requireNotNull(captureUri)
                 val bitmap = Bitmap.createBitmap(2000, 1000, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLUE) }
                 context.contentResolver.openOutputStream(output).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 100, requireNotNull(it)) }
                 bitmap.recycle()
-                Instrumentation.ActivityResult(Activity.RESULT_OK, null)
+                recreating = true
             }
-            compose.setContent {
-                ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { _, images ->
-                    sent.addAll(images)
-                    state.value = state.value.copy(phase = ChatPhase.Responding)
-                    true
-                })
-            }
-            compose.onNodeWithContentDescription("Attach image").performClick()
+            restoration.emulateSavedInstanceStateRestore()
+            attach.performClick()
             compose.onNodeWithText("Take photo").performClick()
+            compose.runOnIdle {
+                recreating = false
+                assertEquals(1, launchCount)
+                assertTrue(owner.activityResultRegistry.dispatchResult(requireNotNull(requestCode), Activity.RESULT_OK, null))
+            }
             compose.waitUntil(10_000) {
                 runCatching { compose.onNodeWithContentDescription("Attached image").fetchSemanticsNode() }.isSuccess
             }
@@ -153,7 +187,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Attached image").assertIsDisplayed()
             compose.onNodeWithText("The selected model does not support images.").assertIsDisplayed()
         } finally {
-            Intents.release()
+            recreating = false
             File(context.filesDir, "linux/data/sessions/$sessionId").deleteRecursively()
         }
     }
@@ -179,5 +213,45 @@ class ChatAttachmentsTest {
         } finally {
             Intents.release()
         }
+    }
+
+    @Test
+    fun successfulClearDiscardsThePendingCameraCapture() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val before = context.cacheDir.listFiles().orEmpty().toSet()
+        val clearSucceeds = mutableStateOf(false)
+        var requestCode: Int? = null
+        val owner = deferredActivityResults { code, _ -> requestCode = code }
+        compose.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
+                ChatScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"), {}, onControl = { clearSucceeds.value })
+            }
+        }
+        compose.onNodeWithContentDescription("Attach image").performClick()
+        compose.onNodeWithText("Take photo").performClick()
+        val capture = compose.runOnIdle {
+            context.cacheDir.listFiles().orEmpty().single { it.name.startsWith("camera-") && it !in before }
+        }
+
+        val clear = compose.onNodeWithContentDescription("Clear")
+        clear.performClick()
+        compose.runOnIdle {
+            assertTrue(capture.exists())
+            clearSucceeds.value = true
+        }
+        clear.performClick()
+        compose.runOnIdle {
+            assertFalse(capture.exists())
+            assertTrue(owner.activityResultRegistry.dispatchResult(requireNotNull(requestCode), Activity.RESULT_OK, null))
+        }
+        compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+    }
+
+    private fun deferredActivityResults(onLaunch: (Int, Any?) -> Unit): ActivityResultRegistryOwner {
+        val registry = spyk(compose.activity.activityResultRegistry)
+        every { registry.onLaunch(any(), any<ActivityResultContract<Any?, Any?>>(), any(), any()) } answers {
+            onLaunch(firstArg(), thirdArg())
+        }
+        return mockk<ActivityResultRegistryOwner> { every { activityResultRegistry } returns registry }
     }
 }

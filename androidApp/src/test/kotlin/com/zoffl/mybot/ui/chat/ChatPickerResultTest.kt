@@ -45,7 +45,7 @@ class ChatPickerResultTest {
     fun tearDown() { Dispatchers.resetMain() }
 
     @Test
-    fun aRestoredPickerResultStartsImportOnlyOnce() = runTest {
+    fun aDeliveredPickerResultReportsItsImportFailure() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
         val input = ImageReadScenario()
@@ -55,48 +55,33 @@ class ChatPickerResultTest {
         val store = ViewModelStore()
         try {
             val model = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
-            store.put("original", model)
-            model.requestImagePicker("/projects/first")
-            model.leave(recreating = true)
-            val restored = createChatViewModel(saved, "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
-            store.put("restored", restored)
-            restored.enter()
+            store.put("chat", model)
+            model.enter()
 
-            restored.pickedImage(uri)
+            model.pickedImage(uri)
             runCurrent()
             assertEquals(1, input.reads)
-            assertEquals("Image unavailable", restored.state.value.composer.attachmentError)
-            assertFalse(restored.state.value.composer.importingImage)
-            restored.pickedImage(uri)
-            runCurrent()
-            assertEquals(1, input.reads)
+            assertEquals("Image unavailable", model.state.value.composer.attachmentError)
+            assertFalse(model.state.value.composer.importingImage)
         } finally { store.clear() }
     }
 
     @Test
-    fun aPickerLaunchFailureClearsItsResultTarget() = runTest {
-        val app = RuntimeEnvironment.getApplication()
-        val uri = Uri.parse("content://picker/photo")
-        val input = ImageReadScenario()
-        shadowOf(app.contentResolver).registerInputStream(uri, input.mock)
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+    fun aPickerLaunchFailureShowsItsError() = runTest {
         val store = ViewModelStore()
         try {
-            val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
+            val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}))
             store.put("chat", model)
             model.enter()
-            model.requestImagePicker("/projects/first")
             model.imagePickerLaunchFailed("Picker unavailable")
-            model.pickedImage(uri)
             runCurrent()
 
-            assertEquals(0, input.reads)
             assertEquals("Picker unavailable", model.state.value.composer.attachmentError)
         } finally { store.clear() }
     }
 
     @Test
-    fun discardingAPickerTargetIgnoresItsLateResult() = runTest {
+    fun anInactiveChatIgnoresALatePickerResult() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val uri = Uri.parse("content://picker/photo")
         val input = ImageReadScenario()
@@ -107,9 +92,7 @@ class ChatPickerResultTest {
             val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), importAttachment = { images.import("first", it) })
             store.put("chat", model)
             model.enter()
-            model.requestImagePicker("/projects/first")
             model.leave(discardSession = true)
-            model.enter()
             model.pickedImage(uri)
             runCurrent()
 
