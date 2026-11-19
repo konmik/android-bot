@@ -32,50 +32,104 @@ Use a consistent state contract and dependency composition approach throughout t
 ## Example
 
 ```Kotlin
-class Chat(
+// Model lifecycle with a sealed interface
+sealed interface ChatState {
+    data object Loading: ChatState
+    data class State(val user: User, val conversationId: String, val messages: List<String>): ChatState
+}
+
+class ChatViewModel(
     // dependencies: gateways, services, other stateful components
     val session: SessionGateway,
     val user: UserProfile,
     val connection: InternetMonitor,
-) {
+) : ViewModel() {
     // Initial state is derived from the current state of dependencies
     val mutableState = MutableStateFlow<ChatState>(initialState(session.state.value, connection.state.value))
     val state = mutableState.asSharedState()
-    
+
     // ChatState is an immutable data structure, no references to mutable objects, no functions, no handles. Only update can be used to modify state.
     // No side-effects allowed, no wrapping into synchronized or other patterns is necessary. 
     val update: Update<ChatState> = { transform -> state.update { it.transform() } }
-    
+
     init {
         // state of dependencies is combined directly into the state of the component
-        scope.launch {
+        viewModelScope.launch {
             combine(user.state, connection.state) { userState, connectionState -> userState to connectionState }
                 .collect { (userState, connectionState) ->
                     update { copy(user = userState.takeIf { connectionState == true }) }
                 }
         }
 
-        scope.launch {
+        viewModelScope.launch {
             state.collect { now ->
                 // this is where effects derived from state are called, typically in form of apply/reconcile
             }
         }
+
+        viewModelScope.launch {
+            // Start loading in the init block
+            openChat()
+        }
     }
 
-    // commands issues by users of the stateful object
-    suspend fun openChat() {
-        // do operations first
+    private suspend fun openChat() {
         session.prepareCache()
+    }
 
-        // update state atomically at the end
-        update { copy(isOpened = true) }
+    // Commands issues by users of the stateful object
+    suspend fun send(targetConversationId: String, input: String) {
+        // Do not read state in functions, instead pass all required data as arguments to avoid race conditions beteen read and write
+
+        // do operations first
+        val message = session.send(targetConversationId, input)
+
+        // update state atomically at the end, no locks needed
+        update {
+            when {
+                this is ChatState.State -> copy(messages = messages + message)
+                else -> this
+            }
+        }
     }
 }
 
-// Model lifecycle with sealed interfaces
-sealed interface ChatState {
-    data object Loading: ChatState
-    data class State(val user: User, val isConnected: Boolean, isOpened: Boolean = false): ChatState
+@Composable
+fun ChatScreen(model: ChatViewModel = koinViewModel()) {
+    val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    Box {
+        if (state is ChatState.State) {
+            Column(Modifier.fillHeigt()) {
+                LazyColumn(Modifier.weight(1f), state.messages) {
+                    Text(it)
+                }
+                // Temporary state is kept in the view layer
+                val input = remember { mutableStateOf("") }
+                Row {
+                    TextInput(input, onValueChange = { input = it })
+
+                    val buttonEnabled = remember { mutableStateOf(true) }
+                    Button("Send", enabled = buttonEnabled, onClick = {
+                        buttonEnabled = false
+                        // Launch and control "enabled" state directly from view layer
+                        scope.launch {
+                            try {
+                                model.send(state.conversationId ,input)
+                            } finally {
+                                buttonEnabled = true
+                            }
+                        }
+                    })
+                }
+            }
+        }
+        // Progress is shown above the content, not instead of it
+        AnimatedVisibility(visible = state is ChatState.Loading) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        }
+    }
 }
 ```
 
