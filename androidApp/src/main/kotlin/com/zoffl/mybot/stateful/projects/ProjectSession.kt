@@ -89,7 +89,7 @@ private fun projectSessionState(location: SessionLocation, local: SessionLocalSt
         current == null -> local.retained
         current.phase == ChatPhase.Starting -> local.retained.copy(phase = ChatPhase.Starting, error = null,
             requiresDeviceControlAccess = current.requiresDeviceControlAccess)
-        else -> current
+        else -> current.copy(historyPageRevision = local.retained.historyPageRevision + current.historyPageRevision)
     }.copy(cwd = location.cwd)
     local.pending?.takeIf { it.requestId == null || native?.lastSubmittedPromptId != it.requestId }?.let { submission ->
         chat = chat.copy(messages = chat.messages + ChatMessage(ChatRole.User, buildList {

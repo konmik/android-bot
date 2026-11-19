@@ -69,50 +69,32 @@ fun chatMessage(message: SessionMessage): ChatMessage? {
 }
 
 fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
-    "snapshot" -> {
-        val data = event.data!!
-        copy(
-            messages = data.messages.mapNotNull(::chatMessage),
-            historyCursor = data.historyCursor,
-            hasOlderMessages = data.hasOlderMessages,
-            error = event.error,
-        ).receiveNativeStatus(event)
-    }
+    "snapshot" -> receiveHistory(event.data!!).copy(error = event.error).receiveNativeStatus(event)
     "response" -> when {
         event.command == "load_history" && !event.success -> copy(
             loadingHistory = false,
             historyError = event.error ?: "Could not load older messages.",
         )
-        event.command == "load_history" -> {
-            val data = event.data!!
-            receiveNativeStatus(event).copy(
-                messages = data.messages.mapNotNull(::chatMessage),
-                historyCursor = data.historyCursor,
-                hasOlderMessages = data.hasOlderMessages,
-                loadingHistory = false,
-                historyError = null,
-            )
-        }
+        event.command == "load_history" -> receiveNativeStatus(event).receiveHistory(event.data!!)
+            .copy(loadingHistory = false, historyError = null)
         !event.success -> copy(
             phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else phase,
             error = event.error ?: "${BuildConfig.APP_NAME} rejected the request.",
         )
         event.command == "get_state" -> receiveNativeStatus(event)
-        event.command in listOf("get_messages", "abort", "clear") -> {
-            val data = event.data!!
-            receiveNativeStatus(event).copy(
-                messages = data.messages.mapNotNull(::chatMessage),
-                historyCursor = data.historyCursor,
-                hasOlderMessages = data.hasOlderMessages,
-                loadingHistory = false,
-                historyError = null,
-                error = event.error,
-            )
-        }
+        event.command in listOf("get_messages", "abort", "clear") -> receiveNativeStatus(event).receiveHistory(event.data!!)
+            .copy(loadingHistory = false, historyError = null, error = event.error)
         else -> this
     }
     else -> this
 }
+
+private fun ChatState.receiveHistory(data: SessionResponseData): ChatState = copy(
+    messages = data.messages.mapNotNull(::chatMessage),
+    historyCursor = data.historyCursor,
+    historyPageRevision = if (historyCursor == data.historyCursor) historyPageRevision else historyPageRevision + 1,
+    hasOlderMessages = data.hasOlderMessages,
+)
 
 private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
     val data = event.data!!

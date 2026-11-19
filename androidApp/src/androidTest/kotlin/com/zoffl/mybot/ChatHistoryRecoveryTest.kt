@@ -28,7 +28,6 @@ class ChatHistoryRecoveryTest {
             phase = ChatPhase.Ready,
             messages = messages.takeLast(50),
             hasOlderMessages = true,
-            historyCursor = "message-20",
         ))
         var requests = 0
         compose.setContent {
@@ -51,7 +50,7 @@ class ChatHistoryRecoveryTest {
         }
         compose.runOnIdle {
             state.value = state.value.copy(messages = messages, loadingHistory = false,
-                historyCursor = "message-0", hasOlderMessages = false)
+                historyPageRevision = 1, hasOlderMessages = false)
         }
         history.performScrollToNode(hasText("Message 0"))
         compose.onNodeWithText("Message 0").assertIsDisplayed()

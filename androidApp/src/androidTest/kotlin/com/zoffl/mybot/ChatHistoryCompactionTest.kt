@@ -24,7 +24,7 @@ class ChatHistoryCompactionTest {
             ChatMessage(ChatRole.User, "Message $index").copy(id = "message-$index")
         }
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = messages.takeLast(50),
-            hasOlderMessages = true, historyCursor = "message-150"))
+            hasOlderMessages = true))
         var requests = 0
         compose.setContent {
             ChatTestScreen(state.value, {}, onLoadOlder = {
@@ -38,7 +38,7 @@ class ChatHistoryCompactionTest {
         compose.waitUntil(5_000) { requests == 1 }
         compose.onNodeWithText("Message 150").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(messages = messages.takeLast(10), historyCursor = "message-190",
+            state.value = state.value.copy(messages = messages.takeLast(10), historyPageRevision = 1,
                 hasOlderMessages = false, loadingHistory = false)
         }
         history.performScrollToNode(hasText("Message 190"))

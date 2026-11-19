@@ -83,6 +83,7 @@ data class ChatState(
     val requiresDeviceControlAccess: Boolean = false,
     val cwd: String? = null,
     val historyCursor: String? = null,
+    val historyPageRevision: Long = 0,
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
     val historyError: String? = null,

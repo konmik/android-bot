@@ -928,7 +928,6 @@ class ChatLayoutTest {
         val state = mutableStateOf(ChatState(
             phase = ChatPhase.Ready,
             messages = messages.takeLast(50),
-            historyCursor = "message-70",
             hasOlderMessages = true,
             historyError = if (retryInitially) "Could not load older messages." else null,
         ))
@@ -953,7 +952,7 @@ class ChatLayoutTest {
             state.value = state.value.copy(loadingHistory = true, historyError = null)
             state.value = state.value.copy(
                 messages = messages.takeLast(100),
-                historyCursor = "message-20",
+                historyPageRevision = 1,
                 loadingHistory = false,
             )
         }
@@ -973,7 +972,7 @@ class ChatLayoutTest {
             state.value = state.value.copy(loadingHistory = true, historyError = null)
             state.value = state.value.copy(
                 messages = messages,
-                historyCursor = "message-0",
+                historyPageRevision = 2,
                 hasOlderMessages = false,
                 loadingHistory = false,
             )

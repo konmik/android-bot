@@ -23,9 +23,12 @@ import com.zoffl.mybot.stateful.chat.conversationSubmission
 class ChatHistoryTest {
     @Test
     fun snapshotsKeepHistoryRequestsPendingAndRetainPageMetadata() {
-        val state = ChatState(loadingHistory = true).receive(decodeSessionEvent("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"recent","role":"user","content":"Hello"}],"historyCursor":"recent","hasOlderMessages":true}}""").assertSuccess())
+        val snapshot = decodeSessionEvent("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"recent","role":"user","content":"Hello"}],"historyCursor":"recent","hasOlderMessages":true}}""").assertSuccess()
+        val state = ChatState(loadingHistory = true).receive(snapshot)
         assertEquals("recent", state.messages.single().id)
         assertEquals("recent", state.historyCursor)
+        assertEquals(1L, state.historyPageRevision)
+        assertEquals(state.historyPageRevision, state.receive(snapshot).historyPageRevision)
         assertTrue(state.hasOlderMessages)
         assertTrue(state.loadingHistory)
         val restored = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[],"historyCursor":"older","hasOlderMessages":true}}""").assertSuccess())
@@ -40,6 +43,7 @@ class ChatHistoryTest {
         )
         assertEquals(listOf("old", "new"), state.messages.map { it.id })
         assertEquals("old", state.historyCursor)
+        assertEquals(1L, state.historyPageRevision)
         assertTrue(state.hasOlderMessages)
         assertEquals(false, state.loadingHistory)
         assertEquals(null, state.historyError)
@@ -54,6 +58,7 @@ class ChatHistoryTest {
         val failed = state.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":false,"error":"Read failed"}""").assertSuccess())
         assertEquals(state.messages, failed.messages)
         assertEquals(state.historyCursor, failed.historyCursor)
+        assertEquals(state.historyPageRevision, failed.historyPageRevision)
         assertEquals(state.hasOlderMessages, failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
         assertEquals(PiActivity.Working, failed.activity)
