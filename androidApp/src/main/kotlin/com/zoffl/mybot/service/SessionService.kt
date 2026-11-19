@@ -103,7 +103,7 @@ class SessionService(
                     deviceActive -> R.string.device_control_active
                     projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
                     projects.lifecycle == ChatPhase.Responding || providersWorking -> R.string.session_running
-                    adb.enabled && device is Readiness.Ready -> R.string.device_control_connected
+                    adb.enabled && device is Readiness.Ready && device.state.connected -> R.string.device_control_connected
                     adb.enabled -> R.string.device_control_connecting
                     else -> null
                 }

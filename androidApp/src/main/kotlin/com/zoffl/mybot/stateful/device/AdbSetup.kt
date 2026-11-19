@@ -96,6 +96,7 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
         return combine(state, connection.state) { setup, transport ->
             when {
                 transport.connected -> Result.Success(Unit)
+                transport.authorization == AdbAuthorization.PairingRequired -> Result.Failure("Pair with Android debugging in Settings to use device control.")
                 !setup.enabled -> Result.Failure("Connect Android debugging in Settings to use device control.")
                 else -> null
             }

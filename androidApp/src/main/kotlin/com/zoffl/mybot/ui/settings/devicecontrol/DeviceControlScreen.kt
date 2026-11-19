@@ -29,8 +29,8 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 fun DeviceControlScreen(onOpen: () -> Unit,
     model: DeviceControlViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val connected = when (state) {
-        is Readiness.Ready -> true
+    val connected = when (val device = state) {
+        is Readiness.Ready -> device.state.connected
         is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> false
     }
     SettingsPage(SettingsDestination.DeviceControl()) {

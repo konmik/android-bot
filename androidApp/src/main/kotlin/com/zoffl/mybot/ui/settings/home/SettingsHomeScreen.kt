@@ -39,8 +39,8 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->
             "${catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId} / ${catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider}"
         }.orEmpty()
-        val connected = when (state.device) {
-            is Readiness.Ready -> true
+        val connected = when (val device = state.device) {
+            is Readiness.Ready -> device.state.connected
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> false
         }
         val backupHost = state.connection?.host

@@ -14,6 +14,7 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.result.assertSuccess
@@ -52,7 +53,8 @@ class AdbInputLeaseBoundaryTest {
         val apps = mockk<HiddenApps> { coEvery { release(any()) } returns Unit }
         val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), policies, apps, leases))
         coEvery { backend.execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
-        val control = AndroidDeviceControl(connection, apps, policies, backend, StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, dispatcher), apps, policies, backend, dispatcher)
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.execute(DeviceRequest("request", owner, "screenshot", buildJsonObject {}, 1000)).assertSuccess()
         val lease = leases.begin(owner)

@@ -41,7 +41,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import kotlin.time.Duration.Companion.milliseconds
 
-data class DeviceControlState(val active: Boolean = false)
+data class DeviceControlState(val active: Boolean = false, val connected: Boolean = true)
 
 data class DeviceControlSetupState(
     val active: Boolean = false,
@@ -52,6 +52,7 @@ typealias DeviceState = Readiness<DeviceControlState, DeviceControlSetupState>
 
 class AndroidDeviceControl(
     private val connection: AdbConnection,
+    private val setup: AndroidAdbSetup,
     private val hiddenApps: HiddenApps,
     private val policies: DeviceOwnerPolicies,
     private val backend: DeviceAdbBackend,
@@ -84,8 +85,8 @@ class AndroidDeviceControl(
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val control = MutableStateFlow(Control())
-    val state: StateFlow<DeviceState> = combine(connection.state, control, ::readiness)
-        .stateIn(scope, SharingStarted.Eagerly, readiness(connection.state.value, control.value))
+    val state: StateFlow<DeviceState> = combine(connection.state, setup.state, control, ::readiness)
+        .stateIn(scope, SharingStarted.Eagerly, readiness(connection.state.value, setup.state.value, control.value))
 
     init {
         scope.launch {
@@ -99,12 +100,20 @@ class AndroidDeviceControl(
         }
     }
 
-    private fun readiness(transport: AdbConnectionState, current: Control): DeviceState {
+    private fun readiness(transport: AdbConnectionState, setup: AdbSetupState, current: Control): DeviceState {
         val active = activeLease(current.lease) != null
-        if (transport.connected) return Readiness.Ready(DeviceControlState(active))
+        if (transport.connected || !requiresSetup(transport, setup)) {
+            return Readiness.Ready(DeviceControlState(active, transport.connected))
+        }
         val required = current.owners.filterValues { it is OwnerState.NeedsAccess && it.generation == transport.generation }.keys
         return if (required.isEmpty()) Readiness.NotSetUp
         else Readiness.Partial(DeviceControlSetupState(active, required))
+    }
+
+    private fun requiresSetup(transport: AdbConnectionState, setup: AdbSetupState): Boolean = when (transport.authorization) {
+        AdbAuthorization.Unknown -> !setup.enabled
+        AdbAuthorization.Accepted -> false
+        AdbAuthorization.PairingRequired -> true
     }
 
     fun register(policy: DisplayPolicy, cwd: String? = null): String {
@@ -241,6 +250,9 @@ class AndroidDeviceControl(
             }
             val transport = connection.state.value
             if (!transport.connected) {
+                if (!requiresSetup(transport, setup.state.value)) {
+                    return Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
+                }
                 if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to OwnerState.NeedsAccess(transport.generation))))) continue
                 return Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
             }

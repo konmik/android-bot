@@ -12,6 +12,8 @@ import com.zoffl.mybot.gateway.device.validateHiddenLaunchReply
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import io.github.muntashirakon.adb.AdbAuthenticationFailedException
+import io.github.muntashirakon.adb.AdbPairingRequiredException
 import io.github.muntashirakon.adb.AdbStream
 import java.io.Closeable
 import java.io.BufferedReader
@@ -58,7 +60,10 @@ data class AdbConnectionState(
     val generation: Long = 0,
     val connecting: Boolean = false,
     val targets: Map<String, AdbTargetState> = emptyMap(),
+    val authorization: AdbAuthorization = AdbAuthorization.Unknown,
 )
+
+enum class AdbAuthorization { Unknown, Accepted, PairingRequired }
 
 enum class AdbTargetStatus { Hidden, TakenOver }
 
@@ -78,7 +83,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         if (session != null) Result.Success(Unit) else Result.Failure(disconnected())
     }
 
-    suspend fun connect(port: Int): Result<Unit, String> {
+    suspend fun connect(port: Int, allowAuthorizationPrompt: Boolean = false): Result<Unit, String> {
         if (port !in 1..65535) return Result.Failure("Enter a valid connection port.")
         val caller = currentCoroutineContext()
         val connecting = Attempt()
@@ -99,11 +104,24 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         retired.second?.close()
         val worker = scope.async {
             val identity = AdbIdentityStore(context).load().getOrElse { return@async Result.Failure(it) }
-            val manager = Manager(identity)
+            val manager = Manager(identity).apply { isThrowOnUnauthorised = !allowAuthorizationPrompt }
             try {
                 connecting.own(manager)
                 currentCoroutineContext().ensureActive()
-                if (!runInterruptible { manager.connect("127.0.0.1", port) }) return@async Result.Failure("Android debugging connection failed.")
+                val authenticated = try {
+                    runInterruptible { manager.connect("127.0.0.1", port) }
+                } catch (_: AdbAuthenticationFailedException) {
+                    return@async pairingRequired(connecting)
+                } catch (_: AdbPairingRequiredException) {
+                    return@async pairingRequired(connecting)
+                }
+                if (!authenticated) return@async Result.Failure("Android debugging connection failed.")
+                lock.withLock {
+                    val previous = mutableState.value
+                    if (attempt === connecting && previous.authorization == AdbAuthorization.PairingRequired) {
+                        mutableState.value = previous.copy(authorization = AdbAuthorization.Unknown)
+                    }
+                }
                 val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
                 connecting.own(listener)
                 listener.soTimeout = 15_000
@@ -152,7 +170,9 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
                     attempt = null
                     session = active
                     active.generation = mutableState.value.generation + 1
-                    mutableState.value = mutableState.value.copy(connected = true, generation = active.generation, connecting = false)
+                    mutableState.value = mutableState.value.copy(
+                        connected = true, generation = active.generation, connecting = false, authorization = AdbAuthorization.Accepted,
+                    )
                     true
                 }
             }
@@ -180,6 +200,13 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         }
     }
 
+    private fun pairingRequired(connecting: Attempt): Result.Failure<String> {
+        lock.withLock {
+            if (attempt === connecting) mutableState.value = mutableState.value.copy(authorization = AdbAuthorization.PairingRequired)
+        }
+        return Result.Failure("Pair with Android debugging in Settings to use device control.")
+    }
+
     suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> = withContext(ioDispatcher) {
         val id = UUID.randomUUID().toString()
         val request = buildJsonObject {
@@ -202,7 +229,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             response.await()
         }
         try {
-            withTimeout(if (operation == "unlock-screen") 30_000L else 15_000L) { worker.await() }
+            withTimeout(30_000L) { worker.await() }
         } catch (error: TimeoutCancellationException) {
             retire(active)
             currentCoroutineContext().ensureActive()
@@ -227,7 +254,10 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             val oldAttempt = attempt
             session = null
             attempt = null
-            mutableState.value = previous.copy(connected = false, generation = previous.generation + 1, connecting = false)
+            mutableState.value = previous.copy(
+                connected = false, generation = previous.generation + 1, connecting = false,
+                authorization = if (expectedGeneration == null) AdbAuthorization.Unknown else previous.authorization,
+            )
             oldSession?.pending?.values?.forEach { it.response.complete(Result.Failure(disconnected())) }
             oldSession?.pending?.clear()
             leases.clear()
@@ -334,7 +364,6 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         init {
             api = Build.VERSION.SDK_INT
             setTimeout(10, TimeUnit.SECONDS)
-            isThrowOnUnauthorised = false
         }
         override fun getPrivateKey(): PrivateKey = identity.first
         override fun getCertificate(): Certificate = identity.second

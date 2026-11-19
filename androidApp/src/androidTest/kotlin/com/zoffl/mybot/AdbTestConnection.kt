@@ -4,6 +4,7 @@ import android.app.UiAutomation
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.flatMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
@@ -14,7 +15,9 @@ suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScop
         flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
     }
     var authorized = false
-    val connection = async(Dispatchers.IO) { testAdbSetup().connect(port) }
+    val connection = async(Dispatchers.IO) {
+        testAdbConnection().connect(port, allowAuthorizationPrompt = true).flatMap { testAdbSetup().enableAutoConnect() }
+    }
     while (!connection.isCompleted) {
         val root = automation.windows.asSequence().mapNotNull { it.root }
             .firstOrNull { it.packageName?.toString() == "com.android.systemui" &&

@@ -3,6 +3,8 @@ package com.zoffl.mybot
 import com.zoffl.mybot.fixtures.fixtureAdb
 
 import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.readiness.Readiness
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
@@ -81,11 +83,11 @@ class DeviceControlSettingsTest {
 
     @Test
     fun mainScreenOffersDeviceControlSetupWithoutShowingItInChat() {
-        val connected = mutableStateOf(false)
+        val device = mutableStateOf(fixtureDevice(false))
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("My bot", "bot", "bot-session"))), device = fixtureDevice(connected.value))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("My bot", "bot", "bot-session"))), device = device.value)),
                 onSend = {},
             )
         }
@@ -101,7 +103,7 @@ class DeviceControlSettingsTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.runOnIdle {
             state.value = state.value.copy(requiresDeviceControlAccess = true)
-            connected.value = true
+            device.value = fixtureDevice(true)
         }
         card.assertDoesNotExist()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -109,18 +111,20 @@ class DeviceControlSettingsTest {
         compose.onNodeWithContentDescription("New project").assertIsDisplayed()
         compose.runOnIdle {
             state.value = ChatState(phase = ChatPhase.Ready, cwd = "/projects/another-chat")
-            connected.value = false
+            device.value = fixtureDevice(false)
         }
         card.assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.onNodeWithText("My bot").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
-        compose.runOnIdle { connected.value = true }
+        compose.runOnIdle { device.value = fixtureDevice(true) }
         compose.onNodeWithText("Open chat").performClick()
+        compose.runOnIdle { device.value = Readiness.Ready(DeviceControlState(connected = false)) }
         card.assertDoesNotExist()
+        compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle {
             state.value = state.value.copy(requiresDeviceControlAccess = true)
-            connected.value = false
+            device.value = fixtureDevice(false)
         }
         card.assertIsDisplayed()
         compose.onNodeWithText("Message").assertDoesNotExist()

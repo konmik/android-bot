@@ -69,7 +69,7 @@ class AdbSetupViewModel(
 
     private fun presentation(device: DeviceState, setup: AdbSetupState, pairing: PairingStatus, notice: String) = AdbSetupUiState(
         connection = when (device) {
-            is Readiness.Ready -> AdbSetupConnection.Connected
+            is Readiness.Ready -> if (device.state.connected) AdbSetupConnection.Connected else AdbSetupConnection.Waiting
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp ->
                 if (setup.enabled) AdbSetupConnection.Waiting else AdbSetupConnection.Disconnected
         },

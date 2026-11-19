@@ -6,6 +6,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.util.Result
@@ -166,7 +167,7 @@ class DeviceControlCancellationTest {
             every { forget(any()) } returns Unit
             coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }
-        val control = AndroidDeviceControl(connection, hiddenApps, DeviceOwnerPolicies(), backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, dispatcher), hiddenApps, DeviceOwnerPolicies(), backend, dispatcher)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             control.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 1_000))

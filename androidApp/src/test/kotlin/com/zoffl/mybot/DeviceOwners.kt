@@ -3,6 +3,7 @@ package com.zoffl.mybot
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -30,7 +31,7 @@ class DeviceTestOwners(
         coEvery { rpc(any(), any(), any()) } returns Result.Success(buildJsonObject {})
     }
     val hiddenApps = HiddenApps(connection, policies)
-    val deviceControl = AndroidDeviceControl(connection, hiddenApps, policies, backend, ioDispatcher)
+    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, ioDispatcher), hiddenApps, policies, backend, ioDispatcher)
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl

@@ -7,6 +7,9 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbAuthorization
+import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -75,6 +78,31 @@ class DeviceControlContractTest {
         fixture.control.unregister(owner).join()
         runCurrent()
         assertEquals(Readiness.NotSetUp, fixture.control.state.value)
+    }
+
+    @Test
+    fun reconnectingKeepsSetupReadyUntilAuthorizationIsRejected() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler), autoConnect = true)
+        val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
+        fixture.connectionState.value = AdbConnectionState(authorization = AdbAuthorization.Accepted)
+        runCurrent()
+
+        assertEquals(Readiness.Ready(DeviceControlState(connected = false)), fixture.control.state.value)
+        assertEquals("adb_disconnected", fixture.execute(owner).assertFailure().code)
+
+        fixture.connectionState.value = AdbConnectionState(authorization = AdbAuthorization.PairingRequired)
+        runCurrent()
+
+        assertEquals(Readiness.NotSetUp, fixture.control.state.value)
+        assertEquals("disconnected", fixture.execute(owner).assertFailure().code)
+        runCurrent()
+        assertEquals(Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner))), fixture.control.state.value)
+
+        fixture.connectionState.value = AdbConnectionState(connected = true, generation = 1, authorization = AdbAuthorization.Accepted)
+        runCurrent()
+        assertEquals(Readiness.Ready(DeviceControlState()), fixture.control.state.value)
+        fixture.execute(owner).assertSuccess()
+        fixture.control.unregister(owner).join()
     }
 
     @Test
@@ -392,7 +420,7 @@ class DeviceControlContractTest {
         fixture.control.unregister(next).join()
     }
 
-    private class Fixture(dispatcher: CoroutineDispatcher, connected: Boolean = true) {
+    private class Fixture(dispatcher: CoroutineDispatcher, connected: Boolean = true, autoConnect: Boolean = false) {
         val connectionState = MutableStateFlow(AdbConnectionState(connected = connected))
         val effects = mutableListOf<String>()
         val policies = DeviceOwnerPolicies()
@@ -411,7 +439,11 @@ class DeviceControlContractTest {
         private val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
         }
-        val control = AndroidDeviceControl(connection, hiddenApps, policies, backend, dispatcher)
+        private val setupState = MutableStateFlow(AdbSetupState(enabled = autoConnect))
+        private val setup = mockk<AndroidAdbSetup> {
+            every { state } returns setupState.asStateFlow()
+        }
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, policies, backend, dispatcher)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             control.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 120_000))
