@@ -66,11 +66,11 @@ class ChatAttachmentFailureTest {
             }
         }
         model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true)
+        model.onCameraResult(intermediate.path, true, null)
         assertFalse(intermediate.exists())
         assertEquals("Image could not be decoded", model.state.value.composer.attachmentMenu.error)
         assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
-        model.onImagePicked(picked)
+        model.onImagePicked(picked, null)
         assertEquals(listOf(image), model.state.value.composer.draft.attachments)
         assertNull(model.state.value.composer.attachmentMenu.error)
     }
@@ -87,11 +87,11 @@ class ChatAttachmentFailureTest {
             }
         }
         model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true)
+        model.onCameraResult(intermediate.path, true, null)
         assertFalse(intermediate.exists())
         assertEquals("Could not attach the image.", model.state.value.composer.attachmentMenu.error)
         assertFalse(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
-        model.onImagePicked(picked)
+        model.onImagePicked(picked, null)
         assertEquals("Image is too large", model.state.value.composer.attachmentMenu.error)
     }
 
@@ -109,8 +109,8 @@ class ChatAttachmentFailureTest {
             }
         }
         model.onChatContentShown()
-        model.onCameraResult(retiredFile.path, true)
-        model.onImagePicked(picked)
+        model.onCameraResult(retiredFile.path, true, null)
+        model.onImagePicked(picked, null)
         second.complete(Result.Failure("Current failure"))
         runCurrent()
         assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
@@ -138,7 +138,7 @@ class ChatAttachmentFailureTest {
             try { awaitCancellation() } finally { cancelled = true }
         }
         model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true)
+        model.onCameraResult(intermediate.path, true, null)
         assertTrue(model.state.value.composer.attachmentMenu.imageImport is ChatAttachmentImport.Importing)
         store.clear()
         runCurrent()

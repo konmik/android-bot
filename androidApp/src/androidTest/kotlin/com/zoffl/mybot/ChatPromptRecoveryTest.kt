@@ -5,6 +5,7 @@ import com.zoffl.mybot.stateful.chat.observe
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
@@ -54,6 +55,7 @@ class ChatPromptRecoveryTest {
                 command = "prompt", success = false, error = "The model rejected this request.")).also { turn = it.submission }.chat
         }
         editor.assertTextEquals("Try this question")
+        editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange("Try this question".length)))
         compose.onNodeWithText("The model rejected this request.").assertIsDisplayed()
         compose.onNodeWithText("Earlier answer.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()

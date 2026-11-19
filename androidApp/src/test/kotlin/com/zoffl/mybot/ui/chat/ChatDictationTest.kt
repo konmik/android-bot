@@ -9,7 +9,6 @@ import android.app.Application
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
-import androidx.compose.ui.text.TextRange
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.chat.mockChatActions
@@ -36,6 +35,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,24 +59,28 @@ class ChatDictationTest {
             actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(ChatDraftPrompt("Keep", TextRange(4)))
+            model.editPrompt("Keep")
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
             model.stop()
             runCurrent()
-            assertFalse(model.state.value.let { it.topBar.control == ChatControl.Stop && it.isChatControlEnabled() })
+            assertFalse(model.state.value.canStopChat())
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
-            assertEquals(DictationPhase.Listening, dictation.state.value.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
             recognizer.transcript("spoken text")
             runCurrent()
-            assertEquals("Keep spoken text", model.state.value.composer.draft.prompt.text)
+            val transcript = requireNotNull(model.state.value.composer.dictation.transcript)
+            assertEquals("spoken text", transcript.text)
+            assertTrue(model.applyDictation(transcript.id, "Keep", "Keep spoken text"))
+            assertEquals("Keep spoken text", model.state.value.composer.draft.text)
+            assertNull(model.state.value.composer.dictation.transcript)
             receipt.complete(true)
             service.update { it.copy(chat = it.chat.copy(pendingControl = null)) }
             runCurrent()
-            assertTrue(model.state.value.let { it.topBar.control == ChatControl.Stop && it.isChatControlEnabled() })
-            assertEquals("Keep spoken text", model.state.value.composer.draft.prompt.text)
+            assertTrue(model.state.value.canStopChat())
+            assertEquals("Keep spoken text", model.state.value.composer.draft.text)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -89,17 +93,26 @@ class ChatDictationTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(ChatDraftPrompt("Hello", TextRange(5)))
+            model.editPrompt("Hello")
             model.setDictationResumed(true)
             model.toggleDictation()
             assertFalse(model.canSubmitNow())
             runCurrent()
-            assertEquals(DictationPhase.Listening, dictation.state.value.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
             recognizer.transcript("world")
             runCurrent()
-            assertEquals("Hello world", model.state.value.composer.draft.prompt.text)
+            val transcript = requireNotNull(model.state.value.composer.dictation.transcript)
+            assertEquals("world", transcript.text)
+            assertFalse(model.canSubmitNow())
+            model.editPrompt("Hello again")
+            assertFalse(model.applyDictation(transcript.id, "Hello", "Hello world"))
+            assertEquals("Hello again", model.state.value.composer.draft.text)
+            assertEquals(transcript, model.state.value.composer.dictation.transcript)
+            assertTrue(model.applyDictation(transcript.id, "Hello again", "Hello again world"))
+            assertEquals("Hello again world", model.state.value.composer.draft.text)
+            assertNull(model.state.value.composer.dictation.transcript)
             assertTrue(model.canSubmitNow())
-            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.recognition.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -113,20 +126,21 @@ class ChatDictationTest {
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(ChatDraftPrompt("Keep"))
+            model.editPrompt("Keep")
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            assertEquals(DictationPhase.Listening, dictation.state.value.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             runCurrent()
             assertTrue(recognizer.cancelled)
             assertTrue(recognizer.destroyed)
-            assertFalse(model.state.value.canDictateChatPrompt())
+            assertFalse(model.state.value.canToggleDictation())
             recognizer.transcript("Late result")
             runCurrent()
-            assertEquals("Keep", model.state.value.composer.draft.prompt.text)
-            assertEquals(DictationPhase.Idle, dictation.state.value.phase)
+            assertNull(model.state.value.composer.dictation.transcript)
+            assertEquals("Keep", model.state.value.composer.draft.text)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.recognition.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -140,15 +154,16 @@ class ChatDictationTest {
             dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            model.editPrompt(ChatDraftPrompt("Keep"))
+            model.editPrompt("Keep")
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             recognizer.transcript("Wrong context")
             runCurrent()
-            assertEquals("Keep", model.state.value.composer.draft.prompt.text)
-            assertFalse(model.state.value.canDictateChatPrompt())
+            assertNull(model.state.value.composer.dictation.transcript)
+            assertEquals("Keep", model.state.value.composer.draft.text)
+            assertFalse(model.state.value.canToggleDictation())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

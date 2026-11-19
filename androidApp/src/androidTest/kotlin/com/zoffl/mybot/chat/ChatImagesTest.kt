@@ -1,6 +1,7 @@
 package com.zoffl.mybot.chat
 
 import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
+import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -73,7 +74,7 @@ class ChatImagesTest {
     }
 
     @Test
-    fun fullSizeImagesHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
+    fun imagePresentationsHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
         val attachments = ChatAttachmentStore(context)
         val previews = CachedChatImagePreviews(attachments, ioDispatcher = Dispatchers.IO)
@@ -88,12 +89,16 @@ class ChatImagesTest {
             }
             try {
                 val image = attachments.save(session, source, "png", "image/png").assertSuccess()
-                val decoded = previews.fullSize(image).assertSuccess()
-                try {
-                    assertEquals(minOf(width, 1536), decoded.width)
-                    assertEquals(minOf(width, 1536) / 2, decoded.height)
-                } finally {
-                    decoded.recycle()
+                for ((fullSize, maxDimension) in listOf(false to 512, true to 1536)) {
+                    val presentation = previews.presentation(ChatImageRequest(image, fullSize)).assertSuccess()
+                    val png = Base64.decode(presentation.pngBase64, Base64.DEFAULT)
+                    val decoded = requireNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
+                    try {
+                        assertEquals(minOf(width, maxDimension), decoded.width)
+                        assertEquals(minOf(width, maxDimension) / 2, decoded.height)
+                    } finally {
+                        decoded.recycle()
+                    }
                 }
             } finally {
                 source.delete()
@@ -173,10 +178,11 @@ class ChatImagesTest {
             val image = images.import(session, Uri.fromFile(source)).assertSuccess()
             assertEquals(image, images.import(session, Uri.fromFile(source)).assertSuccess())
             val finalFile = attachments.file(image).assertSuccess()
-            val concurrent = coroutineScope { List(16) { async { previews.preview(image).assertSuccess() } }.awaitAll() }
+            val request = ChatImageRequest(image)
+            val concurrent = coroutineScope { List(16) { async { previews.presentation(request).assertSuccess() } }.awaitAll() }
             val preview = concurrent.first()
             concurrent.forEach { assertSame(preview, it) }
-            assertSame(preview, previews.preview(image).assertSuccess())
+            assertSame(preview, previews.presentation(request).assertSuccess())
             source.writeText("invalid image")
             images.import(session, Uri.fromFile(source)).assertFailure()
             assertTrue(finalFile.isFile)

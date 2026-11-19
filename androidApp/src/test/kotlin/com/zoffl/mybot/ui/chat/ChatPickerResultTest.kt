@@ -58,7 +58,7 @@ class ChatPickerResultTest {
             store.put("chat", model)
             model.onChatContentShown()
 
-            model.onImagePicked(uri)
+            model.onImagePicked(uri, null)
             runCurrent()
             assertEquals(1, input.reads)
             assertEquals("Image unavailable", model.state.value.composer.attachmentMenu.error)
@@ -93,7 +93,7 @@ class ChatPickerResultTest {
             store.put("chat", model)
             model.onChatContentShown()
             model.onChatContentDisposed(discardDraft = true)
-            model.onImagePicked(uri)
+            model.onImagePicked(uri, null)
             runCurrent()
 
             assertEquals(0, input.reads)

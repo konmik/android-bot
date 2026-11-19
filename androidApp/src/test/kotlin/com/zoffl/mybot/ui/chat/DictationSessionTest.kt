@@ -47,7 +47,9 @@ class DictationSessionTest {
         observers.launch {
             var previous = session.state.value
             session.state.collect { current ->
-                if (previous.recognitionInProgress != current.recognitionInProgress) recognitionProgressChanges += current.recognitionInProgress
+                val wasRecognizing = previous.phase != DictationPhase.Idle
+                val recognizing = current.phase != DictationPhase.Idle
+                if (wasRecognizing != recognizing) recognitionProgressChanges += recognizing
                 if (previous.error != current.error && current.error != null) errors += current.error
                 previous = current
             }

@@ -14,9 +14,7 @@ import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
 
 enum class DictationPhase { Idle, Listening, Finishing }
 
-data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val error: String? = null) {
-    val recognitionInProgress: Boolean get() = phase != DictationPhase.Idle
-}
+data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val error: String? = null)
 
 data class DictationTranscript(val text: String)
 

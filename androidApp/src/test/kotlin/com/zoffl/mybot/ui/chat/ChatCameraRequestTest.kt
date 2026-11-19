@@ -8,6 +8,9 @@ import io.mockk.every
 
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.TestComponents
+import com.zoffl.mybot.ui.TestComponentState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.mockChatActions
 
 import android.app.Application
@@ -64,7 +67,26 @@ class ChatCameraRequestTest {
         assertEquals(file.name, capture.uri.lastPathSegment)
         val restored = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(), actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
         assertTrue(file.isFile)
-        restored.onCameraResult(capture.path, false)
+        restored.onCameraResult(capture.path, false, capture.clearId)
+        assertFalse(file.exists())
+    }
+
+    @Test
+    fun clearingChatDeletesTheCaptureRestoredByTheLauncher() {
+        val cameraCaptures = CameraCaptures(RuntimeEnvironment.getApplication())
+        val saved = SavedStateHandle()
+        val cwd = "/projects/first"
+        val components = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = cwd)))
+        val session = mockChatActions({}, null, {}, control = { true })
+        val model = createChatViewModel(saved, cwd, components, actions = session, cameraCaptures = cameraCaptures)
+        val capture = requireNotNull(model.prepareCameraCapture())
+        val file = File(capture.path)
+        val restored = createChatViewModel(saved, cwd, components, actions = session, cameraCaptures = cameraCaptures)
+        restored.restoreCameraCapture(capture.path, capture.clearId)
+        assertTrue(file.isFile)
+
+        restored.clearChat()
+
         assertFalse(file.exists())
     }
 

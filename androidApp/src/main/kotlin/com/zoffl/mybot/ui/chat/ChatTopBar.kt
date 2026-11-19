@@ -29,19 +29,18 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.R
 import com.zoffl.mybot.BuildConfig
 
 @Composable
-fun ChatTopBar(
-    state: ChatTopBarState,
-    bannerMessage: String?,
-    controlEnabled: Boolean,
+fun ChatUiState.ChatTopBar(
     onBack: () -> Unit,
-    onControl: (ChatControl) -> Unit,
+    onStop: () -> Unit,
+    onClear: () -> Unit,
 ) {
+    val state = topBar
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
     val background = MaterialTheme.colorScheme.background
@@ -94,21 +93,23 @@ fun ChatTopBar(
                     )
                 }
             }
-            if (state.control == ChatControl.Stop) {
+            if (history.phase == ChatPhase.Responding) {
                 Surface(shape = shape, color = MaterialTheme.colorScheme.errorContainer, shadowElevation = 2.dp) {
-                    IconButton(onClick = { onControl(state.control) }, enabled = controlEnabled, modifier = Modifier.size(48.dp),
+                    IconButton(onClick = onStop, enabled = canStopChat(), modifier = Modifier.size(48.dp),
                         colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
                         Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
                     }
                 }
             } else {
                 Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                    IconButton(onClick = { onControl(state.control) }, enabled = controlEnabled, modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = onClear, enabled = canClearChat(), modifier = Modifier.size(48.dp)) {
                         Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
                     }
                 }
             }
         }
-        bannerMessage?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        val banner = context.openingError ?: requests.error ?: context.scheduledRuns.takeIf { it > 0 }
+            ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
+        banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }
 }

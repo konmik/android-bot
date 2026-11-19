@@ -4,7 +4,6 @@ import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.ChatRouteViewModel
-import com.zoffl.mybot.ui.chat.ChatImageViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
@@ -34,7 +33,6 @@ fun viewModelModule() = module {
     viewModelOf(::NewProjectViewModel)
     viewModelOf(::ChatViewModel)
     viewModelOf(::ChatRouteViewModel)
-    viewModelOf(::ChatImageViewModel)
     viewModelOf(::AdbSetupViewModel)
     viewModelOf<AppInformationViewModel, AndroidAppVersion, DeviceSystemMonitor>(::AppInformationViewModel)
     viewModelOf(::BackupConnectionViewModel)

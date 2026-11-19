@@ -73,13 +73,18 @@ class ChatAttachmentLifecycleTest {
         model.onChatContentShown()
         model.onChatContentDisposed()
         model.clearChat()
-        model.onImagePicked(picked)
+        model.onImagePicked(picked, null)
         runCurrent()
         assertEquals(0, loads)
         assertTrue(model.state.value.composer.draft.attachments.isEmpty())
         model.onChatContentShown()
+        val previousClearId = model.state.value.composer.attachmentMenu.clearId
         model.clearChat()
-        model.onImagePicked(picked)
+        runCurrent()
+        model.onImagePicked(picked, previousClearId)
+        runCurrent()
+        assertEquals(0, loads)
+        model.onImagePicked(picked, model.state.value.composer.attachmentMenu.clearId)
         runCurrent()
         assertEquals(1, loads)
         assertEquals(listOf(image), model.state.value.composer.draft.attachments)
@@ -95,7 +100,7 @@ class ChatAttachmentLifecycleTest {
         }
         model.onChatContentShown()
         model.onChatContentDisposed()
-        model.onCameraResult(capture.path, true)
+        model.onCameraResult(capture.path, true, null)
         runCurrent()
 
         assertEquals(0, loads)
@@ -113,7 +118,7 @@ class ChatAttachmentLifecycleTest {
             Result.Success(imported.await())
         }
         model.onChatContentShown()
-        model.onCameraResult(capture.path, true)
+        model.onCameraResult(capture.path, true, null)
         model.onChatContentDisposed(recreatingActivity = true)
         runCurrent()
 
@@ -133,7 +138,7 @@ class ChatAttachmentLifecycleTest {
         val capture = temporary.newFile("capture.jpg")
         val model = chat { awaitCancellation() }
         model.onChatContentShown()
-        model.onCameraResult(capture.path, true)
+        model.onCameraResult(capture.path, true, null)
         model.onChatContentDisposed()
         runCurrent()
 
@@ -156,11 +161,11 @@ class ChatAttachmentLifecycleTest {
             }
         }
         model.onChatContentShown()
-        model.onImagePicked(previousUri)
+        model.onImagePicked(previousUri, null)
         runCurrent()
         model.onChatContentDisposed()
         model.onChatContentShown()
-        model.onImagePicked(currentUri)
+        model.onImagePicked(currentUri, null)
         runCurrent()
         old.complete(ChatImage("/sessions/first/attachments/stale.png", "image/png"))
         runCurrent()

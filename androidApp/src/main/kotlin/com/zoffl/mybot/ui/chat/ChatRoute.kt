@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 class DefaultChatRoute(
     private val readiness: SetupReadiness,
@@ -28,6 +29,7 @@ class DefaultChatRoute(
     private val projectFolder = savedState.get<String>("project-folder")
     private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
     val state = mutableState.asStateFlow()
+    private val draftCommands = Mutex()
     private var openProjectJob: Job? = null
     private var setupWasReady = false
 
@@ -42,6 +44,10 @@ class DefaultChatRoute(
             }
         }
     }
+
+    suspend fun acquireDraftCommand() = draftCommands.lock()
+
+    fun releaseDraftCommand() = draftCommands.unlock()
 
     fun resume() {
         if (state.value.setupRequired) return

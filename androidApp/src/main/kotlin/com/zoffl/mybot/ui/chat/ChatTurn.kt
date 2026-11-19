@@ -1,25 +1,17 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.stateful.chat.ChatItem
-import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatRole
+data class ChatTurn(val key: String, val rows: List<ChatTimelineItem>)
 
-data class ChatTurn(val key: String, val rows: List<ChatItem>)
-
-fun chatTurns(messages: List<ChatMessage>, items: List<ChatItem>, historyBoundaryRowKey: String?): List<ChatTurn> {
-    val userMessageKeys = messages.mapIndexedNotNull { index, message ->
-        if (message.role == ChatRole.User) message.id?.let { "message:$it" } ?: "local:$index" else null
-    }.toSet()
+fun chatTurns(items: List<ChatTimelineItem>, userMessageKeys: Set<String>): List<ChatTurn> {
     val turns = mutableListOf<ChatTurn>()
-    var rows = mutableListOf<ChatItem>()
+    var rows = mutableListOf<ChatTimelineItem>()
     var previousUserMessageKey: String? = null
     for (item in items) {
         val messageKey = item.key.substringBeforeLast(':').substringBeforeLast(':')
-        val startsUserTurn = messageKey in userMessageKeys && messageKey != previousUserMessageKey
-        if (startsUserTurn || item.key == historyBoundaryRowKey) {
+        if (messageKey in userMessageKeys && messageKey != previousUserMessageKey) {
             if (rows.isNotEmpty()) turns.add(ChatTurn(rows.first().key, rows))
             rows = mutableListOf()
-            if (startsUserTurn) previousUserMessageKey = messageKey
+            previousUserMessageKey = messageKey
         }
         rows.add(item)
     }

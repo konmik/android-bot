@@ -74,7 +74,7 @@ class CameraRequestRecoveryTest {
         rejectUri = false
         val capture = requireNotNull(model.prepareCameraCapture())
         assertEquals(listOf(File(capture.path)), captures())
-        model.onCameraResult(capture.path, false)
+        model.onCameraResult(capture.path, false, capture.clearId)
         assertTrue(captures().isEmpty())
     }
 

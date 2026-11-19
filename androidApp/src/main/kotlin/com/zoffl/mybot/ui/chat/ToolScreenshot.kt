@@ -1,7 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.ui.viewModelArguments
-import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
@@ -10,8 +8,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -20,21 +17,27 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.gateway.chat.ChatImagePresentation
+import com.zoffl.mybot.gateway.chat.ChatImageRequest
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.util.Result
 
 @Composable
 fun ToolScreenshot(
     image: ChatImage,
     normalizedClickPosition: Pair<Float, Float>?,
     modifier: Modifier,
-    model: ChatImageViewModel = koinViewModel(key = "tool-screenshot-${image.path}", extras = viewModelArguments { putString("image-path", image.path); putString("mime-type", image.mimeType); putBoolean("full-size", true) }),
+    images: Map<ChatImageRequest, ChatImagePresentation>,
+    onImageVisible: (ChatImageRequest) -> Unit,
 ) {
-    val imageState by model.state.collectAsState()
-    val bitmap = imageState.bitmap
+    val request = ChatImageRequest(image, fullSize = true)
+    LaunchedEffect(request, onImageVisible) { onImageVisible(request) }
+    val rendered = rememberRenderedChatImage(images[request])
     val markerColor = MaterialTheme.colorScheme.primary
     Box(modifier.height(560.dp), contentAlignment = Alignment.Center) {
-        if (bitmap != null) {
+        if (rendered is Result.Success) {
+            val bitmap = rendered.value
             Image(bitmap, contentDescription = "Device screenshot", contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
             if (normalizedClickPosition != null) {
                 Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
@@ -48,7 +51,7 @@ fun ToolScreenshot(
                 }
             }
         }
-        imageState.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        LoadingLayer(imageState.isLoadingImage, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surface)
+        if (rendered is Result.Failure) Text(rendered.error, color = MaterialTheme.colorScheme.error)
+        LoadingLayer(rendered == null, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surface)
     }
 }

@@ -33,6 +33,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -40,14 +41,13 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.gateway.chat.ChatImageRequest
 
 @Composable
-fun ChatPromptComposer(
-    state: ChatComposerState,
+fun ChatUiState.ChatPromptComposer(
     editorValue: TextFieldValue,
-    dictation: DictationState,
-    promptActionEnabled: Boolean,
-    dictationEnabled: Boolean,
+    onImageVisible: (ChatImageRequest) -> Unit,
     onEditorValueChange: (TextFieldValue) -> Unit,
     onRemoveAttachment: (ChatImage) -> Unit,
     onSend: () -> Unit,
@@ -56,16 +56,16 @@ fun ChatPromptComposer(
     onDictationResumedChanged: (Boolean) -> Unit,
     attachmentMenu: @Composable () -> Unit,
 ) {
-    val attachments = state.draft.attachments
-    val action = state.action
-    val sendEnabled = action == ChatPromptAction.Send && promptActionEnabled && !dictation.recognitionInProgress
+    val attachments = composer.draft.attachments
+    val sendEnabled = canSendDraft()
+    val dictation = composer.dictation
     val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
     val chatShape = RoundedCornerShape(8.dp)
     Column(
         Modifier.fillMaxWidth().padding(16.dp),
     ) {
-        state.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-        dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        composer.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        dictation.recognition.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = chatShape,
@@ -77,7 +77,8 @@ fun ChatPromptComposer(
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(attachments, key = { it.path }) { image ->
                             Column {
-                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    images = images, onImageVisible = onImageVisible)
                                 TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
                             }
                         }
@@ -97,7 +98,7 @@ fun ChatPromptComposer(
                         },
                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        enabled = state.editorEnabled,
+                        enabled = context.routeAccess != ChatRouteAccess.Opening && history.phase != ChatPhase.Failed,
                         maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
@@ -112,12 +113,12 @@ fun ChatPromptComposer(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     attachmentMenu()
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (action == ChatPromptAction.Steer) {
-                            TextButton(onClick = onSteer, enabled = promptActionEnabled && !dictation.recognitionInProgress) { Text("Steer") }
+                        if (history.phase == ChatPhase.Responding) {
+                            TextButton(onClick = onSteer, enabled = canSteerDraft()) { Text("Steer") }
                         }
                         DictationButton(
-                            phase = dictation.phase,
-                            enabled = dictationEnabled,
+                            phase = dictation.recognition.phase,
+                            enabled = canToggleDictation(),
                             onToggle = onToggleDictation,
                             onScreenResumedChanged = onDictationResumedChanged,
                         )
@@ -129,4 +130,19 @@ fun ChatPromptComposer(
             }
         }
     }
+}
+
+data class ChatDraftPrompt(val text: String = "", val selection: TextRange = TextRange.Zero)
+
+fun ChatDraftPrompt.insertDictation(transcript: String): ChatDraftPrompt {
+    val before = text.substring(0, selection.min)
+    val after = text.substring(selection.max)
+    fun needsSpace(left: Char?, right: Char?): Boolean = left != null && right != null &&
+        !left.isWhitespace() && !right.isWhitespace() && left !in "([{" && right !in ".,!?;:)]}"
+    val leading = if (needsSpace(before.lastOrNull(), transcript.firstOrNull())) " " else ""
+    val trailing = if (needsSpace(transcript.lastOrNull(), after.firstOrNull())) " " else ""
+    return ChatDraftPrompt(
+        text = before + leading + transcript + trailing + after,
+        selection = TextRange(before.length + leading.length + transcript.length),
+    )
 }

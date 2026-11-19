@@ -101,7 +101,7 @@ class ChatRouteViewModelTest {
         val route = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, routes = routes)
         val composer = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             route = routes[route.state.value.routeId].assertSuccess().state)
-        composer.editPrompt(ChatDraftPrompt("Draft"))
+        composer.editPrompt("Draft")
         assertTrue(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertFalse(composer.canSubmitNow())
         route.resume()
@@ -109,7 +109,7 @@ class ChatRouteViewModelTest {
         runCurrent()
         assertFalse(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertTrue(composer.canSubmitNow())
-        assertEquals("Draft", composer.state.value.composer.draft.prompt.text)
+        assertEquals("Draft", composer.state.value.composer.draft.text)
         assertTrue(composer.canSubmitNow())
     }
 

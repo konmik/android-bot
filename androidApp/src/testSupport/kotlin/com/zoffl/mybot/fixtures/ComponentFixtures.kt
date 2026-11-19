@@ -9,7 +9,6 @@ import io.mockk.coEvery
 import io.mockk.just
 import io.mockk.Runs
 import android.net.Uri
-import android.graphics.Bitmap
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.chat.CachedChatImagePreviews
@@ -38,7 +37,6 @@ import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.ui.chat.ChatImageViewModel
 import com.zoffl.mybot.ui.chat.DefaultChatRoute
 import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.ui.chat.ChatRouteState
@@ -60,6 +58,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
     every { this@mockk.state } returns state
@@ -125,17 +124,10 @@ fun fixtureProviderSelection(session: ProviderModelsClient, method: String) = Pr
 
 fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)))
 
-fun fixtureImage(load: suspend () -> Result<Bitmap, String>): ChatImageViewModel {
-    val reader = mockk<CachedChatImagePreviews> {
-        coEvery { preview(any()) } coAnswers { load() }
-        coEvery { fullSize(any()) } coAnswers { load() }
-    }
-    return ChatImageViewModel(reader, SavedStateHandle(mapOf("image-path" to "fixture", "mime-type" to "image/png")))
-}
-
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
-    importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = mockk()): ChatViewModel {
+    importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
+    imagePreviews: CachedChatImagePreviews = mockk()): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val folder = cwd ?: "/workspace"
     val projects = mockProjects(sessions) { requestedCwd ->
@@ -145,13 +137,18 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
             is Result.Success -> Result.Success(mockConversation(chat.value, actions))
         }
     }
+    val draftCommands = Mutex()
     val routes = mockk<ChatRouteRegistry> {
         every { this@mockk.get("fixture") } returns when (route) {
             is Result.Failure -> route
-            is Result.Success -> Result.Success(mockk<DefaultChatRoute> { every { state } returns route.value })
+            is Result.Success -> Result.Success(mockk<DefaultChatRoute> {
+                every { state } returns route.value
+                coEvery { acquireDraftCommand() } coAnswers { draftCommands.lock() }
+                every { releaseDraftCommand() } answers { draftCommands.unlock() }
+            })
         }
     }
-    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures)
+    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures, imagePreviews)
 }
 
 fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
