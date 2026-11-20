@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,10 +48,6 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
     val search = state.search
     val catalog = state.catalog
     val method = state.method
-    LifecycleResumeEffect(model) {
-        model.resume()
-        onPauseOrDispose { }
-    }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -88,7 +83,7 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
                     }
                 }
             }
-            LoadingLayer(state.loading || catalog?.refreshing == true, Modifier.matchParentSize())
+            LoadingLayer(state.loading, Modifier.matchParentSize())
         }
     }
 }

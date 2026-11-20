@@ -35,7 +35,7 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 @OptIn(ExperimentalCoroutinesApi::class)
 class RetainedProviderQueryTest {
     @Test
-    fun thrownQueriesShowAnErrorAndBothPickersCanRetry() = runTest {
+    fun thrownQueriesShowAnErrorAndLaterQueriesCanSucceed() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -49,7 +49,6 @@ class RetainedProviderQueryTest {
             store.put("models", models)
             store.put("providers", providers)
             models.resume()
-            providers.resume()
             runCurrent()
             assertEquals("Could not load model settings.", models.state.value.error)
             assertEquals("Could not load provider settings.", providers.state.value.error)
@@ -57,13 +56,13 @@ class RetainedProviderQueryTest {
             assertFalse(providers.state.value.loading)
             failure = IllegalStateException("Catalogue unavailable")
             models.resume()
-            providers.resume()
+            providers.editSearch("account")
             runCurrent()
             assertEquals("Catalogue unavailable", models.state.value.error)
             assertEquals("Catalogue unavailable", providers.state.value.error)
             failure = null
             models.resume()
-            providers.resume()
+            providers.editSearch("")
             runCurrent()
             assertEquals(catalog, models.state.value.catalog)
             assertEquals(catalog, providers.state.value.catalog)
@@ -206,16 +205,25 @@ class RetainedProviderQueryTest {
     }
 
     @Test
-    fun providerPickerRestoresItsOwnSearchAfterBeingPaused() = runTest {
+    fun providerPickerLoadsOnCreationAndWhenTheFilterChanges() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             val session = ProviderScenario()
             val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
+            runCurrent()
+            val initial = ProviderQuery(method = "oauth")
+            assertEquals(listOf(initial), session.queries)
+            assertNotNull(model.state.value.catalog)
             model.editSearch("account"); runCurrent()
-            model.resume(); runCurrent()
-            assertEquals(ProviderQuery(providerSearch = "account", method = "oauth"), session.queries.last())
+            val loaded = model.state.value.catalog
+            session.state.value = providerFixtureState(ProviderCatalog(scope = "all"))
+            model.editSearch("account")
+            runCurrent()
+            assertEquals(listOf(initial, initial.copy(providerSearch = "account")), session.queries)
+            assertFalse(model.state.value.loading)
+            assertEquals(loaded, model.state.value.catalog)
             assertEquals("account", model.state.value.search)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -231,7 +239,7 @@ class RetainedProviderQueryTest {
             }
             val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
-            model.resume(); runCurrent()
+            runCurrent()
             assertFalse(cancelled)
             assertNotEquals("scoped", model.state.value.catalog?.scope)
             store.clear(); runCurrent()
@@ -248,7 +256,7 @@ class RetainedProviderQueryTest {
             val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("picker", model)
             val observing = backgroundScope.launch { model.state.collect { } }
-            model.resume(); runCurrent()
+            runCurrent()
             assertTrue(model.state.value.loading)
             observing.cancel(); runCurrent()
             assertTrue(model.state.value.loading)
@@ -422,7 +430,7 @@ class RetainedProviderQueryTest {
             }
             val model = fixtureProviderSelection(session.mock, "oauth")
             store.put("screen", model)
-            model.editSearch("old"); runCurrent()
+            runCurrent()
             model.editSearch("new"); runCurrent()
             old.complete(Result.Failure("Old request failed")); runCurrent()
             assertNull(model.state.value.error)
@@ -455,7 +463,7 @@ class RetainedProviderQueryTest {
     }
 
     @Test
-    fun explicitRetriesRunTheSameModelAndProviderQueryAgain() = runTest {
+    fun modelRetryLeavesTheFailedProviderQueryAlone() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -466,16 +474,17 @@ class RetainedProviderQueryTest {
             val models = DefaultModelViewModel(session.mock)
             val providers = fixtureProviderSelection(session.mock, "oauth")
             store.put("models", models); store.put("providers", providers)
-            models.resume(); providers.resume(); runCurrent()
+            models.resume(); runCurrent()
             assertEquals("Query failed", models.state.value.error)
             assertEquals("Query failed", providers.state.value.error)
             fail = false
-            models.resume(); providers.resume(); runCurrent()
-            assertEquals(4, session.queries.size)
+            providers.editSearch("")
+            models.resume(); runCurrent()
+            assertEquals(3, session.queries.size)
             assertEquals("all", models.state.value.catalog?.scope)
-            assertEquals("all", providers.state.value.catalog?.scope)
             assertNull(models.state.value.error)
-            assertNull(providers.state.value.error)
+            assertNull(providers.state.value.catalog)
+            assertEquals("Query failed", providers.state.value.error)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
