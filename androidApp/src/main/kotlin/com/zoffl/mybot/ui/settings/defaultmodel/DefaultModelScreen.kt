@@ -24,16 +24,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExposedDropdownMenuAnchorType
-import androidx.compose.material3.ExposedDropdownMenuBox
-import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,7 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
-import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
@@ -90,24 +80,19 @@ fun DefaultModelScreen(
                 LazyColumn(Modifier.fillMaxSize().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
                         val selected = choice.ref == catalog.defaultModel
-                        Column {
-                            Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = canSelect,
-                                modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
-                                Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = selected, onClick = null)
-                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(choice.name, style = MaterialTheme.typography.bodyLarge)
-                                        Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
-                                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                    }
+                        Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = canSelect,
+                            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
+                            Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = selected, onClick = null)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(choice.name, style = MaterialTheme.typography.bodyLarge)
+                                    Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
+                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
-                            }
-                            catalog.modelEffort?.takeIf { selected && it.model == choice.ref }?.let { effort ->
-                                EffortSelector(effort, model::selectEffort, canSelect)
                             }
                         }
                     }
@@ -117,31 +102,6 @@ fun DefaultModelScreen(
                     }
                 }
                 ContentReloadProgress(loadingModels)
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun EffortSelector(effort: ModelEffort, onSelect: (String) -> Unit, enabled: Boolean) {
-    var expanded by remember(effort.model) { mutableStateOf(false) }
-    ExposedDropdownMenuBox(expanded = expanded && enabled, onExpandedChange = { expanded = it },
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        OutlinedTextField(
-            value = effort.level.replaceFirstChar { it.uppercase() },
-            onValueChange = {},
-            readOnly = true,
-            label = { Text("Effort") },
-            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded && enabled) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable, enabled),
-        )
-        ExposedDropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
-            effort.supportedLevels.forEach { level ->
-                DropdownMenuItem(text = { Text(level.replaceFirstChar { it.uppercase() }) }, onClick = {
-                    expanded = false
-                    onSelect(level)
-                })
             }
         }
     }

@@ -40,7 +40,6 @@ private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (sou
 
 private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
     providers = canonical.providers, displayModels = canonical.displayModels, defaultModel = canonical.defaultModel,
-    modelEffort = canonical.modelEffort,
     refreshing = canonical.refreshing, refreshError = canonical.refreshError, selectionError = canonical.selectionError,
 )
 
@@ -112,19 +111,12 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         reloadQuery()
     }
 
-    fun select(model: ModelRef) = save { session.setDefault(model) }
-
-    fun selectEffort(level: String) {
-        val effort = providerCatalog(session.state.value)?.modelEffort ?: return
-        save { session.setModelEffort(effort.model, level) }
-    }
-
-    private fun save(operation: suspend () -> Result<Unit, String>) {
+    fun select(model: ModelRef) {
         if (local.value.saving) return
         local.value = local.value.copy(saving = true, error = null)
         viewModelScope.launch {
             try {
-                operation().handleFailure { local.value = local.value.copy(error = it); return@launch }
+                session.setDefault(model).handleFailure { local.value = local.value.copy(error = it); return@launch }
             } finally {
                 local.value = local.value.copy(saving = false)
                 reloadQuery()

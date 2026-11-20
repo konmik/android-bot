@@ -347,10 +347,10 @@ class RetainedProviderQueryTest {
             store.put("providers", model)
             val fresh = ProviderCatalog(scope = "scoped")
             service.state.value = providerFixtureState(fresh); runCurrent()
-            assertEquals(fresh, assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.catalog)
+            assertEquals(fresh, model.state.value.catalog)
             service.state.value = Readiness.Partial(ProviderSetupState(catalog = fresh, error = "Disconnected")); runCurrent()
-            assertEquals("Disconnected", assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.error)
-            assertEquals(fresh, assertIs<Readiness.Partial<ProviderSetupState>>(model.state.value).state.catalog)
+            assertEquals("Disconnected", model.state.value.loadError)
+            assertEquals(fresh, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -391,7 +391,7 @@ class RetainedProviderQueryTest {
             store.put("providers", model)
             service.state.value = providerFixtureState(catalog); runCurrent()
             assertIs<Readiness.Ready<ProviderSessionState>>(service.state.value)
-            assertEquals(catalog, assertIs<Readiness.Ready<ProviderSessionState>>(model.state.value).state.catalog)
+            assertEquals(catalog, model.state.value.catalog)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

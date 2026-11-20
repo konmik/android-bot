@@ -5,7 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -13,17 +13,21 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
+import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderState
-import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
-import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
+import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -32,7 +36,7 @@ import io.mockk.mockk
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -43,13 +47,13 @@ class ModelEffortTest {
     private val first = AvailableModel("fixture", "first", "First model")
     private val second = AvailableModel("fixture", "second", "Second model")
 
-    @Test fun selectingEffortKeepsTheScreenVisibleWithoutReloadingModels() {
+    @Test fun selectingEffortKeepsProvidersVisibleWithoutReloadingModels() {
         var catalog = catalog(ModelEffort(first.ref, listOf("low", "medium", "high"), "low"))
         val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
         val finishSave = CompletableDeferred<Unit>()
         val session = mockk<ProviderModelsClient> {
             every { state } returns source
-            coEvery { query(any()) } coAnswers { Result.Success(catalog) }
+            coEvery { load() } returns Result.Success(Unit)
             coEvery { setModelEffort(first.ref, "high") } coAnswers {
                 finishSave.await()
                 catalog = catalog.copy(modelEffort = ModelEffort(first.ref, listOf("low", "medium", "high"), "high"))
@@ -57,37 +61,39 @@ class ModelEffortTest {
                 Result.Success(Unit)
             }
         }
-        val model = DefaultModelViewModel(session)
-        compose.setContent { MaterialTheme { DefaultModelScreen(model = model) } }
+        val model = ProvidersViewModel(session)
+        compose.setContent { MaterialTheme { ProvidersScreen({}, {}, model) } }
         compose.onNodeWithText("Effort").performClick()
         compose.onNodeWithText("High").performClick()
         try {
             capture("effort-saving.png")
-            compose.onNodeWithText("Effort").assertIsEnabled()
+            compose.onNodeWithText("Effort").assertIsDisplayed().assertIsNotEnabled()
             compose.onNodeWithTag("loading-layer").assertDoesNotExist()
             compose.onNodeWithText("First model").assertIsDisplayed()
+            compose.onNodeWithText("Add provider").assertIsDisplayed()
         } finally {
             compose.runOnIdle { finishSave.complete(Unit) }
         }
         compose.onNodeWithText("High").assertIsDisplayed()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
-        coVerify(exactly = 1) { assertNotNull(session.query(any())) }
+        coVerify(exactly = 1) { session.load() }
+        coVerify(exactly = 0) { session.query(any()) }
     }
 
-    @Test fun supportedEffortAppearsBelowSelectedModelAndPersistsAfterResume() {
+    @Test fun supportedEffortAppearsBelowDefaultModelAndPersistsAfterResume() {
         var catalog = catalog(ModelEffort(first.ref, listOf("low", "medium", "high"), "low"))
         val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
         val session = mockk<ProviderModelsClient> {
             every { state } returns source
-            coEvery { query(any()) } coAnswers { Result.Success(catalog) }
+            coEvery { load() } returns Result.Success(Unit)
             coEvery { setModelEffort(first.ref, "high") } coAnswers {
                 catalog = catalog.copy(modelEffort = ModelEffort(first.ref, listOf("low", "medium", "high"), "high"))
                 source.value = Readiness.Ready(ProviderSessionState(catalog, first))
                 Result.Success(Unit)
             }
         }
-        val model = DefaultModelViewModel(session)
-        compose.setContent { MaterialTheme { DefaultModelScreen(model = model) } }
+        val model = ProvidersViewModel(session)
+        compose.setContent { MaterialTheme { ProvidersScreen({}, {}, model) } }
         compose.onAllNodesWithText("Effort").assertCountEquals(1)
         val selected = compose.onNodeWithText("First model").fetchSemanticsNode().boundsInRoot
         val effort = compose.onNodeWithText("Effort").fetchSemanticsNode().boundsInRoot
@@ -100,12 +106,13 @@ class ModelEffortTest {
         capture("effort-options.png")
         compose.onNodeWithText("High").performClick()
         compose.onNodeWithText("High").assertIsDisplayed()
-        coVerify(exactly = 1) { assertNotNull(session.setModelEffort(first.ref, "high")) }
+        coVerify(exactly = 1) { session.setModelEffort(first.ref, "high") }
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("High").assertIsDisplayed()
-        compose.onNodeWithText("First model").assertIsSelected()
-        coVerify(exactly = 1) { assertNotNull(session.query(any())) }
+        compose.onNodeWithText("First model").assertIsDisplayed()
+        coVerify(exactly = 1) { session.load() }
+        coVerify(exactly = 0) { session.query(any()) }
         capture("effort-saved.png")
     }
 
@@ -113,26 +120,24 @@ class ModelEffortTest {
         val firstEffort = ModelEffort(first.ref, listOf("off", "low", "medium", "high", "max"), "max")
         val secondEffort = ModelEffort(second.ref, listOf("low", "medium", "high"), "high")
         var catalog = catalog(firstEffort)
-        val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
-        val session = mockk<ProviderModelsClient> {
-            every { state } returns source
-            coEvery { query(any()) } coAnswers { Result.Success(catalog) }
-            coEvery { setDefault(second.ref) } coAnswers {
-                catalog = catalog.copy(defaultModel = second.ref, modelEffort = secondEffort)
-                source.value = Readiness.Ready(ProviderSessionState(catalog, second))
-                Result.Success(Unit)
-            }
-            coEvery { setDefault(first.ref) } coAnswers {
-                catalog = catalog.copy(defaultModel = first.ref, modelEffort = firstEffort)
-                source.value = Readiness.Ready(ProviderSessionState(catalog, first))
-                Result.Success(Unit)
-            }
+        val saved = mutableListOf<ModelRef>()
+        compose.setContent {
+            TestApp(components = rememberComponents(TestComponentState()), onSend = {},
+                loadProviders = { Result.Success(catalog) },
+                setDefaultModel = { selection ->
+                    saved.add(selection)
+                    val effort = if (selection == first.ref) firstEffort else secondEffort
+                    catalog = catalog.copy(defaultModel = selection, modelEffort = effort)
+                    Result.Success(catalog)
+                },
+                initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
-        val model = DefaultModelViewModel(session)
-        compose.setContent { MaterialTheme { DefaultModelScreen(model = model) } }
         compose.onNodeWithText("Max").assertIsDisplayed()
+        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Effort").assertDoesNotExist()
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("Second model").assertIsSelected()
+        pressBack()
         compose.onAllNodesWithText("Effort").assertCountEquals(1)
         compose.onNodeWithText("High").assertIsDisplayed()
         compose.onNodeWithText("Effort").performClick()
@@ -141,12 +146,13 @@ class ModelEffortTest {
         compose.onNodeWithText("Max").assertDoesNotExist()
         compose.onNodeWithText("Off").assertDoesNotExist()
         capture("effort-trimmed.png")
-        compose.onNodeWithText("Effort").performClick()
+        pressBack()
+        compose.onNodeWithText("Default model").performClick()
         compose.onNodeWithText("First model").performClick()
         compose.onNodeWithText("First model").assertIsSelected()
+        pressBack()
         compose.onNodeWithText("Max").assertIsDisplayed()
-        coVerify(exactly = 1) { assertNotNull(session.setDefault(second.ref)) }
-        coVerify(exactly = 1) { assertNotNull(session.setDefault(first.ref)) }
+        compose.runOnIdle { assertEquals(listOf(second.ref, first.ref), saved) }
     }
 
     private fun catalog(effort: ModelEffort) = ProviderCatalog(
