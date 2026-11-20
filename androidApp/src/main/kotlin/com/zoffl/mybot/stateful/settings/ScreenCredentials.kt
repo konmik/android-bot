@@ -36,6 +36,8 @@ class ScreenCredentials(
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     enum class Attempt { Armed, Reserved }
+    private enum class AttemptPhase { Ready, ReservationFailed, Reserved, Confirmed, Finished }
+
     class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
         override fun close() { secret.fill('\u0000') }
     }
@@ -96,18 +98,24 @@ class ScreenCredentials(
     inner class CredentialAttempt(private val record: Record) {
         val kind get() = record.kind
         val secret get() = record.secret
-        private var reserved = false
-        private var confirmed = false
+        private var phase = AttemptPhase.Ready
 
         fun reserve(): Result<Unit, String> {
-            reserved = true
-            return write(Record(record.kind, record.secret, Attempt.Reserved))
+            if (phase != AttemptPhase.Ready) return Result.Failure("The unlock attempt cannot be reserved.")
+            phase = AttemptPhase.ReservationFailed
+            return write(Record(record.kind, record.secret, Attempt.Reserved)).map { phase = AttemptPhase.Reserved }
         }
 
-        fun confirm(): Result<Unit, String> = write(Record(record.kind, record.secret, Attempt.Armed)).map { confirmed = true }
+        fun confirm(): Result<Unit, String> {
+            if (phase != AttemptPhase.Reserved) return Result.Failure("The unlock attempt has no reservation.")
+            return write(Record(record.kind, record.secret, Attempt.Armed)).map { phase = AttemptPhase.Confirmed }
+        }
 
         fun finish() {
-            if (reserved && !confirmed) mutableState.value = Readiness.Partial(CredentialAttention(record.kind))
+            if (phase == AttemptPhase.ReservationFailed || phase == AttemptPhase.Reserved) {
+                mutableState.value = Readiness.Partial(CredentialAttention(record.kind))
+            }
+            phase = AttemptPhase.Finished
         }
     }
 

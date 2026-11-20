@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.chat
 import com.zoffl.mybot.gateway.settings.ModelRef
 
-enum class ChatPhase { NotStarted, Starting, Ready, Responding, Failed }
+enum class ChatPhase { NotStarted, Starting, Ready, Responding, Finishing, Failed }
 
 enum class ChatControl(val command: String) { Stop("abort"), Clear("clear") }
 

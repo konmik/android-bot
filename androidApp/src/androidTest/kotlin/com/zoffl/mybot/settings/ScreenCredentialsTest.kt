@@ -90,6 +90,19 @@ class ScreenCredentialsTest {
     }
 
     @Test
+    fun confirmingRequiresASuccessfulReservation() = runBlocking {
+        val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
+        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        store.useCredential { attempt ->
+            attempt.confirm().assertFailure()
+            attempt.reserve().assertSuccess()
+            attempt.confirm().assertSuccess()
+            Result.Success(Unit)
+        }.assertSuccess()
+        assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
+    }
+
+    @Test
     fun noCredentialUnlockWakesWithoutSecretAndConfirmedUseCanRepeat() = runBlocking {
         val store = ScreenCredentials(context, ioDispatcher = Dispatchers.IO)
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()

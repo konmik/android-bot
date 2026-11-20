@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -23,6 +24,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
+
+class SessionControlRequest(val id: String, private val response: Deferred<Result<SessionEvent, String>>) {
+    suspend fun await(): Result<SessionEvent, String> = response.await()
+}
 
 class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: CoroutineDispatcher) {
     private enum class Phase { New, Opening, Ready, Closed }
@@ -109,7 +114,7 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
         return result
     }
 
-    suspend fun control(control: ChatControl): Result<SessionEvent, String> {
+    fun requestControl(control: ChatControl): Result<SessionControlRequest, String> {
         val response = CompletableDeferred<Result<SessionEvent, String>>()
         val command = SessionCommand(id(), control.command)
         enqueue(command, response = response).getOrElse { return Result.Failure(it) }
@@ -118,7 +123,7 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
                 fail("The chat control request timed out.")
             }
         }
-        return response.await()
+        return Result.Success(SessionControlRequest(command.id, response))
     }
 
     private fun enqueue(command: SessionCommand, startup: Boolean = false, response: CompletableDeferred<Result<SessionEvent, String>>? = null): Result<String, String> = synchronized(lock) {

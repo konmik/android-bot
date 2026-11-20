@@ -70,9 +70,15 @@ class ScheduleService(private val schedules: ScheduleTasks, private val setup: A
         val id = intent?.getStringExtra("id")
         val generation = intent?.getStringExtra("generation")
         val due = intent?.getStringExtra("due")
-        if (id == null || generation == null || due == null) { stopSelfResult(startId); return START_NOT_STICKY }
+        if (id == null || generation == null || due == null) {
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
         val work = scope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
-            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!).getOrElse { stopSelfResult(startId); return@launch }
+            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!).getOrElse {
+                Log.w("ScheduleService", it)
+                return@launch
+            }
             if (task != null) {
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
                 try {
@@ -82,15 +88,15 @@ class ScheduleService(private val schedules: ScheduleTasks, private val setup: A
                         schedules.execute(task)
                     }
                     when (result) {
-                        is Result.Success -> schedules.finish(task, result.value.first, result.value.second).handleFailure { stopSelfResult(startId) }
-                        is Result.Failure -> schedules.finish(task, "failed", error = result.error).handleFailure { stopSelfResult(startId) }
-                    }
+                        is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
+                        is Result.Failure -> schedules.finish(task, "failed", error = result.error)
+                    }.handleFailure { Log.w("ScheduleService", it) }
                 } catch (_: TimeoutCancellationException) {
-                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.").handleFailure { stopSelfResult(startId) }
+                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.").handleFailure { Log.w("ScheduleService", it) }
                 } catch (_: CancellationException) {
-                    schedules.finish(task, "interrupted", error = "The task was stopped.").handleFailure { stopSelfResult(startId) }
+                    schedules.finish(task, "interrupted", error = "The task was stopped.").handleFailure { Log.w("ScheduleService", it) }
                 } catch (error: Exception) {
-                    schedules.finish(task, "failed", error = error.message ?: "The task failed.").handleFailure { stopSelfResult(startId) }
+                    schedules.finish(task, "failed", error = error.message ?: "The task failed.").handleFailure { Log.w("ScheduleService", it) }
                 } finally { if (wake.isHeld) wake.release() }
             }
         }
@@ -98,11 +104,17 @@ class ScheduleService(private val schedules: ScheduleTasks, private val setup: A
         work.invokeOnCompletion {
             scope.launch {
                 running.remove(work)
-                if (running.isEmpty()) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelfResult(latestStartId) }
+                stopIfIdle()
             }
         }
         work.start()
         return START_NOT_STICKY
+    }
+
+    private fun stopIfIdle() {
+        if (running.isNotEmpty()) return
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelfResult(latestStartId)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null

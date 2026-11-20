@@ -39,6 +39,24 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionRegistryTest {
     @Test
+    fun snapshotAndDeletionExcludeOneAnotherUntilTheOwnerReleasesAdmission() = runTest {
+        val registry = registry(testScheduler)
+        val captured = CompletableDeferred<Result<Unit, String>>()
+        val backup = async { registry.captureBackup { captured.await() } }
+        runCurrent()
+        try {
+            registry.beginDeletion("/projects/calendar").assertFailure()
+        } finally {
+            captured.complete(Result.Success(Unit))
+        }
+        backup.await().assertSuccess()
+        registry.beginDeletion("/projects/calendar").assertSuccess()
+        registry.captureBackup { Result.Success(Unit) }.assertFailure()
+        registry.cancelDeletion("/projects/calendar")
+        registry.captureBackup { Result.Success(Unit) }.assertSuccess()
+    }
+
+    @Test
     fun overlappingDeletionsBlockOnlyTheirSubtreeAndCancellationReopensIt() = runTest {
         val registry = registry(testScheduler)
         val location = project("report", "/projects/calendar/report")

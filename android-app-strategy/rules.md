@@ -7,6 +7,7 @@ Follow these architecture documents:
 - [Component graph architecture](architecture/component-graph.md)
 - [Stateful component rules](architecture/stateful-components.md)
 - [State and concurrency](architecture/state-and-concurrency.md)
+- [Verifiable code](architecture/verifiable-code.md)
 - [External gateway rules](architecture/external-gateways.md)
 - [Component registries](architecture/component-registries.md)
 - [Service rules](architecture/services.md)

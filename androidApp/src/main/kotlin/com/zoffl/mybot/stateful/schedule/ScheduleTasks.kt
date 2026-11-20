@@ -54,6 +54,17 @@ import com.zoffl.mybot.gateway.schedule.readShellOutput
 
 data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
 
+private data class RunIdentity(val taskId: String, val generation: String, val runId: String)
+
+private val ScheduledTask.runningIdentity: RunIdentity?
+    get() = lastRun?.takeIf { it.status == "running" }?.let { RunIdentity(id, generation, it.id) }
+
+private fun ScheduledTask.finishRun(run: TaskRun, status: String, now: Instant, output: String?, error: String?): ScheduledTask = copy(
+    status = if (nextRunAt != null) "scheduled" else status,
+    lastRun = run.copy(status = status, finishedAt = now.toString(),
+        output = output?.takeLast(16384), error = error?.takeLast(4096)),
+)
+
 class ScheduleTasks(
     private val app: Application,
     private val launcher: AgentProcessLauncher,
@@ -73,7 +84,7 @@ class ScheduleTasks(
         is Result.Success -> loaded.value
         is Result.Failure -> linkedMapOf()
     }
-    private val jobs = mutableMapOf<String, Job>()
+    private val jobs = mutableMapOf<RunIdentity, Job>()
     private val mutableState = MutableStateFlow(ScheduleState())
     val state = mutableState.asStateFlow()
     private val initialized: Result<Unit, String>
@@ -157,8 +168,8 @@ class ScheduleTasks(
                             if (it.status == "running") it.copy(status = "cancelled", finishedAt = alarms.currentTime().toString()) else it
                         })
                         save(tasks + (id to cancelled)).getOrElse { return invalid(it) }
+                        task.runningIdentity?.let { jobs[it]?.cancel() }
                         alarms.cancel(task).getOrElse { return invalid(it) }
-                        jobs[id]?.cancel()
                         if (deleted) save(tasks - id).getOrElse { return invalid(it) }
                     }
                     buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", reference) }
@@ -203,7 +214,8 @@ class ScheduleTasks(
         val directory = canonicalDirectory(cwd)
         val running = synchronized(this) {
             val matching = tasks.values.filter { val path = canonicalDirectory(it.cwd); path == directory || path.startsWith("$directory/") }
-            val active = matching.mapNotNull { jobs[it.id] }
+            val matchingIds = matching.map { it.id }.toSet()
+            val active = jobs.filterKeys { it.taskId in matchingIds }.values.toList()
             for (task in matching) command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", TaskReference.encode(task.id)) }).map {}.getOrElse { return Result.Failure(it.message) }
             active
         }
@@ -217,18 +229,23 @@ class ScheduleTasks(
         return captureResult({ it.message ?: "Could not claim the scheduled task." }) {
             val task = tasks[id] ?: return Result.Success(null)
             if (task.status == "cancelled" || task.generation != generation || task.nextRunAt != due) return Result.Success(null)
-            if (Instant.parse(due) > alarms.currentTime()) { arm(task).getOrElse { return Result.Failure(it) }; return Result.Success(null) }
-            val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, alarms.currentTime()).getOrElse { return Result.Failure(it) } }
-            if (task.lastRun?.status == "running") {
+            val now = alarms.currentTime()
+            if (Instant.parse(due) > now) { arm(task).getOrElse { return Result.Failure(it) }; return Result.Success(null) }
+            val next = (task.schedule as? TaskSchedule.Cron)?.let { nextOccurrence(it, now).getOrElse { return Result.Failure(it) } }
+            if (task.runningIdentity != null) {
                 val advanced = task.copy(nextRunAt = next)
                 save(tasks + (id to advanced)).getOrElse { failure -> return Result.Failure(failure) }
                 arm(advanced).getOrElse { return Result.Failure(it) }
                 return Result.Success(null)
             }
-            val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = TaskRun(UUID.randomUUID().toString(), due, alarms.currentTime().toString()))
+            val run = TaskRun(UUID.randomUUID().toString(), due, now.toString())
+            val claimed = task.copy(status = "running", nextRunAt = next, priorRuns = task.priorRuns + listOfNotNull(task.lastRun), lastRun = run)
             save(tasks + (id to claimed)).getOrElse { return Result.Failure(it) }
-            jobs[id] = job
-            arm(claimed).getOrElse { jobs.remove(id); return Result.Failure(it) }
+            arm(claimed).getOrElse { error ->
+                finish(claimed, "failed", error = error).getOrElse { return Result.Failure(it) }
+                return Result.Failure(error)
+            }
+            jobs[RunIdentity(id, generation, run.id)] = job
             claimed
         }
     }
@@ -236,16 +253,13 @@ class ScheduleTasks(
     @Synchronized
     fun finish(task: ScheduledTask, status: String, output: String? = null, error: String? = null): Result<Unit, String> {
         initialized.getOrElse { return Result.Failure(it) }
-        val current = tasks[task.id]
+        val identity = task.runningIdentity ?: return Result.Success(Unit)
         try {
-            if (current?.generation == task.generation && current.lastRun?.id == task.lastRun?.id && current.lastRun?.status == "running") {
-                val finished = current.copy(status = if (current.nextRunAt != null) "scheduled" else status, lastRun = current.lastRun.copy(
-                    status = status, finishedAt = alarms.currentTime().toString(), output = output?.takeLast(16384), error = error?.takeLast(4096),
-                ))
-                return save(tasks + (task.id to finished))
-            }
-            return Result.Success(Unit)
-        } finally { jobs.remove(task.id) }
+            val current = tasks[identity.taskId]?.takeIf { it.runningIdentity == identity } ?: return Result.Success(Unit)
+            val run = current.lastRun ?: return Result.Success(Unit)
+            val finished = current.finishRun(run, status, alarms.currentTime(), output, error)
+            return save(tasks + (current.id to finished))
+        } finally { jobs.remove(identity) }
     }
 
     suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> {
@@ -276,8 +290,8 @@ class ScheduleTasks(
 
     @Synchronized
     private fun requireActive(task: ScheduledTask): Result<ScheduledTask, String> {
-        val current = tasks[task.id]
-        if (current?.generation != task.generation || current.lastRun?.id != task.lastRun?.id || current.lastRun?.status != "running") throw CancellationException("The task was cancelled.")
+        val identity = task.runningIdentity ?: throw CancellationException("The task was cancelled.")
+        val current = tasks[identity.taskId]?.takeIf { it.runningIdentity == identity } ?: throw CancellationException("The task was cancelled.")
         return Result.Success(current)
     }
 

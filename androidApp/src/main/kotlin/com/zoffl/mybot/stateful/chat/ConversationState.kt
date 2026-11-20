@@ -5,8 +5,8 @@ import com.zoffl.mybot.util.Result
 sealed interface ConversationStatus {
     data object Starting : ConversationStatus
     data object Active : ConversationStatus
-    data class Failed(val error: String) : ConversationStatus
-    data object Closed : ConversationStatus
+    data object Closing : ConversationStatus
+    data class Closed(val result: Result<Unit, String>) : ConversationStatus
 }
 
 data class SteeringSubmission(val requestId: String, val prompt: ChatPrompt)
@@ -17,9 +17,8 @@ data class ConversationState(
     val submission: ConversationSubmission? = null,
     val steering: SteeringSubmission? = null,
     val lastSubmittedPromptId: String? = null,
-    val resourcesClosed: Boolean = false,
-    val closure: Result<Unit, String> = Result.Success(Unit),
+    val controlId: String? = null,
 ) {
-    val terminal: Boolean get() = status is ConversationStatus.Failed || status == ConversationStatus.Closed
+    val terminal: Boolean get() = status == ConversationStatus.Closing || status is ConversationStatus.Closed
 }
 

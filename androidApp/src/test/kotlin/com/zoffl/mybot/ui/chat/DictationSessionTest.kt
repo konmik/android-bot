@@ -20,6 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -28,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Before
@@ -84,7 +86,26 @@ class DictationSessionTest {
         pending.setResumed(true)
         pending.toggle(true)
         recognizer.listener.onResults(result("Retained words"))
-        assertEquals(DictationTranscript("Retained words"), pending.transcripts.first())
+        assertEquals("Retained words", pending.transcripts.first().text)
+    }
+
+    @Test
+    fun cancellingBufferedDictationKeepsItOutOfTheNextRecording() = runTest(dispatcher) {
+        val first = RecognizerScenario()
+        val next = RecognizerScenario()
+        val attempts = listOf(first, next).iterator()
+        val pending = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } returns true },
+            mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { attempts.next().mock } })
+        pending.setResumed(true)
+        pending.toggle(true)
+        first.listener.onResults(result("Cancelled words"))
+        pending.cancel()
+        pending.toggle(true)
+        val transcript = backgroundScope.async { pending.transcripts.first() }
+        runCurrent()
+        assertFalse(transcript.isCompleted)
+        next.listener.onResults(result("Current words"))
+        assertEquals("Current words", transcript.await().text)
     }
 
     @Test

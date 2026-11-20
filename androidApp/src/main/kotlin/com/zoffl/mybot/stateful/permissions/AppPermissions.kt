@@ -14,12 +14,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class AppPermission(val runtimePermission: String? = null, val settingsAction: String? = null) {
-    Notifications(runtimePermission = Manifest.permission.POST_NOTIFICATIONS),
-    Microphone(runtimePermission = Manifest.permission.RECORD_AUDIO),
-    LocalNetwork(runtimePermission = "android.permission.ACCESS_LOCAL_NETWORK"),
-    ExactAlarms(settingsAction = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM),
-    AllFilesAccess(settingsAction = Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION),
+sealed interface PermissionRequest {
+    data class Runtime(val name: String) : PermissionRequest
+    data class Settings(val action: String) : PermissionRequest
+}
+
+private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+
+enum class AppPermission(val request: PermissionRequest) {
+    Notifications(PermissionRequest.Runtime(Manifest.permission.POST_NOTIFICATIONS)),
+    Microphone(PermissionRequest.Runtime(Manifest.permission.RECORD_AUDIO)),
+    LocalNetwork(PermissionRequest.Runtime(LOCAL_NETWORK_PERMISSION)),
+    ExactAlarms(PermissionRequest.Settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)),
+    AllFilesAccess(PermissionRequest.Settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION)),
 }
 
 data class AppPermissionState(val missing: List<AppPermission>, val requested: Set<AppPermission> = emptySet())
@@ -46,7 +53,8 @@ class AppPermissions(private val app: Application) {
                 AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
                 AppPermission.Notifications -> granted(Manifest.permission.POST_NOTIFICATIONS) &&
                     app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-                AppPermission.Microphone, AppPermission.LocalNetwork -> granted(checkNotNull(permission.runtimePermission))
+                AppPermission.Microphone -> granted(Manifest.permission.RECORD_AUDIO)
+                AppPermission.LocalNetwork -> granted(LOCAL_NETWORK_PERMISSION)
             }
         },
         requested = required.filter { preferences.getBoolean(it.name, false) }.toSet(),

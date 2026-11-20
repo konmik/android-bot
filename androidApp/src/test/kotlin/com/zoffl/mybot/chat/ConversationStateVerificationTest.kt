@@ -5,6 +5,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
+import com.zoffl.mybot.gateway.runtime.SessionControlRequest
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatControl
@@ -83,8 +84,9 @@ class ConversationStateVerificationTest {
             }
             fixture.session.send("Keep this draft").assertFailure()
             val failed = fixture.session.state.value
-            assertEquals(ConversationStatus.Failed("The session rejected admission."), failed.status)
+            assertTrue(failed.terminal)
             assertEquals(ChatPhase.Failed, failed.chat.phase)
+            assertEquals("The session rejected admission.", failed.chat.error)
             assertTrue(failed.chat.messages.isEmpty())
             assertNull(failed.submission)
             assertNull(failed.lastSubmittedPromptId)
@@ -127,7 +129,8 @@ class ConversationStateVerificationTest {
             fixture.emit(SessionEvent(type = "fatal", error = "First failure"))
             runCurrent()
             val failed = fixture.session.state.value
-            assertEquals(ConversationStatus.Failed("First failure"), failed.status)
+            assertTrue(failed.terminal)
+            assertEquals("First failure", failed.chat.error)
             fixture.ready()
             fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
             fixture.emit(SessionEvent(type = "fatal", error = "Later failure"))
@@ -145,7 +148,7 @@ class ConversationStateVerificationTest {
         fixture.session.close()
         runCurrent()
         val closed = fixture.session.state.value
-        assertEquals(ConversationStatus.Closed, closed.status)
+        assertEquals(ConversationStatus.Closed(Result.Success(Unit)), closed.status)
         fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
         fixture.ready()
         fixture.emit(SessionEvent(type = "fatal", error = "After close"))
@@ -169,7 +172,7 @@ class ConversationStateVerificationTest {
                 fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle))
             }
             runCurrent()
-            assertEquals(ChatPhase.Responding, fixture.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Finishing, fixture.session.state.value.chat.phase)
             fixture.session.send("Wait for device cleanup").assertFailure()
             fixture.session.close()
             runCurrent()
@@ -177,7 +180,7 @@ class ConversationStateVerificationTest {
             cleanup.complete(Unit)
             delivered.await()
             fixture.session.awaitClosed().assertSuccess()
-            assertEquals(closed.copy(resourcesClosed = true), fixture.session.state.value)
+            assertEquals(closed.copy(status = ConversationStatus.Closed(Result.Success(Unit))), fixture.session.state.value)
         } finally { cleanup.complete(Unit); fixture.session.close(); runCurrent() }
     }
 
@@ -206,10 +209,11 @@ class ConversationStateVerificationTest {
         val session = ConversationSession(gateway, device, dispatcher)
 
         fun replyToClear() {
-            val reply = SessionEvent(id = "clear", type = "response", command = "clear", success = true, data = idle)
-            coEvery { gateway.control(ChatControl.Clear) } coAnswers {
+            val id = "clear"
+            val reply = SessionEvent(id = id, type = "response", command = "clear", success = true, data = idle)
+            every { gateway.requestControl(ChatControl.Clear) } answers {
                 check(received.trySend(reply).isSuccess)
-                Result.Success(reply)
+                Result.Success(SessionControlRequest(id, CompletableDeferred(Result.Success(reply))))
             }
         }
 

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.stateful.permissions.PermissionRequest
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
@@ -25,19 +26,17 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
     LaunchedEffect(state.grant) {
         val current = state.grant as? PermissionGrant.Launch ?: return@LaunchedEffect
         val permission = current.permission
-        val settingsAction = permission.settingsAction
-        val runtimePermission = permission.runtimePermission
-        val useSettings = runtimePermission != null && (
-            activity.checkSelfPermission(runtimePermission) == PackageManager.PERMISSION_GRANTED ||
-                permission in state.permissions.requested && !activity.shouldShowRequestPermissionRationale(runtimePermission)
-            )
         model.permissionLaunched()
-        when {
-            settingsAction != null -> settings.launch(Intent(settingsAction,
+        when (val request = permission.request) {
+            is PermissionRequest.Settings -> settings.launch(Intent(request.action,
                 Uri.parse("package:${activity.packageName}")))
-            useSettings -> settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                Uri.parse("package:${activity.packageName}")))
-            else -> runtime.launch(checkNotNull(runtimePermission))
+            is PermissionRequest.Runtime -> {
+                val useSettings = activity.checkSelfPermission(request.name) == PackageManager.PERMISSION_GRANTED ||
+                    permission in state.permissions.requested && !activity.shouldShowRequestPermissionRationale(request.name)
+                if (useSettings) settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:${activity.packageName}")))
+                else runtime.launch(request.name)
+            }
         }
     }
 }

@@ -222,6 +222,29 @@ class ProjectSessionTest {
     }
 
     @Test
+    fun anUnansweredClearDoesNotBlockRevokingTheSession() = runTest {
+        val fixture = Fixture(testScheduler)
+        val session = fixture.session
+        fixture.holdClearReply = true
+        val clearing = backgroundScope.async { session.control(ChatControl.Clear) }
+        try {
+            runCurrent()
+            assertTrue("clear" in fixture.commands)
+            assertFalse(clearing.isCompleted)
+
+            val revoking = backgroundScope.async { session.markDeleting() }
+            runCurrent()
+            assertTrue(revoking.isCompleted)
+            assertEquals(SessionAvailability.Deleting, session.state.value.availability)
+            session.unload().assertSuccess()
+            clearing.await().assertFailure()
+        } finally {
+            if (!clearing.isCompleted && "clear" in fixture.commands) fixture.reply("clear", fixture.idle)
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
     fun scheduledWorkUsesVirtualDisplayAndReusesItsCompletedResult() = runTest {
         val fixture = Fixture(testScheduler, origin = ConversationOrigin.OpenChat)
         val session = fixture.session
@@ -277,6 +300,7 @@ class ProjectSessionTest {
         val policies = mutableListOf<DisplayPolicy>()
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         var failedCommand: String? = null
+        var holdClearReply = false
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val workers = linkedMapOf<AgentWorkerId, Channel<JsonObject>>()
         private val device = DeviceTestOwners(dispatcher).deviceControl
@@ -293,7 +317,8 @@ class ProjectSessionTest {
                 requests.add(command)
                 if (command.type == failedCommand) return@answers Result.Failure("Could not send ${command.type}")
                 val data = when (command.type) {
-                    "get_state", "clear" -> idle
+                    "get_state" -> idle
+                    "clear" -> idle.takeUnless { holdClearReply }
                     "get_messages" -> idle.takeIf { finishStartupAutomatically }
                     "prompt", "steer" -> SessionResponseData(disposition = "accepted")
                     else -> null

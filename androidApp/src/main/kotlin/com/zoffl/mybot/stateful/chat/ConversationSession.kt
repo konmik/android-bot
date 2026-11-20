@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
+import com.zoffl.mybot.gateway.runtime.SessionControlRequest
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.receive
 import com.zoffl.mybot.util.Result
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,6 +29,37 @@ import kotlinx.coroutines.withContext
 
 private fun conversationState(local: ConversationState, device: ConversationDeviceLeaseState): ConversationState =
     local.copy(chat = local.chat.copy(requiresDeviceControlAccess = !local.terminal && device.requiresAccess))
+
+private fun ConversationState.beginClosing(error: String? = null): ConversationState {
+    if (terminal) return this
+    val recovered = submission?.restoreDraft(chat) ?: chat
+    return copy(status = ConversationStatus.Closing, submission = null, steering = null, controlId = null, chat = recovered.copy(
+        phase = if (error == null) ChatPhase.Ready else ChatPhase.Failed,
+        error = error ?: recovered.error, agentBusy = false, loadingHistory = false, pendingControl = null,
+        activity = PiActivity.Idle, requiresDeviceControlAccess = false, rejectedPrompt = steering?.prompt ?: recovered.rejectedPrompt,
+    ))
+}
+
+private fun ConversationState.afterEvent(event: SessionEvent): ConversationState {
+    if (terminal) return this
+    if (event.type == "fatal") return beginClosing(event.error ?: "The agent session stopped.")
+    val controlReply = event.type == "response" && (event.command == "abort" || event.command == "clear")
+    if (controlReply && (controlId != event.id || chat.pendingControl?.command != event.command)) return this
+    if (status == ConversationStatus.Starting && event.type == "response" && !event.success) {
+        return beginClosing(event.error ?: "Could not connect to the conversation.")
+    }
+    val initialized = event.type == "response" && event.command == "get_messages" && event.success
+    val observation = submission?.takeUnless { controlReply && event.success }?.observe(chat, event)
+    val received = observation?.chat ?: chat.receive(event)
+    val steeringReply = steering?.takeIf { event.type == "response" && event.command == "steer" && event.id == it.requestId }
+    val steered = if (steeringReply != null && !event.success) received.copy(rejectedPrompt = steeringReply.prompt) else received
+    val controlled = if (controlReply) steered.copy(pendingControl = null,
+        rejectedPrompt = if (event.success && event.command == "clear") null else steered.rejectedPrompt) else steered
+    val displayed = if (status == ConversationStatus.Starting && !initialized) controlled.copy(phase = ChatPhase.Starting) else controlled
+    return copy(status = if (initialized) ConversationStatus.Active else status, chat = displayed, controlId = controlId.takeUnless { controlReply },
+        submission = if (controlReply && event.success) null else observation?.submission?.takeUnless { it.complete },
+        steering = if (steeringReply != null || controlReply && event.success) null else steering)
+}
 
 class ConversationSession(
     private val gateway: PiSessionGateway,
@@ -49,12 +82,12 @@ class ConversationSession(
                 fail(error.message ?: "Could not read the conversation.")
             } finally {
                 withContext(NonCancellable) {
+                    local.update { it.beginClosing("The conversation stopped.") }
                     gateway.close()
                     val workerClosed = gateway.awaitClosed()
                     val deviceClosed = device.close()
                     val closure = if (workerClosed is Result.Failure) workerClosed else deviceClosed
-                    if (!local.value.terminal) fail("The conversation stopped.")
-                    local.update { it.copy(resourcesClosed = true, closure = closure) }
+                    local.update { it.copy(status = ConversationStatus.Closed(closure)) }
                     awaitPublished()
                     scope.cancel()
                 }
@@ -106,7 +139,12 @@ class ConversationSession(
         result
     }
 
-    suspend fun control(action: ChatControl): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun control(action: ChatControl): Result<Unit, String> {
+        val request = requestControl(action).getOrElse { return Result.Failure(it) }
+        return awaitControl(request)
+    }
+
+    suspend fun requestControl(action: ChatControl): Result<SessionControlRequest, String> = withContext(dispatcher) {
         gate.withLock {
             val current = local.value
             val allowed = when (action) {
@@ -114,11 +152,16 @@ class ConversationSession(
                 ChatControl.Clear -> current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy && !current.chat.loadingHistory
             }
             if (current.status != ConversationStatus.Active || current.chat.pendingControl != null || !allowed) return@withContext Result.Failure("The chat control is unavailable.")
-            local.update { if (it.terminal) it else it.copy(chat = it.chat.copy(pendingControl = action, error = null)) }
+            val request = gateway.requestControl(action).getOrElse { fail(it); return@withContext Result.Failure(it) }
+            local.update { if (it.terminal) it else it.copy(controlId = request.id, chat = it.chat.copy(pendingControl = action, error = null)) }
             if (local.value.terminal) return@withContext Result.Failure("The conversation is closed.")
+            Result.Success(request)
         }
-        val response = gateway.control(action).getOrElse { fail(it); return@withContext Result.Failure(it) }
-        val completed = local.first { it.terminal || it.chat.pendingControl != action }
+    }
+
+    suspend fun awaitControl(request: SessionControlRequest): Result<Unit, String> = withContext(dispatcher) {
+        val response = request.await().getOrElse { fail(it); return@withContext Result.Failure(it) }
+        val completed = local.first { it.terminal || it.controlId != request.id }
         awaitPublished()
         if (completed.terminal || !response.success) Result.Failure(completed.chat.error ?: response.error ?: "The chat control failed.")
         else Result.Success(Unit)
@@ -127,7 +170,7 @@ class ConversationSession(
     suspend fun loadOlder(): Result<Unit, String> = withContext(dispatcher) {
         val result = gate.withLock {
             val current = local.value
-            if (current.status != ConversationStatus.Active || current.chat.loadingHistory || current.chat.pendingControl != null) return@withLock Result.Failure("History is unavailable now.")
+            if (current.status != ConversationStatus.Active || current.chat.phase == ChatPhase.Finishing || current.chat.loadingHistory || current.chat.pendingControl != null) return@withLock Result.Failure("History is unavailable now.")
             val cursor = current.chat.historyCursor
             if (cursor == null || !current.chat.hasOlderMessages) return@withLock Result.Success(Unit)
             gateway.loadHistory(cursor).getOrElse { message ->
@@ -141,57 +184,35 @@ class ConversationSession(
         result
     }
 
-    private suspend fun receive(event: SessionEvent) = gate.withLock {
-        val current = local.value
-        if (current.terminal) return@withLock
-        if (event.type == "fatal") {
-            fail(event.error ?: "The agent session stopped.")
-            return@withLock
+    private suspend fun receive(event: SessionEvent) {
+        val afterCleanup = gate.withLock {
+            val current = local.value
+            val next = current.afterEvent(event)
+            if (next === current) return
+            if (current.chat.phase != ChatPhase.Responding || next.chat.phase != ChatPhase.Ready || next.terminal) {
+                if (local.compareAndSet(current, next) && next.terminal) gateway.close()
+                return
+            }
+            val finishing = next.copy(controlId = current.controlId,
+                chat = next.chat.copy(phase = ChatPhase.Finishing, pendingControl = current.chat.pendingControl))
+            if (!local.compareAndSet(current, finishing)) return
+            next
         }
-        val controlReply = event.type == "response" && event.command in setOf("abort", "clear")
-        if (controlReply && current.chat.pendingControl?.command != event.command) return@withLock
-        if (current.status == ConversationStatus.Starting && event.type == "response" && !event.success) {
-            fail(event.error ?: "Could not connect to the conversation.")
-            return@withLock
-        }
-        val initialized = event.type == "response" && event.command == "get_messages" && event.success
-        val observation = current.submission?.takeUnless { controlReply && event.success }?.observe(current.chat, event)
-        val received = observation?.chat ?: current.chat.receive(event)
-        val steeringReply = current.steering?.takeIf { event.type == "response" && event.command == "steer" && event.id == it.requestId }
-        val steered = if (steeringReply != null && !event.success) received.copy(rejectedPrompt = steeringReply.prompt) else received
-        val controlled = if (controlReply) steered.copy(pendingControl = null,
-            rejectedPrompt = if (event.success && event.command == "clear") null else steered.rejectedPrompt) else steered
-        val displayed = if (current.status == ConversationStatus.Starting && !initialized) controlled.copy(phase = ChatPhase.Starting) else controlled
-        if (current.chat.phase == ChatPhase.Responding && displayed.phase == ChatPhase.Ready) device.finish().getOrElse { fail(it); return@withLock }
-        if (local.value.terminal) return@withLock
-        local.update { if (it.terminal) it else it.copy(status = if (initialized) ConversationStatus.Active else it.status, chat = displayed,
-            submission = if (controlReply && event.success) null else observation?.submission?.takeUnless { submission -> submission.complete },
-            steering = if (steeringReply != null || controlReply && event.success) null else it.steering) }
+        device.finish().getOrElse { fail(it); return }
+        local.update { if (it.terminal) it else afterCleanup }
     }
 
     private fun fail(message: String) {
-        local.update { current ->
-            if (current.terminal) current else {
-                val recovered = current.submission?.restoreDraft(current.chat) ?: current.chat
-                current.copy(status = ConversationStatus.Failed(message), submission = null, steering = null,
-                    chat = recovered.copy(phase = ChatPhase.Failed, error = message, agentBusy = false, loadingHistory = false,
-                        pendingControl = null, activity = PiActivity.Idle, rejectedPrompt = current.steering?.prompt ?: recovered.rejectedPrompt))
-            }
-        }
+        local.update { it.beginClosing(message) }
         gateway.close()
     }
 
     fun close() {
-        local.update { current ->
-            val recovered = current.submission?.restoreDraft(current.chat) ?: current.chat
-            current.copy(status = if (current.status is ConversationStatus.Failed) current.status else ConversationStatus.Closed,
-                submission = null, steering = null, chat = recovered.copy(pendingControl = null, loadingHistory = false,
-                    requiresDeviceControlAccess = false, rejectedPrompt = current.steering?.prompt ?: recovered.rejectedPrompt))
-        }
+        local.update { it.beginClosing() }
         gateway.close()
     }
 
     suspend fun awaitClosed(): Result<Unit, String> = withContext(NonCancellable) {
-        state.first { it.resourcesClosed }.closure
+        state.mapNotNull { (it.status as? ConversationStatus.Closed)?.result }.first()
     }
 }

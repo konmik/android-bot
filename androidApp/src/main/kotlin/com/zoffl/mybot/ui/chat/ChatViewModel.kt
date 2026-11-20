@@ -61,7 +61,23 @@ private data class ChatViewModelState(
     override val context: ChatContextState = ChatContextState(),
     override val requests: ChatRequestsState = ChatRequestsState(),
     val attachmentWork: AttachmentWork = AttachmentWork(),
+    val draftRecovery: DraftRecovery = DraftRecovery.Available,
 ) : ChatUiState
+
+private sealed interface DraftRecovery {
+    data object Available : DraftRecovery
+    data class Submitted(val prompt: ChatPrompt, val edited: Boolean = false) : DraftRecovery
+
+    fun accepts(prompt: ChatPrompt): Boolean = when (this) {
+        Available -> true
+        is Submitted -> !edited && this.prompt == prompt
+    }
+
+    fun afterEdit(): DraftRecovery = when (this) {
+        Available -> this
+        is Submitted -> copy(edited = true)
+    }
+}
 
 data class ChatTopBarState(
     val title: String = "Chat",
@@ -91,10 +107,8 @@ data class ChatComposerState(
 
 data class ChatDictationUiState(
     val recognition: DictationState = DictationState(),
-    val transcript: PendingChatTranscript? = null,
+    val transcript: DictationTranscript? = null,
 )
-
-data class PendingChatTranscript(val id: String, val text: String)
 
 data class ChatAttachmentMenuState(
     val isImporting: Boolean = false,
@@ -198,8 +212,9 @@ private data class ChatObservation(
     val timeline: ChatTimelineState? = null,
 )
 
-private fun ChatViewModelState.withObservation(cwd: String, observation: ChatObservation): ChatViewModelState {
+private fun ChatViewModelState.withObservation(observation: ChatObservation): ChatViewModelState {
     val (session, projects, route, setupReady, timeline) = observation
+    val cwd = session.cwd
     val conversation = session.chat
     val routeAccess = when {
         route.isOpeningProject -> ChatRouteAccess.Opening
@@ -275,7 +290,7 @@ class ChatViewModel(
     private val cameraCaptures: CameraCaptures,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
-    private val cwd = checkNotNull(savedStateHandle.get<String>("cwd"))
+    private val cwd = savedStateHandle.get<String>("cwd")
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
     private val dictationSession = dictationSessions.create()
@@ -290,16 +305,15 @@ class ChatViewModel(
             combine(conversation, projectChats.state, route.state, setupReadiness.state) { (sessionState, timeline), projectsState, routeState, setup ->
                 ChatObservation(sessionState, projectsState, routeState, setup is SetupReady, timeline)
             }.collect { observation ->
-                mutableState.update { it.withObservation(cwd, observation) }
+                mutableState.update { it.withObservation(observation) }
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             dictationSession.transcripts.collect { transcript ->
                 if (canDictateNow()) {
-                    val result = PendingChatTranscript(UUID.randomUUID().toString(), transcript.text)
                     mutableState.update { current ->
                         val composer = current.composer
-                        current.copy(composer = composer.copy(dictation = composer.dictation.copy(transcript = result)))
+                        current.copy(composer = composer.copy(dictation = composer.dictation.copy(transcript = transcript)))
                     }
                 }
             }
@@ -313,13 +327,14 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch {
-            state.map(ChatUiState::canToggleDictation).distinctUntilChanged().collect(dictationSession::setEnabled)
+            state.map(ChatUiState::canDictateChatPrompt).distinctUntilChanged().collect(dictationSession::setEnabled)
         }
         viewModelScope.launch {
-            val session = projectChats.context(cwd).getOrElse { return@launch }
+            val session = projectSession().getOrElse { return@launch }
             session.state.map { it.chat.rejectedPrompt }.distinctUntilChanged().collect { rejected ->
-                val current = mutableState.value.composer.draft
-                if (rejected != null && current.text.isEmpty() && current.attachments.isEmpty()) {
+                val current = mutableState.value
+                val draft = current.composer.draft
+                if (rejected != null && current.draftRecovery.accepts(rejected) && draft.text.isEmpty() && draft.attachments.isEmpty()) {
                     saveDraft(ChatDraftState(rejected.text, rejected.images.toList()), UUID.randomUUID().toString())
                 }
             }
@@ -339,19 +354,24 @@ class ChatViewModel(
         )
         return chatContext().map { (session, route) ->
             val sessionState = session.state.value
-            initial.withObservation(cwd, ChatObservation(sessionState, projectChats.state.value, route.state.value, setupReady,
+            initial.withObservation(ChatObservation(sessionState, projectChats.state.value, route.state.value, setupReady,
                 chatTimeline(sessionState.chat.messages)))
         }.getOrElse { initial.withContextError(it) }
     }
 
+    private fun projectSession(): Result<ProjectSession, String> {
+        val directory = cwd ?: return Result.Failure("The conversation is unavailable.")
+        return projectChats.context(directory)
+    }
+
     private fun chatContext(): Result<Pair<ProjectSession, DefaultChatRoute>, String> =
-        projectChats.context(cwd).flatMap { session -> chatRouteRegistry[projectFolder].map { session to it } }
+        projectSession().flatMap { session -> chatRouteRegistry[projectFolder].map { session to it } }
 
     private fun commandContext(): Result<Pair<ProjectSession, ChatUiState>, String> {
         val current = mutableState.value
         return chatContext().map { (session, route) ->
             val observation = ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReadiness.canProceed())
-            session to current.withObservation(cwd, observation)
+            session to current.withObservation(observation)
         }
     }
 
@@ -456,7 +476,7 @@ class ChatViewModel(
                     }
                     try {
                         ensureActive()
-                        val result = projectChats.context(cwd).flatMap { it.importImage(uri) }
+                        val result = projectSession().flatMap { it.importImage(uri) }
                         ensureActive()
                         if (mutableState.value.isImporting(revision)) {
                             when (result) {
@@ -497,10 +517,10 @@ class ChatViewModel(
         saveDraft(current.copy(attachments = current.attachments + image))
     }
 
-    private fun saveDraft(next: ChatDraftState, restorationId: String? = null) {
+    private fun saveDraft(next: ChatDraftState, restorationId: String? = null, recovery: DraftRecovery? = null) {
         if (mutableState.value.composer.draft == next) return
         persistDraft(next)
-        mutableState.update { it.copy(composer = it.composer.copy(draft = next, draftRestorationId = restorationId)) }
+        mutableState.update { it.copy(composer = it.composer.copy(draft = next, draftRestorationId = restorationId), draftRecovery = recovery ?: it.draftRecovery.afterEdit()) }
     }
 
     private fun persistDraft(next: ChatDraftState) {
@@ -508,8 +528,8 @@ class ChatViewModel(
         savedStateHandle["attachments"] = ArrayList(next.attachments.flatMap { listOf(it.path, it.mimeType) })
     }
 
-    private fun clearDraftIfCurrent(snapshot: ChatDraftState) {
-        if (mutableState.value.composer.draft === snapshot) saveDraft(ChatDraftState())
+    private fun clearDraftIfCurrent(snapshot: ChatDraftState, recovery: DraftRecovery? = null) {
+        if (mutableState.value.composer.draft === snapshot) saveDraft(ChatDraftState(), recovery = recovery)
     }
 
     private fun canDictateNow(): Boolean = commandContext().map { it.second.canDictateChatPrompt() }.getOrElse { false }
@@ -518,28 +538,30 @@ class ChatViewModel(
         dictationSession.state.value.phase != DictationPhase.Idle || state.value.composer.dictation.transcript != null
 
     fun toggleDictation() {
-        val enabled = canDictateNow() && state.value.composer.dictation.transcript == null
-        dictationSession.setEnabled(enabled)
-        if (!enabled) return
+        if (!canDictateNow() || state.value.composer.dictation.transcript != null) return
+        dictationSession.setEnabled(true)
         dictationSession.toggle(androidMicrophonePermission.granted())
     }
 
     fun setDictationResumed(resumed: Boolean) {
-        dictationSession.setEnabled(canDictateNow() && state.value.composer.dictation.transcript == null)
+        dictationSession.setEnabled(canDictateNow())
         dictationSession.setResumed(resumed)
+        if (!resumed) mutableState.update { current ->
+            current.copy(composer = current.composer.copy(dictation = current.composer.dictation.copy(transcript = null)))
+        }
     }
 
     fun applyDictation(id: String, expectedText: String, text: String): Boolean {
         val composer = state.value.composer
         if (composer.dictation.transcript?.id != id || composer.draft.text != expectedText) return false
-        val allowed = canDictateNow()
+        val allowed = dictationSession.consumeTranscript(id) && canDictateNow()
         val draft = if (allowed) composer.draft.copy(text = text) else composer.draft
         if (draft != composer.draft) persistDraft(draft)
         mutableState.update { current ->
             current.copy(composer = current.composer.copy(
                 draft = draft,
                 dictation = current.composer.dictation.copy(transcript = null),
-            ))
+            ), draftRecovery = if (draft != composer.draft) current.draftRecovery.afterEdit() else current.draftRecovery)
         }
         return allowed
     }
@@ -557,9 +579,10 @@ class ChatViewModel(
             try {
                 val (target, current) = commandContext().getOrElse { return false }
                 if (current.composer.draft !== submitted || !current.canSubmitPrompt() || isDictating()) return false
-                mutableState.update { it.copy(requests = it.requests.copy(error = null)) }
+                val prompt = ChatPrompt(submitted.text, submitted.attachments)
+                mutableState.update { it.copy(requests = it.requests.copy(error = null), draftRecovery = DraftRecovery.Submitted(prompt)) }
                 val previousRejection = target.state.value.chat.rejectedPrompt
-                val result = target.send(ChatPrompt(submitted.text, submitted.attachments))
+                val result = target.send(prompt)
                 return finishDraftSubmission(target, submitted, previousRejection, result)
             } finally {
                 route.releaseDraftCommand()
@@ -578,9 +601,10 @@ class ChatViewModel(
             try {
                 val (target, current) = commandContext().getOrElse { return false }
                 if (current.composer.draft !== submitted || !current.canSteerPrompt() || isDictating()) return false
-                mutableState.update { it.copy(requests = it.requests.copy(error = null)) }
+                val prompt = ChatPrompt(submitted.text, submitted.attachments)
+                mutableState.update { it.copy(requests = it.requests.copy(error = null), draftRecovery = DraftRecovery.Submitted(prompt)) }
                 val previousRejection = target.state.value.chat.rejectedPrompt
-                val result = target.steer(ChatPrompt(submitted.text, submitted.attachments))
+                val result = target.steer(prompt)
                 return finishDraftSubmission(target, submitted, previousRejection, result)
             } finally {
                 route.releaseDraftCommand()
@@ -599,7 +623,7 @@ class ChatViewModel(
         if (!recordResult(result)) return false
         val prompt = ChatPrompt(submitted.text, submitted.attachments)
         val rejection = target.state.value.chat.rejectedPrompt
-        if (rejection === previousRejection || rejection != prompt) clearDraftIfCurrent(submitted)
+        if (rejection === previousRejection || rejection != prompt) clearDraftIfCurrent(submitted, DraftRecovery.Submitted(prompt))
         return true
     }
 

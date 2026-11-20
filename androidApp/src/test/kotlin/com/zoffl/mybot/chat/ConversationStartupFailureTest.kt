@@ -8,6 +8,7 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.stateful.chat.ConversationStatus
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.CancellationException
@@ -79,7 +80,7 @@ owner = registered
             runCurrent()
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
             session.awaitClosed().assertSuccess()
-            assertEquals(closed.copy(resourcesClosed = true), session.state.value)
+            assertEquals(closed.copy(status = ConversationStatus.Closed(Result.Success(Unit))), session.state.value)
         } finally { released.complete(Unit); session.close() }
     }
 

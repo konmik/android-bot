@@ -286,9 +286,9 @@ class ChatViewModelTest {
             model.editPrompt(text)
             val submission = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
             model.editPrompt("New draft")
+            model.editPrompt("")
             service.updateChat("/projects/first") { it.copy(rejectedPrompt = ChatPrompt(text, emptyList())) }
             runCurrent()
-            model.editPrompt("")
 
             receipt.complete(Unit)
             assertTrue(submission.await())

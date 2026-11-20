@@ -13,6 +13,7 @@ import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
+import com.zoffl.mybot.stateful.chat.ConversationStatus
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
@@ -81,7 +82,7 @@ class ConversationSessionTransitionsTest {
             transport.events.send(SessionEvent(id = request.id, type = "response", command = "abort", success = true, data = transport.idle))
             runCurrent()
             assertFalse(stopping.isCompleted)
-            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Finishing, transport.session.state.value.chat.phase)
             transport.session.send("Wait for cleanup").assertFailure()
             transport.session.close()
             runCurrent()
@@ -90,7 +91,7 @@ class ConversationSessionTransitionsTest {
             transport.cleanup.complete()
             runCurrent()
             transport.session.awaitClosed().assertSuccess()
-            assertEquals(closed.copy(resourcesClosed = true), transport.session.state.value)
+            assertEquals(closed.copy(status = ConversationStatus.Closed(Result.Success(Unit))), transport.session.state.value)
             verify(exactly = 1) { transport.device.finish("owner") }
             verify(exactly = 1) { transport.device.unregister("owner") }
         } finally {

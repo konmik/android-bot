@@ -28,7 +28,18 @@ data class ProjectSessionRegistryState(
     val deleting: Set<String> = emptySet(),
 )
 
-private data class RegistryLocalState(val closing: Boolean = false, val available: Boolean = true, val deleting: Set<String> = emptySet())
+private class BackupReservation
+
+private enum class RegistryPhase { Available, Closing, Suspended }
+
+private data class RegistryLocalState(
+    val phase: RegistryPhase = RegistryPhase.Available,
+    val deleting: Set<String> = emptySet(),
+    val backup: BackupReservation? = null,
+) {
+    val closing: Boolean get() = phase == RegistryPhase.Closing
+    val available: Boolean get() = phase == RegistryPhase.Available
+}
 
 private fun registryState(local: RegistryLocalState, sessions: Map<String, ProjectSessionState>) =
     ProjectSessionRegistryState(sessions, local.closing, local.available, local.deleting)
@@ -62,7 +73,7 @@ class ProjectSessionRegistry(
     suspend fun activate(): Result<Unit, String> = gate.withLock {
         if (local.value.closing) return@withLock Result.Failure("Conversations are closing.")
         entries.value.values.forEach { it.resumeAdmission() }
-        local.value = local.value.copy(available = true)
+        local.value = local.value.copy(phase = RegistryPhase.Available)
         Result.Success(Unit)
     }
 
@@ -77,6 +88,7 @@ class ProjectSessionRegistry(
     }
 
     suspend fun beginDeletion(cwd: String): Result<Unit, String> = gate.withLock {
+        if (local.value.backup != null) return@withLock Result.Failure("A project backup is being captured.")
         if (!local.value.available || local.value.closing || local.value.deleting.any { withinDirectory(cwd, it) || withinDirectory(it, cwd) }) return@withLock Result.Failure("The project is unavailable.")
         local.value = local.value.copy(deleting = local.value.deleting + cwd)
         var complete = false
@@ -88,6 +100,25 @@ class ProjectSessionRegistry(
             if (!complete) withContext(NonCancellable) {
                 entries.value.values.filter { withinDirectory(it.state.value.cwd, cwd) }.forEach { it.restore() }
                 local.value = local.value.copy(deleting = local.value.deleting - cwd)
+            }
+        }
+    }
+
+    suspend fun captureBackup(capture: suspend () -> Result<Unit, String>): Result<Unit, String> {
+        val reservation = BackupReservation()
+        gate.withLock {
+            val current = local.value
+            if (current.closing || current.deleting.isNotEmpty() || current.backup != null) return Result.Failure("Projects are unavailable for backup.")
+            local.value = current.copy(backup = reservation)
+        }
+        return try {
+            capture()
+        } finally {
+            withContext(NonCancellable) {
+                gate.withLock {
+                    val current = local.value
+                    if (current.backup === reservation) local.value = current.copy(backup = null)
+                }
             }
         }
     }
@@ -119,13 +150,13 @@ class ProjectSessionRegistry(
 
     suspend fun unloadAll(): Result<Unit, String> = withContext(NonCancellable) {
         gate.withLock {
-            local.value = local.value.copy(closing = true, available = false)
+            local.value = local.value.copy(phase = RegistryPhase.Closing)
             var failure: String? = null
             try {
                 entries.value.values.forEach { it.suspendAdmission() }
                 for (session in entries.value.values) session.unload().getOrElse { if (failure == null) failure = it }
             } finally {
-                local.value = local.value.copy(closing = false)
+                local.value = local.value.copy(phase = RegistryPhase.Suspended)
             }
             state.first { !it.closing && !it.available && (failure != null || it.sessions.values.none { session -> session.loaded || session.closing || session.scheduled > 0 }) }
             failure?.let { Result.Failure(it) } ?: Result.Success(Unit)

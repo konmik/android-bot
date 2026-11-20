@@ -5,8 +5,10 @@ import android.content.Context
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.SpeechRecognizer
+import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.Flow
@@ -16,12 +18,13 @@ enum class DictationPhase { Idle, Listening, Finishing }
 
 data class DictationState(val phase: DictationPhase = DictationPhase.Idle, val error: String? = null)
 
-data class DictationTranscript(val text: String)
+data class DictationTranscript(val id: String, val text: String)
 
 private sealed interface DictationOperation {
     data object Idle : DictationOperation
-    data class Listening(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
-    data class Finishing(val request: Any, val recognizer: AndroidDictationRecognizer) : DictationOperation
+    data class Listening(val request: String, val recognizer: AndroidDictationRecognizer) : DictationOperation
+    data class Finishing(val request: String, val recognizer: AndroidDictationRecognizer) : DictationOperation
+    data class Completed(val request: String) : DictationOperation
 }
 
 
@@ -41,8 +44,9 @@ class DictationSession(
     private var operation: DictationOperation = DictationOperation.Idle
     private val mutableState = MutableStateFlow(DictationState())
     val state = mutableState.asStateFlow()
-    private val pendingTranscripts = Channel<DictationTranscript>(Channel.UNLIMITED)
+    private val pendingTranscripts = Channel<DictationTranscript>(Channel.CONFLATED)
     val transcripts: Flow<DictationTranscript> = pendingTranscripts.receiveAsFlow()
+        .filter { (operation as? DictationOperation.Completed)?.request == it.id }
     private var enabled = true
     private var resumed = false
 
@@ -59,7 +63,7 @@ class DictationSession(
     fun toggle(hasPermission: Boolean) {
         if (!enabled || !resumed) return
         when (val current = operation) {
-            DictationOperation.Idle -> {
+            DictationOperation.Idle, is DictationOperation.Completed -> {
                 try {
                     if (!available()) {
                         reportError("Offline dictation is not available on this device.")
@@ -73,7 +77,7 @@ class DictationSession(
                     reportError("Grant microphone access on the main screen to use dictation.")
                     return
                 }
-                start(Any())
+                start(UUID.randomUUID().toString())
             }
             is DictationOperation.Listening -> {
                 changeState(DictationOperation.Finishing(current.request, current.recognizer))
@@ -98,7 +102,14 @@ class DictationSession(
         recognizer?.destroy()?.handleFailure { reportError(it) }
     }
 
-    private fun start(request: Any) {
+    fun consumeTranscript(id: String): Boolean {
+        if ((operation as? DictationOperation.Completed)?.request != id) return false
+        changeState(DictationOperation.Idle)
+        return true
+    }
+
+    private fun start(request: String) {
+        changeState(DictationOperation.Idle)
         try {
             val recognizer = createRecognizer()
             changeState(DictationOperation.Listening(request, recognizer))
@@ -112,7 +123,7 @@ class DictationSession(
 
                 override fun onEndOfSpeech() {
                     val current = operation as? DictationOperation.Listening ?: return
-                    if (current.request === request) changeState(DictationOperation.Finishing(request, recognizer))
+                    if (current.request == request) changeState(DictationOperation.Finishing(request, recognizer))
                 }
 
                 override fun onError(error: Int) {
@@ -129,9 +140,13 @@ class DictationSession(
                 override fun onResults(results: Bundle?) {
                     if (!matches(request)) return
                     val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-                    finish()
-                    if (text.isNullOrEmpty()) reportError("No speech was recognized. Try again.")
-                    else pendingTranscripts.trySend(DictationTranscript(text))
+                    if (text.isNullOrEmpty()) {
+                        finish()
+                        reportError("No speech was recognized. Try again.")
+                    } else {
+                        finish(DictationOperation.Completed(request))
+                        pendingTranscripts.trySend(DictationTranscript(request, text))
+                    }
                 }
             }).handleFailure { fail(request, it) }
         } catch (_: RuntimeException) {
@@ -143,25 +158,25 @@ class DictationSession(
         }
     }
 
-    private fun matches(request: Any): Boolean = when (val current = operation) {
-        is DictationOperation.Listening -> current.request === request
-        is DictationOperation.Finishing -> current.request === request
+    private fun matches(request: String): Boolean = when (val current = operation) {
+        is DictationOperation.Listening -> current.request == request
+        is DictationOperation.Finishing -> current.request == request
         else -> false
     }
 
-    private fun fail(request: Any, message: String) {
+    private fun fail(request: String, message: String) {
         if (!matches(request)) return
         finish()
         reportError(message)
     }
 
-    private fun finish() {
+    private fun finish(next: DictationOperation = DictationOperation.Idle) {
         val recognizer = when (val current = operation) {
             is DictationOperation.Listening -> current.recognizer
             is DictationOperation.Finishing -> current.recognizer
             else -> null
         }
-        changeState(DictationOperation.Idle)
+        changeState(next)
         recognizer?.destroy()?.handleFailure { reportError(it) }
     }
 
@@ -174,7 +189,7 @@ class DictationSession(
         operation = next
         mutableState.value = DictationState(
             phase = when (next) {
-                DictationOperation.Idle -> DictationPhase.Idle
+                DictationOperation.Idle, is DictationOperation.Completed -> DictationPhase.Idle
                 is DictationOperation.Listening -> DictationPhase.Listening
                 is DictationOperation.Finishing -> DictationPhase.Finishing
             },

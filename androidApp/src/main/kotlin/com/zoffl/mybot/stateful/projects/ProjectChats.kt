@@ -28,7 +28,8 @@ private fun projectChatsState(projects: ProjectsState, registry: ProjectSessionR
     val chat = cwd?.let { registry.sessions[it]?.chat } ?: ChatState(phase = ChatPhase.NotStarted, cwd = cwd)
     val activity = when {
         registry.sessions.values.any { it.activity == ChatPhase.Starting } -> ChatPhase.Starting
-        registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
+        registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
+        registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Finishing } -> ChatPhase.Finishing
         else -> null
     }
     return ProjectChatsState(projects, chat, activity, error ?: projects.error, registry.closing)

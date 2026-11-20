@@ -32,6 +32,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.backup.SessionBackup
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import io.mockk.mockk
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = SessionBackupSftpTest.BackupApplication::class)
@@ -88,7 +90,8 @@ class ProjectBackupBehaviorTest {
         private val store = ProjectStore(app, storage)
         val identities = ChatIdentityStore(app)
         val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
-        val backup = ProjectBackup(store, identities, SessionBackup(app, dispatcher), settings, dispatcher)
+        private val sessions = ProjectSessionRegistry(mockk(), mockk(), dispatcher, mockk())
+        val backup = ProjectBackup(store, identities, SessionBackup(app, dispatcher), settings, dispatcher, sessions)
 
         init {
             storage.prepare { Result.Success(Unit) }.assertSuccess()

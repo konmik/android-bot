@@ -29,13 +29,16 @@ import kotlinx.serialization.Serializable
 class SessionBackup(private val application: Application, ioDispatcher: CoroutineDispatcher) {
     private val uploads = ioDispatcher.limitedParallelism(1)
 
-    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> = withContext(uploads) {
+    suspend fun upload(connection: BackupConnection, projects: ProjectsState, defaultSessionId: String? = null): Result<String, String> =
+        upload(connection) { source, archive -> createBackupArchive(source, archive, projects, defaultSessionId) }
+
+    suspend fun upload(connection: BackupConnection, capture: suspend (File, File) -> Result<Unit, String>): Result<String, String> = withContext(uploads) {
         val target = connection.normalized()
         target.validationError()?.let { return@withContext Result.Failure(it) }
         val timestamp = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'").withZone(ZoneOffset.UTC).format(Instant.now())
         val archive = File(application.cacheDir, "backup-$timestamp-${UUID.randomUUID()}.zip")
         try {
-            createBackupArchive(application.filesDir, archive, projects, defaultSessionId).handleFailure { return@withContext Result.Failure(it) }
+            capture(application.filesDir, archive).handleFailure { return@withContext Result.Failure(it) }
             uploadSftp(target, archive).handleFailure { return@withContext Result.Failure(it) }
             Result.Success(archive.name)
         } finally {

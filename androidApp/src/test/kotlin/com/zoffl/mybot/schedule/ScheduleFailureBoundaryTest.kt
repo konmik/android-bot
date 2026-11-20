@@ -29,6 +29,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -271,6 +272,29 @@ class ScheduleFailureBoundaryTest {
                 assertEquals(task, fixture.task(schedules))
                 assertTrue(shadowOf(service).isStoppedBySelf)
             } finally { check(child.delete()); check(blocker.delete()) }
+        }
+    }
+
+    @Test
+    fun incompleteDeliveryCannotStopAnEarlierAcceptedRun() = runTest {
+        withService { fixture, schedules, service ->
+            val completion = CompletableDeferred<Result<String?, String>>()
+            fixture.runPrompt = { completion.await() }
+            fixture.add(schedules).assertSuccess()
+            val task = fixture.task(schedules)
+            fixture.now = Instant.parse(checkNotNull(task.nextRunAt))
+            service.onStartCommand(dueIntent(task), 0, 1)
+            runCurrent()
+            assertEquals("running", fixture.task(schedules).lastRun?.status)
+
+            service.onStartCommand(Intent(), 0, 2)
+            runCurrent()
+            assertFalse(shadowOf(service).isStoppedBySelf)
+
+            completion.complete(Result.Success("Done"))
+            runCurrent()
+            assertEquals("Done", fixture.task(schedules).lastRun?.output)
+            assertTrue(shadowOf(service).isStoppedBySelf)
         }
     }
 
@@ -533,6 +557,56 @@ class ScheduleFailureBoundaryTest {
             schedules.finish(claimed, "completed", "late output").assertSuccess()
             assertTrue(fixture.list(schedules).isEmpty())
         } finally { job.cancel() }
+    }
+
+    @Test
+    fun alarmFailureDuringClaimLeavesAFinishedOccurrence() {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        fixture.add(schedules).assertSuccess()
+        val task = fixture.task(schedules)
+        val due = checkNotNull(task.nextRunAt)
+        fixture.now = Instant.parse(due)
+        fixture.alarmFailure = "Alarm unavailable"
+        val job = Job()
+        try {
+            assertEquals("Alarm unavailable", schedules.claim(task.id, task.generation, due, job).assertFailure())
+            val saved = fixture.task(schedules)
+            assertEquals("failed", saved.status)
+            assertEquals("failed", saved.lastRun?.status)
+            assertEquals("Alarm unavailable", saved.lastRun?.error)
+            assertNull(schedules.claim(task.id, task.generation, due, job).assertSuccess())
+        } finally { job.cancel() }
+    }
+
+    @Test
+    fun lateCompletionLeavesTheCurrentRunCancellableEvenIfAlarmCancellationFails() {
+        val fixture = Fixture()
+        val schedules = fixture.schedules()
+        schedules.command("recurring", buildJsonObject {
+            put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
+            put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
+        }).assertSuccess()
+        val firstJob = Job()
+        val nextJob = Job()
+        try {
+            val original = fixture.task(schedules)
+            val due = checkNotNull(original.nextRunAt)
+            fixture.now = Instant.parse(due)
+            val first = checkNotNull(schedules.claim(original.id, original.generation, due, firstJob).assertSuccess())
+            schedules.finish(first, "completed").assertSuccess()
+            val nextDue = checkNotNull(first.nextRunAt)
+            fixture.now = Instant.parse(nextDue)
+            val next = checkNotNull(schedules.claim(first.id, first.generation, nextDue, nextJob).assertSuccess())
+            schedules.finish(first, "completed", "late output").assertSuccess()
+            assertEquals(next, fixture.task(schedules))
+            assertTrue(nextJob.isActive)
+
+            fixture.alarmFailure = "Alarm unavailable"
+            fixture.alter(schedules, "cancel", next.id).assertFailure()
+            assertTrue(nextJob.isCancelled)
+            assertEquals("cancelled", fixture.task(schedules).lastRun?.status)
+        } finally { firstJob.cancel(); nextJob.cancel() }
     }
 
     @Test
