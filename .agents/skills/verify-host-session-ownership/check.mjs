@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createContext, SourceTextModule, SyntheticModule } from "node:vm";
 import { pathToFileURL } from "node:url";
@@ -7,7 +8,7 @@ import { pathToFileURL } from "node:url";
 assert.equal(process.versions.node, "24.22.1", "Run with Node.js 24.22.1.");
 
 const sourceUrl = new URL("../../../scripts/runtime/environment/host.mjs", import.meta.url);
-const source = await readFile(sourceUrl, "utf8");
+const source = process.argv[2] === "--source-stdin" ? readFileSync(0, "utf8") : await readFile(sourceUrl, "utf8");
 const sessionIds = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"];
 const maxStarts = 2;
 let active;
@@ -19,6 +20,7 @@ class Worker extends EventEmitter {
     this.session = sessionIds.indexOf(options.env.PI_CODING_AGENT_DIR.slice("/sessions/".length));
     assert.ok(this.session >= 0, "Review changed worker session directory.");
     this.live = true;
+    this.startedAfterShutdown = active.closed;
     this.ended = false;
     this.terminated = false;
     this.commandsAfterClose = false;
@@ -107,12 +109,14 @@ async function setup() {
 
 function choices(run) {
   const actions = [];
-  if (!run.closed) {
-    for (let session = 0; session < sessionIds.length; session++) {
-      if (run.workers.filter(worker => worker.session === session).length < maxStarts) actions.push(["open", session]);
-      actions.push(["close", session], ["command", session]);
+  for (let session = 0; session < sessionIds.length; session++) {
+    if (run.workers.filter(worker => worker.session === session).length < maxStarts) {
+      actions.push(["open", session], ["open-settings", session]);
     }
-    actions.push(["eof"], ["host-close"]);
+    actions.push(["close", session], ["command", session]);
+  }
+  if (!run.closed) {
+    actions.push(["host-close"], ["eof"]);
   }
   for (const worker of run.workers.filter(worker => worker.live)) {
     actions.push(["exit", worker.id], ["error", worker.id], ["invalid-output", worker.id], ["fatal-output", worker.id], ["output", worker.id]);
@@ -123,8 +127,10 @@ function choices(run) {
 
 async function step(run, [type, id]) {
   const sessionId = sessionIds[id];
-  if (type === "open" || type === "close" || type === "command") {
-    run.lines.emit("line", JSON.stringify({ type, sessionId, cwd: "/workspace", deviceOwner: `owner-${id}`, displayPolicy: "VirtualOnly", command: { type: "prompt", message: "hello" } }));
+  if (type === "open" || type === "open-settings" || type === "close" || type === "command") {
+    const settings = type === "open-settings";
+    run.lines.emit("line", JSON.stringify({ type: settings ? "open" : type, sessionId, cwd: "/workspace",
+      deviceOwner: `owner-${id}`, displayPolicy: "VirtualOnly", settings, command: { type: "prompt", message: "hello" } }));
   } else if (type === "eof") run.lines.close();
   else if (type === "host-close") run.host.close();
   else if (type === "timeout") {
@@ -147,6 +153,7 @@ function invariant(run) {
       `Two live workers own conversation ${session + 1}`);
   }
   for (const worker of run.workers) {
+    assert.equal(worker.startedAfterShutdown, false, `Worker ${worker.id + 1} started after host shutdown`);
     assert.equal(worker.commandsAfterClose, false, `Commands reached closing worker ${worker.id + 1}`);
     assert.ok(worker.closeRequests <= 1, `Worker ${worker.id + 1} received duplicate close requests`);
   }
@@ -164,6 +171,7 @@ function key(run) {
 }
 
 function describe([type, id]) {
+  if (type === "open-settings") return `open settings worker for conversation ${id + 1}`;
   if (type === "open" || type === "close" || type === "command") return `${type} conversation ${id + 1}`;
   if (type === "eof") return "host input ends";
   if (type === "host-close") return "host.close() runs";
@@ -203,7 +211,7 @@ try {
   }
   assert.ok(reachedFourStarts, "Exploration did not reach both worker starts for both conversations.");
   assert.ok(reachedBothLive, "Exploration did not reach two different conversations running together.");
-  process.stdout.write(`PASS: exclusive conversation ownership, no commands after close, idempotent close; ${visited.size} states, ${transitions} transitions; two conversations, two worker starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
+  process.stdout.write(`PASS: exclusive conversation ownership, no starts after host shutdown, no commands after close, idempotent close; ${visited.size} states, ${transitions} transitions; two conversations, two worker starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
 } catch (error) {
   if (!process.exitCode) throw error;
 }
