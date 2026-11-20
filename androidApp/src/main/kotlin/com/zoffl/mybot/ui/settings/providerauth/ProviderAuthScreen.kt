@@ -44,6 +44,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
@@ -97,7 +98,8 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                 if (!starting) auth.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 auth.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
                 auth.url?.let { url ->
-                    Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(url, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = {
                             auth.userCode?.let(model::copyCode)
@@ -118,7 +120,9 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(4.dp),
                         label = { Text("Response") },
-                        placeholder = { Text(prompt.placeholder.orEmpty()) },
+                        placeholder = {
+                            if (prompt.type != "manual_code") prompt.placeholder?.let { Text(it) }
+                        },
                         visualTransformation = if (prompt.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
                         keyboardOptions = KeyboardOptions(keyboardType = if (prompt.type == "secret") KeyboardType.Password else KeyboardType.Text,
                             imeAction = ImeAction.Done),
