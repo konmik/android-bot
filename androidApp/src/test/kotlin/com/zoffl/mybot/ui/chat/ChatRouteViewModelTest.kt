@@ -100,7 +100,7 @@ class ChatRouteViewModelTest {
         val routes = ChatRouteRegistry(service.readiness, projects.mock, mockSearch(service.search))
         val route = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, routes = routes)
         val composer = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
-            route = routes[route.state.value.routeId].assertSuccess().state)
+            route = routes["first"].assertSuccess().state)
         composer.editPrompt("Draft")
         assertTrue(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertFalse(composer.canSubmitNow())
@@ -114,39 +114,40 @@ class ChatRouteViewModelTest {
     }
 
     @Test fun routeRegistryRetiresTheComponentWithItsOwningViewModel() {
-        val saved = SavedStateHandle()
+        val projectFolder = "first"
         val service = readyService()
         val projects = ProjectsScenario()
         val routes = ChatRouteRegistry(service.readiness, projects.mock, mockSearch(service.search))
-        val first = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, saved, routes = routes)
-        val component = routes[first.state.value.routeId].assertSuccess()
+        val first = createChatRouteViewModel(service, projectFolder, projects.mock, ::loadedSearch, routes = routes)
+        val component = routes[projectFolder].assertSuccess()
         assertSame(first.state, component.state)
         val store = ViewModelStore().apply { put("route", first) }
         store.clear()
-        assertEquals("The chat route is unavailable.", routes[first.state.value.routeId].assertFailure())
-        val second = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, saved, routes = routes)
-        assertEquals(first.state.value.routeId, second.state.value.routeId)
-        assertTrue(component !== routes[second.state.value.routeId].assertSuccess())
+        assertEquals("The chat route is unavailable.", routes[projectFolder].assertFailure())
+        val second = createChatRouteViewModel(service, projectFolder, projects.mock, ::loadedSearch, routes = routes)
+        val replacement = routes[projectFolder].assertSuccess()
+        assertTrue(component !== replacement)
+        assertSame(second.state, replacement.state)
     }
 
     @Test fun cancelledRouteIsReplacedBeforeCancellationCleanupRuns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val saved = SavedStateHandle()
+        val projectFolder = "first"
         val service = readyService()
         val projects = ProjectsScenario()
         val routes = ChatRouteRegistry(service.readiness, projects.mock, mockSearch(service.search))
-        val first = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, saved, routes = routes)
-        val firstComponent = routes[first.state.value.routeId].assertSuccess()
+        val first = createChatRouteViewModel(service, projectFolder, projects.mock, ::loadedSearch, routes = routes)
+        val firstComponent = routes[projectFolder].assertSuccess()
         val firstStore = ViewModelStore().apply { put("route", first) }
         firstStore.clear()
-        val second = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, saved, routes = routes)
+        val second = createChatRouteViewModel(service, projectFolder, projects.mock, ::loadedSearch, routes = routes)
         val secondStore = ViewModelStore().apply { put("route", second) }
         try {
-            assertEquals(first.state.value.routeId, second.state.value.routeId)
-            val secondComponent = routes[second.state.value.routeId].assertSuccess()
+            val secondComponent = routes[projectFolder].assertSuccess()
             assertTrue(firstComponent !== secondComponent)
+            assertSame(second.state, secondComponent.state)
             runCurrent()
-            assertSame(secondComponent, routes[second.state.value.routeId].assertSuccess())
+            assertSame(secondComponent, routes[projectFolder].assertSuccess())
         } finally { secondStore.clear() }
     }
 

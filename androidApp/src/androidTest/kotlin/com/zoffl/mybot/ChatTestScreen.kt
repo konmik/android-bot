@@ -38,7 +38,7 @@ import com.zoffl.mybot.stateful.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)
-    val route = MutableStateFlow(ChatRouteState(isOpeningProject = false, routeId = "fixture"))
+    val route = MutableStateFlow(ChatRouteState(isOpeningProject = false))
 }
 
 @Composable
@@ -65,7 +65,7 @@ fun ChatTestScreen(
     val service = fixture.service
     SideEffect {
         service.update { app }
-        fixture.route.value = ChatRouteState(isOpeningProject = changingProject, error = notice, routeId = "fixture")
+        fixture.route.value = ChatRouteState(isOpeningProject = changingProject, error = notice)
     }
     val currentSend by rememberUpdatedState(onSend)
     val currentImages by rememberUpdatedState(onSendImages)

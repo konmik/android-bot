@@ -53,13 +53,16 @@ fun App(
 ) {
     val backStack = rememberNavBackStack(navigationStateConfiguration,
         *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
+    fun openChat(destination: Destination.Chat) {
+        if (destination !in backStack) backStack.add(destination)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(navigationRequests, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             navigationRequests.collect { destination ->
                 backStack.clear()
                 backStack.add(Destination.Main())
-                backStack.add(destination)
+                openChat(destination)
             }
         }
     }
@@ -78,8 +81,8 @@ fun App(
             entryProvider = entryProvider {
             entry<Destination.Main> {
                 MainScreen(
-                    onOpenChat = { backStack.add(Destination.Chat()) },
-                    onSelectProject = { backStack.add(it) },
+                    onOpenChat = { openChat(Destination.Chat()) },
+                    onSelectProject = ::openChat,
                     onNewProject = { backStack.add(Destination.NewProject()) },
                     onOpenSettings = { backStack.add(Destination.Settings(SettingsDestination.Home())) },
                     onDeviceControlSettings = { backStack.add(Destination.AdbSetup()) },
@@ -94,13 +97,15 @@ fun App(
                     },
                 )
             }
-            entry<Destination.Chat> { destination ->
+            entry<Destination.Chat>(clazzContentKey = { destination ->
+                destination.projectFolder?.let { "chat-$it" } ?: "chat"
+            }) { destination ->
                 ChatScreen(destination = destination, onBack = back)
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
                 NewProjectDialog(onCreated = { destination ->
                     backStack.removeLastOrNull()
-                    backStack.add(destination)
+                    openChat(destination)
                 }, onUnavailable = { backStack.removeLastOrNull() })
             }
             entry<Destination.AdbSetup> {

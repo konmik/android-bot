@@ -176,6 +176,33 @@ class NotificationNavigationTest {
     }
 
     @Test
+    fun notificationOpensProjectNamedNullFromGeneralChat() {
+        val project = Project("Null project", "null", "null-session")
+        val request = Destination.Chat(project.folder)
+        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
+        val navigationRequests = requests.receiveAsFlow()
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                    providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)),
+                    device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                onSend = {},
+                navigationRequests = navigationRequests,
+            )
+        }
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNodeWithText("Chat").assertIsDisplayed()
+        compose.onNodeWithText("Message").assertIsDisplayed()
+        compose.runOnIdle { requests.trySend(request).getOrThrow() }
+        compose.onNodeWithText(project.name).assertIsDisplayed()
+        compose.onNodeWithText("Message").assertIsDisplayed()
+        compose.runOnIdle { requests.trySend(request).getOrThrow() }
+        compose.onNodeWithText(project.name).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
     fun unknownFoldersNamesAndMalformedBotsDoNotPost() {
         for ((bot, code) in listOf(
             JsonPrimitive("missing-folder") to "unknown_bot",

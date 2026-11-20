@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -22,12 +21,10 @@ class DefaultChatRoute(
     private val readiness: SetupReadiness,
     private val sessions: ProjectChats,
     private val search: StoredWebSearch,
-    savedState: SavedStateHandle,
+    private val projectFolder: String?,
     private val scope: CoroutineScope,
-    private val routeId: String,
 ) {
-    private val projectFolder = savedState.get<String>("project-folder")
-    private val mutableState = MutableStateFlow(ChatRouteState(routeId = routeId))
+    private val mutableState = MutableStateFlow(ChatRouteState())
     val state = mutableState.asStateFlow()
     private val draftCommands = Mutex()
     private var openProjectJob: Job? = null

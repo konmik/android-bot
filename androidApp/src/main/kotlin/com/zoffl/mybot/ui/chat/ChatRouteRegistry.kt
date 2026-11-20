@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -14,7 +13,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-data class ChatRouteRegistryState(val routeIds: Set<String> = emptySet())
+data class ChatRouteRegistryState(val projectFolders: Set<String?> = emptySet())
 
 class ChatRouteRegistry(
     private val readiness: SetupReadiness,
@@ -23,23 +22,23 @@ class ChatRouteRegistry(
 ) {
     private class Entry(val route: DefaultChatRoute, val owner: Job)
 
-    private val entries = mutableMapOf<String, Entry>()
+    private val entries = mutableMapOf<String?, Entry>()
     private val lock = Any()
     private val mutableState = MutableStateFlow(ChatRouteRegistryState())
     val state = mutableState.asStateFlow()
 
-    fun create(id: String, savedState: SavedStateHandle, scope: CoroutineScope): DefaultChatRoute = synchronized(lock) {
-        entries[id]?.takeIf { it.owner.isActive }?.let { return@synchronized it.route }
-        val route = DefaultChatRoute(readiness, sessions, search, savedState, scope, id)
+    fun create(projectFolder: String?, scope: CoroutineScope): DefaultChatRoute = synchronized(lock) {
+        entries[projectFolder]?.takeIf { it.owner.isActive }?.let { return@synchronized it.route }
+        val route = DefaultChatRoute(readiness, sessions, search, projectFolder, scope)
         val entry = Entry(route, scope.coroutineContext.job)
-        entries[id] = entry
+        entries[projectFolder] = entry
         mutableState.value = ChatRouteRegistryState(entries.keys.toSet())
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() }
             finally {
                 synchronized(lock) {
-                    if (entries[id] === entry) {
-                        entries.remove(id)
+                    if (entries[projectFolder] === entry) {
+                        entries.remove(projectFolder)
                         mutableState.value = ChatRouteRegistryState(entries.keys.toSet())
                     }
                 }
@@ -48,8 +47,8 @@ class ChatRouteRegistry(
         route
     }
 
-    operator fun get(id: String): Result<DefaultChatRoute, String> = synchronized(lock) {
-        val entry = entries[id]?.takeIf { it.owner.isActive } ?: return@synchronized Result.Failure("The chat route is unavailable.")
+    operator fun get(projectFolder: String?): Result<DefaultChatRoute, String> = synchronized(lock) {
+        val entry = entries[projectFolder]?.takeIf { it.owner.isActive } ?: return@synchronized Result.Failure("The chat route is unavailable.")
         Result.Success(entry.route)
     }
 }

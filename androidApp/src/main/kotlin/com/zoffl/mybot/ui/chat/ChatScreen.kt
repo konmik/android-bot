@@ -107,7 +107,7 @@ fun ChatScreen(
         if (cwd == null && route.error != null) {
             Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
         } else if (cwd != null) {
-            ProjectChatContent(onBack, ProjectChatLaunch(cwd, route.routeId))
+            ProjectChatContent(onBack, cwd, destination.projectFolder)
         }
         LoadingLayer(route.isOpeningProject && cwd == null, Modifier.matchParentSize())
     }
@@ -116,8 +116,12 @@ fun ChatScreen(
 @Composable
 private fun ProjectChatContent(
     onBack: () -> Unit,
-    launch: ProjectChatLaunch,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-${launch.routeId}-${launch.cwd}", extras = viewModelArguments { putString("cwd", launch.cwd); putString("route-id", launch.routeId) }),
+    cwd: String,
+    projectFolder: String?,
+    model: ChatViewModel = koinViewModel(key = "chat-composer-$cwd", extras = viewModelArguments {
+        putString("cwd", cwd)
+        putString("project-folder", projectFolder)
+    }),
 ) {
     ChatContent(onBack = onBack, chatModel = model)
 }

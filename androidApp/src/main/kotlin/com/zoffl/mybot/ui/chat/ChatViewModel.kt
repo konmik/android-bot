@@ -100,7 +100,6 @@ sealed interface ChatAttachmentImport {
 
 data class ChatContextState(
     val cwd: String,
-    val routeId: String,
     val routeAccess: ChatRouteAccess = ChatRouteAccess.Unavailable,
     val error: String? = null,
     val openingError: String? = null,
@@ -178,22 +177,17 @@ data class ChatRouteState(
     val isOpeningProject: Boolean = true,
     val setupRequired: Boolean = false,
     val error: String? = null,
-    val routeId: String,
 )
 
 class ChatRouteViewModel(
     savedState: SavedStateHandle,
     routes: ChatRouteRegistry,
 ) : ViewModel() {
-    private val routeId: String = savedState.get<String>("route-id")
-        ?: UUID.randomUUID().toString().also { savedState["route-id"] = it }
-    private val route = routes.create(routeId, savedState, viewModelScope)
+    private val route = routes.create(savedState.get<String>("project-folder"), viewModelScope)
     val state: StateFlow<ChatRouteState> = route.state
 
     fun resume() = route.resume()
 }
-
-data class ProjectChatLaunch(val cwd: String, val routeId: String)
 
 private data class ChatObservation(
     val session: ProjectSessionState,
@@ -253,7 +247,7 @@ private fun ChatUiState.withContextError(error: String): ChatUiState = copy(
         rejectedPrompt = null,
         dictation = ChatDictationUiState(),
     ),
-    context = ChatContextState(context.cwd, context.routeId, error = error),
+    context = ChatContextState(context.cwd, error = error),
 )
 
 private fun ChatUiState.withAttachmentMenu(menu: ChatAttachmentMenuState): ChatUiState =
@@ -268,14 +262,14 @@ class ChatViewModel(
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
 ) : ViewModel() {
+    private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
     private val dictationSession = dictationSessions.create()
 
     init {
         viewModelScope.launch {
-            val context = state.value.context
-            val (session, route) = chatContext(context.cwd, context.routeId).getOrElse { error ->
+            val (session, route) = chatContext(state.value.context.cwd).getOrElse { error ->
                 mutableState.update { it.withContextError(error) }
                 return@launch
             }
@@ -321,10 +315,9 @@ class ChatViewModel(
 
     private fun initialState(): ChatUiState {
         val cwd = checkNotNull(savedStateHandle.get<String>("cwd"))
-        val routeId = checkNotNull(savedStateHandle.get<String>("route-id"))
         val setupReady = setupReadiness.state.value is SetupReady
         val initial = ChatUiState(
-            context = ChatContextState(cwd, routeId),
+            context = ChatContextState(cwd),
             composer = ChatComposerState(
                 draft = ChatDraftState(
                     text = savedStateHandle["prompt"] ?: "",
@@ -333,20 +326,19 @@ class ChatViewModel(
                 ),
             ),
         )
-        return chatContext(cwd, routeId).map { (session, route) ->
+        return chatContext(cwd).map { (session, route) ->
             val sessionState = session.state.value
             initial.withObservation(ChatObservation(sessionState, projectChats.state.value, route.state.value, setupReady,
                 chatTimeline(sessionState.chat.messages)))
         }.getOrElse { initial.withContextError(it) }
     }
 
-    private fun chatContext(cwd: String, routeId: String): Result<Pair<ProjectSession, DefaultChatRoute>, String> =
-        projectChats.context(cwd).flatMap { session -> chatRouteRegistry[routeId].map { session to it } }
+    private fun chatContext(cwd: String): Result<Pair<ProjectSession, DefaultChatRoute>, String> =
+        projectChats.context(cwd).flatMap { session -> chatRouteRegistry[projectFolder].map { session to it } }
 
     private fun commandContext(): Result<Pair<ProjectSession, ChatUiState>, String> {
         val current = state.value
-        val context = current.context
-        return chatContext(context.cwd, context.routeId).map { (session, route) ->
+        return chatContext(current.context.cwd).map { (session, route) ->
             val observation = ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReadiness.canProceed())
             session to current.withObservation(observation)
         }
@@ -545,7 +537,7 @@ class ChatViewModel(
     }.getOrElse { false }
 
     suspend fun submit(): Boolean {
-        val route = chatRouteRegistry[state.value.context.routeId].getOrElse { return false }
+        val route = chatRouteRegistry[projectFolder].getOrElse { return false }
         val submitted = mutableState.value.composer.draft
         mutableState.update { it.copy(requests = it.requests.copy(sendsInFlight = it.requests.sendsInFlight + 1)) }
         try {
@@ -566,7 +558,7 @@ class ChatViewModel(
     }
 
     suspend fun steer(): Boolean {
-        val route = chatRouteRegistry[state.value.context.routeId].getOrElse { return false }
+        val route = chatRouteRegistry[projectFolder].getOrElse { return false }
         val submitted = mutableState.value.composer.draft
         mutableState.update { it.copy(requests = it.requests.copy(steersInFlight = it.requests.steersInFlight + 1)) }
         try {
@@ -627,7 +619,7 @@ class ChatViewModel(
     fun clearChat() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (isDictating()) return@launch
-            val route = chatRouteRegistry[state.value.context.routeId].getOrElse { return@launch }
+            val route = chatRouteRegistry[projectFolder].getOrElse { return@launch }
             val original = mutableState.value.composer.draft
             mutableState.update { it.copy(requests = it.requests.copy(clearsInFlight = it.requests.clearsInFlight + 1)) }
             try {

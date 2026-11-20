@@ -33,7 +33,7 @@ fun ChatUiState.ImageAttachmentMenu(
     onRestoreCameraCapture: (String, String?) -> Unit,
     onImagePickerLaunchFailed: (String?) -> Unit,
     onCameraLaunchFailed: (String, String?) -> Unit,
-): Unit = key(context.routeId, history.cwd) {
+): Unit = key(history.cwd) {
     val state = composer.attachmentMenu
     var menuExpanded by remember { mutableStateOf(false) }
     var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }

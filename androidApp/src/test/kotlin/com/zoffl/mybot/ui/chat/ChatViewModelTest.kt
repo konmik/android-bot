@@ -155,7 +155,7 @@ class ChatViewModelTest {
     @Test
     fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
         val service = steeringComponents()
-        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", isOpeningProject = false, routeId = "fixture"))
+        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", isOpeningProject = false))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}), route = route)
         assertFalse(model.state.value.canSteerDraft())

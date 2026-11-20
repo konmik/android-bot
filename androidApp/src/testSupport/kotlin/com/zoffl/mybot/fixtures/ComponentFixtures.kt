@@ -127,9 +127,10 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk())): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
-    val folder = cwd ?: "/workspace"
+    val directory = cwd ?: "/workspace"
+    val projectFolder = "fixture"
     val projects = mockProjects(sessions) { requestedCwd ->
-        check(requestedCwd == folder)
+        check(requestedCwd == directory)
         when (chat) {
             is Result.Failure -> chat
             is Result.Success -> Result.Success(mockConversation(chat.value, actions))
@@ -137,7 +138,7 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     }
     val draftCommands = Mutex()
     val routes = mockk<ChatRouteRegistry> {
-        every { this@mockk.get("fixture") } returns when (route) {
+        every { this@mockk.get(projectFolder) } returns when (route) {
             is Result.Failure -> route
             is Result.Success -> Result.Success(mockk<DefaultChatRoute> {
                 every { state } returns route.value
@@ -146,7 +147,9 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
             })
         }
     }
-    return ChatViewModel(saved.apply { set("cwd", folder); set("route-id", "fixture") }, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures)
+    saved["cwd"] = directory
+    saved["project-folder"] = projectFolder
+    return ChatViewModel(saved, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures)
 }
 
 fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
