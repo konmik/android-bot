@@ -14,6 +14,7 @@ import io.mockk.coEvery
 import io.mockk.mockk
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -109,7 +110,7 @@ class SearchSettingsBehaviorTest {
     }
 
     @Test
-    fun failedSearchSettingsCanBeRetriedWithoutLeavingTheScreen() {
+    fun failedSearchSettingsLoadAgainWhenReopened() {
         val available = AtomicBoolean(false)
         val reads = AtomicInteger()
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
@@ -123,9 +124,9 @@ class SearchSettingsBehaviorTest {
             mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers { Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>())) }
             }; request(firstArg<JsonObject>()) } })
-        val model = SearchViewModel(search).also { models.put("search", it) }
+        val model = mutableStateOf(SearchViewModel(search).also { models.put("search", it) })
         compose.setContent {
-            MaterialTheme { SearchScreen(onAdd = {}, onEdit = {}, model = model) }
+            MaterialTheme { SearchScreen(onAdd = {}, onEdit = {}, model = model.value) }
         }
 
         compose.waitUntil {
@@ -134,8 +135,12 @@ class SearchSettingsBehaviorTest {
         }
         compose.onNodeWithText("Could not load search settings.").assertIsDisplayed()
         compose.onNodeWithText("Add search engine").assertDoesNotExist()
-        available.set(true)
-        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
+        assertEquals(1, reads.get())
+        compose.runOnIdle {
+            available.set(true)
+            model.value = SearchViewModel(search).also { models.put("search", it) }
+        }
         compose.waitUntil {
             val state = search.state.value
             state is Readiness.Partial && state.state.settings != null && state.state.error == null

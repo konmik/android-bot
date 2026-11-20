@@ -51,7 +51,7 @@ class SearchEngineRecoveryTest {
     @get:Rule val directory = TemporaryFolder()
     private val engines = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true))
 
-    @Test fun catalogueExceptionsBecomeRecoverableEditorErrors() = runTest(dispatcher) {
+    @Test fun catalogueExceptionsBecomeEditorErrors() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         try {
             for ((failure, expected) in listOf(
@@ -60,16 +60,12 @@ class SearchEngineRecoveryTest {
                 IllegalStateException("Private transport detail") to "Could not load search engine settings.",
             )) {
                 val store = ViewModelStore()
-                var failing = true
                 val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, dispatcher,
             mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
                 coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
             }; load() } },
             mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-                    if (failing) throw failure
-                    Result.Success(appJson.encodeToJsonElement(engines))
-                }
+                coEvery { this@mockk.invoke(any()) } coAnswers { throw failure }
             }; request(firstArg<JsonObject>()) } })
                 try {
                     val model = fixtureSearchEngine(search, "keyed", true)
@@ -77,11 +73,6 @@ class SearchEngineRecoveryTest {
                     model.state.first { !it.busy }
                     assertEquals(expected, model.state.value.message)
                     assertNull(model.state.value.engine)
-                    failing = false
-                    model.reload()
-                    model.state.first { !it.busy && it.message == null }
-                    assertEquals("keyed", model.state.value.engine?.id)
-                    assertNull(model.state.value.message)
                 } finally { store.clear() }
             }
         } finally { Dispatchers.resetMain() }
@@ -237,7 +228,6 @@ class SearchEngineRecoveryTest {
             model.editKey("submitted-key")
             model.requestDelete()
             model.save()
-            model.reload()
             model.editKey("replacement-key")
             model.selectDefault(true)
             model.dismissDialog()

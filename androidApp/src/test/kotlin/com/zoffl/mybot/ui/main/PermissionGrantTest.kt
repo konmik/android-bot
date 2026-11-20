@@ -101,11 +101,11 @@ class PermissionGrantTest {
         assertFalse(readiness.canProceed())
     }
 
-    @Test fun refreshingWhileAwaitingAResultDoesNotRelaunchTheDialog() = runTest(dispatcher) {
+    @Test fun requestingPermissionsWhileAwaitingAResultDoesNotRelaunchTheDialog() = runTest(dispatcher) {
         val model = open()
         model.grantPermissions()
         model.permissionLaunched()
-        model.refreshPermissions()
+        model.grantPermissions()
         runCurrent()
         assertIs<PermissionGrant.AwaitingResult>(model.state.value.grant)
         model.permissionLaunched()

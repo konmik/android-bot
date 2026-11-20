@@ -200,8 +200,6 @@ class ChatRouteViewModel(
 ) : ViewModel() {
     private val route = routes.create(savedState.get<String>("project-folder"), viewModelScope)
     val state: StateFlow<ChatRouteState> = route.state
-
-    fun resume() = route.resume()
 }
 
 private data class ChatObservation(

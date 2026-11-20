@@ -16,7 +16,6 @@ import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -139,7 +138,7 @@ class MainActivityPermissionsTest {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>(), container.koin.get<AppPermissions>()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

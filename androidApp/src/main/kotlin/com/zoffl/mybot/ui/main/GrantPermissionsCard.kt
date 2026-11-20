@@ -10,7 +10,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.stateful.permissions.PermissionRequest
 import com.zoffl.mybot.ui.components.SetupCard
 
@@ -19,10 +18,6 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
     val activity = LocalActivity.current ?: return
     val runtime = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.permissionFinished() }
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { model.permissionFinished() }
-    LifecycleResumeEffect(model) {
-        model.refreshPermissions()
-        onPauseOrDispose { }
-    }
     LaunchedEffect(state.grant) {
         val current = state.grant as? PermissionGrant.Launch ?: return@LaunchedEffect
         val permission = current.permission

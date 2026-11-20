@@ -67,7 +67,7 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
             }
             if (loaded != null) {
                 if (loaded.request.canonical != canonical() || loaded.request.query != currentQuery()) {
-                    if (!local.value.saving) reloadQuery()
+                    reloadQuery()
                 }
                 else when (val queryResult = loaded.result) {
                     is Result.Success -> {
@@ -81,8 +81,9 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
     )
 
     init {
+        reloadQuery()
         session.state.map(::providerCatalog).distinctUntilChanged().onEach {
-            if (requested != null && requested?.canonical != canonical() && !local.value.saving) reloadQuery()
+            reloadQuery()
         }.launchIn(viewModelScope)
     }
 
@@ -91,22 +92,24 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
     private fun currentQuery() = ProviderQuery(modelSearch = local.value.search, scope = local.value.scope)
 
     private fun reloadQuery() {
-        requested = QueryRequest(currentQuery(), canonical())
+        if (local.value.saving) return
+        val request = QueryRequest(currentQuery(), canonical())
+        if (requested == request) return
+        requested = request
         local.value = local.value.copy(loading = true)
         loadQuery()
     }
 
-    fun resume() { query(local.value.scope) }
-
     fun editSearch(value: String) {
         if (value == local.value.search) return
-        local.value = local.value.copy(search = value)
-        query(local.value.scope)
+        local.value = local.value.copy(search = value, error = null)
+        reloadQuery()
     }
 
     fun query(scope: String?) {
+        if (scope == local.value.scope) return
         local.value = local.value.copy(scope = scope, error = null)
-        if (!local.value.saving) reloadQuery()
+        reloadQuery()
     }
 
     fun select(model: ModelRef) = save { session.setDefault(model) }
@@ -124,7 +127,7 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
                 operation().handleFailure { local.value = local.value.copy(error = it); return@launch }
             } finally {
                 local.value = local.value.copy(saving = false)
-                if (requested != null && requested != QueryRequest(currentQuery(), canonical())) reloadQuery()
+                reloadQuery()
             }
         }
     }

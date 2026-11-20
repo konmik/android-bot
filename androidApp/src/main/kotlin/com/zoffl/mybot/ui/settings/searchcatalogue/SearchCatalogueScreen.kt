@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.compose.runtime.collectAsState
@@ -41,10 +40,7 @@ fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     SettingsPage(SettingsDestination.SearchCatalogue()) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSearchField(state.query, model::editQuery, "Search engines")
-            state.message?.let {
-                Text(it, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = model::reload) { Text("Retry") }
-            }
+            state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             val engines = preferences?.let { settings -> settings.catalogue.filter { it.id !in settings.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) } }.orEmpty()
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {

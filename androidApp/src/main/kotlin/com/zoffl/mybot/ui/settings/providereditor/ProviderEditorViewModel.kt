@@ -66,11 +66,7 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
 
     private fun current() = project(session.state.value, local.value)
 
-    init { reload() }
-
-    fun reload() {
-        if (current().leaving) return
-        local.value = local.value.copy(phase = ProviderEditorPhase.Loading, error = null)
+    init {
         viewModelScope.launch {
             session.load().handleFailure {
                 local.value = local.value.copy(phase = ProviderEditorPhase.Editing, error = it)

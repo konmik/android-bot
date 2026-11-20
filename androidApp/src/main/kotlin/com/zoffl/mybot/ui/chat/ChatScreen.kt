@@ -75,7 +75,6 @@ import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.components.ContentReloadProgress
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
 private data class HistoryViewportAnchor(
@@ -95,10 +94,6 @@ fun ChatScreen(
     routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
 ) {
     val route by routeModel.state.collectAsState()
-    LifecycleStartEffect(routeModel) {
-        routeModel.resume()
-        onStopOrDispose { }
-    }
     LifecycleResumeEffect(route.setupRequired) {
         if (route.setupRequired) onBack()
         onPauseOrDispose { }
@@ -472,7 +467,7 @@ private fun ChatUiState.ChatConversationLayout(
                         verticalArrangement = Arrangement.spacedBy(16.dp, if (useReverseHistoryLayout) Alignment.Bottom else Alignment.Top),
                     ) {
                         if (history.hasOlderMessages && !useReverseHistoryLayout) {
-                            item(key = "history-loading") { HistoryStatus(history.historyError, onLoadOlderMessages) }
+                            item(key = "history-loading") { HistoryStatus(history.historyError) }
                         }
                         items(displayedTurns, key = { it.key }) { turn ->
                             Column(
@@ -556,7 +551,7 @@ private fun ChatUiState.ChatConversationLayout(
                             }
                         }
                         if (history.hasOlderMessages && useReverseHistoryLayout) {
-                            item(key = "history-loading") { HistoryStatus(history.historyError, onLoadOlderMessages) }
+                            item(key = "history-loading") { HistoryStatus(history.historyError) }
                         }
 
                     }
@@ -573,14 +568,9 @@ private fun ChatUiState.ChatConversationLayout(
 }
 
 @Composable
-private fun HistoryStatus(error: String?, onLoadOlderMessages: () -> Unit) {
+private fun HistoryStatus(error: String?) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        if (error != null) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(error, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = onLoadOlderMessages) { Text("Retry") }
-            }
-        }
+        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
     }
 }
 

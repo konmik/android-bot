@@ -34,7 +34,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,14 +54,10 @@ fun DefaultModelScreen(
     val state by model.state.collectAsState()
     val search = state.search
     val enabled = !state.saving
-    LifecycleResumeEffect(model) {
-        model.resume()
-        onPauseOrDispose { }
-    }
     val catalog = state.catalog
     SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading && catalog == null) {
         if (catalog == null) {
-            state.error?.let { Text(it); TextButton(onClick = model::resume) { Text("Retry") } }
+            state.error?.let { Text(it) }
             return@SettingsPage
         }
         val error = state.error ?: catalog.selectionError
@@ -90,7 +85,6 @@ fun DefaultModelScreen(
             catalog.diagnostics.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             error?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = model::resume, enabled = enabled) { Text("Retry") }
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {

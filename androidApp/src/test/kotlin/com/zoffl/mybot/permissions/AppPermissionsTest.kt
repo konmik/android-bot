@@ -1,13 +1,23 @@
 package com.zoffl.mybot.permissions
 
 import android.Manifest
+import android.app.AppOpsManager
 import android.app.Application
 import android.app.NotificationManager
+import android.content.Context
 import android.os.Build
+import android.os.Looper
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.stateful.permissions.AppPermission
 import com.zoffl.mybot.stateful.permissions.AppPermissions
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.Runs
+import io.mockk.slot
+import io.mockk.spyk
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -64,5 +74,24 @@ class AppPermissionsTest {
         access.requested(AppPermission.Notifications)
         assertTrue(AppPermission.Notifications in access.state.value.missing)
         assertTrue(AppPermission.Notifications in AppPermissions(app).state.value.requested)
+    }
+
+    @Test fun storageGrantChangesArePublishedWithoutAnActivityResult() {
+        val application = RuntimeEnvironment.getApplication()
+        val operation = checkNotNull(AppOpsManager.permissionToOp(Manifest.permission.MANAGE_EXTERNAL_STORAGE))
+        val changed = slot<AppOpsManager.OnOpChangedListener>()
+        val appOps = mockk<AppOpsManager> {
+            every { startWatchingMode(any<String>(), application.packageName, any()) } just Runs
+            every { startWatchingMode(operation, application.packageName, capture(changed)) } just Runs
+        }
+        val app = spyk(application) {
+            every { getSystemService(Context.APP_OPS_SERVICE) } returns appOps
+        }
+        val access = AppPermissions(app)
+        assertTrue(AppPermission.AllFilesAccess in access.state.value.missing)
+        storage.granted = true
+        changed.captured.onOpChanged(operation, app.packageName)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(AppPermission.AllFilesAccess in access.state.value.missing)
     }
 }

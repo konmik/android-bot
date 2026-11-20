@@ -155,7 +155,7 @@ class MonitorTest {
     }
 
     @Test
-    fun pausingStopsRamPollingAndRetainsTheDiskLoadUntilReplacement() {
+    fun pausingStopsRamPollingAndKeepsTheOriginalDiskLoad() {
         val owner = object : LifecycleOwner {
             override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
         }
@@ -194,9 +194,10 @@ class MonitorTest {
         ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(1, calls.get()); assertEquals(1, diskCalls.get()); assertEquals(0, diskCancellations.get()) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
-        compose.waitUntil { calls.get() == 2 && diskCalls.get() == 2 && diskCancellations.get() == 1 }
+        compose.waitUntil { calls.get() == 2 }
+        compose.runOnIdle { assertEquals(1, diskCalls.get()); assertEquals(0, diskCancellations.get()) }
         compose.runOnIdle { owner.lifecycle.currentState = Lifecycle.State.DESTROYED }
         compose.waitUntil { cancellations.get() == 2 }
-        compose.runOnIdle { assertEquals(1, diskCancellations.get()) }
+        compose.runOnIdle { assertEquals(0, diskCancellations.get()) }
     }
 }

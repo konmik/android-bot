@@ -37,7 +37,7 @@ fun AppInformationScreen(
         SettingsCategory("RAM", loading = state.snapshot == null) {
             for (row in model.ramRows(state.snapshot)) SettingsRow(row.label, row.value)
         }
-        SettingsCategory("Disk usage", loading = state.diskLoading) {
+        SettingsCategory("Disk usage", loading = state.disk == null) {
             for (row in model.diskRows(state.disk)) SettingsRow(row.label, row.value)
         }
     }

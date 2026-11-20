@@ -98,13 +98,12 @@ class ChatRouteViewModelTest {
         service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")) }
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val routes = ChatRouteRegistry(service.readiness, projects.mock, mockSearch(service.search))
-        val route = createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, routes = routes)
+        createChatRouteViewModel(service, "first", projects.mock, ::loadedSearch, routes = routes)
         val composer = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             route = routes["first"].assertSuccess().state)
         composer.editPrompt("Draft")
         assertTrue(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
         assertFalse(composer.canSubmitNow())
-        route.resume()
         projects.pending!!.complete(Unit)
         runCurrent()
         assertFalse(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
@@ -166,7 +165,6 @@ class ChatRouteViewModelTest {
             }; request(firstArg<JsonObject>()) } })
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, search::load, search = search.state)
-        model.resume()
         runCurrent()
         assertTrue(search.state.value is Readiness.Ready)
         assertEquals("fixture", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
@@ -180,7 +178,6 @@ class ChatRouteViewModelTest {
         service.update { it.copy(searchSettings = Readiness.Loading) }
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, { Result.Failure("Could not load search settings.") })
-        model.resume()
         runCurrent()
         assertTrue(projects.selections.isEmpty())
         assertNull(model.state.value.cwd)
@@ -193,7 +190,6 @@ class ChatRouteViewModelTest {
         val projects = ProjectsScenario().also { it.pending = pending }
         val model = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
         assertNull(model.state.value.cwd)
-        model.resume()
         assertNull(model.state.value.cwd)
         assertTrue(model.state.value.isOpeningProject)
         pending.complete(Unit)
@@ -207,7 +203,6 @@ class ChatRouteViewModelTest {
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, ::loadedSearch)
-        model.resume()
         assertTrue(projects.selections.isEmpty())
         assertTrue(model.state.value.isOpeningProject)
         assertNull(model.state.value.cwd)
@@ -221,23 +216,19 @@ class ChatRouteViewModelTest {
         val service = readyService()
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, ::loadedSearch)
-        model.resume()
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         runCurrent()
         assertTrue(model.state.value.setupRequired)
     }
 
-    @Test fun theEntryLoadsItsOwnLaunchArgumentAndRestoresItWhenResumed() = runTest {
+    @Test fun eachEntryLoadsTheProjectFromItsLaunchArgumentOnce() = runTest {
         val projects = ProjectsScenario()
         val first = createChatRouteViewModel(readyService(), "first", projects.mock, ::loadedSearch)
         val second = createChatRouteViewModel(readyService(), "second", projects.mock, ::loadedSearch)
-        first.resume()
         assertEquals("/projects/first", first.state.value.cwd)
-        second.resume()
         assertEquals("/projects/second", second.state.value.cwd)
         assertEquals("/projects/first", first.state.value.cwd)
-        first.resume()
-        assertEquals(listOf("first", "second", "first"), projects.selections)
+        assertEquals(listOf("first", "second"), projects.selections)
         assertEquals("/projects/first", first.state.value.cwd)
     }
 
@@ -245,7 +236,6 @@ class ChatRouteViewModelTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
         val observer = backgroundScope.launch { model.state.collect() }
-        model.resume()
         assertTrue(model.state.value.isOpeningProject)
         observer.cancel()
         projects.pending!!.complete(Unit)
@@ -258,7 +248,6 @@ class ChatRouteViewModelTest {
         val service = TestComponents()
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, ::loadedSearch)
-        model.resume()
         assertTrue(projects.selections.isEmpty())
         service.update { readyService().snapshot() }
         runCurrent()
@@ -268,24 +257,23 @@ class ChatRouteViewModelTest {
     @Test fun readinessLossBelongsToTheChatEntry() = runTest {
         val service = readyService()
         val model = createChatRouteViewModel(service, "project", ProjectsScenario().mock, ::loadedSearch)
-        model.resume()
         service.update { it.copy(device = Readiness.NotSetUp) }
         runCurrent()
         assertTrue(model.state.value.setupRequired)
         assertEquals(Readiness.NotSetUp, service.snapshot().device)
     }
 
-    @Test fun reselectionRetainsTheComposerFolderUntilItCompletes() = runTest {
+    @Test fun resubscribingToARouteDoesNotSelectItsProjectAgain() = runTest {
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
-        model.resume()
-        projects.pending = CompletableDeferred()
-        model.resume()
-        assertEquals("/projects/project", model.state.value.cwd)
-        assertTrue(model.state.value.isOpeningProject)
-        projects.pending!!.complete(Unit)
+        val observer = backgroundScope.launch { model.state.collect() }
         runCurrent()
+        observer.cancel()
+        backgroundScope.launch { model.state.collect() }
+        runCurrent()
+        assertEquals("/projects/project", model.state.value.cwd)
         assertFalse(model.state.value.isOpeningProject)
+        assertEquals(listOf("project"), projects.selections)
     }
 
     @Test fun readinessLossCannotBeOverwrittenByANonCooperativeSelection() = runTest {
@@ -300,7 +288,6 @@ class ChatRouteViewModelTest {
         }
         val service = readyService()
         val model = createChatRouteViewModel(service, "project", projects, ::loadedSearch)
-        model.resume()
         service.update { it.copy(device = Readiness.NotSetUp) }
         runCurrent()
         released.complete(Unit)
@@ -315,7 +302,6 @@ class ChatRouteViewModelTest {
         val model = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
         val store = ViewModelStore()
         store.put("chat", model)
-        model.resume()
         store.clear()
         projects.pending!!.complete(Unit)
         runCurrent()
@@ -323,16 +309,15 @@ class ChatRouteViewModelTest {
         assertNull(projects.state.value.chat.cwd)
     }
 
-    @Test fun anUnexpectedSelectionFailureIsShownAndCanBeRetried() = runTest {
+    @Test fun anUnexpectedSelectionFailureIsShownAndANewEntryCanOpen() = runTest {
         val projects = ProjectsScenario().apply { selectionFailure = IllegalStateException() }
         val model = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
-        model.resume()
         assertEquals("Could not open the project.", model.state.value.error)
         assertFalse(model.state.value.isOpeningProject)
         projects.selectionFailure = null
-        model.resume()
-        assertEquals("/projects/project", model.state.value.cwd)
-        assertNull(model.state.value.error)
+        val opened = createChatRouteViewModel(readyService(), "project", projects.mock, ::loadedSearch)
+        assertEquals("/projects/project", opened.state.value.cwd)
+        assertNull(opened.state.value.error)
     }
 
 }

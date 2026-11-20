@@ -46,7 +46,7 @@ class AppInformationCancellationTest {
         model.setResumed(false)
         model.setResumed(true)
         runCurrent()
-        assertEquals(2, reads)
+        assertEquals(1, reads)
         assertEquals(snapshot, model.state.value.snapshot)
     }
 

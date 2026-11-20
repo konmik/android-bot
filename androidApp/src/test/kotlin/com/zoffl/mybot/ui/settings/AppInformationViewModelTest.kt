@@ -51,6 +51,9 @@ class AppInformationViewModelTest {
         }
         monitor.readDisk = { diskLoads++; DiskSnapshot() }
         val model = fixtureInformation(null, monitor.mock, backgroundScope)
+        runCurrent()
+        assertEquals(1, diskLoads)
+        assertEquals(0, loads)
         model.setResumed(true)
         runCurrent()
         assertEquals("1.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
@@ -68,8 +71,12 @@ class AppInformationViewModelTest {
         assertEquals("2.0 MiB", model.ramRows(model.state.value.snapshot).first().value)
         model.setResumed(true)
         runCurrent()
+        assertEquals(2, loads)
+        assertEquals(1, diskLoads)
+        advanceTimeBy(2000)
+        runCurrent()
         assertEquals(3, loads)
-        assertEquals(2, diskLoads)
+        assertEquals(1, diskLoads)
     }
 
     @Test

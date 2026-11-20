@@ -297,7 +297,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun catalogueFailureCanBeRetriedWithoutDiscardingTheEditorsIdentity() = runTest(dispatcher) {
+    @Test fun reopeningEditorLoadsItsCatalogueAfterAFailure() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
@@ -318,11 +318,12 @@ class SearchEngineViewModelTest {
             assertEquals("Catalogue unavailable", model.state.value.message)
             model.save()
             assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
-            model.reload()
-            model.state.first { !it.busy && it.message == null }
-            assertEquals("optional", model.state.value.engine?.id)
-            assertTrue(model.state.value.adding)
-            assertNull(model.state.value.message)
+            val reopened = fixtureSearchEngine(source, "optional", true)
+            store.put("editor", reopened)
+            val ready = reopened.state.first { !it.busy }
+            assertEquals("optional", ready.engine?.id)
+            assertTrue(ready.adding)
+            assertNull(ready.message)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -341,7 +342,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun editorRecoversAfterPreferencesBecomeReadable() = runTest(dispatcher) {
+    @Test fun reopeningEditorReadsPreferencesAfterTheyBecomeReadable() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val settings = File(directory.root, "search.json")
@@ -353,11 +354,12 @@ class SearchEngineViewModelTest {
             assertNotNull(model.state.value.message)
             assertNull(model.state.value.engine)
             settings.writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
-            model.reload()
-            model.state.first { !it.busy && it.message == null }
-            assertEquals("free", model.state.value.engine?.id)
-            assertEquals("", model.state.value.apiKey)
-            assertTrue(model.state.value.savedDefault)
+            val reopened = fixtureSearchEngine(search, "free", false)
+            store.put("editor", reopened)
+            val ready = reopened.state.first { !it.busy }
+            assertEquals("free", ready.engine?.id)
+            assertEquals("", ready.apiKey)
+            assertTrue(ready.savedDefault)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -390,7 +392,7 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun cataloguePickerRetriesItsFailureAndRetainsTheSearchQuery() = runTest(dispatcher) {
+    @Test fun cataloguePickerShowsTheFailureAndFiltersWithoutReloading() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         var attempts = 0
@@ -400,8 +402,8 @@ class SearchEngineViewModelTest {
             }; load() } },
             mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
                 coEvery { this@mockk.invoke(any()) } coAnswers {
-            if (++attempts == 1) throw IllegalStateException("transport unavailable")
-            Result.Success(appJson.encodeToJsonElement(catalogue))
+            attempts++
+            throw IllegalStateException("transport unavailable")
         }
             }; request(firstArg<JsonObject>()) } })
         try {
@@ -410,11 +412,11 @@ class SearchEngineViewModelTest {
             model.state.first { !it.busy }
             assertEquals("Could not load search engines.", model.state.value.message)
             model.editQuery("optional")
-            model.reload()
-            model.state.first { !it.busy && it.message == null }
+            runCurrent()
             assertEquals("optional", model.state.value.query)
-            assertNull(model.state.value.message)
-            assertEquals(catalogue, assertIs<Readiness.Partial<SearchSetupState>>(model.state.value.search).state.settings?.catalogue)
+            assertEquals("Could not load search engines.", model.state.value.message)
+            assertFalse(model.state.value.busy)
+            assertEquals(1, attempts)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

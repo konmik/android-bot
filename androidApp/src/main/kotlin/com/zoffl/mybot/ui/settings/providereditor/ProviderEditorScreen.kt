@@ -114,7 +114,6 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
                     }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (state.method == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
             val loading = state.phase == ProviderEditorPhase.Loading
             LoadingLayer(state.leaving || (loading && state.provider == null), Modifier.matchParentSize())

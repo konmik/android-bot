@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -48,7 +47,6 @@ fun ProvidersScreen(
     SettingsPage(SettingsDestination.Providers(), loading = state == Readiness.Loading) {
         if (catalog == null) {
             error?.let { Text(it) }
-            if (error != null) TextButton(onClick = model::retry) { Text("Retry") }
             return@SettingsPage
         }
         val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }

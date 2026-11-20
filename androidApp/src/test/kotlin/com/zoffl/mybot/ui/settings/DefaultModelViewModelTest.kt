@@ -58,8 +58,9 @@ class DefaultModelViewModelTest {
         }
         val model = DefaultModelViewModel(session)
         store.put("models", model)
-        model.resume(); runCurrent()
+        runCurrent()
         assertEquals("all", model.state.value.scope)
+        model.query("all"); runCurrent()
         model.selectEffort("high"); runCurrent()
         assertTrue(model.state.value.saving)
         assertFalse(model.state.value.loading)
@@ -93,7 +94,7 @@ class DefaultModelViewModelTest {
         }
         val model = DefaultModelViewModel(session)
         store.put("models", model)
-        model.resume(); runCurrent()
+        runCurrent()
         model.editSearch("Second"); runCurrent()
         model.selectEffort("high"); runCurrent()
         assertTrue(model.state.value.loading)
@@ -124,7 +125,6 @@ class DefaultModelViewModelTest {
         }
         val model = DefaultModelViewModel(session)
         store.put("models", model)
-        model.resume()
         model.selectEffort("high")
         runCurrent()
         assertTrue(model.state.value.saving)
@@ -145,7 +145,7 @@ class DefaultModelViewModelTest {
         }
         val model = DefaultModelViewModel(session)
         store.put("models", model)
-        model.resume(); runCurrent()
+        runCurrent()
         model.selectEffort("high"); runCurrent()
         assertEquals("low", model.state.value.catalog?.modelEffort?.level)
         assertEquals("Save failed", model.state.value.error)
@@ -174,7 +174,7 @@ class DefaultModelViewModelTest {
         }
         val model = DefaultModelViewModel(session)
         store.put("models", model)
-        model.resume(); runCurrent()
+        runCurrent()
         model.selectEffort("high"); runCurrent()
         model.editSearch("Second")
         model.query("scoped"); runCurrent()

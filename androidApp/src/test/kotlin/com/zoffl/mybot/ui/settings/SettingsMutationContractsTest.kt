@@ -150,7 +150,6 @@ class SettingsMutationContractsTest {
         }
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
-        model.resume()
         runCurrent()
         model.select(choice.ref)
         runCurrent()
@@ -178,7 +177,6 @@ class SettingsMutationContractsTest {
         }
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
-        model.resume()
         runCurrent()
         model.select(choice.ref)
         runCurrent()

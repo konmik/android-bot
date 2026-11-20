@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.collectLatest
 
 import com.zoffl.mybot.stateful.device.AdbSetupState
@@ -86,6 +87,7 @@ import java.util.UUID
 import kotlinx.serialization.json.encodeToJsonElement
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.gateway.settings.BackupSettingsState
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -167,9 +169,23 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { save(any()) } coAnswers { actions.saveCredential(firstArg()) }
         coEvery { remove() } coAnswers { actions.removeCredential() }
     }
+    val backupState = MutableStateFlow(BackupSettingsState())
     val backup = mockk<BackupSettings> {
-        coEvery { load() } coAnswers { actions.loadBackup() }
-        coEvery { save(any()) } coAnswers { actions.saveBackup(firstArg()) }
+        every { state } returns backupState
+        coEvery { load() } coAnswers {
+            actions.loadBackup().also { result ->
+                backupState.value = when (result) {
+                    is Result.Success -> BackupSettingsState(connection = result.value)
+                    is Result.Failure -> backupState.value.copy(error = result.error)
+                }
+            }
+        }
+        coEvery { save(any()) } coAnswers {
+            val connection = firstArg<BackupConnection>()
+            actions.saveBackup(connection).also { result ->
+                if (result is Result.Success) backupState.value = BackupSettingsState(connection = connection.normalized())
+            }
+        }
     }
     val monitor = mockk<DeviceSystemMonitor> {
         coEvery { ram() } coAnswers { actions.monitor() }
@@ -264,6 +280,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
     }
     private var working = false
     private var providerDraft: Pair<String, ProviderCatalog>? = null
+    private var pendingLoad: Deferred<Result<Unit, String>>? = null
     init { scope.launch { dependencies.service.providers.collect { value -> publishState(value) } } }
 
     private fun publishState(value: ProviderState) {
@@ -300,16 +317,21 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
 
     private suspend fun load(): Result<Unit, String> {
         if (catalog() != null) return Result.Success(Unit)
+        pendingLoad?.takeUnless { it.isCompleted }?.let { return it.await() }
         val previous = dependencies.service.providers.value
-        return operation {
-            dependencies.actions.load().map { loaded ->
-                if (dependencies.service.providers.value == previous) loaded else when (val current = dependencies.service.providers.value) {
-                    is Readiness.Ready -> current.state.catalog
-                    is Readiness.Partial -> current.state.catalog ?: loaded
-                    Readiness.Loading, Readiness.NotSetUp -> loaded
+        val pending = scope.async(start = CoroutineStart.LAZY) {
+            operation {
+                dependencies.actions.load().map { loaded ->
+                    if (dependencies.service.providers.value == previous) loaded else when (val current = dependencies.service.providers.value) {
+                        is Readiness.Ready -> current.state.catalog
+                        is Readiness.Partial -> current.state.catalog ?: loaded
+                        Readiness.Loading, Readiness.NotSetUp -> loaded
+                    }
                 }
-            }
-        }.map { Unit }
+            }.map { Unit }
+        }
+        pendingLoad = pending
+        return pending.await()
     }
 
     private suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =

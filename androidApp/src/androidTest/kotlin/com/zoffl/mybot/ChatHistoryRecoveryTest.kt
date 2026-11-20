@@ -7,7 +7,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -21,7 +20,7 @@ class ChatHistoryRecoveryTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun failedHistoryRequestsCanBeRetriedWithoutLosingVisibleMessages() {
+    fun aFailedHistoryRequestKeepsVisibleMessagesWithoutRetrying() {
         val messages = List(70) { index ->
             ChatMessage(ChatRole.User, "Message $index").copy(id = "message-$index")
         }
@@ -44,22 +43,14 @@ class ChatHistoryRecoveryTest {
         compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("Message 20").assertIsDisplayed()
-        for ((index, error) in listOf("Could not write the history request.", "The history connection is unavailable.").withIndex()) {
-            compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = error) }
-            compose.onNodeWithText("Message 20").assertIsDisplayed()
-            history.performScrollToNode(hasText("Retry"))
-            compose.onNodeWithText(error).assertIsDisplayed()
-            compose.onNodeWithText("Retry").performClick()
-            compose.waitUntil { requests == index + 2 }
-        }
-        compose.runOnIdle {
-            state.value = state.value.copy(messages = messages, loadingHistory = false,
-                historyPageRevision = 1, hasOlderMessages = false)
-        }
-        history.performScrollToNode(hasText("Message 0"))
-        compose.onNodeWithText("Message 0").assertIsDisplayed()
+        val error = "The history connection is unavailable."
+        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = error) }
+        compose.onNodeWithText("Message 20").assertIsDisplayed()
+        history.performScrollToNode(hasText(error))
+        compose.onNodeWithText(error).assertIsDisplayed()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
         history.performScrollToNode(hasText("Message 69"))
         compose.onNodeWithText("Message 69").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(3, requests) }
+        compose.runOnIdle { assertEquals(1, requests) }
     }
 }

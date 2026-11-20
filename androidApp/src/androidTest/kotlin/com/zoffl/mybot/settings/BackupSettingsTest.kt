@@ -24,9 +24,11 @@ class BackupSettingsTest {
         try {
             val settings = BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
             assertEquals(BackupConnection(), settings.load().assertSuccess())
+            assertEquals(BackupConnection(), settings.state.value.connection)
             assertEquals("22", settings.load().assertSuccess().port)
             val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups")
             settings.save(connection).assertSuccess()
+            assertEquals(connection, settings.state.value.connection)
             assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
             for (invalid in listOf(
                 connection.copy(host = ""),
@@ -38,6 +40,7 @@ class BackupSettingsTest {
                 connection.copy(folder = "relative"),
             )) {
                 settings.save(invalid).assertFailure()
+                assertEquals(connection, settings.state.value.connection)
                 assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
             }
         } finally {
@@ -51,7 +54,8 @@ class BackupSettingsTest {
         try {
             directory.mkdirs()
             File(directory, "backup-connection.json").writeText("malformed")
-            BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertFailure()
+            val settings = BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
+            assertEquals(settings.load().assertFailure(), settings.state.value.error)
         } finally {
             directory.deleteRecursively()
         }

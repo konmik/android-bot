@@ -7,8 +7,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.utils.restartableLoadOperation
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -26,7 +26,6 @@ data class UsageRow(val label: String, val value: String)
 
 data class AppInformationUiState(
     val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null,
-    val diskLoading: Boolean = true,
 )
 
 class AppInformationViewModel(
@@ -40,35 +39,19 @@ class AppInformationViewModel(
     val state = mutableState.asStateFlow()
     private val scope get() = operationScope ?: viewModelScope
 
-    private var resumed = false
     private var ramJob: Job? = null
-    private val loadDisk = scope.restartableLoadOperation(
-        load = { Result.Success(monitor.disk()) },
-        exceptionToFailure = {},
-        onResult = { result ->
-            val loaded = when (result) {
-                is Result.Success -> result.value
-                is Result.Failure -> DiskSnapshot()
-            }
-            mutableState.update { it.copy(disk = loaded, diskLoading = false) }
-        },
-    )
-    fun setResumed(value: Boolean) {
-        if (resumed == value) return
-        resumed = value
-        updateMonitoring()
-        if (value) {
-            mutableState.update { it.copy(diskLoading = true) }
-            loadDisk()
-        }
+    private val diskJob = scope.launch {
+        val disk = captureResult({ Unit }) { monitor.disk() }.getOrElse { DiskSnapshot() }
+        currentCoroutineContext().ensureActive()
+        mutableState.update { it.copy(disk = disk) }
     }
 
-    private fun updateMonitoring() {
-        if (!resumed) {
+    fun setResumed(resumed: Boolean) {
+        if (resumed) {
+            if (ramJob == null) ramJob = scope.launch { observeRam() }
+        } else {
             stopMonitoring()
-            return
         }
-        if (ramJob == null) ramJob = scope.launch { observeRam() }
     }
 
     private fun stopMonitoring() {
@@ -101,6 +84,7 @@ class AppInformationViewModel(
     fun versionLabel(version: String?) = version ?: "Unavailable"
 
     private suspend fun observeRam() {
+        if (state.value.snapshot != null) monitor.awaitTick()
         while (currentCoroutineContext().isActive) {
             val loaded = try { monitor.ram() }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -113,5 +97,6 @@ class AppInformationViewModel(
 
     override fun onCleared() {
         stopMonitoring()
+        diskJob.cancel()
     }
 }

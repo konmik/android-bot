@@ -21,7 +21,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProvidersViewModelTest {
-    @Test fun retryUsesTheSameSessionAndCanRecoverAfterFailure() = runTest {
+    @Test fun openingProvidersLoadsOnceAndAFreshEntryCanRecoverAfterFailure() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -33,22 +33,21 @@ class ProvidersViewModelTest {
                     if (++attempts == 1) Result.Failure("Still unavailable") else Result.Success(catalog)
                 }
             }
-            val model = ProvidersViewModel(session.mock)
-            store.put("providers", model)
-
-            model.retry()
+            val first = ProvidersViewModel(session.mock)
+            store.put("providers", first)
             runCurrent()
             assertEquals(1, attempts)
-            assertEquals(session.state.value, model.state.value)
+            assertEquals(session.state.value, first.state.value)
 
-            model.retry()
+            val second = ProvidersViewModel(session.mock)
+            store.put("providers", second)
             runCurrent()
             assertEquals(2, attempts)
-            assertEquals(providerFixtureState(catalog), model.state.value)
+            assertEquals(providerFixtureState(catalog), second.state.value)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun leavingProvidersCancelsItsRetry() = runTest {
+    @Test fun leavingProvidersCancelsItsWaitForTheCatalogue() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val cancelled = CompletableDeferred<Unit>()
@@ -58,7 +57,6 @@ class ProvidersViewModelTest {
             }
             val model = ProvidersViewModel(session.mock)
             store.put("providers", model)
-            model.retry()
             runCurrent()
 
             store.clear()

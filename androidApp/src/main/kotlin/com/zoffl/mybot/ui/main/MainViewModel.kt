@@ -67,8 +67,6 @@ class MainViewModel(
         advance(current.remaining)
     }
 
-    fun refreshPermissions() = permissions.refresh()
-
     private fun advance(remaining: List<AppPermission>) {
         val pending = remaining.filter { it in permissions.state.value.missing }
         grant.value = pending.firstOrNull()?.let { PermissionGrant.Launch(it, pending.drop(1)) } ?: PermissionGrant.Idle

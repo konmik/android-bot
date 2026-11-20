@@ -27,26 +27,18 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {
     @Test
-    fun storageExceptionsKeepTheBackupDraftRecoverableForRetry() = test { store ->
+    fun writeExceptionsKeepTheBackupDraftRecoverableForRetry() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        var readFailure = true
         var writeFailure = true
         var written: BackupConnection? = null
         val persistence = mockk<BackupSettings> {
-            coEvery { load() } coAnswers {  if (readFailure) throw IllegalStateException("Read unavailable")
-                return@coAnswers Result.Success(saved) }
+            coEvery { load() } returns Result.Success(saved)
             coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); if (writeFailure) throw IllegalStateException("Write unavailable")
                 written = value
                 return@coAnswers Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model)
-        runCurrent()
-        assertFalse(model.state.value.loading)
-        assertNull(model.state.value.draft)
-        assertEquals("Could not load the backup settings.", model.state.value.error)
-        readFailure = false
-        model.load()
         runCurrent()
         model.edit(BackupField.Host)
         model.change("replacement.example")
@@ -124,13 +116,11 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun failedBackupReadsCannotExposeOrSaveAnEmptyDraftAndCanBeRetried() = test { store ->
-        var fail = true
+    fun failedBackupReadsCannotExposeOrSaveAnEmptyDraft() = test { store ->
         var writes = 0
-        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val persistence = mockk<BackupSettings> {
-            coEvery { load() } coAnswers {  if (fail) Result.Failure("Read failed") else Result.Success(saved) }
-            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); writes++; return@coAnswers Result.Success(Unit) }
+            coEvery { load() } returns Result.Failure("Read failed")
+            coEvery { save(any()) } coAnswers { writes++; Result.Success(Unit) }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
@@ -140,10 +130,6 @@ class SettingsPageViewModelTest {
         model.edit(BackupField.Host); model.save(); runCurrent()
         assertNull(model.state.value.editing)
         assertEquals(0, writes)
-        fail = false
-        model.load(); runCurrent()
-        assertEquals(saved, model.state.value.draft)
-        assertNull(model.state.value.error)
     }
 
     @Test

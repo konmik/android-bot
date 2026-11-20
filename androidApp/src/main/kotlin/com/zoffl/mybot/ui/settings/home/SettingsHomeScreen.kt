@@ -17,7 +17,6 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Text
 
@@ -30,10 +29,6 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
             is Readiness.Ready -> source.state.catalog
             is Readiness.Partial -> source.state.catalog
             Readiness.Loading, Readiness.NotSetUp -> null
-        }
-        LifecycleResumeEffect(model) {
-            model.resume()
-            onPauseOrDispose { }
         }
         BackHandler(enabled = state.backingUp) { }
         val defaultModelSummary = catalog?.defaultModel?.let { ref ->

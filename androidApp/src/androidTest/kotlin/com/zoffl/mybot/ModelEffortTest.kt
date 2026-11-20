@@ -1,16 +1,18 @@
 package com.zoffl.mybot
 
 import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.Lifecycle
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelEffort
@@ -36,7 +38,7 @@ import org.junit.Rule
 import org.junit.Test
 
 class ModelEffortTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val first = AvailableModel("fixture", "first", "First model")
     private val second = AvailableModel("fixture", "second", "Second model")
@@ -72,7 +74,7 @@ class ModelEffortTest {
         coVerify(exactly = 1) { assertNotNull(session.query(any())) }
     }
 
-    @Test fun supportedEffortAppearsBelowSelectedModelAndPersistsAfterReload() {
+    @Test fun supportedEffortAppearsBelowSelectedModelAndPersistsAfterResume() {
         var catalog = catalog(ModelEffort(first.ref, listOf("low", "medium", "high"), "low"))
         val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
         val session = mockk<ProviderModelsClient> {
@@ -99,9 +101,11 @@ class ModelEffortTest {
         compose.onNodeWithText("High").performClick()
         compose.onNodeWithText("High").assertIsDisplayed()
         coVerify(exactly = 1) { assertNotNull(session.setModelEffort(first.ref, "high")) }
-        compose.runOnIdle { model.resume() }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("High").assertIsDisplayed()
         compose.onNodeWithText("First model").assertIsSelected()
+        coVerify(exactly = 1) { assertNotNull(session.query(any())) }
         capture("effort-saved.png")
     }
 

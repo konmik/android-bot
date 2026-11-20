@@ -6,10 +6,10 @@ import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.launch
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 
-class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel() {
+class ProvidersViewModel(session: ProviderModelsClient) : ViewModel() {
     val state = session.state
 
-    fun retry() {
-        viewModelScope.launch { session.load().handleFailure { return@launch } }
+    init {
+        viewModelScope.launch { session.load().handleFailure { } }
     }
 }

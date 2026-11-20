@@ -136,8 +136,7 @@ class SettingsTest {
         compose.runOnIdle { providers.complete(Result.Failure("Pi settings could not be read.")) }
         compose.onNodeWithText("Pi settings could not be read.").assertIsDisplayed()
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
-        compose.onNodeWithText("Retry").performClick()
-        compose.onNodeWithText("No configured providers").assertIsDisplayed()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
@@ -146,8 +145,10 @@ class SettingsTest {
         compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Could not load the backup settings.").assertIsDisplayed()
         compose.onNodeWithText("Backup host").assertDoesNotExist()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.runOnIdle { failBackupRead = false }
-        compose.onNodeWithText("Retry").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Connection").performClick()
         compose.onNodeWithText("Backup host").assertIsDisplayed()
         compose.onNodeWithText("saved.example.com").assertIsDisplayed()
     }
@@ -309,7 +310,7 @@ class SettingsTest {
     }
 
     @Test
-    fun settingsHomeLoadsBackupWhenItsEntryResumes() {
+    fun settingsHomeReadsBackupOnceForItsEntry() {
         var loads = 0
         compose.setContent {
             App(
@@ -332,6 +333,10 @@ class SettingsTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
+        compose.onNodeWithText("Device control").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Back up now").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle { assertEquals(1, loads) }
     }
 
     @Test

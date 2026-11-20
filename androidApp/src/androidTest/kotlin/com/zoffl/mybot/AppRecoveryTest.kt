@@ -35,7 +35,6 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
 
 class AppRecoveryTest {
     @get:Rule
@@ -153,18 +152,15 @@ class AppRecoveryTest {
     }
 
     @Test
-    fun settingsLoadFailuresShowSafeErrorsAndAllowRetry() {
+    fun settingsLoadFailuresShowSafeErrors() {
         var loads = 0
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = loadProviders@{
-                    Result.Success(run {
-                        loads++
-                        if (loads == 1) return@loadProviders Result.Failure("Pi settings could not be read.")
-                        ProviderCatalog()
-                    })
+                loadProviders = {
+                    loads++
+                    Result.Failure("Pi settings could not be read.")
                 },
                 loadBackup = { Result.Failure("private-backup-password") },
             )
@@ -175,8 +171,7 @@ class AppRecoveryTest {
         compose.onNodeWithText("private-backup-password", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Pi settings could not be read.").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Retry").performScrollTo().performClick()
-        compose.onNodeWithText("Add provider").assertIsEnabled()
+        compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.runOnIdle { assertEquals(2, loads) }
     }
 

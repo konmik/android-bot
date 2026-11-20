@@ -1,16 +1,18 @@
 package com.zoffl.mybot
 
+import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.Lifecycle
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -23,10 +25,10 @@ import org.junit.Test
 import com.zoffl.mybot.TestApp as App
 
 class DefaultModelScopeTest {
-    @get:Rule val compose = createComposeRule()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun changingModelScopeAndRetryingAQueryPreservesTheSelectedDefault() {
+    fun scopeChangesLoadModelsAndResumeKeepsTheFailedScope() {
         val first = AvailableModel("fixture", "selected", "Selected model")
         val second = AvailableModel("fixture", "outside-scope", "Outside scope model")
         val catalog = ProviderCatalog(
@@ -61,6 +63,7 @@ class DefaultModelScopeTest {
         compose.onNode(hasText("Default model") and hasClickAction()).performScrollTo().performClick()
         compose.onNodeWithText("Selected model").assertIsSelected()
         compose.onNodeWithText("Outside scope model").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf(ProviderQuery()), queries) }
 
         compose.onNodeWithText("All models").performClick()
         compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
@@ -80,8 +83,16 @@ class DefaultModelScopeTest {
         compose.onNodeWithText("All models").performClick()
         compose.onNodeWithText("Scope catalogue unavailable").assertIsDisplayed()
         compose.onNodeWithText("Selected model").assertIsSelected()
-        compose.runOnIdle { failAll = false }
-        compose.onNodeWithText("Retry").performClick()
+        val failedQueries = compose.runOnIdle { failAll = false; queries.toList() }
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Retry").assertDoesNotExist()
+        compose.onNodeWithText("All models").performClick()
+        compose.onNodeWithText("Scope catalogue unavailable").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(failedQueries, queries) }
+
+        compose.onNodeWithText("Scoped models").performClick()
+        compose.onNodeWithText("All models").performClick()
         compose.onNodeWithText("Scope catalogue unavailable").assertDoesNotExist()
         compose.onNodeWithText("Outside scope model").assertIsDisplayed()
         compose.onNodeWithText("Selected model").assertIsSelected()

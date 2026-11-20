@@ -133,7 +133,6 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                     }, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
             ContentReloadProgress(loading, Modifier.padding(horizontal = 24.dp))
             LoadingLayer(state.busy && !loading && state.dialog !is SearchEngineDialog.Delete, Modifier.matchParentSize())

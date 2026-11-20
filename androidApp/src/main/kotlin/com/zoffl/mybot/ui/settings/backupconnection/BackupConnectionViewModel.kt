@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.utils.restartableLoadOperation
 import com.zoffl.mybot.util.handleFailure
 
 import androidx.compose.ui.text.input.KeyboardType
@@ -58,23 +57,15 @@ class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel()
         get() = state.value
         set(value) { mutableState.value = value }
 
-    private val loadConnection = viewModelScope.restartableLoadOperation(
-        load = store::load,
-        exceptionToFailure = { "Could not load the backup settings." },
-        onResult = { result ->
+    init {
+        viewModelScope.launch {
+            val result = store.load()
+            currentCoroutineContext().ensureActive()
             ui = when (result) {
                 is Result.Success -> ui.copy(draft = result.value, loading = false)
                 is Result.Failure -> ui.copy(error = "Could not load the backup settings.", loading = false)
             }
-        },
-    )
-
-    init { load() }
-
-    fun load() {
-        if (ui.saving) return
-        ui = ui.copy(loading = true, error = null)
-        loadConnection()
+        }
     }
 
     fun edit(field: BackupField) {

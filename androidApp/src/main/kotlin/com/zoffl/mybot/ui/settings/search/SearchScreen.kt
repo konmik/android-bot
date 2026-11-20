@@ -12,7 +12,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.compose.runtime.collectAsState
@@ -47,10 +46,7 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     SettingsPage(SettingsDestination.Search()) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            message?.let { message -> item {
-                Text(message, color = MaterialTheme.colorScheme.error)
-                TextButton(onClick = model::reload) { Text("Retry") }
-            } }
+            message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             if (preferences != null || loading) item {
                 Box(Modifier.fillMaxWidth()) {
                     if (preferences != null) SettingsCategory("Your engines") {

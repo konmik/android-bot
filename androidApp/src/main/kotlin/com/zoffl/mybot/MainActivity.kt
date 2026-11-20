@@ -22,14 +22,12 @@ import com.zoffl.mybot.ui.Destination
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.koin.androidx.viewmodel.ext.android.viewModel
-import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 
 class MainActivity(
     private val schedules: ScheduleTasks,
     private val providers: ProviderModelsClient,
-    private val permissions: AppPermissions,
 ) : ComponentActivity() {
     private val adbSetupModel by viewModel<AdbSetupViewModel>()
 
@@ -61,11 +59,6 @@ class MainActivity(
         super.onNewIntent(intent)
         setIntent(intent)
         UserNotifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        permissions.refresh()
     }
 
     override fun onStart() {

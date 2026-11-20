@@ -85,7 +85,6 @@ class ViewModelGraphTest {
 
             val connection = BackupConnection("backup.example", "2222", "user", "secret", "/backups")
             koin.get<BackupSettings>().save(connection).assertSuccess()
-            home.resume()
             runCurrent()
             assertEquals(connection, home.state.value.connection)
             assertEquals(koin.get<ProviderModelsClient>().state.value, home.state.value.providers)
