@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 import com.zoffl.mybot.gateway.settings.ModelRef
+import kotlinx.serialization.Serializable
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Finishing, Failed }
 
@@ -69,6 +70,9 @@ sealed interface ChatRow {
 
 data class ChatItem(val key: String, val row: ChatRow)
 
+@Serializable
+data class CompletedAssistantMessage(val durableId: String, val messageId: String)
+
 data class ChatState(
     val model: ModelRef? = null,
     val phase: ChatPhase = ChatPhase.Starting,
@@ -87,6 +91,7 @@ data class ChatState(
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
     val rejectedPrompt: ChatPrompt? = null,
+    val completedAssistantMessage: CompletedAssistantMessage? = null,
 ) {
     fun rows(): List<ChatRow> = items().map { it.row }
 

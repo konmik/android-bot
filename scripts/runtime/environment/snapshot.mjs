@@ -1,9 +1,21 @@
+const nonBlankString = value => typeof value === "string" && value.trim() !== "";
+
+function completedVisibleAssistant(message) {
+  if (message.role !== "assistant" || message.isError || nonBlankString(message.errorMessage)
+    || message.stopReason === "aborted" || message.stopReason === "error") return false;
+  if (typeof message.content === "string") return nonBlankString(message.content);
+  return Array.isArray(message.content) && message.content.some(block =>
+    (block?.type === "text" && nonBlankString(block.text))
+    || (block?.type === "image" && nonBlankString(block.mimeType)
+      && (nonBlankString(block.data) || nonBlankString(block.path))));
+}
+
 export class MessageIdentities {
   aliases = new Map();
   frontier = new Set();
   live;
 
-  messages(slots, generation) {
+  project(slots, generation) {
     const active = new Set(slots.map(slot => slot.id));
     for (const id of this.aliases.keys()) {
       if (!active.has(id)) this.aliases.delete(id);
@@ -26,7 +38,10 @@ export class MessageIdentities {
       }
     }
     this.frontier = active;
-    const messages = slots.map(slot => ({ ...slot.message, id: this.aliases.get(slot.id) ?? slot.id }));
+    const displayedId = id => this.aliases.get(id) ?? id;
+    const messages = slots.map(slot => ({ ...slot.message, id: displayedId(slot.id) }));
+    const completed = slots.findLast(slot => completedVisibleAssistant(slot.message));
+    const completedAssistantMessage = completed ? { durableId: completed.id, messageId: displayedId(completed.id) } : null;
     if (generation) {
       this.live = undefined;
       if (!messages.some(message => message.id === generation.id)) {
@@ -34,7 +49,7 @@ export class MessageIdentities {
         this.live = { ...generation, message: structuredClone(generation.message) };
       }
     }
-    return messages;
+    return { messages, completedAssistantMessage };
   }
 }
 
@@ -52,7 +67,7 @@ export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
     taskId: live.run?.taskId ?? (typeof live.run === "string" ? live.run : undefined),
     id: `generation:${live.run?.taskId ?? live.run ?? ""}:${live.generation.attempt ?? 0}:${live.generation.message.timestamp ?? ""}`,
   } : undefined;
-  const messages = (history.identities ?? new MessageIdentities()).messages(slots, generation);
+  const { messages, completedAssistantMessage } = (history.identities ?? new MessageIdentities()).project(slots, generation);
   for (const tool of live.tools ?? []) {
     if (tool.entry === undefined && tool.output) {
       messages.push({ id: `tool:${tool.callId}`, role: "toolResult", toolCallId: tool.callId, content: [{ type: "text", text: tool.output }] });
@@ -72,6 +87,7 @@ export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
     type: "snapshot",
     data: {
       messages: messages.slice(start),
+      completedAssistantMessage,
       historyCursor: messages[start]?.id ?? null,
       hasOlderMessages: start > 0,
       isStreaming,

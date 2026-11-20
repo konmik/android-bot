@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.runtime
 
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.builtins.ListSerializer
@@ -43,6 +44,7 @@ data class SessionResponseData(
     val activityMessage: String? = null,
     val historyCursor: String? = null,
     val hasOlderMessages: Boolean = false,
+    val completedAssistantMessage: CompletedAssistantMessage? = null,
 )
 
 @Serializable

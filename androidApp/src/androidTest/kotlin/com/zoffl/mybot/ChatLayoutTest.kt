@@ -42,6 +42,7 @@ import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.awaitCancellation
@@ -525,6 +526,78 @@ class ChatLayoutTest {
     }
 
     @Test
+    fun completedReplyThatFitsIsFullyVisibleAboveTheComposer() {
+        val head = "The complete answer starts here."
+        val partialTail = "The streamed answer ends here for now."
+        val tail = "The complete answer ends here."
+        val paragraphs = listOf(head) + (1..4).map { "Answer paragraph $it." }
+        val completion = CompletedAssistantMessage("entry:answer:0", "generation:answer:0:1")
+        val answer = ChatMessage(ChatRole.Assistant,
+            listOf(ChatContent.Text((paragraphs + partialTail).joinToString("\n\n"))), id = completion.messageId)
+        val finished = answer.copy(content = listOf(ChatContent.Text((paragraphs + tail).joinToString("\n\n"))))
+        val earlier = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier question.")), id = "earlier")
+        val question = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Explain this answer.")), id = "question")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(earlier)))
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(480.dp)) { ChatScreen(state.value, {}) }
+        }
+        compose.runOnIdle {
+            state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(earlier, question))
+        }
+        assertMessageBottomAtCenter("Explain this answer.")
+        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + answer) }
+        compose.onNodeWithText(head).assertIsDisplayed()
+        val area = chatAreaBounds()
+        val unfinishedTail = compose.onNodeWithText(partialTail).fetchSemanticsNode().boundsInRoot
+        assertTrue("The reply must start partly under the composer. Reply=$unfinishedTail Chat=$area", unfinishedTail.bottom > area.bottom)
+
+        compose.runOnIdle {
+            state.value = state.value.copy(messages = listOf(earlier, question, finished), completedAssistantMessage = completion)
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(tail).fetchSemanticsNodes().isNotEmpty() }
+        val finalHead = compose.onNodeWithText(head).assertIsDisplayed().fetchSemanticsNode()
+        val finalTail = compose.onNodeWithText(tail).assertIsDisplayed().fetchSemanticsNode()
+        assertTrue("The full reply must clear the top bar. Reply=${finalHead.boundsInRoot} Chat=$area",
+            finalHead.boundsInRoot.top >= area.top && finalHead.boundsInRoot.height >= finalHead.size.height - 1f)
+        assertTrue("The full reply must clear the composer. Reply=${finalTail.boundsInRoot} Chat=$area",
+            finalTail.boundsInRoot.bottom <= area.bottom && finalTail.boundsInRoot.height >= finalTail.size.height - 1f)
+
+        compose.runOnIdle { state.value = state.value.copy(agentBusy = true) }
+        assertEquals(finalHead.boundsInRoot, compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot)
+        assertEquals(finalTail.boundsInRoot, compose.onNodeWithText(tail).fetchSemanticsNode().boundsInRoot)
+
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
+        val beforeRestart = compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot
+        assertTrue(compose.onNodeWithText(tail).fetchSemanticsNode().boundsInRoot.bottom > area.bottom)
+        compose.runOnIdle {
+            val reloaded = completion.copy(messageId = completion.durableId)
+            state.value = state.value.copy(messages = listOf(earlier, question, finished.copy(id = reloaded.messageId)),
+                completedAssistantMessage = reloaded)
+        }
+        assertEquals(beforeRestart, compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun receivingACompletedReplyKeepsEarlierHistoryInPlace() {
+        val past = List(20) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier message $index.")), id = "past-$index")
+        }
+        val question = ChatMessage(ChatRole.User, listOf(ChatContent.Text("New question.")), id = "question")
+        val reply = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("New answer.")), id = "answer")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = past))
+        compose.setContent { Box(Modifier.fillMaxWidth().height(480.dp)) { ChatScreen(state.value, {}) } }
+        compose.runOnIdle {
+            state.value = state.value.copy(phase = ChatPhase.Responding, messages = past + question + reply)
+        }
+        compose.onNodeWithText("New question.").assertIsDisplayed()
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
+        val earlier = compose.onNodeWithText("Earlier message 0.").assertIsDisplayed()
+        val before = earlier.fetchSemanticsNode().boundsInRoot
+        compose.runOnIdle { state.value = state.value.copy(completedAssistantMessage = reply.completion()) }
+        assertEquals(before, earlier.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
     fun streamingAssistantReplyPreservesReadingPositionAcrossGrowthAndCompletionFrames() {
         val marker = "Reading this paragraph."
         var reply = (1..80).joinToString("\n\n") { "Streamed paragraph $it." } + "\n\n$marker"
@@ -553,7 +626,7 @@ class ChatLayoutTest {
                         compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
                 }
             }
-            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
                 assertEquals("Completion must preserve the reading position on frame $frame", initialBounds,
@@ -588,7 +661,7 @@ class ChatLayoutTest {
                     compose.onAllNodesWithText(tail).fetchSemanticsNodes().isNotEmpty()
                 }
             }
-            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
                 assertEquals("Finishing the reply must not move its beginning", before,
@@ -759,7 +832,7 @@ class ChatLayoutTest {
                     compose.onAllNodesWithText("More reply content $count.").fetchSemanticsNodes().isNotEmpty()
                 }
             }
-            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = bot.completion()) }
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
                 assertEquals("Completion must preserve the submitted turn", userBounds,
@@ -777,6 +850,11 @@ class ChatLayoutTest {
 
     private fun messageBubbleBounds(marker: String): Rect =
         compose.onNodeWithText(marker, useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode().parent!!.boundsInRoot
+
+    private fun ChatMessage.completion(): CompletedAssistantMessage {
+        val messageId = checkNotNull(id)
+        return CompletedAssistantMessage("entry:$messageId:0", messageId)
+    }
 
     private fun chatAreaBounds(): Rect {
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().layoutInfo

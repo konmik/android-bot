@@ -91,6 +91,7 @@ fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
 
 private fun ChatState.receiveHistory(data: SessionResponseData): ChatState = copy(
     messages = data.messages.mapNotNull(::chatMessage),
+    completedAssistantMessage = data.completedAssistantMessage,
     historyCursor = data.historyCursor,
     historyPageRevision = if (historyCursor == data.historyCursor) historyPageRevision else historyPageRevision + 1,
     hasOlderMessages = data.hasOlderMessages,

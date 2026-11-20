@@ -4,6 +4,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.CompactionReason
+import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -78,6 +79,22 @@ class SessionProtocolBoundariesTest {
         val idle = running.receive(decodeSessionEvent(snapshot("idle", "").replace("Native progress", "")).assertSuccess())
         assertEquals(PiActivity.Idle, idle.activity)
         assertEquals("", idle.activityMessage)
+    }
+
+    @Test
+    fun assistantCompletionIsPublishedWithMessagesWhileTheRunIsBusy() {
+        val source = snapshot("idle", "").replace("\"messages\":[]",
+            """"messages":[{"id":"generation:task:0:100","role":"assistant","content":"Completed reply"}],"completedAssistantMessage":{"durableId":"entry:reply:0","messageId":"generation:task:0:100"}""")
+        val completed = ChatState().receive(decodeSessionEvent(source).assertSuccess())
+        assertEquals("generation:task:0:100", completed.messages.single().id)
+        assertEquals(CompletedAssistantMessage("entry:reply:0", "generation:task:0:100"), completed.completedAssistantMessage)
+        assertEquals(ChatPhase.Responding, completed.phase)
+
+        val status = snapshot("idle", "").replace("\"type\":\"snapshot\"",
+            """"type":"response","id":"state","command":"get_state","success":true""")
+        val afterStatus = completed.receive(decodeSessionEvent(status).assertSuccess())
+        assertEquals(completed.messages, afterStatus.messages)
+        assertEquals(completed.completedAssistantMessage, afterStatus.completedAssistantMessage)
     }
 
     @Test

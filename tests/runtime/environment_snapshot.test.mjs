@@ -67,6 +67,10 @@ test("loading older windows preserves message order without gaps or duplicates",
     assert.deepEqual(event.data.messages.map(message => message.content), Array.from({ length: 200 - oldest }, (_, index) => `message ${oldest + index}`));
     assert.deepEqual(event.data.messages.slice(-previous.length), previous);
     assert.equal(new Set(event.data.messages.map(message => message.id)).size, event.data.messages.length);
+    assert.deepEqual(event.data.completedAssistantMessage, {
+      durableId: "entry:entry-199:0",
+      messageId: previous.at(-1).id,
+    });
   }
   assert.equal(event.data.hasOlderMessages, false);
 });
@@ -145,6 +149,7 @@ test("a transcript without a user boundary keeps its complete tool group", () =>
 test("empty history has no cursor or older messages", () => {
   const event = snapshot(historyView(0));
   assert.deepEqual(event.data.messages, []);
+  assert.equal(event.data.completedAssistantMessage, null);
   assert.equal(event.data.historyCursor, null);
   assert.equal(event.data.hasOlderMessages, false);
 });
@@ -288,14 +293,44 @@ test("timestamps distinguish newly committed retry candidates from the same task
 test("a generation still present after its commit is only displayed once", () => {
   const identities = new MessageIdentities();
   const view = streamingView();
-  const initial = snapshot(view, 0, { identities }).data.messages;
+  const initial = snapshot(view, 0, { identities }).data;
+  const displayedId = initial.messages.at(-1).id;
+  const completedId = "entry:response:0";
+  assert.deepEqual(initial.completedAssistantMessage, {
+    durableId: "entry:entry-1:0",
+    messageId: initial.messages.at(-2).id,
+  });
   view.conversation.entries.push({ id: "response", byTaskId: "response-task", model: [{ role: "assistant", content: "complete", timestamp: 1000 }] });
   for (let index = 0; index < 2; index++) {
-    const messages = snapshot(view, 0, { identities }).data.messages;
-    assert.equal(messages.length, initial.length);
-    assert.equal(messages.at(-1).id, initial.at(-1).id);
+    const { messages, completedAssistantMessage, isStreaming } = snapshot(view, 0, { identities }).data;
+    assert.equal(messages.length, initial.messages.length);
+    assert.equal(messages.at(-1).id, displayedId);
     assert.equal(messages.at(-1).content, "complete");
+    assert.deepEqual(completedAssistantMessage, { durableId: completedId, messageId: displayedId });
+    assert.equal(isStreaming, true);
   }
+  delete view.conversation.docs["pi.live"];
+  const reopened = snapshot(view, 0, { identities: new MessageIdentities() }).data;
+  assert.notEqual(reopened.messages.at(-1).id, displayedId);
+  assert.deepEqual(reopened.completedAssistantMessage, { durableId: completedId, messageId: reopened.messages.at(-1).id });
+});
+
+test("the completion marker skips durable messages without a full visible reply", () => {
+  const view = historyView(2);
+  const image = { type: "image", mimeType: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==" };
+  view.conversation.entries.push({ id: "image-reply", model: [{ role: "assistant", content: [image] }] });
+  const laterMessages = [
+    { role: "assistant", content: "aborted reply", stopReason: "aborted" },
+    { role: "assistant", content: "failed reply", stopReason: "error" },
+    { role: "assistant", content: "reported error", errorMessage: "Disconnected" },
+    { role: "assistant", content: [{ type: "text", text: " " }, { type: "toolCall", id: "call" }] },
+    { role: "assistant", content: [{ type: "image", mimeType: "image/png" }] },
+    { role: "toolResult", content: "tool result" },
+  ];
+  view.conversation.entries.push({ id: "later", model: laterMessages });
+  assert.equal(snapshot(view).data.completedAssistantMessage.durableId, "entry:image-reply:0");
+  view.conversation.entries.push({ id: "text-reply", model: [{ role: "assistant", content: [{ type: "text", text: "final reply" }] }] });
+  assert.equal(snapshot(view).data.completedAssistantMessage.durableId, "entry:text-reply:0");
 });
 
 test("paging and compaction retain active response IDs without aliasing removed entries", () => {

@@ -11,6 +11,7 @@ import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -94,6 +95,7 @@ data class ChatHistoryState(
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
+    val completedAssistantMessage: CompletedAssistantMessage? = null,
 )
 
 data class ChatComposerState(
@@ -235,6 +237,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             hasOlderMessages = conversation.hasOlderMessages,
             loadingHistory = conversation.loadingHistory,
             historyError = conversation.historyError,
+            completedAssistantMessage = conversation.completedAssistantMessage,
         ),
         composer = composer.copy(
             error = conversation.error,
