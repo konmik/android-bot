@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
 fun SettingsGroup(home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
@@ -36,11 +37,14 @@ fun SettingsGroup(home: Boolean = false, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-fun SettingsCategory(title: String, home: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+fun SettingsCategory(title: String, home: Boolean = false, loading: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, modifier = Modifier.padding(horizontal = 16.dp).semantics { heading() },
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-        SettingsGroup(home, content)
+        Box(Modifier.fillMaxWidth()) {
+            SettingsGroup(home, content)
+            ContentReloadProgress(loading)
+        }
     }
 }
 

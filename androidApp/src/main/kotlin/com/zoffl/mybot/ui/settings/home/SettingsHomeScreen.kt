@@ -25,7 +25,7 @@ import androidx.compose.material3.Text
 fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
     model: SettingsHomeViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp, loading = state.loading || state.backingUp) {
+    SettingsPage(SettingsDestination.Home(), backEnabled = !state.backingUp, loading = state.backingUp) {
         val catalog = when (val source = state.providers) {
             is Readiness.Ready -> source.state.catalog
             is Readiness.Partial -> source.state.catalog
@@ -60,12 +60,12 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
-        SettingsCategory("Backup", home = true) {
+        SettingsCategory("Backup", home = true, loading = state.loading) {
             SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
                 MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
-            SettingsRow("Back up now", "Conversations and projects", enabled, Icons.Default.Refresh,
+            SettingsRow("Back up now", "Conversations and projects", enabled && (!state.loading || state.connection != null), Icons.Default.Refresh,
                 MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = model::runBackup)
         }
         SettingsCategory("System", home = true) {

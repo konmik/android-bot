@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
 import com.zoffl.mybot.ui.viewModelArguments
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import androidx.compose.foundation.layout.Box
@@ -68,22 +69,25 @@ fun ProviderSelectionScreen(destination: ProviderRoute.Selection,
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val filtered = catalog?.let(model::providers).orEmpty()
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
-                LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    itemsIndexed(filtered, key = { _, provider -> provider.id }) { index, provider ->
-                        SettingsRow(provider.name, provider.methods.firstOrNull { it.id == method }?.status.orEmpty(),
-                            icon = providerIcon, shape = RoundedCornerShape(
-                                topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
-                                bottomStart = if (index == filtered.lastIndex) 20.dp else 4.dp,
-                                bottomEnd = if (index == filtered.lastIndex) 20.dp else 4.dp),
-                            onClick = { onNavigate(ProviderRoute.Editor(provider.id, method)) })
+                Box(Modifier.fillMaxWidth().weight(1f)) {
+                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        itemsIndexed(filtered, key = { _, provider -> provider.id }) { index, provider ->
+                            SettingsRow(provider.name, provider.methods.firstOrNull { it.id == method }?.status.orEmpty(),
+                                enabled = !state.loading, icon = providerIcon, shape = RoundedCornerShape(
+                                    topStart = if (index == 0) 20.dp else 4.dp, topEnd = if (index == 0) 20.dp else 4.dp,
+                                    bottomStart = if (index == filtered.lastIndex) 20.dp else 4.dp,
+                                    bottomEnd = if (index == filtered.lastIndex) 20.dp else 4.dp),
+                                onClick = { onNavigate(ProviderRoute.Editor(provider.id, method)) })
+                        }
+                        if (filtered.isEmpty() && (catalog != null || !state.loading)) item {
+                            Text("No matching providers", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
-                    if (filtered.isEmpty()) item {
-                        Text("No matching providers", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                    LoadingLayer(state.loading && catalog == null, Modifier.matchParentSize())
+                    ContentReloadProgress(state.loading && catalog != null)
                 }
             }
-            LoadingLayer(state.loading, Modifier.matchParentSize())
         }
     }
 }

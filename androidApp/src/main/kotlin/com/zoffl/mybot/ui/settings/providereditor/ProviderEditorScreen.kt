@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.viewModelArguments
@@ -115,7 +116,9 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (state.method == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            LoadingLayer(state.busy, Modifier.matchParentSize())
+            val loading = state.phase == ProviderEditorPhase.Loading
+            LoadingLayer(state.leaving || (loading && state.provider == null), Modifier.matchParentSize())
+            ContentReloadProgress(loading && state.provider != null, Modifier.padding(horizontal = 24.dp))
         }
     }
     if (state.discard) AlertDialog(onDismissRequest = model::dismissDiscard,

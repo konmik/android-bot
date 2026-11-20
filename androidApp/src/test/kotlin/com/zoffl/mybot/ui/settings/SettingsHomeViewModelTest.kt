@@ -94,7 +94,7 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.resume()
         runCurrent()
-        assertFalse(model.state.value.loading)
+        assertTrue(model.state.value.loading)
         assertEquals("first.example", model.state.value.connection?.host)
         refreshed.complete(Result.Success(BackupConnection(host = "second.example")))
         runCurrent()

@@ -5,6 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -40,6 +41,9 @@ class ChatHistoryRecoveryTest {
         val history = compose.onNode(hasScrollToIndexAction())
         history.performScrollToNode(hasText("Message 20"))
         compose.waitUntil { requests == 1 }
+        compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertDoesNotExist()
+        compose.onNodeWithText("Message 20").assertIsDisplayed()
         for ((index, error) in listOf("Could not write the history request.", "The history connection is unavailable.").withIndex()) {
             compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = error) }
             compose.onNodeWithText("Message 20").assertIsDisplayed()

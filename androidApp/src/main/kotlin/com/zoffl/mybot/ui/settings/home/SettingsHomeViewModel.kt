@@ -56,7 +56,7 @@ class SettingsHomeViewModel(
     private var loading: Job? = null
 
     fun resume() {
-        ui = ui.copy(loading = ui.connection == null, error = null)
+        ui = ui.copy(loading = true, error = null)
         loading?.cancel()
         loading = viewModelScope.launch {
             try {

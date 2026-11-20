@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
 fun ChatUiState.ChatPromptComposer(
@@ -71,14 +72,19 @@ fun ChatUiState.ChatPromptComposer(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
-                if (attachments.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(attachments, key = { it.path }) { image ->
-                            Column {
-                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
+                if (attachments.isNotEmpty() || composer.attachmentMenu.isImporting) {
+                    Box(Modifier.fillMaxWidth()) {
+                        if (attachments.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(attachments, key = { it.path }) { image ->
+                                    Column {
+                                        ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+                                        TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
+                                    }
+                                }
                             }
                         }
+                        ContentReloadProgress(composer.attachmentMenu.isImporting)
                     }
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {

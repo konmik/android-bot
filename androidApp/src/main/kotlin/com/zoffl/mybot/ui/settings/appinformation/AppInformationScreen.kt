@@ -30,14 +30,14 @@ fun AppInformationScreen(
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); model.setResumed(false) }
     }
-    SettingsPage(SettingsDestination.AppInformation(), loading = state.snapshot == null || state.disk == null) {
+    SettingsPage(SettingsDestination.AppInformation()) {
         SettingsCategory("App") {
             SettingsRow("Version", model.versionLabel(appVersion))
         }
-        SettingsCategory("RAM") {
+        SettingsCategory("RAM", loading = state.snapshot == null) {
             for (row in model.ramRows(state.snapshot)) SettingsRow(row.label, row.value)
         }
-        SettingsCategory("Disk usage") {
+        SettingsCategory("Disk usage", loading = state.diskLoading) {
             for (row in model.diskRows(state.disk)) SettingsRow(row.label, row.value)
         }
     }

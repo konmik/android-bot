@@ -4,7 +4,9 @@ import com.zoffl.mybot.ui.settings.components.SettingsPage
 
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -20,6 +22,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
@@ -35,34 +38,38 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     }
     val preferences = loaded?.first
     val defaultEngine = loaded?.second
+    val loading = state == Readiness.Loading
     val message = when (val source = state) {
         is Readiness.Partial -> source.state.error
         is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
     }
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    SettingsPage(SettingsDestination.Search(), loading = state == Readiness.Loading) {
+    SettingsPage(SettingsDestination.Search()) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             message?.let { message -> item {
                 Text(message, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = model::reload) { Text("Retry") }
             } }
-            if (preferences != null) item {
-                SettingsCategory("Your engines") {
-                    if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
-                    preferences.engines.forEach { id ->
-                        val engine = preferences.catalogue.firstOrNull { it.id == id }
-                        val summary = when {
-                            defaultEngine == id -> "Default search engine"
-                            id in preferences.configuredKeys -> "API key saved"
-                            engine?.requiresKey == true -> "API key required"
-                            engine?.hasApiKey == true -> "API key optional"
-                            engine == null -> "Saved engine"
-                            else -> "No API key needed"
+            if (preferences != null || loading) item {
+                Box(Modifier.fillMaxWidth()) {
+                    if (preferences != null) SettingsCategory("Your engines") {
+                        if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+                        preferences.engines.forEach { id ->
+                            val engine = preferences.catalogue.firstOrNull { it.id == id }
+                            val summary = when {
+                                defaultEngine == id -> "Default search engine"
+                                id in preferences.configuredKeys -> "API key saved"
+                                engine?.requiresKey == true -> "API key required"
+                                engine?.hasApiKey == true -> "API key optional"
+                                engine == null -> "Saved engine"
+                                else -> "No API key needed"
+                            }
+                            SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
                         }
-                        SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
+                        SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
                     }
-                    SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
+                    ContentReloadProgress(loading)
                 }
             }
             if (preferences != null && preferences.engines.isNotEmpty()) item {

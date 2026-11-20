@@ -74,6 +74,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
@@ -560,9 +561,12 @@ private fun ChatUiState.ChatConversationLayout(
 
                     }
                 }
-                val startingWithoutMessages = history.phase == ChatPhase.Starting && !history.timeline.hasMessages
-                LoadingLayer(startingWithoutMessages || history.loadingHistory || composer.attachmentMenu.isImporting,
+                val starting = history.phase == ChatPhase.Starting
+                val startingWithoutMessages = starting && !history.timeline.hasMessages
+                LoadingLayer(startingWithoutMessages,
                     Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
+                ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
+                    Modifier.align(Alignment.TopCenter).padding(top = topClearance))
             }
         }
     }

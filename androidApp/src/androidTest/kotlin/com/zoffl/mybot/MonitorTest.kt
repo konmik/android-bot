@@ -11,6 +11,7 @@ import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
@@ -109,6 +110,9 @@ class MonitorTest {
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("App information").performScrollTo().performClick()
         compose.onNodeWithText("1.0 MiB").assertIsDisplayed()
+        compose.onNodeWithText("Version").assertIsDisplayed()
+        compose.onNodeWithTag("loading-layer").assertDoesNotExist()
+        compose.onNodeWithTag("content-reload-progress").assertExists()
         ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(2, calls.get()) }
         compose.onNodeWithText("2.0 MiB").assertIsDisplayed()

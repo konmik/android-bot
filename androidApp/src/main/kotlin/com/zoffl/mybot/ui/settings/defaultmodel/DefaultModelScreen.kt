@@ -8,6 +8,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 import com.zoffl.mybot.gateway.settings.ModelEffort
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
 fun DefaultModelScreen(
@@ -58,12 +60,14 @@ fun DefaultModelScreen(
         onPauseOrDispose { }
     }
     val catalog = state.catalog
-    SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading || catalog?.refreshing == true) {
+    SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading && catalog == null) {
         if (catalog == null) {
             state.error?.let { Text(it); TextButton(onClick = model::resume) { Text("Retry") } }
             return@SettingsPage
         }
         val error = state.error ?: catalog.selectionError
+        val loadingModels = state.loading || catalog.refreshing
+        val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsSearchField(search, model::editSearch, "Search models", enabled)
             Column {
@@ -88,34 +92,37 @@ fun DefaultModelScreen(
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                 TextButton(onClick = model::resume, enabled = enabled) { Text("Retry") }
             }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
-                    val selected = choice.ref == catalog.defaultModel
-                    Column {
-                        Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = enabled,
-                            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
-                            Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                                RadioButton(selected = selected, onClick = null)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(choice.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
-                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                LazyColumn(Modifier.fillMaxSize().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
+                        val selected = choice.ref == catalog.defaultModel
+                        Column {
+                            Surface(selected = selected, onClick = { model.select(choice.ref) }, enabled = canSelect,
+                                modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent) {
+                                Row(Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = selected, onClick = null)
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(choice.name, style = MaterialTheme.typography.bodyLarge)
+                                        Text("${choice.provider} / ${choice.modelId}", style = MaterialTheme.typography.bodySmall,
+                                            color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    }
                                 }
                             }
-                        }
-                        catalog.modelEffort?.takeIf { selected && it.model == choice.ref }?.let { effort ->
-                            EffortSelector(effort, model::selectEffort, enabled)
+                            catalog.modelEffort?.takeIf { selected && it.model == choice.ref }?.let { effort ->
+                                EffortSelector(effort, model::selectEffort, canSelect)
+                            }
                         }
                     }
+                    if (catalog.models.isEmpty()) item {
+                        Text("No models found.", modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                if (catalog.models.isEmpty()) item {
-                    Text("No models found.", modifier = Modifier.padding(vertical = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+                ContentReloadProgress(loadingModels)
             }
         }
     }

@@ -24,7 +24,10 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 
 data class UsageRow(val label: String, val value: String)
 
-data class AppInformationUiState(val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null)
+data class AppInformationUiState(
+    val snapshot: MonitorSnapshot? = null, val disk: DiskSnapshot? = null, val appVersion: String? = null,
+    val diskLoading: Boolean = true,
+)
 
 class AppInformationViewModel(
     appVersion: AndroidAppVersion,
@@ -47,14 +50,17 @@ class AppInformationViewModel(
                 is Result.Success -> result.value
                 is Result.Failure -> DiskSnapshot()
             }
-            mutableState.update { it.copy(disk = loaded) }
+            mutableState.update { it.copy(disk = loaded, diskLoading = false) }
         },
     )
     fun setResumed(value: Boolean) {
         if (resumed == value) return
         resumed = value
         updateMonitoring()
-        if (value) loadDisk()
+        if (value) {
+            mutableState.update { it.copy(diskLoading = true) }
+            loadDisk()
+        }
     }
 
     private fun updateMonitoring() {

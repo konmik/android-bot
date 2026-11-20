@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
 import com.zoffl.mybot.ui.viewModelArguments
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import androidx.compose.foundation.layout.Box
@@ -63,6 +64,7 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
     model: SearchEngineViewModel = koinViewModel(key = "search-engine:${destination.engineId}:${destination.adding}", extras = viewModelArguments { putString("engine-id", destination.engineId); putBoolean("adding", destination.adding) })) {
     val state by model.state.collectAsState()
     val engine = state.engine
+    val loading = state.phase == SearchEnginePhase.Loading
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     LifecycleResumeEffect(state.phase) {
         if (state.phase == SearchEnginePhase.Completed) {
@@ -133,7 +135,8 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (engine == null && !state.busy) TextButton(onClick = model::reload) { Text("Retry") }
             }
-            LoadingLayer(state.busy && state.dialog !is SearchEngineDialog.Delete, Modifier.matchParentSize())
+            ContentReloadProgress(loading, Modifier.padding(horizontal = 24.dp))
+            LoadingLayer(state.busy && !loading && state.dialog !is SearchEngineDialog.Delete, Modifier.matchParentSize())
         }
     }
     when (val dialog = state.dialog) {
