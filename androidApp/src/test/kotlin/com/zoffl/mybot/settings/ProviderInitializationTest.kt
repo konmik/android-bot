@@ -16,6 +16,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
+import java.io.Closeable
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellableContinuation
@@ -899,7 +900,7 @@ class ProviderInitializationTest {
         }
     }
 
-    private class Transport(private val ioDispatcher: CoroutineDispatcher) : AutoCloseable {
+    private class Transport(private val ioDispatcher: CoroutineDispatcher) : Closeable {
         private val deviceControl = testDeviceControl(ioDispatcher)
         @Volatile private var loginId: String? = null
         private val events = Channel<JsonObject>(Channel.UNLIMITED)

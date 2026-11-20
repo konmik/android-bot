@@ -1,6 +1,7 @@
 import groovy.json.JsonSlurper
 import groovy.io.FileType
 import groovy.xml.XmlSlurper
+import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
@@ -14,7 +15,7 @@ import org.gradle.api.tasks.diagnostics.TaskReportTask
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 
-abstract class RequiredCheckResults implements BuildService<RequiredCheckResults.Parameters>, OperationCompletionListener, AutoCloseable {
+abstract class RequiredCheckResults implements BuildService<RequiredCheckResults.Parameters>, OperationCompletionListener, Closeable {
     interface Parameters extends BuildServiceParameters {
         ListProperty<String> getRequiredTasks()
         MapProperty<String, String> getTestResults()
@@ -77,6 +78,7 @@ def sourceChecks = [
     checkViewModels: ['check_viewmodels.py', 'Requires Koin ViewModel declarations and lifecycle resolution.'],
     checkStateFlows: ['check_state_flows.py', 'Requires one read-only StateFlow of immutable component state.'],
     checkStaticState: ['check_static_state.py', 'Rejects mutable state in static contexts.'],
+    checkAutoCloseable: ['check_auto_closeable.py', 'Rejects direct AutoCloseable references in sources and build scripts.'],
     checkVisibility: ['check_visibility.py', 'Rejects internal Kotlin visibility in a single-module app.'],
     checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
     checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],

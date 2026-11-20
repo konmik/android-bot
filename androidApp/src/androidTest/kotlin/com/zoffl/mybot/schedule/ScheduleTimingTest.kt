@@ -17,6 +17,7 @@ import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.runtime.agentProcessLauncher
+import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -38,7 +39,7 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 
 class ScheduleTimingTest {
-    private class Fixture : AutoCloseable {
+    private class Fixture : Closeable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "schedule-timing-${UUID.randomUUID()}").apply { mkdirs() }
         private val app = spyk(context.applicationContext as Application).apply {

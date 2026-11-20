@@ -21,6 +21,7 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderWorker
+import java.io.Closeable
 
 class ProviderTestClient(
     context: suspend () -> Result<ProviderContext, String>,
@@ -28,7 +29,7 @@ class ProviderTestClient(
     deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
     host: AgentHostGateway,
-) : AutoCloseable {
+) : Closeable {
     private val catalogs = ProviderCatalogRepository()
     val worker = ProviderWorker(catalogs, deviceControl, ioDispatcher, host, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = waitForIdle; wait(900_000) } },
         mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } })

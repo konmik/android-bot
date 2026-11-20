@@ -2,6 +2,7 @@ package com.zoffl.mybot.settings
 
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
+import java.io.Closeable
 import java.util.UUID
 
 
@@ -768,7 +769,7 @@ class ProviderModelsClientTest {
         }
     }
 
-    private class Transport : AutoCloseable {
+    private class Transport : Closeable {
         @Volatile private var loginId: String? = null
         private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()

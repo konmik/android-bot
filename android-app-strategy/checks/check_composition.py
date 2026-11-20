@@ -5,16 +5,25 @@ import sys
 
 
 TOKENS = re.compile(r'//[^\n]*|/\*|\$*"""|\$*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`|\w+|[^\s]')
+GROOVY_TOKENS = re.compile(r"'''|\$/|\+\+|--|" + TOKENS.pattern)
+GROOVY_SLASHY_PREFIXES = frozenset({None, '(', '[', '{', ',', ':', ';', '.', '=', '?', '~', '+', '!', '>', '<', '&', '|', 'assert', 'case', 'in', 'return'})
 MODIFIERS = set('abstract actual annotation companion const crossinline data enum expect external final infix inline inner internal lateinit noinline open operator out override private protected public reified sealed static strictfp suspend tailrec transient value vararg volatile'.split())
 
 
-def tokens(text, templates=True, literal_tokens=False):
+def tokens(text, templates=True, literal_tokens=False, groovy=False, nested_comments=True):
+    pattern = GROOVY_TOKENS if groovy else TOKENS
+
     def scan(position, expression=False):
         braces = 0
-        while match := TOKENS.search(text, position):
+        previous = None
+        while match := pattern.search(text, position):
             value = match[0]
             position = match.end()
             if value == '/*':
+                if not nested_comments:
+                    end = text.find('*/', position)
+                    position = len(text) if end < 0 else end + 2
+                    continue
                 depth = 1
                 while depth and position < len(text):
                     nested = re.search(r'/\*|\*/', text[position:])
@@ -24,29 +33,35 @@ def tokens(text, templates=True, literal_tokens=False):
                     depth += 1 if nested[0] == '/*' else -1
                     position += nested.end()
                 continue
-            if value.endswith('"'):
+            slashy = groovy and value == '/' and previous in GROOVY_SLASHY_PREFIXES
+            if value.endswith('"') or value in {"'''", '$/'} or slashy:
                 if literal_tokens:
                     yield '"', match.start()
-                delimiter = value.lstrip('$')
+                delimiter = '/$' if value == '$/' else value.lstrip('$')
                 interpolation = '$' * (len(value) - len(delimiter) or 1) + '{'
+                quoted_escape = delimiter == '"' or groovy and delimiter in {'"""', "'''"}
                 while position < len(text):
                     if text.startswith(delimiter, position):
                         position += len(delimiter)
                         break
-                    if delimiter == '"' and text[position] == '\\':
+                    if (quoted_escape and text[position] == '\\') or (slashy and text.startswith('\\/', position)):
                         position += 2
-                    elif templates and text.startswith(interpolation, position):
+                    elif value == '$/' and text.startswith(('$$', '$/'), position):
+                        position += 2
+                    elif templates and delimiter != "'''" and text.startswith(interpolation, position):
                         yield '{', position
                         position = yield from scan(position + len(interpolation), expression=True)
                         yield '}', position - 1
                     else:
                         position += 1
+                previous = '"'
                 continue
             if value.startswith('//'):
                 continue
             if value.startswith("'"):
                 if literal_tokens:
                     yield "'", match.start()
+                previous = "'"
                 continue
             if expression:
                 if value == '}' and braces == 0:
@@ -55,6 +70,7 @@ def tokens(text, templates=True, literal_tokens=False):
                     braces += 1
                 elif value == '}':
                     braces -= 1
+            previous = value
             yield value, match.start()
         return len(text)
 

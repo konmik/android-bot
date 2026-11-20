@@ -17,6 +17,7 @@ import android.net.MacAddress
 import android.os.Handler
 import android.os.IBinder
 import android.util.DisplayMetrics
+import java.io.Closeable
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -37,7 +38,7 @@ class HiddenDisplayController(
     private val inputMethod: String,
     private val send: (JSONObject) -> Unit,
     private val runShell: (Array<out String>) -> Result<String, DeviceError> = HiddenShell::command,
-) : AutoCloseable {
+) : Closeable {
     private val pool = HiddenDisplayPool<HiddenTarget>()
     private var idleRelease: ScheduledFuture<*>? = null
     private var virtualDevice: Any? = null

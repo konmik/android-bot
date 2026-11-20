@@ -19,6 +19,7 @@ import android.util.Pair
 import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.InputEvent
+import android.view.SurfaceControl.Transaction
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.stateful.device.HiddenTarget
 
@@ -215,9 +216,9 @@ class HiddenInputController(
             if (selected == null) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
             val token = windowClass.getField("token").get(selected) as IBinder
             val name = windowClass.getField("name").get(selected) as String
-            val transactionClass = Class.forName($$"android.view.SurfaceControl$Transaction")
+            val transactionClass = Transaction::class.java
             displays.guard(target).handleFailure { return Result.Failure(it) }
-            (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
+            transactionClass.getConstructor().newInstance().use { transaction ->
                 transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.state.value.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
@@ -225,7 +226,7 @@ class HiddenInputController(
             val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
             val current = selectInputWindow(state.first as Array<*>, target.state.value.displayId, packageName, uid)
             if (current == null || token != windowClass.getField("token").get(current)) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
-            (transactionClass.getConstructor().newInstance() as AutoCloseable).use { transaction ->
+            transactionClass.getConstructor().newInstance().use { transaction ->
                 transactionClass.getMethod("setFocusedWindow", IBinder::class.java, String::class.java, Int::class.javaPrimitiveType).invoke(transaction, token, name, target.state.value.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }

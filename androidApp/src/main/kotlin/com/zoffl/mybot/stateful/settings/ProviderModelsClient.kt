@@ -38,7 +38,7 @@ class ProviderModelsClient(
     private val worker: ProviderWorker,
     private val commands: ProviderCatalogCommands,
     ioDispatcher: CoroutineDispatcher,
-) : AutoCloseable {
+) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val loadState = MutableStateFlow<CatalogLoad>(CatalogLoad.Idle)
     val state = combine(catalogs.state, worker.state, loadState, ::project)
@@ -131,7 +131,7 @@ class ProviderModelsClient(
 
     fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
 
-    override fun close() {
+    fun close() {
         val previous = loadState.getAndUpdate { CatalogLoad.Closed }
         if (previous == CatalogLoad.Closed) return
         if (previous is CatalogLoad.Loading) previous.completion.cancel()

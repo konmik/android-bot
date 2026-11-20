@@ -18,6 +18,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
+import java.io.Closeable
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -201,7 +202,7 @@ class ProviderProtocolFailureTest {
         }
     }
 
-    private class Transport(dispatcher: CoroutineDispatcher) : AutoCloseable {
+    private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
         val deviceControl = testDeviceControl(dispatcher)
         val catalogs = ProviderCatalogRepository()
         val events = Channel<String>(Channel.UNLIMITED)

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import com.zoffl.mybot.gateway.device.DeviceError
+import java.io.Closeable
 
 data class HiddenTargetState(
     val displayId: Int,
@@ -22,7 +23,7 @@ data class HiddenTargetState(
     val captureAfter: Long = 0,
 )
 
-class HiddenTarget(private val display: VirtualDisplay, private val reader: ImageReader) : AutoCloseable {
+class HiddenTarget(private val display: VirtualDisplay, private val reader: ImageReader) : Closeable {
     private val mutableState = MutableStateFlow(HiddenTargetState(display.display.displayId))
     val state = mutableState.asStateFlow()
     private val frameLock = Any()

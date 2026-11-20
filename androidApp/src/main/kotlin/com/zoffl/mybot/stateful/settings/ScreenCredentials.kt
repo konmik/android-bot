@@ -13,6 +13,7 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.writeAtomically
+import java.io.Closeable
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.nio.ByteBuffer
@@ -38,7 +39,7 @@ class ScreenCredentials(
     enum class Attempt { Armed, Reserved }
     private enum class AttemptPhase { Ready, ReservationFailed, Reserved, Confirmed, Finished }
 
-    class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : AutoCloseable {
+    class Record(val kind: CredentialKind, val secret: CharArray, val attempt: Attempt) : Closeable {
         override fun close() { secret.fill('\u0000') }
     }
 

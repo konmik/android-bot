@@ -15,6 +15,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
+import java.io.Closeable
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -132,7 +133,7 @@ class ProviderLoginCancellationTest {
         }
     }
 
-    private class Transport(dispatcher: CoroutineDispatcher) : AutoCloseable {
+    private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
         private val deviceControl = testDeviceControl(dispatcher)
         private val events = Channel<String>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)

@@ -13,6 +13,7 @@ import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.schedule.TaskRun
 import com.zoffl.mybot.stateful.schedule.TaskSchedule
+import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -33,7 +34,7 @@ import org.koin.dsl.koinApplication
 class ScheduleHistoryTest {
     @get:Rule val exactAlarms = ExactAlarmAccessRule()
 
-    private class Fixture : AutoCloseable {
+    private class Fixture : Closeable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         val root = File(context.cacheDir, "schedule-history-${UUID.randomUUID()}").apply { mkdirs() }
         private val app = spyk(context.applicationContext as Application).apply {

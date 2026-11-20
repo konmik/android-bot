@@ -20,6 +20,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
+import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -47,7 +48,7 @@ import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 class ScheduledSessionTest {
-    private class Fixture : AutoCloseable {
+    private class Fixture : Closeable {
         private val context = InstrumentationRegistry.getInstrumentation().targetContext
         private val root = File(context.cacheDir, "scheduled-session-${UUID.randomUUID()}").apply { mkdirs() }
         val app = spyk(context.applicationContext as Application).apply {

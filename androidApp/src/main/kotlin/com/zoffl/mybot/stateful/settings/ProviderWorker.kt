@@ -93,7 +93,7 @@ class ProviderWorker(
     private val host: AgentHostGateway,
     private val idleTimeout: ProviderIdleTimeout,
     private val sessions: ProjectChats,
-) : AutoCloseable {
+) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()
     private val lock = Any()
@@ -346,7 +346,7 @@ class ProviderWorker(
         scope.launch { host.awaitClosed(worker).handleFailure { } }
     }
 
-    override fun close() {
+    fun close() {
         val stopped = synchronized(lock) {
             if (control.value.connection == ProviderConnectionStatus.Closed) return
             catalogs.markDisconnected("Provider settings are closed.")
