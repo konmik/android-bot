@@ -58,9 +58,7 @@ class NavigationSerializationTest {
     @Test
     fun providerRoutesKeepTheSelectedProviderAndAuthenticationMethod() {
         val routes: List<ProviderRoute> = listOf(
-            ProviderRoute.AuthMethods("available-methods"),
-            ProviderRoute.Selection("oauth"),
-            ProviderRoute.Selection("api_key"),
+            ProviderRoute.Selection,
             ProviderRoute.Editor("provider-beta", "oauth"),
             ProviderRoute.Editor("provider-delta", "api_key"),
             ProviderRoute.ProviderMethods("provider-alpha"),

@@ -55,7 +55,6 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
     ProviderDialog(
         loading = state == Readiness.Loading,
         title = { Text(when (destination) {
-            is ProviderRoute.AuthMethods -> "Select authentication method:"
             is ProviderRoute.ProviderMethods -> provider?.let { "Select authentication method for ${it.name}:" } ?: "Provider settings"
             is ProviderRoute.Setup -> provider?.let { "${it.name} setup" } ?: "Provider settings"
             else -> "Provider settings"
@@ -63,14 +62,6 @@ fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> U
         text = {
             if (catalog == null) error?.let { Text(it) }
             else when (destination) {
-                is ProviderRoute.AuthMethods -> Column {
-                    if (catalog.providers.any { option -> option.methods.any { it.id == "oauth" } }) {
-                        ProviderChoice("Sign in with an account") { onNavigate(ProviderRoute.Selection("oauth")) }
-                    }
-                    if (catalog.providers.any { option -> option.methods.any { it.id == "api_key" } }) {
-                        ProviderChoice("Sign in with an API key") { onNavigate(ProviderRoute.Selection("api_key")) }
-                    }
-                }
                 is ProviderRoute.ProviderMethods -> {
                     if (provider == null) Text("This provider is no longer available.")
                     else Column {

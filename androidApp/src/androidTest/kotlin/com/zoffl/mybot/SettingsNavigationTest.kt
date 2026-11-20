@@ -4,6 +4,7 @@ import com.zoffl.mybot.util.Result
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -11,10 +12,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
-import androidx.test.espresso.Espresso.onView
-import androidx.test.espresso.action.ViewActions
-import androidx.test.espresso.matcher.RootMatchers.isDialog
-import androidx.test.espresso.matcher.ViewMatchers.isRoot
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.settings.BackupConnection
@@ -71,12 +68,11 @@ class SettingsNavigationTest {
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
+        compose.onNodeWithText("Sign in with an API key").performClick()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+        compose.onNodeWithText("Sign in with an API key").assertIsSelected()
         pressBack()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        onView(isRoot()).inRoot(isDialog()).perform(ViewActions.pressBack())
         compose.onNodeWithText("Native").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Connection").assertIsDisplayed()

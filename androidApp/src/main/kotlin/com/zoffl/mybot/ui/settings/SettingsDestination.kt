@@ -60,3 +60,21 @@ sealed interface SettingsDestination : SettingsRoute {
         override val title get() = "App information"
     }
 }
+
+@Serializable
+sealed interface ProviderRoute : SettingsRoute {
+    @Serializable
+    data object Selection : ProviderRoute
+
+    @Serializable
+    data class Editor(val provider: String, val method: String) : ProviderRoute
+
+    @Serializable
+    data class ProviderMethods(val provider: String) : ProviderRoute
+
+    @Serializable
+    data class Authentication(val provider: String, val method: String, val draftId: String? = null) : ProviderRoute
+
+    @Serializable
+    data class Setup(val provider: String, val method: String) : ProviderRoute
+}

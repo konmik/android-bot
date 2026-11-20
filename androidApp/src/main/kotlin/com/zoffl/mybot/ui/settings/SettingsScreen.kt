@@ -84,11 +84,10 @@ fun SettingsScreen(
             entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
             entry<SettingsDestination.BackupConnection> { BackupConnectionScreen(pop) }
             entry<SettingsDestination.AppInformation> { AppInformationScreen() }
-            entry<ProviderRoute.AuthMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.ProviderMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
-            entry<ProviderRoute.Selection>(clazzContentKey = { "provider-selection:${it.method}" }) { route ->
-                ProviderSelectionScreen(route, ::navigate, back)
+            entry<ProviderRoute.Selection> {
+                ProviderSelectionScreen(::navigate, back)
             }
             entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}:${it.method}" }) { route ->
                 ProviderEditorScreen(route, pop, { authentication ->

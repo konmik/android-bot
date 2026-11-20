@@ -74,6 +74,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import android.content.ClipboardManager
 import androidx.test.filters.LargeTest
@@ -631,34 +632,54 @@ class SettingsTest {
     }
 
     @Test
-    fun choosingAnAuthenticationMethodKeepsItInTheBackPath() {
+    fun addProviderSwitchesMethodsInPlaceAndReturnsToProviders() {
         val catalog = ProviderCatalog(providers = listOf(
-            provider("openai", "OpenAI", false, listOf(
-                method("oauth", "Sign in with ChatGPT"), method("api_key", "OpenAI API key")))))
+            provider("account", "Example account", false, listOf(method("oauth", "Account"))),
+            provider("api", "Example API", false, listOf(method("api_key", "API key"))),
+        ), providerMatches = listOf("account", "api"))
+        val queries = mutableListOf<ProviderQuery>()
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
-                loadProviders = loadProviders@{ Result.Success(catalog) },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadProviders = { Result.Success(catalog) },
+                queryProviders = { query ->
+                    queries.add(query)
+                    Result.Success(catalog)
+                },
             )
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        for ((index, label) in listOf("Sign in with an account", "Sign in with an API key").withIndex()) {
-            compose.onNodeWithText("Add provider").performClick()
-            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-            compose.onNodeWithText(label).performClick()
-            compose.onNodeWithText("Select authentication method:").assertDoesNotExist()
-            compose.onNode(isDialog()).assertDoesNotExist()
-            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
-            if (index == 0) compose.onNodeWithContentDescription("Back").performClick() else pressBack()
-            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-            compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
-            compose.onNodeWithText("Cancel").performClick()
-            compose.onNode(isDialog()).assertDoesNotExist()
-            compose.onNodeWithText("Add provider").assertIsDisplayed()
+        compose.onNodeWithText("Add provider").performClick()
+        val radio = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton)
+        val account = compose.onNode(hasText("Sign in with an account") and radio)
+        val apiKey = compose.onNode(hasText("Sign in with an API key") and radio)
+        val search = compose.onNodeWithContentDescription("Search providers")
+        compose.onNode(isDialog()).assertDoesNotExist()
+        account.assertIsSelected()
+        apiKey.assertIsNotSelected()
+        compose.onNodeWithText("Example account").assertIsDisplayed()
+        compose.onNodeWithText("Example API").assertDoesNotExist()
+
+        search.performTextReplacement("Example")
+        closeSoftKeyboard()
+        apiKey.performClick().assertIsSelected()
+        account.assertIsNotSelected()
+        search.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("Example")))
+        compose.onNodeWithText("Example API").assertIsDisplayed()
+        compose.onNodeWithText("Example account").assertDoesNotExist()
+        account.performClick().assertIsSelected()
+        compose.onNodeWithText("Example account").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(listOf("oauth" to "", "oauth" to "Example", "api_key" to "Example", "oauth" to "Example"),
+                queries.map { it.method to it.providerSearch })
         }
+        pressBack()
+        compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
+        compose.onNodeWithText("Add provider").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
 
     @Test
@@ -911,8 +932,7 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
@@ -1009,8 +1029,7 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         closeSoftKeyboard()
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
@@ -1097,8 +1116,7 @@ class SettingsTest {
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").performClick()
-            compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
-            compose.onNodeWithText("Cancel").performClick()
+            compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
             compose.runOnIdle { assertEquals(1, cancellations) }

@@ -72,7 +72,7 @@ fun ProvidersScreen(
                             })
                         }
                     }
-                    SettingsRow("Add provider", "Use an account or API key", enabled = enabled) { onNavigate(ProviderRoute.AuthMethods()) }
+                    SettingsRow("Add provider", "Use an account or API key", enabled = enabled) { onNavigate(ProviderRoute.Selection) }
                 }
             }
             ContentReloadProgress(refreshing)
