@@ -89,7 +89,7 @@ class SessionCompatibilityTest {
         ]}}"""))
 
         assertEquals(listOf(ChatRow.Message(ChatRole.User, "What changed?"),
-            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.rows)
+            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.rows())
         assertEquals(ChatPhase.Ready, state.phase)
     }
 
@@ -100,7 +100,7 @@ class SessionCompatibilityTest {
 
         val updated = state.receive(event("""{"type":"future_agent_event","extra":"new protocol information"}"""))
 
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Keep working")), updated.rows)
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Keep working")), updated.rows())
         assertEquals(ChatPhase.Responding, updated.phase)
         assertEquals(PiActivity.Working, updated.activity)
     }
@@ -113,7 +113,7 @@ class SessionCompatibilityTest {
 
         assertEquals(ChatPhase.Failed, failed.phase)
         assertEquals("Session unavailable", failed.error)
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Saved question")), failed.rows)
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Saved question")), failed.rows())
     }
 
     @Test
@@ -125,7 +125,7 @@ class SessionCompatibilityTest {
 
         assertFalse(failed.loadingHistory)
         assertEquals("Could not load older messages.", failed.historyError)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.rows)
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.rows())
         assertEquals("recent", failed.historyCursor)
         assertTrue(failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
@@ -151,7 +151,7 @@ class SessionCompatibilityTest {
         assertEquals(PiActivity.Compacting(CompactionReason.Manual), state.activity)
         assertEquals(ChatPhase.Responding, state.phase)
         assertTrue(state.agentBusy)
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.rows)
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.rows())
     }
 
     @Test
@@ -176,7 +176,7 @@ class SessionCompatibilityTest {
 
         assertEquals(ThinkingLevel.Max, refreshed.thinkingLevel)
         assertTrue(refreshed.agentBusy)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), refreshed.rows)
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), refreshed.rows())
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

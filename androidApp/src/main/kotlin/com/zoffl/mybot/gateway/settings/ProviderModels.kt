@@ -2,13 +2,14 @@ package com.zoffl.mybot.gateway.settings
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
+import kotlinx.serialization.Transient
 
 @Serializable
 data class ModelRef(val provider: String, val modelId: String)
 
 @Serializable
 data class AvailableModel(val provider: String, val modelId: String, val name: String) {
-    val ref get() = ModelRef(provider, modelId)
+    @Transient val ref: ModelRef = ModelRef(provider, modelId)
 }
 
 @Serializable
@@ -44,10 +45,9 @@ data class ProviderCatalog(
     val modelEffort: ModelEffort? = null,
     val connectedDraftId: String? = null,
 ) {
-    val authenticatedDefaultModel: ModelRef?
-        get() = defaultModel?.takeIf { model ->
-            providers.any { it.id == model.provider && it.configured } && displayModels.any { it.ref == model }
-        }
+    @Transient val authenticatedDefaultModel: ModelRef? = defaultModel?.takeIf { model ->
+        providers.any { it.id == model.provider && it.configured } && displayModels.any { it.ref == model }
+    }
 }
 
 @Serializable

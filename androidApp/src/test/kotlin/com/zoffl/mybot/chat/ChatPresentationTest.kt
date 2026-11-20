@@ -28,7 +28,7 @@ class ChatPresentationTest {
             ChatRow.Message(ChatRole.Assistant, "First photo"), ChatRow.Image(ChatRole.Assistant, first),
             ChatRow.Message(ChatRole.Assistant, "Second photo"), ChatRow.Image(ChatRole.Assistant, second),
             ChatRow.Message(ChatRole.Assistant, "Finished"),
-        ), state.rows)
+        ), state.rows())
     }
 
     @Test
@@ -36,11 +36,11 @@ class ChatPresentationTest {
         val image = ChatImage("/photo.png", "image/png")
         val answer = ChatMessage(ChatRole.Assistant,
             listOf(ChatContent.Text("Partial"), ChatContent.Image(image)), id = "answer")
-        val initial = ChatState(messages = listOf(answer)).items
+        val initial = ChatState(messages = listOf(answer)).items()
         val completed = answer.copy(content = listOf(ChatContent.Text("Complete answer"), ChatContent.Image(image)))
-        val updated = ChatState(messages = listOf(completed)).items
+        val updated = ChatState(messages = listOf(completed)).items()
         val older = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier question")), id = "earlier")
-        val expanded = ChatState(messages = listOf(older, completed)).items
+        val expanded = ChatState(messages = listOf(older, completed)).items()
 
         assertEquals(2, initial.size)
         assertEquals(initial.map { it.key }, updated.map { it.key })
@@ -63,7 +63,7 @@ class ChatPresentationTest {
         assertEquals(listOf(ChatRow.Tools(listOf(ChatTool("read", "", "", "private file contents", status = ChatToolStatus.Complete))),
             ChatRow.Image(ChatRole.Assistant, image),
             ChatRow.Tools(listOf(ChatTool("search", "", "", "private search results", status = ChatToolStatus.Complete))),
-            ChatRow.Message(ChatRole.Assistant, "Done")), state.rows)
+            ChatRow.Message(ChatRole.Assistant, "Done")), state.rows())
     }
 
     @Test
@@ -72,7 +72,7 @@ class ChatPresentationTest {
             ChatMessage(ChatRole.Tool, "first private result"), ChatMessage(ChatRole.Tool, "second private result"),
         ))
 
-        val tools = (state.rows.single() as ChatRow.Tools).tools
+        val tools = (state.rows().single() as ChatRow.Tools).tools
         assertEquals(listOf("first private result", "second private result"), tools.map { it.output })
         assertTrue(tools.all { it.status == ChatToolStatus.Complete })
         assertEquals(2, tools.map { it.id }.distinct().size)
@@ -84,6 +84,6 @@ class ChatPresentationTest {
             ChatMessage(ChatRole.Assistant, emptyList()), ChatMessage(ChatRole.Assistant, " \n "),
         ))
 
-        assertTrue(state.rows.isEmpty())
+        assertTrue(state.rows().isEmpty())
     }
 }

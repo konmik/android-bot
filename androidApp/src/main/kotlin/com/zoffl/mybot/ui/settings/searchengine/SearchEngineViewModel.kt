@@ -30,9 +30,9 @@ enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val engineNames: Map<String, String> = emptyMap(), val defaultEngine: String? = null,
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false) {
-    val busy: Boolean get() = phase != SearchEnginePhase.Editing
-    val saving: Boolean get() = phase == SearchEnginePhase.Saving
-    val hasChanges: Boolean get() = apiKey != savedKey || useAsDefault != savedDefault
+    val busy: Boolean = phase != SearchEnginePhase.Editing
+    val saving: Boolean = phase == SearchEnginePhase.Saving
+    val hasChanges: Boolean = apiKey != savedKey || useAsDefault != savedDefault
 }
 
 private data class SearchEngineEditState(

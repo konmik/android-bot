@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 
 const val OPEN_CHAT_CWD = "/workspace"
 
@@ -10,7 +11,7 @@ data class Project(
     val folder: String,
     val sessionId: String? = null,
 ) {
-    val cwd: String get() = "/projects/$folder"
+    @Transient val cwd: String = "/projects/$folder"
 }
 
 data class ProjectsState(
@@ -18,5 +19,5 @@ data class ProjectsState(
     val selectedFolder: String? = null,
     val error: String? = null,
 ) {
-    val selected: Project? get() = projects.find { it.folder == selectedFolder }
+    val selected: Project? = projects.find { it.folder == selectedFolder }
 }

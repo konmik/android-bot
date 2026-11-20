@@ -60,6 +60,90 @@ class StateFlowsTest(unittest.TestCase):
     def test_nested_sealed_variants_are_checked(self):
         self.assertTrue(self.errors('sealed class State { data object Idle : State(); data class Ready(val values: MutableList<String>) : State() }; class Example { val state: StateFlow<State> }'))
 
+    def test_reports_each_constructor_and_body_property_in_a_nested_variant(self):
+        errors = self.errors('''
+            data class Entry(var size: Int) {
+                val count: Int get() = size
+                val name: String by lazy { "name" }
+                private val receive: (Int) -> Unit = {}
+                val socket: java.net.Socket? = null
+            }
+            sealed interface State {
+                data object Idle : State
+                data class Ready(val entry: Entry) : State
+            }
+            class Example { val state: StateFlow<State> }
+        ''')
+        for reason in (
+            'Entry.size is mutable',
+            'Entry.count has a custom getter',
+            'Entry.name uses a property delegate',
+            'Entry.receive: initializer result Function is an executable callback',
+            'Entry.socket: Socket is a runtime handle',
+        ):
+            with self.subTest(reason=reason):
+                self.assertTrue(any(f'Ready.entry: {reason}' in problem for problem in errors), errors)
+        self.assertEqual(5, len(errors))
+
+    def test_annotated_custom_getter_after_initializer_is_rejected(self):
+        errors = self.errors('''
+            data class State(val count: Int) {
+                val next: Int = count
+                    @Deprecated("Use count") get() { return field + 1 }
+            }
+            class Example { val state: StateFlow<State> }
+        ''')
+        self.assertTrue(any('State.next has a custom getter' in problem for problem in errors), errors)
+
+    def test_generic_bounds_do_not_hide_class_body_properties(self):
+        errors = self.errors('''
+            data class State<T, U>(val value: T, val other: U) where T : CharSequence, U : Any {
+                val count: Int get() = value.length
+                private val lock = java.util.concurrent.locks.ReentrantLock()
+            }
+            class Example { val state: StateFlow<State<String, Int>> }
+        ''')
+        self.assertTrue(any('State.count has a custom getter' in problem for problem in errors), errors)
+        self.assertTrue(any('State.lock: ReentrantLock is a runtime handle' in problem for problem in errors), errors)
+
+    def test_mutable_initializers_cannot_hide_behind_read_only_interfaces(self):
+        errors = self.errors('''
+            data class State(val keys: List<String> = ArrayList<String>(), val size: Int = 0) {
+                val values: Map<String, Int> = mutableMapOf<String, Int>()
+                val copy: List<String> = keys.toMutableList()
+            }
+            class Example { val state: StateFlow<State> }
+        ''')
+        for reason in ('State.keys: initializer result ArrayList is mutable',
+                       'State.values: initializer result MutableMap is mutable',
+                       'State.copy: initializer result MutableList is mutable'):
+            with self.subTest(reason=reason):
+                self.assertTrue(any(reason in problem for problem in errors), errors)
+        self.assertEqual(3, len(errors))
+
+    def test_immutable_body_values_and_collection_copies_are_allowed(self):
+        self.assertEqual([], self.errors('''
+            fun get(value: () -> String): String = value()
+            sealed interface State {
+                val label: String
+                data class Ready(val values: List<String> = mutableListOf<String>().toList()) : State {
+                    override val label = "ready"
+                    val computedOnce: String = { "stored" }()
+                    val storedFromCall: String =
+                        get() { "stored" }
+                    val empty: String = values.getOrElse(0) { "none" }
+                    val tags = mutableSetOf<String>().toSet()
+                }
+            }
+            class Example { val state: StateFlow<State> }
+        '''))
+
+    def test_callback_aliases_and_nested_function_types_are_rejected(self):
+        for callback in ('Completion', 'String.() -> Unit', 'List<(() -> Unit)?>', 'Function1<String, Unit>', 'KFunction0<Unit>'):
+            with self.subTest(callback=callback):
+                errors = self.errors(f'typealias Completion = suspend () -> Unit; data class State(val callback: {callback}); class Example {{ val state: StateFlow<State> }}')
+                self.assertTrue(any('State.callback:' in problem and 'executable callback' in problem for problem in errors), errors)
+
     def test_inherited_contracts_are_counted_and_overrides_are_not_duplicates(self):
         prefix = 'interface Contract { val state: StateFlow<Snapshot> }; '
         self.assertEqual([], self.errors(prefix + 'class Example : Contract { override val state: StateFlow<Snapshot> }'))
@@ -124,6 +208,7 @@ class StateFlowsTest(unittest.TestCase):
 
     def test_snapshot_getter_cannot_hide_compose_state(self):
         self.assertTrue(self.errors('class Example { private val mutable = mutableStateOf(Snapshot()); val current get() = mutable.value }'))
+        self.assertTrue(self.errors('class Example { private val currentJob: Job? = null; val current get() = currentJob }'))
 
     def test_nested_observable_state_and_untyped_runtime_handles_are_rejected(self):
         for field in ('val handle: Any', 'val nested: MutableState<Snapshot>', 'val nested: StateFlow<Snapshot>', 'val source: Source'):

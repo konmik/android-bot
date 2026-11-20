@@ -39,6 +39,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.collectLatest
@@ -98,7 +99,7 @@ class ProviderWorker(
     private val operations = Mutex()
     private val lock = Any()
     private val control = MutableStateFlow(ProviderControlState())
-    val state = control.map(::providerWorkState).stateIn(scope, SharingStarted.Eagerly, providerWorkState(control.value))
+    val state: StateFlow<ProviderWorkState> = control.map(::providerWorkState).stateIn(scope, SharingStarted.Eagerly, providerWorkState(control.value))
     private var connection: AgentWorkerId? = null
     private var pendingResponse: CompletableDeferred<Result<JsonObject, String>>? = null
 

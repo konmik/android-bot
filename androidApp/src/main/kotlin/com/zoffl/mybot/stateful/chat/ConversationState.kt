@@ -19,6 +19,6 @@ data class ConversationState(
     val lastSubmittedPromptId: String? = null,
     val controlId: String? = null,
 ) {
-    val terminal: Boolean get() = status == ConversationStatus.Closing || status is ConversationStatus.Closed
+    val terminal: Boolean = status == ConversationStatus.Closing || status is ConversationStatus.Closed
 }
 

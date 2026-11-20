@@ -11,8 +11,19 @@ from check_fqn import headers
 
 FLOW_TYPES = {'StateFlow', 'MutableStateFlow', 'Flow', 'SharedFlow', 'MutableSharedFlow', 'State', 'MutableState', 'LiveData', 'MutableLiveData'}
 MUTABLE_COLLECTIONS = {'MutableCollection', 'MutableIterable', 'MutableList', 'MutableSet', 'MutableMap', 'MutableIterator', 'ArrayList', 'HashMap', 'HashSet', 'LinkedHashMap', 'LinkedHashSet', 'ArrayDeque', 'LinkedList', 'ConcurrentHashMap', 'ConcurrentLinkedQueue', 'AtomicLong', 'AtomicInteger', 'AtomicBoolean', 'AtomicReference'}
-MUTABLE_BUILDERS = {'mutableListOf': 'MutableList', 'mutableSetOf': 'MutableSet', 'mutableMapOf': 'MutableMap', 'arrayListOf': 'ArrayList', 'hashMapOf': 'HashMap', 'hashSetOf': 'HashSet', 'linkedMapOf': 'LinkedHashMap', 'linkedSetOf': 'LinkedHashSet'}
-MUTABLE_TYPES = MUTABLE_COLLECTIONS | {'Any', 'Array', 'ByteArray', 'CharArray', 'IntArray', 'LongArray', 'BooleanArray', 'FloatArray', 'DoubleArray', 'ShortArray', 'StringBuilder', 'Date', 'Calendar', 'Bitmap', 'Bundle', 'Intent', 'Context', 'SpeechRecognizer', 'Job', 'Deferred', 'CompletableDeferred', 'CoroutineScope', 'Mutex', 'State', 'MutableState', 'StateFlow', 'MutableStateFlow', 'SharedFlow', 'MutableSharedFlow'}
+MUTABLE_BUILDERS = {'mutableListOf': 'MutableList', 'mutableSetOf': 'MutableSet', 'mutableMapOf': 'MutableMap', 'arrayListOf': 'ArrayList', 'hashMapOf': 'HashMap', 'hashSetOf': 'HashSet', 'linkedMapOf': 'LinkedHashMap', 'linkedSetOf': 'LinkedHashSet', 'arrayOf': 'Array', 'arrayOfNulls': 'Array', 'emptyArray': 'Array'}
+MUTABLE_TYPES = MUTABLE_COLLECTIONS | {'Any', 'Array', 'ByteArray', 'CharArray', 'IntArray', 'LongArray', 'BooleanArray', 'FloatArray', 'DoubleArray', 'ShortArray', 'UByteArray', 'UShortArray', 'UIntArray', 'ULongArray', 'StringBuilder', 'Date', 'Calendar', 'Bitmap', 'Bundle', 'Intent'}
+RUNTIME_HANDLES = FLOW_TYPES | {
+    'Context', 'Activity', 'Service', 'ViewModel', 'SpeechRecognizer', 'Job', 'Deferred',
+    'CompletableDeferred', 'CoroutineScope', 'Mutex', 'Channel', 'ReceiveChannel', 'SendChannel',
+    'Continuation', 'Executor', 'ExecutorService', 'ScheduledExecutorService', 'Future', 'Thread',
+    'Process', 'Socket', 'ServerSocket', 'FileDescriptor', 'ParcelFileDescriptor', 'RandomAccessFile',
+    'Closeable', 'AutoCloseable', 'Handler', 'Image', 'ImageReader', 'Surface', 'VirtualDisplay',
+    'Lock', 'ReentrantLock', 'ReadWriteLock', 'ReentrantReadWriteLock', 'FileLock', 'Semaphore',
+    'CountDownLatch',
+}
+COLLECTION_COPIES = {'toList': 'List', 'toMap': 'Map', 'toSet': 'Set', 'toMutableList': 'MutableList', 'toMutableMap': 'MutableMap', 'toMutableSet': 'MutableSet', 'toTypedArray': 'Array'}
+CALLBACK_TYPES = {'Runnable', 'Callable', 'Consumer', 'BiConsumer', 'Supplier', 'Predicate', 'BiPredicate', 'KCallable'}
 SCALARS = {'String', 'Boolean', 'Byte', 'Char', 'Short', 'Int', 'Long', 'Float', 'Double', 'Unit', 'Nothing'}
 MESSAGE = 'Publish application state through one read-only StateFlow; expose external events as Flow and keep gateway implementation state private.'
 IDENTIFIER = re.compile(r'\w+|`[^`]+`')
@@ -32,6 +43,8 @@ class Property:
     mutable: bool
     declared: Type | None
     expression: list
+    getter: bool = False
+    delegated: bool = False
 
     @property
     def public(self):
@@ -78,8 +91,23 @@ def modifiers_before(items, index):
 
 
 def parse_type(items, index):
+    if index < len(items) and items[index][0] == 'suspend':
+        candidate, end = parse_type(items, index + 1)
+        if candidate and candidate.name == 'Function':
+            return candidate, end
     if index < len(items) and items[index][0] == '(':
-        return Type('Function'), index + 1
+        depth = 1
+        end = index + 1
+        while end < len(items) and depth:
+            depth += (items[end][0] == '(') - (items[end][0] == ')')
+            end += 1
+        if [value for value, _ in items[end:end + 2]] == ['-', '>']:
+            _, end = parse_type(items, end + 2)
+            return Type('Function'), end
+        nested, closing = parse_type(items, index + 1)
+        if nested and closing == end - 1:
+            return nested, end + (end < len(items) and items[end][0] == '?')
+        return None, index
     if index >= len(items) or not IDENTIFIER.fullmatch(items[index][0]):
         return None, index
     parts = [items[index][0].strip('`')]
@@ -103,6 +131,10 @@ def parse_type(items, index):
             index += 1
     if index < len(items) and items[index][0] == '?':
         index += 1
+    if index + 1 < len(items) and items[index][0] == '.' and items[index + 1][0] == '(':
+        candidate, end = parse_type(items, index + 1)
+        if candidate and candidate.name == 'Function':
+            return candidate, end
     return Type('.'.join(parts), tuple(arguments)), index
 
 
@@ -162,6 +194,16 @@ def read_declarations(source):
                 if cursor >= len(items) or items[cursor][0] != ',':
                     break
                 cursor += 1
+        if cursor < len(items) and items[cursor][0] == 'where':
+            cursor += 1
+            while cursor + 2 < len(items) and IDENTIFIER.fullmatch(items[cursor][0]) and items[cursor + 1][0] == ':':
+                bound, end = parse_type(items, cursor + 2)
+                if not bound:
+                    break
+                cursor = end
+                if cursor >= len(items) or items[cursor][0] != ',':
+                    break
+                cursor += 1
         body = (cursor, source.matching[cursor]) if cursor in source.matching and items[cursor][0] == '{' else None
         parents = [owner.name.rsplit('.', 1)[-1] for owner in source.declarations if owner.body and owner.body[0] < index < owner.body[1]]
         full_name = '.'.join(filter(None, [source.package] + parents + [name]))
@@ -169,6 +211,46 @@ def read_declarations(source):
         if index and items[index - 1][0] == 'fun':
             modifiers.add('fun')
         source.declarations.append(Declaration(source, full_name, index, kind, modifiers, constructor, body, bases))
+
+
+def constructor_initializer(source, start, stop):
+    items = source.items
+    if start >= stop or items[start][0] != '=':
+        return []
+    cursor = start + 1
+    while cursor < stop:
+        if items[cursor][0] == ',':
+            next_parameter = cursor + 1
+            while next_parameter < stop and (items[next_parameter][0] in MODIFIERS or items[next_parameter][0] == '@'):
+                next_parameter = skip_annotation(items, next_parameter) if items[next_parameter][0] == '@' else next_parameter + 1
+            if next_parameter == stop or items[next_parameter][0] in ('val', 'var') or items[next_parameter + 1][0] == ':':
+                break
+        cursor = source.matching[cursor] + 1 if cursor in source.matching else cursor + 1
+    return items[start + 1:cursor]
+
+
+def getter_at(source, index):
+    items = source.items
+    return (index + 3 < len(items) and [value for value, _ in items[index:index + 3]] == ['get', '(', ')']
+            and items[index + 3][0] in (':', '=', '{'))
+
+
+def property_has_getter(source, start, end, initialized):
+    items = source.items
+    cursor = start
+    while cursor < end:
+        if getter_at(source, cursor):
+            previous, offset = items[cursor - 1]
+            at_property_start = cursor == start and not initialized
+            after_initializer = cursor > start and previous != '.' and (
+                items[cursor + 3][0] in (':', '=') or '\n' in source.text[offset + len(previous):items[cursor][1]]
+            )
+            if at_property_start or after_initializer:
+                return True
+        cursor = source.matching[cursor] + 1 if cursor in source.matching else cursor + 1
+    while cursor < len(items) and items[cursor][0] == '@':
+        cursor = skip_annotation(items, cursor)
+    return getter_at(source, cursor)
 
 
 def read_properties(owner):
@@ -187,7 +269,8 @@ def read_properties(owner):
             if items[cursor][0] in ('val', 'var'):
                 name = items[cursor + 1][0].strip('`')
                 declared, end = parse_type(items, cursor + 3) if items[cursor + 2][0] == ':' else (None, cursor + 2)
-                owner.properties[name] = Property(name, cursor, modifiers_before(items, cursor), items[cursor][0] == 'var', declared, [])
+                expression = constructor_initializer(source, end, stop)
+                owner.properties[name] = Property(name, cursor, modifiers_before(items, cursor), items[cursor][0] == 'var', declared, expression)
             cursor = source.matching[cursor] + 1 if cursor in source.matching else cursor + 1
     if not owner.body:
         return
@@ -198,9 +281,13 @@ def read_properties(owner):
             end = declaration_end(source, cursor)
             name = items[cursor + 1][0].strip('`')
             declared, expression = parse_type(items, cursor + 3) if cursor + 2 < end and items[cursor + 2][0] == ':' else (None, cursor + 2)
-            if expression < end and items[expression][0] in ('=', 'by'):
+            marker = items[expression][0] if expression < end else None
+            if marker in ('=', 'by'):
                 expression += 1
-            owner.properties[name] = Property(name, cursor, modifiers_before(items, cursor), value == 'var', declared, items[expression:end])
+            owner.properties[name] = Property(
+                name, cursor, modifiers_before(items, cursor), value == 'var', declared, items[expression:end],
+                getter=property_has_getter(source, expression, end, marker == '='), delegated=marker == 'by',
+            )
             cursor = end
         elif value == 'fun':
             start = cursor
@@ -293,7 +380,29 @@ class Model:
                     payload = self.expression_type(owner, expression[end + 1:], seen)
                     arguments = (payload,) if payload else ()
                 return Type('MutableState' if short == 'mutableStateOf' else short, arguments)
-        return self.expression_type(owner, expression, seen)
+        return self.initializer_type(owner, expression, seen) or self.expression_type(owner, expression, seen)
+
+    def initializer_type(self, owner, expression, seen=frozenset()):
+        if not expression:
+            return None
+        values = [value for value, _ in expression]
+        matching = pairs(expression)
+        direct_lambda = values[0] == '{' and matching.get(0) == len(values) - 1
+        direct_reference = len(values) == 3 and values[:2] == [':', ':']
+        if direct_lambda or direct_reference:
+            return Type('Function')
+        _, end = parse_type(expression, 0)
+        if values[end:end + 2] == [':', ':'] and len(values) == end + 3 and values[-1] != 'class':
+            return Type('Function')
+        if values[-4:-3] == ['.'] and values[-2:] == ['(', ')'] and values[-3] in COLLECTION_COPIES:
+            if not any(start < len(values) - 4 < stop for start, stop in matching.items()):
+                base = self.expression_type(owner, expression[:-4], seen)
+                return Type(COLLECTION_COPIES[values[-3]], base.arguments if base else ())
+        if end in matching and values[end] == '(':
+            end = matching[end] + 1
+        if end == len(values):
+            return self.expression_type(owner, expression, seen)
+        return None
 
     def expression_type(self, owner, expression, seen):
         if not expression:
@@ -305,6 +414,9 @@ class Model:
                 cursor += 1
         if cursor >= len(expression):
             return None
+        literal = expression[cursor][0]
+        if literal in ('"', "'", 'null'):
+            return Type({'"': 'String', "'": 'Char', 'null': 'Nothing'}[literal])
         value, end = parse_type(expression, cursor)
         if not value:
             return None
@@ -327,13 +439,15 @@ class Model:
             if resolved.name in self.declarations:
                 return resolved
             for stop in range(len(parts), 0, -1):
-                resolved = self.resolve(Type('.'.join(parts[:stop])), owner.source, owner)
-                if resolved.name in self.declarations:
-                    current = resolved
+                prefix = self.resolve(Type('.'.join(parts[:stop])), owner.source, owner)
+                if prefix.name in self.declarations:
+                    current = prefix
                     parts = [parts[stop - 1]] + parts[stop:]
                     break
             else:
-                return resolved if end < len(expression) and expression[end][0] == '(' else None
+                if end >= len(expression) or expression[end][0] != '(':
+                    return None
+                return resolved if self.value_type_problem(resolved) else prefix
         for part in parts[1:]:
             if not current:
                 return None
@@ -385,52 +499,84 @@ class Model:
             dependency = owner.properties.get(name)
             if dependency and dependency is not prop:
                 inferred = self.property_type(owner, dependency)
-                if dependency.mutable or inferred and inferred.name.rsplit('.', 1)[-1] in FLOW_TYPES | MUTABLE_TYPES:
+                if dependency.mutable or inferred and inferred.name.rsplit('.', 1)[-1] in MUTABLE_TYPES | RUNTIME_HANDLES:
                     return True
         return False
 
-    def immutable(self, value, seen=frozenset(), root=False):
-        if not value:
-            return 'the state type cannot be inferred; declare its StateFlow type explicitly'
+    def value_type_problem(self, value):
         short = value.name.rsplit('.', 1)[-1]
-        if short == 'Function':
-            return 'function references are executable behavior rather than application data'
-        if value.name not in self.declarations and (short in MUTABLE_TYPES or short.endswith(('InputStream', 'OutputStream', 'Reader', 'Writer'))):
-            return f'{short} is mutable or a runtime resource'
+        if value.name not in self.declarations:
+            if short in CALLBACK_TYPES or re.fullmatch(r'(?:K?Function|SuspendFunction)\d*', short):
+                return f'{short} is an executable callback'
+            if short in RUNTIME_HANDLES or short.endswith(('InputStream', 'OutputStream', 'Reader', 'Writer')):
+                return f'{short} is a runtime handle'
+            if short in MUTABLE_TYPES:
+                return f'{short} is mutable or untyped'
+        return None
+
+    def immutable(self, value, seen=frozenset(), root=False):
+        return next(self.immutable_problems(value, seen, root, published=False), None)
+
+    def immutable_problems(self, value, seen=frozenset(), root=False, published=True):
+        def nested(value, seen):
+            if published:
+                yield from self.immutable_problems(value, seen)
+            elif problem := self.immutable(value, seen):
+                yield problem
+
+        if not value:
+            yield 'the state type cannot be inferred; declare its StateFlow type explicitly' if root else 'the property type cannot be inferred; declare it explicitly'
+            return
+        short = value.name.rsplit('.', 1)[-1]
+        if problem := self.value_type_problem(value):
+            yield problem
+            return
         if root and (short in SCALARS or short in ('List', 'Map', 'Set', 'Collection', 'Pair', 'Triple') or value.name not in self.declarations):
-            return f'{short} must be wrapped in an immutable project state class'
+            yield f'{short} must be wrapped in an immutable project state class'
+            return
         for argument in value.arguments:
-            if error := self.immutable(argument, seen):
-                return error
+            yield from nested(argument, seen)
         if value.name in seen:
-            return None
+            return
         owner = self.declarations.get(value.name)
         if not owner:
-            return None
+            return
         if owner.kind == 'interface' and 'fun' in owner.modifiers:
-            return f'{short} is a callable contract rather than application data'
+            yield f'{short} is a callable contract rather than application data'
+            return
         if owner.kind == 'interface' and not owner.modifiers & {'sealed', 'fun'}:
-            return f'{short} is an open interface rather than an immutable value'
+            yield f'{short} is an open interface rather than an immutable value'
+            return
         if root and (owner.kind == 'interface' and 'sealed' not in owner.modifiers or owner.modifiers & {'open', 'abstract'} and 'sealed' not in owner.modifiers):
-            return f'{short} must be a final immutable class or sealed state'
+            yield f'{short} must be a final immutable class or sealed state'
+            return
         if root and not owner.modifiers & {'data', 'sealed'}:
-            return f'{short} must be a data class or sealed state'
+            yield f'{short} must be a data class or sealed state'
+            return
+        seen = seen | {value.name}
         for prop in owner.properties.values():
+            member = f'{short}.{prop.name}'
             if prop.mutable:
-                return f'{short}.{prop.name} is mutable'
-            if error := self.immutable(self.property_type(owner, prop), seen | {value.name}):
-                return f'{short}.{prop.name}: {error}'
+                yield f'{member} is mutable'
+            elif published and prop.delegated:
+                yield f'{member} uses a property delegate'
+            elif published and prop.getter:
+                yield f'{member} has a custom getter'
+            else:
+                inferred = self.initializer_type(owner, prop.expression) if published and prop.declared else None
+                if inferred and (problem := self.value_type_problem(inferred)):
+                    yield f'{member}: initializer result {problem}'
+                else:
+                    for problem in nested(self.property_type(owner, prop), seen):
+                        yield f'{member}: {problem}'
         for base in owner.bases:
             resolved = self.resolve(base, owner.source, owner)
             if resolved.name in self.declarations:
-                if error := self.immutable(resolved, seen | {value.name}):
-                    return error
+                yield from nested(resolved, seen)
         if 'sealed' in owner.modifiers:
             for child in self.declarations.values():
                 if any(self.resolve(base, child.source, child).name == owner.name for base in child.bases):
-                    if error := self.immutable(Type(child.name), seen | {value.name}):
-                        return error
-        return None
+                    yield from nested(Type(child.name), seen)
 
 
 def check(root):
@@ -440,7 +586,7 @@ def check(root):
         if source_set.startswith(('test', 'androidtest')) or source_set.endswith('test'):
             continue
         text = path.read_text(encoding='utf-8')
-        items = list(tokens(text, templates=False))
+        items = list(tokens(text, templates=False, literal_tokens=True))
         package, imports, _, _ = headers(items)
         source = Source(path, text, items, pairs(items), package, imports)
         read_declarations(source)
@@ -471,8 +617,10 @@ def check(root):
         for origin, prop, value in flows:
             if value.name.rsplit('.', 1)[-1] != 'StateFlow' or prop.mutable:
                 problems.append((prop.index if origin is owner else owner.index, f'{prop.name} must be a val StateFlow'))
-            elif error := model.immutable(value.arguments[0] if value.arguments else None, root=True):
-                problems.append((prop.index if origin is owner else owner.index, f'{prop.name}: {error}'))
+            else:
+                payload = value.arguments[0] if value.arguments else None
+                for error in dict.fromkeys(model.immutable_problems(payload, root=True)):
+                    problems.append((prop.index if origin is owner else owner.index, f'{prop.name}: {error}'))
         flow_names = {prop.name for _, prop, _ in flows}
         flow_names.update(prop.name for _, prop, value in typed if value and value.name.rsplit('.', 1)[-1] == 'Flow' and not prop.mutable)
         for origin, prop, _ in typed:

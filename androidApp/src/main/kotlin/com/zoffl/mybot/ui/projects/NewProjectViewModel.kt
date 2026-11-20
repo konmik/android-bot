@@ -26,7 +26,7 @@ data class NewProjectUiState(
     val setupRequired: Boolean = false,
     val createdProjectFolder: String? = null,
 ) {
-    val canCreateProject: Boolean get() = projectName.isNotBlank() && projectFolder.isNotBlank()
+    val canCreateProject: Boolean = projectName.isNotBlank() && projectFolder.isNotBlank()
 }
 
 class NewProjectViewModel(

@@ -45,8 +45,7 @@ data class ChatMessage(
 ) {
     constructor(role: ChatRole, text: String) : this(role, listOf(ChatContent.Text(text)))
 
-    val text: String
-        get() = content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
+    val text: String = content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
 }
 
 enum class ChatToolStatus { Running, Complete, Failed }
@@ -64,7 +63,7 @@ sealed interface ChatRow {
     data class Image(val role: ChatRole, val image: ChatImage) : ChatRow
     data class Message(val role: ChatRole, val text: String) : ChatRow
     data class Tools(val tools: List<ChatTool>) : ChatRow {
-        val count: Int get() = tools.size
+        val count: Int = tools.size
     }
 }
 
@@ -89,11 +88,9 @@ data class ChatState(
     val historyError: String? = null,
     val rejectedPrompt: ChatPrompt? = null,
 ) {
-    val rows: List<ChatRow>
-        get() = items.map { it.row }
+    fun rows(): List<ChatRow> = items().map { it.row }
 
-    val items: List<ChatItem>
-        get() = messages.toChatItems()
+    fun items(): List<ChatItem> = messages.toChatItems()
 }
 
 fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {

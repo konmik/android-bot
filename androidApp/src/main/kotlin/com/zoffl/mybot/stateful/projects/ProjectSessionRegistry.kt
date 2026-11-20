@@ -12,6 +12,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -61,7 +62,7 @@ class ProjectSessionRegistry(
         if (current.isEmpty()) flowOf(emptyMap())
         else combine(current.values.map { it.state }) { states -> states.associateBy { it.cwd } }
     }
-    val state = combine(local, observations, ::registryState)
+    val state: StateFlow<ProjectSessionRegistryState> = combine(local, observations, ::registryState)
         .stateIn(scope, SharingStarted.Eagerly, registryState(local.value, emptyMap()))
 
     fun context(cwd: String): Result<ProjectSession, String> = entries.value[cwd]?.let { Result.Success(it) }

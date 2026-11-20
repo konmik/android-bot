@@ -41,10 +41,10 @@ class ChatImageTest {
         val message = """{"id":"photo","role":"user","content":[{"type":"image","path":"${image.path}","mimeType":"${image.mimeType}"}]}"""
         val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[$message]}}""").assertSuccess())
         assertEquals(listOf(ChatContent.Image(image)), state.messages.single().content)
-        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows)
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows())
         val expanded = state.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}""").assertSuccess())
-        assertEquals(state.items.single(), expanded.items.last())
-        assertEquals(image, (expanded.rows.last() as ChatRow.Image).image)
+        assertEquals(state.items().single(), expanded.items().last())
+        assertEquals(image, (expanded.rows().last() as ChatRow.Image).image)
     }
 
     @Test
@@ -53,9 +53,9 @@ class ChatImageTest {
         val initial = ChatState(phase = ChatPhase.Ready)
         var turn = conversationSubmission("image-1", initial, prompt)
         val pending = turn.showIn(initial)
-        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows)
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows())
         val state = turn.observe(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}""").assertSuccess()).also { turn = it.submission }.chat
-        assertEquals(emptyList<ChatRow>(), state.rows)
+        assertEquals(emptyList<ChatRow>(), state.rows())
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)
