@@ -57,6 +57,14 @@ class ChatLayoutTest {
     val compose = createComposeRule()
 
     @Test
+    fun chatInputKeepsEightDpAboveTheButtons() {
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), {}) }
+        assertComposerActionGap()
+        compose.onNode(hasSetTextAction()).performTextInput("First line\nSecond line\nThird line")
+        assertComposerActionGap()
+    }
+
+    @Test
     fun keyboardCompositionSurvivesDraftUpdates() {
         val sent = mutableListOf<String>()
         lateinit var connection: InputConnection
@@ -783,6 +791,16 @@ class ChatLayoutTest {
 
     private fun layoutBounds(layout: LayoutInfo): Rect =
         (layout.getModifierInfo().firstOrNull()?.coordinates ?: layout.coordinates).boundsInRoot()
+
+    private fun assertComposerActionGap() {
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        val attach = compose.onNodeWithContentDescription("Attach image").fetchSemanticsNode().layoutInfo
+        val send = compose.onNodeWithContentDescription("Send").fetchSemanticsNode().layoutInfo
+        val sendParents = generateSequence(send) { it.parentInfo }.toList()
+        val buttons = generateSequence(attach) { it.parentInfo }.first { parent -> sendParents.any { it === parent } }
+        val expected = with(compose.density) { 8.dp.roundToPx().toFloat() }
+        assertEquals("Gap between chat input and buttons", expected, layoutBounds(buttons).top - editor.bottom, 1f)
+    }
 
     private fun assertFirstMessageAtTop(marker: String) {
         val bubble = messageBubbleBounds(marker)
