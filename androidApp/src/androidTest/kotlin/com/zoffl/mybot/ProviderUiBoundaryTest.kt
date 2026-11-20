@@ -125,7 +125,7 @@ class ProviderUiBoundaryTest {
             compose.onNodeWithText("Add provider").performClick()
             compose.onNodeWithText("Sign in with an account").performClick()
             compose.onNodeWithText("Native").performClick()
-            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithText("Connect").performClick()
             compose.onNodeWithText("ABCD-1234").assertIsDisplayed()
             compose.onNodeWithText(url).assertIsDisplayed()
             compose.onNodeWithText("Open browser").performClick()
@@ -134,7 +134,7 @@ class ProviderUiBoundaryTest {
             val clipboard = InstrumentationRegistry.getInstrumentation().targetContext.getSystemService(ClipboardManager::class.java)
             compose.runOnIdle { assertEquals("ABCD-1234", clipboard.primaryClip!!.getItemAt(0).text.toString()) }
             compose.onNodeWithText("Cancel").performClick()
-            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNodeWithText("Connect").assertIsDisplayed()
         } finally {
             pending.cancel()
             Intents.release()
@@ -209,14 +209,14 @@ class ProviderUiBoundaryTest {
             compose.onNodeWithText("Add provider").performClick()
             compose.onNodeWithText("Sign in with an account").performClick()
             compose.onNodeWithText("Native").performClick()
-            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithText("Connect").performClick()
             compose.onNodeWithText("Choose an account").assertIsDisplayed()
             compose.onNodeWithText("Response").assertDoesNotExist()
             compose.onNodeWithText("Continue").assertIsNotEnabled()
             compose.onNodeWithText("Organization account").performClick()
             compose.runOnIdle { assertEquals("account" to "organization", response) }
             compose.onNodeWithText("Cancel").performClick()
-            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNodeWithText("Connect").assertIsDisplayed()
         } finally { pending.cancel() }
     }
 
@@ -233,12 +233,12 @@ class ProviderUiBoundaryTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("The provider rejected the sign-in.").assertIsDisplayed()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("Continue").assertIsNotEnabled()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("The provider rejected the sign-in.").assertDoesNotExist()
-        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+        compose.onNodeWithText("Connect").assertIsDisplayed()
     }
 }

@@ -7,8 +7,6 @@ import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.ui.settings.providerauth.ProviderDefaultSelection
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorPhase
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.gateway.settings.ProviderMethod
@@ -72,17 +70,28 @@ class ProviderDefaultSelectionTest {
         assertTrue(restored.state.value.useAsDefault)
     }
 
-    @Test fun editorWaitsForSaveBeforeStartingAuthentication() = test { store ->
-        val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(true)) }
-        val model = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added", "method" to "oauth")))
-        store.put("editor", model)
+    @Test fun editorEnablesSaveOnlyForItsOwnConnection() = test { store ->
+        val catalog = catalog(true)
+        val session = ProviderScenario().apply { state.value = providerFixtureState(catalog) }
+        val model = editor(session, store)
         runCurrent()
-        assertEquals(ProviderEditorPhase.Editing, model.state.value.phase)
-        coVerify(exactly = 0) { assertNotNull(session.mock.signIn(any(), any(), any())) }
+        assertFalse(model.state.value.canSave)
         model.save()
         runCurrent()
-        assertEquals(ProviderEditorPhase.Authenticate, model.state.value.phase)
-        coVerify(exactly = 0) { assertNotNull(session.mock.selectProviderDefault(any())) }
+        assertEquals(ProviderEditorPhase.Editing, model.state.value.phase)
+
+        val draftIds = mutableListOf<String>()
+        model.connect { draftIds.add(it) }
+        assertEquals(listOf("draft"), draftIds)
+        session.state.value = providerFixtureState(catalog.copy(connectedDraftId = "other-draft"))
+        runCurrent()
+        assertFalse(model.state.value.canSave)
+        session.state.value = providerFixtureState(catalog.copy(connectedDraftId = "draft"))
+        runCurrent()
+        assertTrue(model.state.value.draftConnected)
+        assertTrue(model.state.value.canSave)
+        assertTrue(model.state.value.selectable)
+        assertFalse(model.state.value.useAsDefault)
     }
 
     @Test fun noninteractiveEditorRetriesAndWaitsForDefaultPersistence() = test { store ->
@@ -117,102 +126,79 @@ class ProviderDefaultSelectionTest {
         coVerify(exactly = 2) { assertNotNull(session.mock.selectProviderDefault("added")) }
     }
 
-    @Test fun firstProviderIsSelectedEvenWhenCallerLeavesChoiceOff() = test { store ->
-        val session = ProviderScenario().apply {
-            loadAction = { Result.Success(catalog(false)) }
-            loginAction = { _, _ -> Result.Success(catalog(true)) }
-        }
-        coEvery { session.mock.selectProviderDefault("added") } returns Result.Success(Unit)
-        val saved = SavedStateHandle(mapOf("use-as-default" to false))
-        val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "oauth", savedState = saved)
-        store.put("auth", model)
-        model.signIn()
-        runCurrent()
-        coVerify(exactly = 1) { assertNotNull(session.mock.selectProviderDefault("added")) }
-        assertTrue(model.state.value.finished)
-    }
-
-    @Test fun laterProviderOptOutPreservesExistingDefault() = test { store ->
-        val session = ProviderScenario().apply {
-            loadAction = { Result.Success(catalog(true)) }
-            loginAction = { _, _ -> Result.Success(catalog(true)) }
-        }
-        val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "api_key",
-            savedState = SavedStateHandle(mapOf("use-as-default" to false)))
-        store.put("auth", model)
-        model.signIn()
-        runCurrent()
-        coVerify(exactly = 0) { assertNotNull(session.mock.selectProviderDefault(any())) }
-        when (val source = session.state.value) {
-            is Readiness.Ready -> assertEquals(old.ref, source.state.catalog.defaultModel)
-            else -> error("Expected the existing default to stay ready")
-        }
-        assertTrue(model.state.value.finished)
-    }
-
-    @Test fun laterProviderOptInSelectsTheNewDefaultBeforeCompleting() = test { store ->
-        val session = ProviderScenario().apply {
-            loadAction = { Result.Success(catalog(true)) }
-            loginAction = { _, _ -> Result.Success(catalog(true)) }
-        }
-        coEvery { session.mock.selectProviderDefault("added") } coAnswers {
-            session.state.value = providerFixtureState(catalog(true).copy(
-                providers = catalog(true).providers.map { it.copy(configured = true) }, defaultModel = added.ref))
+    @Test fun stagedAuthenticationCompletesWithoutChangingDefault() = test { store ->
+        val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(true)) }
+        coEvery { session.mock.connectProvider("added", "oauth", "draft", any()) } coAnswers {
+            session.state.value = providerFixtureState(catalog(true).copy(connectedDraftId = "draft"))
             Result.Success(Unit)
         }
-        val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "api_key",
-            savedState = SavedStateHandle(mapOf("use-as-default" to true)))
-        store.put("auth", model)
-        model.signIn()
-        runCurrent()
-        when (val source = session.state.value) {
-            is Readiness.Ready -> assertEquals(added.ref, source.state.catalog.defaultModel)
-            else -> error("Expected the new provider to become ready")
-        }
-        assertTrue(model.state.value.finished)
-    }
-
-    @Test fun failedDefaultSelectionRetriesWithoutAnotherLoginAndWaitsForPersistence() = test { store ->
-        var logins = 0
-        val session = ProviderScenario().apply {
-            loadAction = { Result.Success(catalog(true)) }
-            loginAction = { _, _ -> logins++; Result.Success(catalog(true)) }
-        }
-        val saved = SavedStateHandle(mapOf("use-as-default" to true))
-        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure("Could not save")
-        val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "oauth", savedState = saved)
-        store.put("auth", model)
-        model.signIn()
-        runCurrent()
-        assertFalse(model.state.value.finished)
-        assertEquals(ProviderDefaultSelection.Failed, model.state.value.defaultSelection)
-        assertEquals("Could not save", model.state.value.error)
-
-        val persisted = CompletableDeferred<Unit>()
-        coEvery { session.mock.selectProviderDefault("added") } coAnswers { persisted.await(); Result.Success(Unit) }
-        val restored = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "oauth", savedState = saved)
-        store.put("restored", restored)
-        restored.signIn()
-        runCurrent()
-        assertFalse(restored.state.value.finished)
-        assertEquals(ProviderDefaultSelection.Saving, restored.state.value.defaultSelection)
-        persisted.complete(Unit)
-        runCurrent()
-        assertTrue(restored.state.value.finished)
-        assertEquals(1, logins)
-    }
-
-    @Test fun rejectedAuthenticationDoesNotChangeDefault() = test { store ->
-        val session = ProviderScenario().apply {
-            loadAction = { Result.Success(catalog(false)) }
-            loginAction = { _, _ -> Result.Failure("Rejected") }
-        }
         val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "oauth",
-            savedState = SavedStateHandle(mapOf("use-as-default" to true)))
+            savedState = SavedStateHandle(mapOf("draft-id" to "draft")))
         store.put("auth", model)
+
         model.signIn()
         runCurrent()
+        assertTrue(model.state.value.finished)
+        coVerify(exactly = 0) { assertNotNull(session.mock.signIn(any(), any(), any())) }
+        coVerify(exactly = 0) { assertNotNull(session.mock.saveProvider(any())) }
         coVerify(exactly = 0) { assertNotNull(session.mock.selectProviderDefault(any())) }
-        assertFalse(model.state.value.finished)
     }
+
+    @Test fun failedDefaultSelectionRetriesWithoutSavingCredentialsAgain() = test { store ->
+        val initial = catalog(true)
+        val connected = initial.copy(connectedDraftId = "draft")
+        val configured = initial.copy(providers = initial.providers.map { provider ->
+            if (provider.id == "added") provider.copy(configured = true,
+                methods = provider.methods.map { it.copy(configured = true) }) else provider
+        })
+        val session = ProviderScenario().apply { state.value = providerFixtureState(connected) }
+        coEvery { session.mock.saveProvider("draft") } coAnswers {
+            session.state.value = providerFixtureState(configured)
+            Result.Success(Unit)
+        }
+        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure("Could not save default")
+        val model = editor(session, store)
+        runCurrent()
+        model.selectDefault(true)
+        model.save()
+        runCurrent()
+        assertFalse(model.state.value.draftConnected)
+        assertTrue(model.state.value.canSave)
+        assertTrue(model.state.value.useAsDefault)
+        assertEquals("Could not save default", model.state.value.error)
+
+        coEvery { session.mock.selectProviderDefault("added") } returns Result.Success(Unit)
+        model.save()
+        runCurrent()
+        assertEquals(ProviderEditorPhase.Completed, model.state.value.phase)
+        coVerify(exactly = 1) { assertNotNull(session.mock.saveProvider("draft")) }
+        coVerify(exactly = 2) { assertNotNull(session.mock.selectProviderDefault("added")) }
+    }
+
+    @Test fun discardingDraftLeavesCredentialsAndDefaultUnsaved() = test { store ->
+        val initial = catalog(true)
+        val session = ProviderScenario().apply { state.value = providerFixtureState(initial.copy(connectedDraftId = "draft")) }
+        coEvery { session.mock.discardProvider("draft") } coAnswers {
+            session.state.value = providerFixtureState(initial)
+            Result.Success(Unit)
+        }
+        val model = editor(session, store)
+        runCurrent()
+        model.selectDefault(true)
+        var exited = false
+        model.requestBack { exited = true }
+        runCurrent()
+        assertTrue(model.state.value.discard)
+        assertFalse(exited)
+        model.discard { exited = true }
+        runCurrent()
+        assertTrue(exited)
+        coVerify(exactly = 1) { assertNotNull(session.mock.discardProvider("draft")) }
+        coVerify(exactly = 0) { assertNotNull(session.mock.saveProvider(any())) }
+        coVerify(exactly = 0) { assertNotNull(session.mock.selectProviderDefault(any())) }
+    }
+
+    private fun editor(session: ProviderScenario, store: ViewModelStore) = ProviderEditorViewModel(
+        session.mock, SavedStateHandle(mapOf("provider" to "added", "method" to "oauth", "draft-id" to "draft")),
+    ).also { store.put("editor", it) }
 }

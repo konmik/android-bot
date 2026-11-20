@@ -96,6 +96,10 @@ class ProviderModelsClient(
     suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
     suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
         commands.signIn(provider, method, interaction).also { awaitPublished() }
+    suspend fun connectProvider(provider: String, method: String, draftId: String, interaction: AuthenticationInteraction): Result<Unit, String> =
+        commands.signIn(provider, method, interaction, draftId).also { awaitPublished() }
+    suspend fun saveProvider(draftId: String): Result<Unit, String> = commands.saveProvider(draftId).also { awaitPublished() }
+    suspend fun discardProvider(draftId: String): Result<Unit, String> = commands.discardProvider(draftId).also { awaitPublished() }
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
         commands.query(query)
     suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }

@@ -256,8 +256,14 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
             }
         }
         coEvery { signIn(any(), any(), any()) } coAnswers { this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg()) }
+        coEvery { connectProvider(any(), any(), any(), any()) } coAnswers {
+            this@ProviderScenario.signIn(firstArg(), secondArg(), arg(3), thirdArg())
+        }
+        coEvery { saveProvider(any()) } coAnswers { this@ProviderScenario.saveProvider(firstArg()) }
+        coEvery { discardProvider(any()) } coAnswers { this@ProviderScenario.discardProvider(firstArg()) }
     }
     private var working = false
+    private var providerDraft: Pair<String, ProviderCatalog>? = null
     init { scope.launch { dependencies.service.providers.collect { value -> publishState(value) } } }
 
     private fun publishState(value: ProviderState) {
@@ -315,7 +321,20 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
 
     private suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
 
-    private suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> = coroutineScope {
+    private suspend fun saveProvider(draftId: String): Result<Unit, String> = operation {
+        val draft = providerDraft?.takeIf { it.first == draftId }
+            ?: return@operation Result.Failure("No pending connection.")
+        providerDraft = null
+        Result.Success(draft.second)
+    }.map { Unit }
+
+    private suspend fun discardProvider(draftId: String): Result<Unit, String> = operation {
+        val current = catalog() ?: ProviderCatalog()
+        if (providerDraft?.first == draftId) providerDraft = null
+        Result.Success(current.copy(connectedDraftId = current.connectedDraftId?.takeUnless { it == draftId }))
+    }.map { Unit }
+
+    private suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction, draftId: String? = null): Result<Unit, String> = coroutineScope {
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
                 interaction.onStateChanged(current.copy(running = true))
@@ -329,7 +348,19 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
                 }
             }
         }
-        val pending = scope.async { operation { dependencies.actions.login(provider, method) }.map { Unit } }
+        val pending = scope.async {
+            operation {
+                val current = catalog()
+                dependencies.actions.login(provider, method).map { authenticated ->
+                    currentCoroutineContext().ensureActive()
+                    if (draftId == null) authenticated
+                    else {
+                        providerDraft = draftId to authenticated
+                        (current ?: ProviderCatalog()).copy(connectedDraftId = draftId)
+                    }
+                }
+            }.map { Unit }
+        }
         try { pending.await() }
         catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
         finally { pending.cancel(); observation.cancel(); interaction.onStateChanged(ProviderAuthState()) }

@@ -61,7 +61,8 @@ class ProviderCatalogRepository {
     fun markDisconnected(message: String) {
         mutableState.update { current ->
             val catalog = current.catalog
-            current.copy(sourceId = null, catalog = catalog?.copy(refreshing = false, refreshError = if (catalog.refreshing) message else catalog.refreshError))
+            current.copy(sourceId = null, catalog = catalog?.copy(refreshing = false,
+                refreshError = if (catalog.refreshing) message else catalog.refreshError, connectedDraftId = null))
         }
     }
 }

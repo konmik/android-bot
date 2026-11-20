@@ -56,12 +56,12 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
     onBack: () -> Unit, onComplete: () -> Unit,
     model: ProviderAuthViewModel = koinViewModel(extras = viewModelArguments {
         putString("provider", destination.provider); putString("method", destination.method)
-        destination.useAsDefault?.let { putBoolean("use-as-default", it) }
+        destination.draftId?.let { putString("draft-id", it) }
     })) {
     LaunchedEffect(model) { model.signIn() }
     val state by model.state.collectAsState()
-    val selectingDefault = state.defaultSelection == ProviderDefaultSelection.Saving
-    BackHandler(enabled = selectingDefault) { }
+    val cancel = { model.cancel(onBack) }
+    BackHandler(enabled = destination.draftId != null, onBack = cancel)
     val auth = state.auth
     LifecycleResumeEffect(state.finished) {
         if (state.finished) onComplete()
@@ -78,15 +78,15 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
         topBar = {
             TopAppBar(
                 title = { Text("Login to $providerName", fontSize = 22.sp) },
-                navigationIcon = { IconButton(onClick = onBack, enabled = !selectingDefault) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
+                navigationIcon = { IconButton(onClick = cancel, enabled = !state.cancelling) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = onBack, enabled = !selectingDefault) { Text("Cancel") }
+                TextButton(onClick = cancel, enabled = !state.cancelling) { Text("Cancel") }
                 Button(onClick = { model.respond() },
-                    enabled = auth.prompt != null && auth.prompt.type != "select") { Text("Continue") }
+                    enabled = !state.cancelling && auth.prompt != null && auth.prompt.type != "select") { Text("Continue") }
             }
         },
     ) { insets ->
@@ -94,9 +94,6 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (state.defaultSelection == ProviderDefaultSelection.Failed) {
-                    TextButton(onClick = model::retryDefaultSelection) { Text("Retry") }
-                }
                 if (!starting) auth.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 auth.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
                 auth.url?.let { url ->
@@ -130,7 +127,7 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                     )
                 }
             }
-            LoadingLayer(state.defaultSelection == ProviderDefaultSelection.Saving || starting && state.error == null && !state.finished, Modifier.matchParentSize())
+            LoadingLayer(state.cancelling || starting && state.error == null && !state.finished, Modifier.matchParentSize())
         }
     }
 }

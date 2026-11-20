@@ -26,6 +26,7 @@ async function fixture() {
     reload: async () => {},
     refresh: async () => {},
     login: async () => {},
+    provider: { id: "native", name: "Native" },
     efforts: new Map(),
     savedEfforts: new Map(),
     clampedLevels: new Map(),
@@ -47,14 +48,16 @@ async function fixture() {
     getModels: () => models,
     getModel: (provider, id) => models.find(model => model.provider === provider && model.id === id),
     getAvailable: async () => models,
-    getProviders: () => [{ id: "native", name: "Native" }],
-    getProvider: () => ({ id: "native", name: "Native" }),
-    getProviderAuthStatus: () => ({ configured: true }),
+    getProviders: () => [state.registeredProvider ?? state.provider],
+    getProvider: () => state.registeredProvider ?? state.provider,
+    getProviderAuthStatus: () => ({ configured: state.configured ?? true }),
+    registerNativeProvider: provider => { state.registeredProvider = provider; },
+    unregisterProvider: () => { state.registeredProvider = undefined; },
     isUsingOAuth: mock.fn(() => false),
     getError: () => undefined,
     listCredentials: mock.fn(async () => []),
     getAuth: mock.fn(),
-    login: (provider, method, options) => state.login(options),
+    login: (provider, method, options) => state.login(options, provider, method),
   };
   state.settings = {
     getDefaultProvider: () => "native",
@@ -264,8 +267,8 @@ test("provider queries project public authentication descriptors without termina
     assert.equal(response.success, true);
     assert.deepEqual(response.data.providerMatches, ["native"]);
     assert.deepEqual(response.data.providers[0].methods, [
-      { id: "api_key", name: "API key", status: "Saved key", interactive: true },
-      { id: "oauth", name: "Sign in", status: "Not configured", interactive: true },
+      { id: "api_key", name: "API key", status: "Saved key", interactive: true, configured: true },
+      { id: "oauth", name: "Sign in", status: "Not configured", interactive: true, configured: false },
     ]);
     const oauth = await worker.command("query_catalog", { query: { method: "oauth" } });
     assert.deepEqual(oauth.data.providerMatches, ["native", "other"]);
@@ -468,6 +471,45 @@ test("authentication events and closed prompts identify their login command", as
     assert.equal(events.at(-1).promptId, second.prompt.id);
     assert.equal(events.find(event => event.event?.type === "status").event.message, "Received [redacted]");
   } finally { worker.dispatch("cancel_auth", { requestId: "login-prompts" }); await worker.close(); }
+});
+
+test("a connected provider writes credentials only when its draft is saved", async () => {
+  const worker = await fixture();
+  try {
+    const credential = { type: "oauth", access: "new-access", refresh: "new-refresh", expires: 1 };
+    const written = [];
+    let authorizations = 0;
+    worker.state.configured = false;
+    worker.state.provider.auth = { oauth: { name: "Account", login: async () => {
+      authorizations++;
+      return credential;
+    } } };
+    worker.state.login = async (interaction, provider, method) => {
+      assert.equal(method, "oauth");
+      written.push(await worker.state.runtime.getProvider(provider).auth.oauth.login(interaction));
+      worker.state.configured = true;
+    };
+    const cancelled = await worker.command("login", { provider: "native", method: "oauth", draftId: "cancelled" });
+    assert.equal(cancelled.success, true);
+    assert.equal(cancelled.data.connectedDraftId, "cancelled");
+    assert.equal(cancelled.data.providers[0].configured, false);
+    assert.deepEqual(written, []);
+
+    const discarded = await worker.command("discard_provider", { draftId: "cancelled" });
+    assert.equal(discarded.data.connectedDraftId, null);
+    assert.equal((await worker.command("save_provider", { draftId: "cancelled" })).success, false);
+    assert.deepEqual(written, []);
+
+    await worker.command("login", { provider: "native", method: "oauth", draftId: "kept" });
+    const saved = await worker.command("save_provider", { draftId: "kept" });
+    assert.equal(saved.success, true);
+    assert.equal(saved.data.connectedDraftId, null);
+    assert.equal(saved.data.providers[0].configured, true);
+    assert.deepEqual(written, [credential]);
+    assert.equal(authorizations, 2);
+    assert.equal(JSON.stringify(worker.events).includes(credential.access), false);
+    assert.equal(JSON.stringify(worker.events).includes(credential.refresh), false);
+  } finally { await worker.close(); }
 });
 
 test("authentication notifications stay scoped across a cancelled login handoff", async () => {

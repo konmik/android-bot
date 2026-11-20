@@ -100,14 +100,14 @@ class SettingsNavigationTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, logins) }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("Sign-in was interrupted. Go back and try again.").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, logins) }
         pressBack()
-        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+        compose.onNodeWithText("Connect").assertIsDisplayed()
     }
 
     @Test

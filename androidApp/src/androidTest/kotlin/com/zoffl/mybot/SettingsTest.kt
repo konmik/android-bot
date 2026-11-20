@@ -781,7 +781,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithTag("loading-layer").assertIsDisplayed()
@@ -847,7 +847,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").performClick().performImeAction()
@@ -892,7 +892,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
 
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
@@ -901,6 +901,8 @@ class SettingsTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter your API key").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, cancellations) }
+        compose.onNodeWithText("Connect").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -953,7 +955,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         captureDialog("settings-auth-method-dialog.png")
 
@@ -1009,7 +1011,7 @@ class SettingsTest {
     }
 
     @Test
-    fun providerLoginUpdatesHomeAfterAuthentication() {
+    fun savingAConnectedProviderUpdatesHome() {
         val model = AvailableModel("openai", "first", "First model")
         val provider = provider("openai", "OpenAI", false,
             listOf(method("api_key", "OpenAI API key")))
@@ -1030,7 +1032,7 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Save").performClick()
+        compose.onNodeWithText("Connect").performClick()
 
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -1039,6 +1041,8 @@ class SettingsTest {
             result.complete(catalog.copy(providers = listOf(provider.copy(configured = true, status = "API key configured")),
                 models = listOf(model), displayModels = listOf(model), defaultModel = model.ref))
         }
+        compose.onNodeWithText("Connected").assertIsDisplayed()
+        compose.onNodeWithText("Save").performClick()
         compose.onNode(hasText("OpenAI") and hasText("API key configured") and hasClickAction()).assertIsDisplayed()
         compose.onNodeWithText("API key configured").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -1072,19 +1076,21 @@ class SettingsTest {
             compose.onNodeWithText("Sign in with an API key").performClick()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("OpenAI").performClick()
-            compose.onNodeWithText("Save").performClick()
+            compose.onNodeWithText("Connect").performClick()
             compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()
-            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNodeWithText("Connect").assertIsDisplayed()
             compose.onNodeWithText("Login to OpenAI").assertDoesNotExist()
             compose.runOnIdle {
                 assertEquals(1, cancellations)
                 result.complete(catalog.copy(providers = listOf(provider.copy(configured = true,
                     status = "API key configured"))))
             }
-            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
+            compose.onNodeWithText("Connected").assertDoesNotExist()
             compose.onNode(isDialog()).assertDoesNotExist()
+            compose.onNodeWithContentDescription("Back").performClick()
+            compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithText("Select authentication method:").assertIsDisplayed()
             compose.onNodeWithText("Cancel").performClick()

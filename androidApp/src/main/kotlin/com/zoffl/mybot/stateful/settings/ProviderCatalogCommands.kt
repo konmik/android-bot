@@ -22,6 +22,16 @@ class ProviderCatalogCommands(
         "set_default", buildJsonObject { put("model", appJson.encodeToJsonElement(model)) }).map { }
     suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = worker.execute(
         "set_model_effort", buildJsonObject { put("model", appJson.encodeToJsonElement(model)); put("level", level) }).map { }
-    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
-        worker.execute("login", buildJsonObject { put("provider", provider); put("method", method) }, interaction = interaction).map { }
+    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction, draftId: String? = null): Result<Unit, String> =
+        worker.execute("login", buildJsonObject {
+            put("provider", provider)
+            put("method", method)
+            if (draftId != null) put("draftId", draftId)
+        }, interaction = interaction).map { }
+
+    suspend fun saveProvider(draftId: String): Result<Unit, String> = worker.execute(
+        "save_provider", buildJsonObject { put("draftId", draftId) }).map { }
+
+    suspend fun discardProvider(draftId: String): Result<Unit, String> = worker.execute(
+        "discard_provider", buildJsonObject { put("draftId", draftId) }).map { }
 }

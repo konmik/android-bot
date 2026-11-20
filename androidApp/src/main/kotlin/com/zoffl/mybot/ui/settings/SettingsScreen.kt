@@ -92,14 +92,17 @@ fun SettingsScreen(
             }
             entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}:${it.method}" }) { route ->
                 ProviderEditorScreen(route, pop, { authentication ->
-                    backStack[backStack.lastIndex] = authentication
+                    if (backStack.lastOrNull() == route) navigate(authentication)
                 }, {
                     while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
                 })
             }
             entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
-                ProviderAuthScreen(route, back, {
-                    while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
+                ProviderAuthScreen(route, pop, {
+                    if (backStack.lastOrNull() == route) {
+                        if (route.draftId != null) pop()
+                        else while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
+                    }
                 })
             }
         },

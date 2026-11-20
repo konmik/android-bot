@@ -19,7 +19,7 @@ export async function catalog(runtime, settings, resolveModelScopeWithDiagnostic
     const statusText = typeof status.label === "string" ? status.label : typeof status.source === "string" ? status.source : null;
     const methods = [["apiKey", "api_key"], ["oauth", "oauth"]].flatMap(([key, id]) => {
       const method = provider.auth?.[key];
-      return method ? [{ id, name: id === "oauth" ? method.loginLabel ?? method.name : method.name, status: activeMethod === id ? statusText ?? "Configured" : "Not configured", interactive: !!method.login }] : [];
+      return method ? [{ id, name: id === "oauth" ? method.loginLabel ?? method.name : method.name, status: activeMethod === id ? statusText ?? "Configured" : "Not configured", interactive: !!method.login, configured: activeMethod === id }] : [];
     });
     return { id: provider.id, name: provider.name ?? provider.id, configured: status.configured, status: statusText, methods };
   }).sort((first, second) => first.name.localeCompare(second.name));
@@ -30,6 +30,27 @@ export async function catalog(runtime, settings, resolveModelScopeWithDiagnostic
     displayModels: available.map(model => ({ provider: model.provider, modelId: model.id, name: model.name })),
     defaultModel: defaultRef, modelEffort: defaultModelEffort(settings, runtime, thinking), scope, hasScopes: scopedModels.length > 0, diagnostics: diagnostics.map(item => item.message),
   };
+}
+
+function interactiveAuth(runtime, providerId, method) {
+  const provider = runtime.getProvider(providerId);
+  const key = method === "oauth" ? "oauth" : method === "api_key" ? "apiKey" : undefined;
+  const auth = key && provider?.auth?.[key];
+  if (!auth?.login) throw new Error("This provider setup is no longer available.");
+  return { provider, key, auth };
+}
+
+async function saveCredential(runtime, { providerId, method, credential }) {
+  const { provider, key, auth } = interactiveAuth(runtime, providerId, method);
+  runtime.registerNativeProvider({ ...provider, auth: { ...provider.auth, [key]: { ...auth, login: async () => credential } } });
+  try {
+    await runtime.login(providerId, method, {
+      notify() {},
+      async prompt() { throw new Error("Saving a connected provider cannot request sign-in input."); },
+    });
+  } finally {
+    runtime.unregisterProvider(providerId);
+  }
 }
 
 export async function settingsWorker(input, send, { ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics, thinking }) {
@@ -43,13 +64,17 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
   let refreshState = {};
   let revision = 0;
   let login;
+  let draft;
   const logins = new Map();
   let sequence = 0;
   const emit = event => send(event, login?.redact ?? runtime.serializeEvent);
   const response = (command, data, error) => {
     if (command.id !== undefined) emit({ type: "response", id: command.id, success: !error, data, error });
   };
-  const snapshot = async (selectedSettings = settings, selectedContext = context, query = {}) => ({ ...await catalog(runtime, selectedSettings, resolveModelScopeWithDiagnostics, thinking, query, selectedContext), ...refreshState });
+  const snapshot = async (selectedSettings = settings, selectedContext = context, query = {}) => ({
+    ...await catalog(runtime, selectedSettings, resolveModelScopeWithDiagnostics, thinking, query, selectedContext),
+    ...refreshState, connectedDraftId: draft?.id ?? null,
+  });
   const publish = async (selectedSettings = settings, selectedContext = context) => emit({ type: "catalog", revision: ++revision, data: await snapshot(selectedSettings, selectedContext) });
   function operate(action) {
     const work = operations.then(action);
@@ -117,6 +142,10 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         login?.respond(command.promptId, command.value);
       } else if (command.type === "cancel_auth") {
         logins.get(command.requestId)?.controller.abort();
+        if (draft && draft.requestId === command.requestId) {
+          draft = undefined;
+          await publish();
+        }
       } else if (command.type === "login") {
         while (login?.controller.signal.aborted) await login.finished;
         attempt.controller.signal.throwIfAborted();
@@ -130,20 +159,55 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         context = selectedContext;
         settings = selectedSettings;
         await operate(async () => {
+          const { provider: providerId, method, draftId } = command;
+          const signal = attempt.controller.signal;
+          const interaction = {
+            signal,
+            notify: event => emitAuth({ type: "auth_event", event }),
+            prompt: request => attempt.request(request, String(++sequence), emitAuth),
+          };
+          const options = { agentName: process.env.APP_NAME, getDeviceId: () => selectedSettings.getOrCreateDeviceId() };
+          let credential;
           try {
-            attempt.controller.signal.throwIfAborted();
-            await runtime.login(command.provider, command.method, {
-              signal: attempt.controller.signal,
-              notify: event => emitAuth({ type: "auth_event", event }),
-              prompt: request => attempt.request(request, String(++sequence), emitAuth),
-            }, { agentName: process.env.APP_NAME, getDeviceId: () => selectedSettings.getOrCreateDeviceId() });
+            signal.throwIfAborted();
+            if (draftId) {
+              const { auth } = interactiveAuth(runtime, providerId, method);
+              credential = await auth.login(interaction, options);
+            } else {
+              await runtime.login(providerId, method, interaction, options);
+            }
           } finally {
             await selectedSettings.flush();
             if (selectedSettings.drainErrors().length) throw new Error("Could not save authentication settings.");
           }
           await selectedSettings.reload();
+          if (draftId) {
+            signal.throwIfAborted();
+            draft = { id: draftId, requestId: command.id, providerId, method, credential };
+            await publish(selectedSettings, selectedContext);
+          }
         });
-        refresh(command.provider, selectedSettings, selectedContext);
+        if (!command.draftId) refresh(command.provider, selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
+      } else if (command.type === "save_provider") {
+        await stopRefresh();
+        const providerId = await operate(async () => {
+          if (!draft || draft.id !== command.draftId) throw new Error("Connect the provider before saving.");
+          const selectedDraft = draft;
+          await saveCredential(runtime, selectedDraft);
+          draft = undefined;
+          return selectedDraft.providerId;
+        });
+        context = selectedContext;
+        settings = selectedSettings;
+        refresh(providerId, selectedSettings, selectedContext);
+        response(command, await snapshot(selectedSettings, selectedContext));
+      } else if (command.type === "discard_provider") {
+        await operate(async () => {
+          if (!draft || draft.id !== command.draftId) return;
+          draft = undefined;
+          await publish(selectedSettings, selectedContext);
+        });
         response(command, await snapshot(selectedSettings, selectedContext));
       } else if (command.type === "get_catalog") {
         context = selectedContext;

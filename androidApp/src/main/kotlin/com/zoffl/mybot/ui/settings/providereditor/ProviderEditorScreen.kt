@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.settings.providereditor
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,22 +55,15 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
         putString("provider", destination.provider); putString("method", destination.method)
     })) {
     val state by model.state.collectAsState()
-    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-    BackHandler(enabled = state.saving || state.hasChanges) { model.requestBack(onBack) }
+    BackHandler(enabled = state.leaving || state.hasChanges) { model.requestBack(onBack) }
     LaunchedEffect(state.phase) {
-        when (state.phase) {
-            ProviderEditorPhase.Authenticate -> {
-                onAuthenticate(ProviderRoute.Authentication(destination.provider, destination.method, state.useAsDefault))
-            }
-            ProviderEditorPhase.Completed -> onSaved()
-            ProviderEditorPhase.Loading, ProviderEditorPhase.Editing, ProviderEditorPhase.Saving -> Unit
-        }
+        if (state.phase == ProviderEditorPhase.Completed) onSaved()
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(title = { Text("Add provider", fontSize = 22.sp) },
-                navigationIcon = { IconButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving) {
+                navigationIcon = { IconButton(onClick = { model.requestBack(onBack) }, enabled = !state.leaving) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
                 } },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background,
@@ -81,11 +73,10 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
             Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !state.saving,
+                OutlinedButton(onClick = { model.requestBack(onBack) }, enabled = !state.leaving,
                     modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Cancel") }
-                Button(onClick = model::save,
-                    enabled = !state.busy && state.method != null && (state.method?.interactive == true || state.provider?.configured == true),
+                Button(onClick = model::save, enabled = state.canSave,
                     modifier = Modifier.heightIn(min = 48.dp), shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Save") }
             }
@@ -96,8 +87,17 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
                 verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 state.provider?.let { Text(it.name, style = MaterialTheme.typography.headlineMedium) }
                 state.method?.let {
-                    Text(it.name, style = MaterialTheme.typography.bodyLarge)
-                    if (it.status.isNotBlank()) Text(it.status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (it.interactive) {
+                        OutlinedButton(onClick = {
+                            model.connect { draftId ->
+                                onAuthenticate(ProviderRoute.Authentication(destination.provider, destination.method, draftId))
+                            }
+                        }, enabled = state.canConnect) { Text("Connect") }
+                    } else {
+                        Text(it.name, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    val status = if (state.draftConnected) "Connected" else it.status
+                    if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Surface(modifier = Modifier.toggleable(value = state.useAsDefault, enabled = state.selectable,
                         role = Role.Switch, onValueChange = model::selectDefault), shape = RoundedCornerShape(24.dp)) {
                         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -121,5 +121,5 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
     if (state.discard) AlertDialog(onDismissRequest = model::dismissDiscard,
         title = { Text("Discard changes?") }, text = { Text("Your changes have not been saved.") },
         dismissButton = { TextButton(onClick = model::dismissDiscard) { Text("Keep editing") } },
-        confirmButton = { TextButton(onClick = onBack) { Text("Discard") } })
+        confirmButton = { TextButton(onClick = { model.discard(onBack) }) { Text("Discard") } })
 }

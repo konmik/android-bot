@@ -7,6 +7,8 @@ import kotlinx.coroutines.ensureActive
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -21,8 +23,6 @@ import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 
-enum class ProviderDefaultSelection { None, Saving, Failed }
-
 data class ProviderAuthUiState(
     val providerName: String = "",
     val auth: ProviderAuthState = ProviderAuthState(),
@@ -31,7 +31,7 @@ data class ProviderAuthUiState(
     val response: String = "",
     val linkError: String? = null,
     val copyStatus: String? = null,
-    val defaultSelection: ProviderDefaultSelection = ProviderDefaultSelection.None,
+    val cancelling: Boolean = false,
 )
 
 class ProviderAuthViewModel(
@@ -44,14 +44,16 @@ class ProviderAuthViewModel(
 
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
+    private val draftId = savedState.get<String>("draft-id")
     private val mutableState = MutableStateFlow(ProviderAuthUiState(
         finished = savedState.get<Boolean>("finished") == true,
-        error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("authenticated") != true && savedState.get<Boolean>("finished") != true)
+        error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true)
             "Sign-in was interrupted. Go back and try again." else null,
     ))
     val state = mutableState.asStateFlow()
     private val ui: ProviderAuthUiState get() = state.value
     private val scope = observationScope ?: viewModelScope
+    private var signInJob: Job? = null
 
     private val answers = Channel<Pair<String, String>>(Channel.UNLIMITED)
     private val authentication = AuthenticationInteraction(
@@ -71,14 +73,9 @@ class ProviderAuthViewModel(
     }
 
     fun signIn() {
-        if (ui.finished) return
-        if (savedState.get<Boolean>("authenticated") == true) {
-            retryDefaultSelection()
-            return
-        }
-        if (savedState.get<Boolean>("started") == true) return
+        if (ui.finished || ui.cancelling || savedState.get<Boolean>("started") == true) return
         savedState["started"] = true
-        scope.launch {
+        signInJob = scope.launch {
             try {
                 session.load().handleFailure { mutableState.update { current -> current.copy(error = it) }; return@launch }
                 val catalog = when (val source = session.state.value) {
@@ -87,41 +84,37 @@ class ProviderAuthViewModel(
                     Readiness.Loading, Readiness.NotSetUp -> null
                 }
                 mutableState.update { it.copy(providerName = catalog?.providers?.firstOrNull { provider -> provider.id == providerId }?.name ?: providerId) }
-                savedState.get<Boolean>("use-as-default")?.let { selected ->
-                    savedState["use-as-default"] = selected || catalog?.providers?.none { it.configured } == true
+                val result = if (draftId == null) session.signIn(providerId, method, authentication)
+                else session.connectProvider(providerId, method, draftId, authentication)
+                result.handleFailure {
+                    mutableState.update { current -> current.copy(error = it) }
+                    return@launch
                 }
-                session.signIn(providerId, method, authentication).handleFailure { mutableState.update { current -> current.copy(error = it) }; return@launch }
                 currentCoroutineContext().ensureActive()
-                savedState["authenticated"] = true
-                completeSelection()
+                savedState["finished"] = true
+                mutableState.update { it.copy(finished = true) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) { mutableState.update { it.copy(error = error.message ?: "Sign-in failed.") } }
         }
     }
 
-    fun retryDefaultSelection() {
-        if (savedState.get<Boolean>("authenticated") != true || ui.finished || ui.defaultSelection == ProviderDefaultSelection.Saving) return
-        mutableState.update { it.copy(defaultSelection = ProviderDefaultSelection.Saving, error = null) }
-        scope.launch { completeSelection() }
-    }
-
-    private suspend fun completeSelection() {
-        if (savedState.get<Boolean>("use-as-default") == true) {
-            mutableState.update { it.copy(defaultSelection = ProviderDefaultSelection.Saving, auth = ProviderAuthState(), error = null) }
-            try {
-                session.selectProviderDefault(providerId).handleFailure {
-                    mutableState.update { current -> current.copy(defaultSelection = ProviderDefaultSelection.Failed, error = it) }
-                    return
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                mutableState.update { it.copy(defaultSelection = ProviderDefaultSelection.Failed, error = error.message ?: "Could not select the default provider.") }
-                return
-            }
+    fun cancel(onBack: () -> Unit) {
+        if (ui.cancelling) return
+        if (draftId == null) {
+            signInJob?.cancel()
+            onBack()
+            return
         }
-        currentCoroutineContext().ensureActive()
-        savedState["finished"] = true
-        mutableState.update { it.copy(finished = true, defaultSelection = ProviderDefaultSelection.None) }
+        savedState["finished"] = false
+        mutableState.update { it.copy(cancelling = true, finished = false, error = null) }
+        scope.launch {
+            signInJob?.cancelAndJoin()
+            session.discardProvider(draftId).handleFailure {
+                mutableState.update { current -> current.copy(cancelling = false, error = it) }
+                return@launch
+            }
+            onBack()
+        }
     }
 
     private fun bind(auth: ProviderAuthState, providerName: String) {

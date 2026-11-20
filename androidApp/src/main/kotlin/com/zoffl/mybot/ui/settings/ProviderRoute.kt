@@ -13,7 +13,7 @@ sealed interface ProviderRoute : SettingsRoute {
     @Serializable
     data class ProviderMethods(val provider: String) : ProviderRoute
     @Serializable
-    data class Authentication(val provider: String, val method: String, val useAsDefault: Boolean? = null) : ProviderRoute
+    data class Authentication(val provider: String, val method: String, val draftId: String? = null) : ProviderRoute
     @Serializable
     data class Setup(val provider: String, val method: String) : ProviderRoute
 }

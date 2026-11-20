@@ -57,6 +57,14 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Select as default provider").assertIsOn().assertIsNotEnabled()
         capture("provider-editor.png")
         compose.runOnIdle { assertEquals(0, logins) }
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
+        compose.onNodeWithText("Select as default provider").assertIsOn().assertIsNotEnabled()
+        compose.runOnIdle {
+            assertEquals(1, logins)
+            assertTrue(saved.isEmpty())
+        }
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("New model").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(added.ref), saved) }
@@ -80,6 +88,10 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Select as default provider").assertDoesNotExist()
         compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Account").assertDoesNotExist()
+        compose.onNodeWithText("Select as default provider").assertIsOff()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Select as default provider").assertIsOff().performClick().assertIsOn()
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("New model").assertIsDisplayed()
@@ -135,7 +147,7 @@ class ProviderDefaultFlowTest {
         compose.runOnIdle { assertEquals(listOf(added.ref, added.ref), saved) }
     }
 
-    @Test fun firstProviderCannotLeaveUntilItsDefaultIsSaved() {
+    @Test fun firstProviderCannotLeaveWhileItsDefaultIsSaving() {
         val provider = ModelProvider("native", "Native", false, listOf(account), null)
         val initial = ProviderCatalog(providers = listOf(provider))
         val authenticated = initial.copy(providers = listOf(provider.copy(configured = true)), models = listOf(added), displayModels = listOf(added))
@@ -150,28 +162,36 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithContentDescription("Back").assertIsNotEnabled()
         compose.onNodeWithText("Cancel").assertIsNotEnabled()
         pressBack()
-        compose.onNodeWithText("Login to Native").assertIsDisplayed()
+        compose.onNodeWithText("Select as default provider").assertIsDisplayed()
         compose.runOnIdle { persisted.complete(Unit) }
         compose.onNodeWithText("New model").assertIsDisplayed()
     }
-    @Test fun editorCancelConfirmsChangedDefaultAndDoesNotAuthenticate() {
+    @Test fun editorCancelDiscardsTheConnectionAndDefaultChoice() {
         val provider = ModelProvider("native", "Native", false, listOf(account), null)
         val initial = ProviderCatalog(providers = listOf(ModelProvider("old", "Old", true, emptyList(), null), provider),
             models = listOf(old), defaultModel = old.ref)
+        val authenticated = initial.copy(providers = listOf(initial.providers.first(), provider.copy(configured = true)),
+            models = listOf(old, added), displayModels = listOf(old, added))
         var logins = 0
+        val saved = mutableListOf<ModelRef>()
         compose.setContent {
             TestApp(components = rememberComponents(TestComponentState()), onSend = {},
                 loadProviders = { Result.Success(initial) },
-                loginProvider = { _, _ -> logins++; Result.Success(initial) },
+                loginProvider = { _, _ -> logins++; Result.Success(authenticated) },
+                setDefaultModel = { saved.add(it); Result.Success(authenticated.copy(defaultModel = it)) },
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Select as default provider").performClick()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Discard changes?").assertIsDisplayed()
@@ -180,8 +200,14 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Discard").performClick()
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
-        compose.onNodeWithText("Select as default provider").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(0, logins) }
+        compose.onNodeWithText("Native").performClick()
+        compose.onNodeWithText("Connected").assertDoesNotExist()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Select as default provider").assertIsOff()
+        compose.runOnIdle {
+            assertEquals(1, logins)
+            assertTrue(saved.isEmpty())
+        }
     }
 
     private fun capture(name: String) {
