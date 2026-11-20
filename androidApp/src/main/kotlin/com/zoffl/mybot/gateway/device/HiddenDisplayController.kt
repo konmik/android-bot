@@ -177,7 +177,7 @@ class HiddenDisplayController(
             val metrics = context.resources.displayMetrics
             val width = maxOf(320, metrics.widthPixels)
             val height = maxOf(480, metrics.heightPixels)
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
             var display: VirtualDisplay? = null
             try {
                 val flags = 1 or 8 or 1024 or 16384 or 256
