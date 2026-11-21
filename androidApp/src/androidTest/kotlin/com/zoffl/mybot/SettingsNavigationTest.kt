@@ -72,7 +72,7 @@ class SettingsNavigationTest {
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("No default model").performClick()
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("Add provider").performClick()

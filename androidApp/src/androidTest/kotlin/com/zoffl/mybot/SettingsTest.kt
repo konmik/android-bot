@@ -175,7 +175,7 @@ class SettingsTest {
         compose.onNodeWithText("DeepSeek V4 Pro").assertDoesNotExist()
         compose.onNodeWithText("deepseek").assertDoesNotExist()
         compose.onNodeWithText("Default: No model selected").assertDoesNotExist()
-        openDefaultModel()
+        openDefaultModel("No default model")
         compose.onNodeWithText("DeepSeek V4 Pro").assertIsNotSelected()
         compose.onNodeWithText("Default").assertDoesNotExist()
     }
@@ -201,7 +201,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("First model").assertIsSelected()
         compose.onNodeWithText("Only showing models from configured providers.").assertIsDisplayed()
         compose.onNodeWithText("Only models supporting images can be selected.").assertIsDisplayed()
@@ -212,7 +212,7 @@ class SettingsTest {
         compose.runOnIdle { assertEquals(0, selections) }
         closeSoftKeyboard()
         compose.onNodeWithContentDescription("Back").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("First model").assertIsSelected()
     }
 
@@ -267,8 +267,8 @@ class SettingsTest {
         return compose.onNode(hasSetTextAction())
     }
 
-    private fun openDefaultModel() {
-        compose.onNode(hasText("Default model") and hasClickAction()).performScrollTo().performClick()
+    private fun openDefaultModel(modelLabel: String) {
+        compose.onNodeWithText(modelLabel).performScrollTo().performClick()
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
     }
@@ -367,7 +367,7 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("No configured providers").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, loads) }
-        openDefaultModel()
+        openDefaultModel("No default model")
         compose.runOnIdle { assertEquals(1, loads) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -433,7 +433,7 @@ class SettingsTest {
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("First model").performScrollTo().assertExists()
         compose.onNodeWithText("openai").assertIsDisplayed()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("Second model").assertIsSelected()
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
@@ -480,7 +480,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("First model").assertIsSelected()
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.RadioButton))
         compose.onNodeWithText("Second model").assertIsNotSelected()
@@ -532,7 +532,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         val backBefore = compose.onNodeWithContentDescription("Back").captureToImage().asAndroidBitmap()
         compose.onNodeWithText("Second model").performClick()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
@@ -587,7 +587,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("No default model")
         compose.onNodeWithText("First model").assertIsNotSelected().performClick()
         compose.onNodeWithText("First model").assertIsSelected()
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
@@ -621,7 +621,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("Pi could not save the default.").assertIsDisplayed()
         compose.onNodeWithText("First model").assertIsSelected()
@@ -1356,13 +1356,13 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("First model")
         compose.onNodeWithText("First model").assertIsSelected()
         compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(second.ref, selected) }
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
-        openDefaultModel()
+        openDefaultModel("Second model")
         compose.onNodeWithText("Second model").assertIsSelected()
         compose.runOnIdle { assertEquals(0, refreshes) }
     }
@@ -1381,7 +1381,7 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
-        openDefaultModel()
+        openDefaultModel("No default model")
         compose.runOnIdle { catalog.value = catalog.value.copy(refreshing = true) }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()

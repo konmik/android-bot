@@ -139,7 +139,7 @@ class ModelSetupTest {
         compose.onNodeWithText("Set up model").performClick()
         compose.onNodeWithText("No default model").assertIsDisplayed()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("No default model").performClick()
         compose.onNodeWithText("Test model").performClick()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Test model").assertIsDisplayed()

@@ -4,8 +4,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -60,7 +58,7 @@ class DefaultModelScopeTest {
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.onNodeWithText("Providers and models").performClick()
-        compose.onNode(hasText("Default model") and hasClickAction()).performScrollTo().performClick()
+        compose.onNodeWithText(first.name).performScrollTo().performClick()
         compose.onNodeWithText("Selected model").assertIsSelected()
         compose.onNodeWithText("Outside scope model").assertDoesNotExist()
         compose.runOnIdle { assertEquals(listOf(ProviderQuery()), queries) }

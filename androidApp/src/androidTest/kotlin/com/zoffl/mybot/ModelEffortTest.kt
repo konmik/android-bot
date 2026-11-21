@@ -6,12 +6,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
@@ -62,12 +68,17 @@ class ModelEffortTest {
             }
         }
         val model = ProvidersViewModel(session)
-        compose.setContent { MaterialTheme { ProvidersScreen({}, {}, model) } }
-        compose.onNodeWithText("Effort").performClick()
-        compose.onNodeWithText("High").performClick()
+        compose.setContent {
+            MaterialTheme { ProvidersScreen({ error("Effort must not open the default model picker") }, {}, model) }
+        }
+        compose.onNodeWithText("Effort").performTouchInput { click() }
+        dialogText("High").performClick()
         try {
             capture("effort-saving.png")
+            compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("Effort").assertIsDisplayed().assertIsNotEnabled()
+            compose.onNodeWithText("Effort").performTouchInput { click() }
+            compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithTag("loading-layer").assertDoesNotExist()
             compose.onNodeWithText("First model").assertIsDisplayed()
             compose.onNodeWithText("Add provider").assertIsDisplayed()
@@ -95,16 +106,24 @@ class ModelEffortTest {
         val model = ProvidersViewModel(session)
         compose.setContent { MaterialTheme { ProvidersScreen({}, {}, model) } }
         compose.onAllNodesWithText("Effort").assertCountEquals(1)
-        val selected = compose.onNodeWithText("First model").fetchSemanticsNode().boundsInRoot
+        val selected = compose.onNodeWithText("First model", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         val effort = compose.onNodeWithText("Effort").fetchSemanticsNode().boundsInRoot
         assertTrue(effort.top > selected.bottom)
         compose.onNodeWithText("Effort").performClick()
-        compose.onNodeWithText("Medium").assertIsDisplayed()
-        compose.onNodeWithText("High").assertIsDisplayed()
+        dialogText("Effort").assertIsDisplayed()
+        dialogText("Low").assertIsDisplayed().assertIsSelected()
+        dialogText("Medium").assertIsDisplayed().assertIsNotSelected()
+        dialogText("High").assertIsDisplayed().assertIsNotSelected()
         compose.onNodeWithText("Off").assertDoesNotExist()
         compose.onNodeWithText("Max").assertDoesNotExist()
         capture("effort-options.png")
-        compose.onNodeWithText("High").performClick()
+        dialogText("Cancel").performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
+        compose.onNodeWithText("Low").assertIsDisplayed()
+        coVerify(exactly = 0) { session.setModelEffort(any(), any()) }
+        compose.onNodeWithText("Effort").performClick()
+        dialogText("High").performClick()
+        compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("High").assertIsDisplayed()
         coVerify(exactly = 1) { session.setModelEffort(first.ref, "high") }
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
@@ -133,7 +152,9 @@ class ModelEffortTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Max").assertIsDisplayed()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Default model").performTouchInput { click() }
+        compose.onNodeWithText("Effort").assertIsDisplayed()
+        compose.onNodeWithText("First model").performTouchInput { click() }
         compose.onNodeWithText("Effort").assertDoesNotExist()
         compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("Second model").assertIsSelected()
@@ -141,19 +162,22 @@ class ModelEffortTest {
         compose.onAllNodesWithText("Effort").assertCountEquals(1)
         compose.onNodeWithText("High").assertIsDisplayed()
         compose.onNodeWithText("Effort").performClick()
-        compose.onNodeWithText("Low").assertIsDisplayed()
-        compose.onNodeWithText("Medium").assertIsDisplayed()
+        dialogText("Low").assertIsDisplayed()
+        dialogText("Medium").assertIsDisplayed()
+        dialogText("High").assertIsSelected()
         compose.onNodeWithText("Max").assertDoesNotExist()
         compose.onNodeWithText("Off").assertDoesNotExist()
         capture("effort-trimmed.png")
         pressBack()
-        compose.onNodeWithText("Default model").performClick()
+        compose.onNodeWithText("Second model").performClick()
         compose.onNodeWithText("First model").performClick()
         compose.onNodeWithText("First model").assertIsSelected()
         pressBack()
         compose.onNodeWithText("Max").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(second.ref, first.ref), saved) }
     }
+
+    private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun catalog(effort: ModelEffort) = ProviderCatalog(
         providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
