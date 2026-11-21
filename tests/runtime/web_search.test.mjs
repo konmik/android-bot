@@ -38,6 +38,16 @@ globalThis.fetch = async (input, options) => {
       { title: 'Mojeek', url: 'https://example.com/', desc: 'A fixture+%2B+key and fixture%20%2B%20key B' },
     ] } });
   }
+  if (url.hostname === 'api.linkup.so') {
+    assert.equal(url.href, 'https://api.linkup.so/v1/search');
+    assert.equal(options.method, 'POST');
+    assert.equal(headers.get('Authorization'), 'Bearer linkup-key');
+    assert.equal(headers.get('Content-Type'), 'application/json');
+    assert.deepEqual(JSON.parse(options.body), {
+      q: process.argv[2], depth: 'fast', outputType: 'searchResults', maxResults: 5,
+    });
+    return Response.json({ results: [{ type: 'text', name: 'Linkup', url: 'https://example.com/', content: 'Summary' }] });
+  }
   if (url.hostname === 'api.tavily.com') {
     assert.equal(url.href, 'https://api.tavily.com/search');
     assert.equal(options.method, 'POST');
@@ -150,13 +160,19 @@ test('search CLI fetches current settings and calls the selected provider API', 
   assert.deepEqual(JSON.parse(mojeek.stdout), {
     ok: true, result: [{ title: 'Mojeek', url: 'https://example.com/', summary: 'A [redacted] and [redacted] B' }],
   });
-  for (const unconfigured of [null, { engine: 'tavily' }, { engine: 'unknown', apiKey: 'private-key' }]) {
+  settings = { engine: 'linkup', apiKey: 'linkup-key' };
+  const linkup = await run([query], socketPath);
+  assert.equal(linkup.code, 0, linkup.stdout);
+  assert.deepEqual(JSON.parse(linkup.stdout), {
+    ok: true, result: [{ title: 'Linkup', url: 'https://example.com/', summary: 'Summary' }],
+  });
+  for (const unconfigured of [null, { engine: 'tavily' }, { engine: 'linkup' }, { engine: 'unknown', apiKey: 'private-key' }]) {
     settings = unconfigured;
     const failed = await run([query], socketPath);
     assert.equal(failed.code, 1);
     assert.equal(JSON.parse(failed.stdout).error.code, 'search_not_configured');
   }
-  assert.equal(received.length, 15);
+  assert.equal(received.length, 17);
   for (const { id, ...request } of received) {
     assert.deepEqual(request, { command: 'search-config', owner: 'search-conversation', args: {}, timeoutMs: 10_000 });
   }

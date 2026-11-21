@@ -14,10 +14,10 @@ function post(endpoint, body, headers) {
   }];
 }
 
-function withSummary(items, field) {
+function withSummary(items, field, titleField = 'title') {
   if (!Array.isArray(items)) throw new TypeError('Expected a list of search results.');
   return items.filter(item => item && typeof item === 'object')
-    .map(item => ({ title: item.title, url: item.url, summary: item[field] }));
+    .map(item => ({ title: item[titleField], url: item.url, summary: item[field] }));
 }
 
 export const providers = {
@@ -57,6 +57,13 @@ export const providers = {
       }, headers);
     },
     selectResults: payload => withSummary(payload.results, 'snippet'),
+  },
+  linkup: {
+    requiresKey: true,
+    buildRequest: (query, apiKey) => post('https://api.linkup.so/v1/search', {
+      q: query, depth: 'fast', outputType: 'searchResults', maxResults,
+    }, { Authorization: 'Bearer ' + apiKey }),
+    selectResults: payload => withSummary(payload.results, 'content', 'name'),
   },
   mojeek: {
     requiresKey: true,

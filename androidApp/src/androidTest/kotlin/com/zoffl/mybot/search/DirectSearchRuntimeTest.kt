@@ -69,7 +69,7 @@ class DirectSearchRuntimeTest {
             """.trimIndent())
             val catalogue = SearchEngineCatalogue(app)
             val providers = catalogue.load()
-            assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "mojeek", "tavily"), providers.map { it.id }.toSet())
+            assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
             assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
             val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()

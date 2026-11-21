@@ -13,6 +13,7 @@ private enum class BundledSearchEngine(id: String, displayName: String, hasApiKe
     @SerialName("exaapi") Exa("exaapi", "Exa API", true, true),
     @SerialName("jina") Jina("jina", "Jina AI", true, true),
     @SerialName("keenable") Keenable("keenable", "Keenable", true, false),
+    @SerialName("linkup") Linkup("linkup", "Linkup", true, true),
     @SerialName("mojeek") Mojeek("mojeek", "Mojeek", true, true),
     @SerialName("tavily") Tavily("tavily", "Tavily", true, true),
     ;
