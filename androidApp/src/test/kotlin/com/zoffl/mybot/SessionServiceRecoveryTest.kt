@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.service.SessionService
 
@@ -210,7 +211,7 @@ class SessionServiceRecoveryTest {
                 Result.Success(Unit)
             }
         }
-        val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
+        val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
         val chats = ProjectChats(repository, registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {

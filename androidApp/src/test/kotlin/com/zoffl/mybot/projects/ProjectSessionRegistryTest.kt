@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
@@ -184,6 +185,6 @@ class ProjectSessionRegistryTest {
                 result
             }
         }
-        return ProjectSessionRegistry(host, device, dispatcher, mockk())
+        return ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
     }
 }

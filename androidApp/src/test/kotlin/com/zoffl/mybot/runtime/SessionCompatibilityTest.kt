@@ -18,7 +18,7 @@ import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.chat.receive
 
 class SessionCompatibilityTest {
     @Test

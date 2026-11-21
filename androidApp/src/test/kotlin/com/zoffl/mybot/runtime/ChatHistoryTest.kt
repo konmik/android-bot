@@ -17,7 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class ChatHistoryTest {

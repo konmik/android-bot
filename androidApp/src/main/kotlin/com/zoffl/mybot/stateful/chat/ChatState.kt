@@ -4,7 +4,7 @@ import kotlinx.serialization.Serializable
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Finishing, Failed }
 
-enum class ChatControl(val command: String) { Stop("abort"), Clear("clear") }
+enum class ChatControl { Stop, Clear }
 
 enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
 

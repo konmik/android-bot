@@ -5,167 +5,177 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
-import java.util.UUID
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-
-class SessionControlRequest(val id: String, private val response: Deferred<Result<SessionEvent, String>>) {
-    suspend fun await(): Result<SessionEvent, String> = response.await()
-}
 
 sealed interface SessionWorkerClosure {
     data object NotOpened : SessionWorkerClosure
     data class Closed(val result: Result<Unit, String>) : SessionWorkerClosure
 }
 
-class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: CoroutineDispatcher) {
-    private enum class Phase { New, Opening, Ready, Closed }
-    private class Pending(val type: String, val response: CompletableDeferred<Result<SessionEvent, String>>? = null)
-
+class PiSessionGateway(private val host: AgentHostGateway, dispatcher: CoroutineDispatcher) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val lock = Any()
-    private val job = SupervisorJob()
-    private val scope = CoroutineScope(job + ioDispatcher)
-    private val received = Channel<SessionEvent>(Channel.UNLIMITED)
-    val events: Flow<SessionEvent> = received.receiveAsFlow()
-    private val pending = mutableMapOf<String, Pending>()
-    private var phase = Phase.New
-    private var worker: AgentWorkerId? = null
+    private val received = Channel<SessionEvent>(64)
     private var failure: String? = null
+    val events: Flow<SessionEvent> = flow {
+        for (event in received) emit(event)
+        synchronized(lock) { failure }?.let { emit(SessionEvent(type = "fatal", error = it)) }
+    }
+    private class Request(val command: String, var deadline: Job? = null)
+
+    private val pending = mutableMapOf<String, Request>()
+    private var sequence = 0L
+    private var worker: AgentWorkerId? = null
+    private var run: Job? = null
+    private var startupDeadline: Job? = null
+    private var closing = false
     private var closure: SessionWorkerClosure = SessionWorkerClosure.NotOpened
 
     fun start(directory: File?, savedId: String, cwd: String, owner: String) {
         synchronized(lock) {
-            if (phase != Phase.New) return
-            phase = Phase.Opening
+            if (closing || run != null) return
+            val job = scope.launch(start = CoroutineStart.LAZY) { serve(directory, savedId, cwd, owner) }
+            run = job
+            startupDeadline = scope.launch {
+                delay(60_000)
+                synchronized(lock) {
+                    if (startupDeadline != null) stop("Could not start the session.")
+                }
+            }
+            job.start()
         }
-        scope.launch {
-            var acquired: AgentWorkerId? = null
-            try {
-                val opened = withContext(NonCancellable) {
-                    host.open(savedId, cwd, owner, directory = directory)
-                        .also { if (it is Result.Success) acquired = it.value }
-                }.getOrElse { fail(it); return@launch }
-                currentCoroutineContext().ensureActive()
-                synchronized(lock) { worker = opened }
-                val history = id()
-                enqueue(SessionCommand(id(), "get_state"), startup = true).getOrElse { fail(it); return@launch }
-                enqueue(SessionCommand(history, "get_messages"), startup = true).getOrElse { fail(it); return@launch }
-                val initialized = CompletableDeferred<Unit>()
-                val timeout = scope.launch {
-                    if (withTimeoutOrNull(60_000) { initialized.await() } == null) fail("Could not start the session.")
+    }
+
+    private suspend fun serve(directory: File?, savedId: String, cwd: String, owner: String) {
+        var acquired: AgentWorkerId? = null
+        try {
+            val opened = host.open(savedId, cwd, owner, directory = directory).getOrElse {
+                synchronized(lock) { stop(it) }
+                return
+            }
+            acquired = opened
+            synchronized(lock) {
+                if (closing) return
+                worker = opened
+                for (command in listOf("get_state", "get_messages")) {
+                    enqueue { SessionCommand(it, command) }.getOrElse { stop(it); return }
                 }
-                try {
-                    host.conversationEvents(opened).collect { result ->
-                        val event = result.getOrElse { fail(it); return@collect }
-                        synchronized(lock) {
-                            if (phase == Phase.Closed) return@synchronized
-                            if (event.type == "response") {
-                                val request = pending[event.id] ?: return@synchronized
-                                if (request.type != event.command) return@synchronized
-                                pending.remove(event.id)
-                                if (phase == Phase.Opening && !event.success) {
-                                    fail(event.error ?: "Could not connect to the session.")
-                                    return@synchronized
-                                }
-                                if (event.id == history) { phase = Phase.Ready; initialized.complete(Unit) }
-                                request.response?.complete(Result.Success(event))
-                            }
-                            received.trySend(event)
-                        }
+            }
+            host.conversationEvents(opened).collect { frame ->
+                synchronized(lock) {
+                    if (!closing) when (frame) {
+                        is Result.Failure -> stop(frame.error)
+                        is Result.Success -> receive(frame.value)
                     }
-                    synchronized(lock) { if (phase != Phase.Closed) fail("The agent session stopped.") }
-                } finally { timeout.cancel() }
-            } catch (cancelled: CancellationException) {
-                fail(cancelled.message ?: "Could not start the session.")
-                throw cancelled
-            } catch (error: Exception) {
-                fail(error.message ?: "Could not start the session.")
-            } finally {
-                withContext(NonCancellable) {
-                    acquired?.let {
-                        host.close(it)
-                        closure = SessionWorkerClosure.Closed(host.awaitClosed(it))
-                    }
-                    received.close()
                 }
+            }
+            synchronized(lock) { stop("The agent session stopped.") }
+        } catch (cancelled: CancellationException) {
+            synchronized(lock) { stop(cancelled.message ?: "The session was cancelled.") }
+            throw cancelled
+        } catch (error: Exception) {
+            synchronized(lock) { stop(error.message ?: "Could not start the session.") }
+        } finally {
+            if (acquired != null) withContext(NonCancellable) {
+                val result = try {
+                    host.close(acquired)
+                    host.awaitClosed(acquired)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Result.Failure(error.message ?: "Could not close the agent session.")
+                }
+                synchronized(lock) { closure = SessionWorkerClosure.Closed(result) }
             }
         }
     }
 
-    fun prompt(prompt: ChatPrompt): Result<String, String> = enqueue(promptCommand(id(), prompt.text, prompt.images))
-
-    fun steer(prompt: ChatPrompt): Result<String, String> = enqueue(steerCommand(id(), prompt.text, prompt.images))
-
-    fun loadHistory(before: String): Result<String, String> {
-        val response = CompletableDeferred<Result<SessionEvent, String>>()
-        val result = enqueue(SessionCommand(id(), "load_history", before = before), response = response)
-        if (result is Result.Success) scope.launch {
-            if (withTimeoutOrNull(60_000) { response.await() } == null) fail("Loading conversation history timed out.")
-        }
-        return result
+    fun prompt(prompt: ChatPrompt): Result<String, String> = synchronized(lock) {
+        enqueue { promptCommand(it, prompt.text, prompt.images) }
     }
 
-    fun requestControl(control: ChatControl): Result<SessionControlRequest, String> {
-        val response = CompletableDeferred<Result<SessionEvent, String>>()
-        val command = SessionCommand(id(), control.command)
-        enqueue(command, response = response).getOrElse { return Result.Failure(it) }
-        scope.launch {
-            if (withTimeoutOrNull(60_000) { response.await() } == null) {
-                fail("The chat control request timed out.")
-            }
-        }
-        return Result.Success(SessionControlRequest(command.id, response))
+    fun steer(prompt: ChatPrompt): Result<String, String> = synchronized(lock) {
+        enqueue { steerCommand(it, prompt.text, prompt.images) }
     }
 
-    private fun enqueue(command: SessionCommand, startup: Boolean = false, response: CompletableDeferred<Result<SessionEvent, String>>? = null): Result<String, String> = synchronized(lock) {
-        val opened = worker
-        if (opened == null || phase != (if (startup) Phase.Opening else Phase.Ready)) return Result.Failure(failure ?: "The session is not running.")
-        pending[command.id] = Pending(command.type, response)
-        host.sendConversation(opened, command).getOrElse {
-            pending.remove(command.id)
+    fun loadHistory(cursor: String): Result<String, String> = synchronized(lock) {
+        enqueue(timeout = "The chat history request timed out.") { SessionCommand(it, "load_history", before = cursor) }
+    }
+
+    fun requestControl(action: ChatControl): Result<String, String> = synchronized(lock) {
+        val operation = SessionOperation.entries.single { it.control == action }
+        enqueue(timeout = "The chat control request timed out.") { SessionCommand(it, operation.command) }
+    }
+
+    private fun enqueue(timeout: String? = null, command: (String) -> SessionCommand): Result<String, String> {
+        val active = worker ?: return Result.Failure("The session is closed.")
+        val request = command((++sequence).toString())
+        val expected = Request(request.type)
+        pending[request.id] = expected
+        if (timeout != null) expected.deadline = scope.launch {
+            delay(60_000)
+            synchronized(lock) { if (pending[request.id] === expected) stop(timeout) }
+        }
+        host.sendConversation(active, request).getOrElse {
+            pending.remove(request.id)?.deadline?.cancel()
             return Result.Failure(it)
         }
-        Result.Success(command.id)
+        if (closing) return Result.Failure("The session is closed.")
+        return Result.Success(request.id)
     }
 
-    private fun fail(message: String) {
-        synchronized(lock) {
-            if (phase == Phase.Closed) return
-            failure = message
-            received.trySend(SessionEvent(type = "fatal", error = message))
-            close()
+    private fun receive(event: SessionEvent) {
+        if (event.type == "response") {
+            if (pending[event.id]?.command != event.command) return
+            pending.remove(event.id)?.deadline?.cancel()
+            when (event.command) {
+                "get_messages" -> {
+                    startupDeadline?.cancel()
+                    startupDeadline = null
+                    pending.entries.removeAll { it.value.command == "get_state" }
+                }
+                "abort", "clear" -> {
+                    if (event.success) pending.values.removeAll { request ->
+                        (request.command in setOf("prompt", "steer", "load_history")).also { removed ->
+                            if (removed) request.deadline?.cancel()
+                        }
+                    }
+                }
+            }
         }
+        if (received.trySend(event).isFailure) stop("The conversation event queue is full.")
+    }
+
+    private fun stop(error: String?) {
+        if (closing) return
+        closing = true
+        worker = null
+        pending.clear()
+        failure = error
+        received.close()
+        scope.cancel()
     }
 
     fun close() {
-        synchronized(lock) {
-            if (phase == Phase.Closed) return
-            phase = Phase.Closed
-            pending.values.forEach { it.response?.complete(Result.Failure(failure ?: "The session is closed.")) }
-            pending.clear()
-        }
-        scope.cancel()
-        received.close()
+        synchronized(lock) { stop(null) }
     }
 
     suspend fun awaitClosed(): SessionWorkerClosure {
-        job.join()
-        return closure
+        scope.coroutineContext.job.join()
+        return synchronized(lock) { closure }
     }
-
-    private fun id(): String = "android-${UUID.randomUUID()}"
 }

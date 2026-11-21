@@ -90,7 +90,7 @@ class ProjectBackupBehaviorTest {
         private val store = ProjectStore(app, storage)
         val identities = ChatIdentityStore(app)
         val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
-        private val sessions = ProjectSessionRegistry(mockk(), mockk(), dispatcher, mockk())
+        private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())
         val backup = ProjectBackup(store, identities, SessionBackup(app, dispatcher), settings, dispatcher, sessions)
 
         init {

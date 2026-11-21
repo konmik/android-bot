@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.runtime
 
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -29,8 +30,25 @@ data class SessionEvent(
     val toolName: String? = null,
 )
 
+enum class SessionOperation(val command: String, val control: ChatControl? = null) {
+    State("get_state"), Messages("get_messages"), History("load_history"), Prompt("prompt"), Steer("steer"),
+    Stop("abort", ChatControl.Stop), Clear("clear", ChatControl.Clear),
+}
+
+val SessionEvent.operation: SessionOperation?
+    get() = if (type == "response") SessionOperation.entries.firstOrNull { it.command == command } else null
+
+val SessionEvent.isSnapshot: Boolean get() = type == "snapshot"
+
+val SessionEvent.isRejected: Boolean get() = type == "response" && !success
+
+val SessionEvent.isFatal: Boolean get() = type == "fatal"
+
 val SessionEvent.hasNativeState: Boolean
-    get() = type == "snapshot" || type == "response" && success && command in setOf("get_state", "get_messages", "load_history", "abort", "clear")
+    get() = isSnapshot || success && when (operation) {
+        SessionOperation.State, SessionOperation.Messages, SessionOperation.History, SessionOperation.Stop, SessionOperation.Clear -> true
+        else -> false
+    }
 
 @Serializable
 data class SessionResponseData(

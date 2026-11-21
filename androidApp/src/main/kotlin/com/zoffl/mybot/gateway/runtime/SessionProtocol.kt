@@ -7,9 +7,7 @@ import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
-import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.CompactionReason
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
@@ -73,59 +71,20 @@ fun chatMessage(message: SessionMessage): ChatMessage? {
         message.toolCallId?.takeIf { it.isNotBlank() }, message.id, message.toolName, message.isError)
 }
 
-fun ChatState.receive(event: SessionEvent): ChatState = when (event.type) {
-    "snapshot" -> receiveHistory(event.data!!).copy(error = event.error).receiveNativeStatus(event)
-    "response" -> when {
-        event.command == "load_history" && !event.success -> copy(
-            loadingHistory = false,
-            historyError = event.error ?: "Could not load older messages.",
-        )
-        event.command == "load_history" -> receiveNativeStatus(event).receiveHistory(event.data!!)
-            .copy(loadingHistory = false, historyError = null)
-        !event.success -> copy(
-            phase = if (phase == ChatPhase.Starting) ChatPhase.Failed else phase,
-            error = event.error ?: "${BuildConfig.APP_NAME} rejected the request.",
-        )
-        event.command == "get_state" -> receiveNativeStatus(event)
-        event.command in listOf("get_messages", "abort", "clear") -> receiveNativeStatus(event).receiveHistory(event.data!!)
-            .copy(loadingHistory = false, historyError = null, error = event.error)
-        else -> this
-    }
-    else -> this
-}
-
-private fun ChatState.receiveHistory(data: SessionResponseData): ChatState = copy(
-    messages = data.messages.mapNotNull(::chatMessage),
-    completedAssistantMessage = data.completedAssistantMessage,
-    historyCursor = data.historyCursor,
-    historyPageRevision = if (historyCursor == data.historyCursor) historyPageRevision else historyPageRevision + 1,
-    hasOlderMessages = data.hasOlderMessages,
-)
-
-private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
-    val data = event.data!!
-    return copy(
-        model = data.model,
-        phase = if (data.isStreaming || data.isBusy) ChatPhase.Responding else ChatPhase.Ready,
-        agentBusy = data.isBusy,
-        thinkingLevel = thinkingLevel(data.thinkingLevel)!!,
-        activity = when (NativeActivity.entries.firstOrNull { it.value == data.activity }!!) {
-            NativeActivity.Compacting -> PiActivity.Compacting(compactionReason(event.reason)!!)
-            NativeActivity.Retrying -> PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs, compactionReason(event.reason))
-            NativeActivity.Waiting -> PiActivity.Waiting(event.pollAt!!)
-            NativeActivity.RunningTool -> PiActivity.RunningTool(event.toolName!!)
-            NativeActivity.Idle -> PiActivity.Idle
-            NativeActivity.Working -> PiActivity.Working
-        },
-        activityMessage = data.activityMessage!!,
-    )
+fun SessionEvent.nativeActivity(): PiActivity = when (NativeActivity.entries.firstOrNull { it.value == data!!.activity }!!) {
+    NativeActivity.Compacting -> PiActivity.Compacting(compactionReason(reason)!!)
+    NativeActivity.Retrying -> PiActivity.Retrying(attempt, maxAttempts, delayMs, compactionReason(reason))
+    NativeActivity.Waiting -> PiActivity.Waiting(pollAt!!)
+    NativeActivity.RunningTool -> PiActivity.RunningTool(toolName!!)
+    NativeActivity.Idle -> PiActivity.Idle
+    NativeActivity.Working -> PiActivity.Working
 }
 
 private enum class NativeActivity(val value: String) {
     Idle("idle"), Working("working"), Waiting("waiting"), RunningTool("running_tool"), Compacting("compacting"), Retrying("retrying")
 }
 
-private fun thinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
+fun thinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
 
 private fun compactionReason(value: String?): CompactionReason? = when (value) {
     "manual" -> CompactionReason.Manual

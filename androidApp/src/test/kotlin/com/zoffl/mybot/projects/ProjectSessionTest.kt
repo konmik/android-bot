@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -335,7 +336,7 @@ class ProjectSessionTest {
                 closeResult
             }
         }
-        val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin), mockk())
+        val session = ProjectSession(ConversationSessionFactory(host, device, dispatcher), dispatcher, SessionLocation("session", cwd, origin), mockk())
 
         fun ready(data: SessionResponseData = idle) = reply("get_messages", data)
 

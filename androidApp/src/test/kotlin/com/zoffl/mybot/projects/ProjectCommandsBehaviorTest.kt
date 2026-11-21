@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import io.mockk.every
 
 import kotlinx.coroutines.flow.flow
@@ -295,7 +296,7 @@ class ProjectCommandsBehaviorTest {
         private val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
-        private val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
+        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
         val repository: StoredProjectRepository
         val sessions: ProjectChats
         val manager: ProjectManager

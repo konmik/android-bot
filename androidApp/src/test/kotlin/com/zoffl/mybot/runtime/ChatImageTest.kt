@@ -20,7 +20,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.promptCommand
-import com.zoffl.mybot.gateway.runtime.receive
+import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class ChatImageTest {

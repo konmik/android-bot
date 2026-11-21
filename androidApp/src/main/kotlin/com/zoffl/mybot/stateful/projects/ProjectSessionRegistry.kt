@@ -1,8 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import com.zoffl.mybot.gateway.chat.StoredChatImages
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CoroutineDispatcher
@@ -49,8 +48,7 @@ private fun withinDirectory(path: String, directory: String) = path == directory
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionRegistry(
-    private val host: AgentHostGateway,
-    private val deviceControl: AndroidDeviceControl,
+    private val conversations: ConversationSessionFactory,
     private val dispatcher: CoroutineDispatcher,
     private val images: StoredChatImages,
 ) {
@@ -83,7 +81,7 @@ class ProjectSessionRegistry(
         if (!current.available || current.closing || current.deleting.any { withinDirectory(location.cwd, it) }) return@withLock Result.Failure("The conversation is unavailable.")
         entries.value[location.cwd]?.let { return@withLock Result.Success(it) }
         if (entries.value.values.any { it.state.value.id == location.id }) return@withLock Result.Failure("The conversation belongs to a different folder.")
-        val entry = ProjectSession(host, deviceControl, dispatcher, location, images)
+        val entry = ProjectSession(conversations, dispatcher, location, images)
         entries.value = entries.value + (location.cwd to entry)
         Result.Success(entry)
     }

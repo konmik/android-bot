@@ -3,8 +3,7 @@ package com.zoffl.mybot.stateful.projects
 import android.net.Uri
 import android.os.SystemClock
 import com.zoffl.mybot.gateway.chat.StoredChatImages
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.PiSessionGateway
+import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -13,12 +12,10 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.ConversationDeviceLease
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.chat.ConversationState
 import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import java.util.UUID
@@ -128,8 +125,7 @@ private fun projectSessionState(location: SessionLocation, local: SessionLocalSt
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSession(
-    private val host: AgentHostGateway,
-    private val deviceControl: AndroidDeviceControl,
+    private val conversations: ConversationSessionFactory,
     private val dispatcher: CoroutineDispatcher,
     private val location: SessionLocation,
     private val images: StoredChatImages,
@@ -190,8 +186,8 @@ class ProjectSession(
             closeLoaded().getOrElse { return Result.Failure(it) }
         }
         currentCoroutineContext().ensureActive()
-        val session = ConversationSession(PiSessionGateway(host, dispatcher),
-            ConversationDeviceLease(deviceControl, location.copy(origin = origin), dispatcher), dispatcher)
+        val directory = if (location.cwd.startsWith("/projects/")) File(location.cwd.removePrefix("/projects/").substringBefore('/')) else null
+        val session = conversations.open(location.copy(origin = origin), directory)
         val resource = Loaded(session, origin)
         local.update { it.copy(loadPhase = SessionLoadPhase.Attached, failure = null, rejected = null,
             retained = it.retained.copy(phase = ChatPhase.Starting, error = null)) }
@@ -216,8 +212,6 @@ class ProjectSession(
                 }
             }
         }
-        val directory = if (location.cwd.startsWith("/projects/")) File(location.cwd.removePrefix("/projects/").substringBefore('/')) else null
-        session.start(directory, location.id, location.cwd)
         touch()
         return Result.Success(session)
     }
@@ -281,13 +275,13 @@ class ProjectSession(
                 return@withContext Result.Failure("The conversation has queued work.")
             }
             val accepted = session.requestControl(action).getOrElse { return@withContext Result.Failure(it) }
-            local.update { it.copy(control = ControlRequest(accepted.id, action)) }
+            local.update { it.copy(control = ControlRequest(accepted, action)) }
             accepted
         }
         val result = try {
             val response = session.awaitControl(request)
             gate.withLock {
-                if (local.value.control?.id != request.id || loaded.value?.session !== session) return@withLock Result.Failure("The conversation changed.")
+                if (local.value.control?.id != request || loaded.value?.session !== session) return@withLock Result.Failure("The conversation changed.")
                 available().getOrElse { return@withLock Result.Failure(it) }
                 if (response is Result.Success) {
                     if (action == ChatControl.Clear) local.update { it.copy(pending = null, failure = null, rejected = null) }
@@ -297,7 +291,7 @@ class ProjectSession(
             }
         } finally {
             withContext(NonCancellable) {
-                gate.withLock { local.update { if (it.control?.id == request.id) it.copy(control = null) else it } }
+                gate.withLock { local.update { if (it.control?.id == request && loaded.value?.session === session) it.copy(control = null) else it } }
             }
         }
         awaitPublished()

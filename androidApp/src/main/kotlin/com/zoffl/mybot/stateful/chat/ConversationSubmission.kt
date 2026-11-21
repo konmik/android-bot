@@ -1,8 +1,9 @@
 package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.gateway.runtime.SessionEvent
+import com.zoffl.mybot.gateway.runtime.SessionOperation
+import com.zoffl.mybot.gateway.runtime.operation
 import com.zoffl.mybot.gateway.runtime.hasNativeState
-import com.zoffl.mybot.gateway.runtime.receive
 
 data class SubmissionStatus(val phase: ChatPhase, val busy: Boolean, val activity: PiActivity, val message: String?)
 
@@ -37,7 +38,7 @@ fun ConversationSubmission.restoreDraft(chat: ChatState): ChatState = if (accept
 )
 
 fun ConversationSubmission.observe(chat: ChatState, event: SessionEvent): SubmissionObservation {
-    val reply = event.type == "response" && event.command == "prompt" && event.id == id
+    val reply = event.operation == SessionOperation.Prompt && event.id == id
     val rejected = reply && !event.success
     val received = chat.copy(messages = chat.messages.filterNot { it.id == "pending:$id" }).receive(event)
     val present = received.messages.any { message ->

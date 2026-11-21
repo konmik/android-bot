@@ -6,7 +6,6 @@ import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionWorkerClosure
 import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionControlRequest
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.stateful.chat.ChatControl
@@ -214,7 +213,7 @@ class ConversationStateVerificationTest {
             val reply = SessionEvent(id = id, type = "response", command = "clear", success = true, data = idle)
             every { gateway.requestControl(ChatControl.Clear) } answers {
                 check(received.trySend(reply).isSuccess)
-                Result.Success(SessionControlRequest(id, CompletableDeferred(Result.Success(reply))))
+                Result.Success(id)
             }
         }
 
