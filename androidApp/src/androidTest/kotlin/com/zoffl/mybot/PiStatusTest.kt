@@ -14,7 +14,6 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -285,15 +284,14 @@ class PiStatusTest {
     }
 
     @Test
-    fun loadingOlderHistoryUsesProgressAndKeepsMessagesAndRetry() {
+    fun loadingOlderHistoryShowsProgressAndKeepsMessagesOnFailure() {
         val state = mutableStateOf(ChatState(
             phase = ChatPhase.Ready,
             messages = listOf(ChatMessage(ChatRole.User, "Existing message")),
             hasOlderMessages = true,
             loadingHistory = true,
         ))
-        var retries = 0
-        compose.setContent { ChatScreen(state.value, {}, onLoadOlder = { retries++ }) }
+        compose.setContent { ChatScreen(state.value, {}) }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
@@ -301,8 +299,7 @@ class PiStatusTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithText("Could not load history").assertIsDisplayed()
-        compose.onNodeWithText("Retry").assertIsDisplayed().performClick()
-        compose.runOnIdle { assertEquals(1, retries) }
+        compose.onNodeWithText("Retry").assertDoesNotExist()
     }
 
     @Test

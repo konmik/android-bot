@@ -160,6 +160,32 @@ class ProvidersViewModelTest {
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(second.ref, "high")) }
     }
 
+    @Test fun unavailableOrRefreshingCatalogCannotSaveEffort() = test { store ->
+        val session = ProviderScenario().apply { state.value = providerFixtureState(initial) }
+        val model = ProvidersViewModel(session.mock)
+        store.put("providers", model)
+        runCurrent()
+
+        session.state.value = Readiness.NotSetUp
+        runCurrent()
+        assertNull(model.state.value.catalog)
+        model.selectEffort(first.ref, "high")
+
+        session.state.value = providerFixtureState(initial.copy(modelEffort = firstEffort.copy(supportedLevels = emptyList())))
+        runCurrent()
+        assertNull(model.state.value.effort)
+        model.selectEffort(first.ref, "high")
+
+        session.state.value = providerFixtureState(initial.copy(refreshing = true))
+        runCurrent()
+        assertEquals(firstEffort, model.state.value.effort)
+        model.selectEffort(first.ref, "high")
+        runCurrent()
+
+        assertFalse(model.state.value.effortSaving)
+        coVerify(exactly = 0) { assertNotNull(session.mock.setModelEffort(any(), any())) }
+    }
+
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()

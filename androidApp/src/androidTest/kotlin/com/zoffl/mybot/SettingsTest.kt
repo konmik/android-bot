@@ -1385,13 +1385,13 @@ class SettingsTest {
         compose.runOnIdle { catalog.value = catalog.value.copy(refreshing = true) }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
-        compose.onNodeWithText("Native model").assertIsEnabled()
+        compose.onNodeWithText("Native model").assertIsDisplayed().assertIsNotEnabled()
         compose.runOnIdle {
             catalog.value = catalog.value.copy(refreshing = false, refreshError = "Native worker disconnected.")
         }
         compose.onNodeWithText("Refreshing model catalogs...").assertDoesNotExist()
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
-        compose.onNodeWithText("Native model").assertIsDisplayed()
+        compose.onNodeWithText("Native model").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithText("Native worker disconnected.").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Native worker disconnected.").assertDoesNotExist()

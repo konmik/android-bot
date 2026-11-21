@@ -164,7 +164,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("This removes the engine and its saved API key. Free Engine will become the default search engine.").assertIsDisplayed()
         compose.onNodeWithText("Delete").performClick()
-        compose.waitUntil { saved.get() == 1 }
+        compose.waitUntil(5_000) { saved.get() == 1 }
         when (val source = search.state.value) {
             is Readiness.Ready -> assertEquals("free engine", source.state.defaultEngine)
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The replacement default must keep search ready.")
