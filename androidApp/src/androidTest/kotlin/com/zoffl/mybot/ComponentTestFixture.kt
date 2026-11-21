@@ -22,6 +22,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -42,7 +43,7 @@ fun fixtureDevice(connected: Boolean): DeviceState =
 
 fun fixtureSearch(defaultEngine: String? = null): SearchState =
     if (defaultEngine == null) Readiness.Partial(SearchSetupState(SearchSettings()))
-    else Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(defaultEngine)), defaultEngine))
+    else Readiness.Ready(SearchPreferences(SearchSettings(listOf(SearchEngine(defaultEngine, defaultEngine, false, false))), defaultEngine))
 
 data class TestComponentState(
     val searchSettings: SearchState = Readiness.Loading,

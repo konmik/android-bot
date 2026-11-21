@@ -1,0 +1,97 @@
+package com.zoffl.mybot.search
+
+import android.app.Application
+import androidx.test.filters.LargeTest
+import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.runGuestCommand
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.service.device.DeviceSocketServer
+import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import io.mockk.every
+import io.mockk.mockk
+import java.io.File
+import java.nio.file.Files
+import java.util.Comparator
+import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@LargeTest
+class DirectSearchRuntimeTest {
+    @Test
+    fun packagedSearchReadsTheSelectedProviderAndKeyFromTheAppSocket() = runBlocking {
+        val original = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+        val root = File(original.cacheDir, "sr-${UUID.randomUUID().toString().take(8)}").apply { check(mkdirs()) }
+        val app = mockk<Application> {
+            every { filesDir } returns root
+            every { cacheDir } returns root
+            every { noBackupFilesDir } returns root
+            every { assets } returns original.assets
+            every { applicationInfo } returns original.applicationInfo
+        }
+        val storage = AgentStorage(app)
+        val device = testDeviceControl()
+        try {
+            storage.prepare { Result.Success(Unit) }.assertSuccess()
+            File(storage.workspace, "fetch-fixture.mjs").writeText("""
+                import assert from 'node:assert/strict';
+                globalThis.fetch = async (input, options) => {
+                  const url = new URL(input);
+                  if (url.origin === 'https://api.keenable.ai') {
+                    assert.equal(url.pathname, '/v1/search/public');
+                    assert.equal(JSON.parse(options.body).query, 'search runtime');
+                    assert.equal(new Headers(options.headers).has('X-API-Key'), false);
+                    return Response.json({results: [
+                      {title: 'Keenable result', url: 'https://example.com/', snippet: 'Fixture summary'},
+                    ]});
+                  }
+                  assert.equal(url.origin, 'https://api.search.brave.com');
+                  assert.equal(url.pathname, '/res/v1/web/search');
+                  assert.equal(url.searchParams.get('q'), 'search runtime');
+                  assert.equal(new Headers(options.headers).get('X-Subscription-Token'), 'fixture-key');
+                  return Response.json({web: {results: [
+                    {title: 'Example', url: 'https://example.com/', description: 'Fixture summary'},
+                  ]}});
+                };
+            """.trimIndent())
+            val catalogue = SearchEngineCatalogue(app)
+            val providers = catalogue.load()
+            assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
+            assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
+            val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
+            settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
+
+            val socket = DeviceSocketServer(Dispatchers.IO)
+            socket.start(app, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), device, mockk())).assertSuccess()
+            val launcher = LinuxProcesses(app, storage,
+                AgentInstaller(app, storage), device, socket, AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+            val owner = device.register(DisplayPolicy.PhysicalAllowed)
+            try {
+                val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"
+                val expected = """{"ok":true,"result":[{"title":"Example","url":"https://example.com/","summary":"Fixture summary"}]}"""
+                val braveResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
+                assertEquals(appJson.parseToJsonElement(expected), appJson.parseToJsonElement(braveResult))
+                settings.saveEngine("keenable", "", true).assertSuccess()
+                val keenableResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
+                assertEquals(appJson.parseToJsonElement(expected.replace("Example", "Keenable result")), appJson.parseToJsonElement(keenableResult))
+            } finally {
+                device.unregister(owner).join()
+            }
+        } finally {
+            Files.walk(root.toPath()).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }
+        }
+    }
+}

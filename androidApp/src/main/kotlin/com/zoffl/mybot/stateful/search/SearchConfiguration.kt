@@ -4,8 +4,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.serialization.Serializable
 
-@Serializable
-data class SearchEngine(val id: String, val displayName: String, val enabledByDefault: Boolean, val hasApiKey: Boolean, val requiresKey: Boolean)
+data class SearchEngine(val id: String, val displayName: String, val hasApiKey: Boolean, val requiresKey: Boolean)
 
 @Serializable
 data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null) {
@@ -14,22 +13,27 @@ data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Ma
         val configured = engines.orEmpty()
         if (defaultEngine != null && defaultEngine !in configured) return Result.Failure("Select a configured search engine as default.")
         if (configured.any { it !in available }) return Result.Failure("Unknown search engine.")
-        if (apiKeys.any { (id, key) -> available[id]?.hasApiKey != true || key.isBlank() || key.any(Char::isISOControl) }) return Result.Failure("Invalid search API key.")
+        if (apiKeys.any { (id, key) -> available[id]?.hasApiKey != true || !validSearchKey(key) }) return Result.Failure("Invalid search API key.")
         if (configured.any { available.getValue(it).requiresKey && it !in apiKeys }) return Result.Failure("Enter an API key for each selected API engine.")
         return Result.Success(Unit)
     }
 }
 
+fun validSearchKey(key: String): Boolean = key.isNotBlank() && key.none(Char::isISOControl)
+
 typealias SearchState = Readiness<SearchPreferences, SearchSetupState>
 
 data class SearchSettings(
-    val catalogue: List<SearchEngine> = emptyList(),
-    val displayNames: Map<String, String> = emptyMap(),
-    val engines: Set<String> = emptySet(),
+    val providers: List<SearchEngine> = emptyList(),
     val configuredKeys: Set<String> = emptySet(),
-    val catalogueLoaded: Boolean = false,
-)
+) {
+    val engines: Set<String> = providers.map(SearchEngine::id).toSet()
+}
 
 data class SearchPreferences(val settings: SearchSettings, val defaultEngine: String)
 
 data class SearchSetupState(val settings: SearchSettings? = null, val error: String? = null)
+
+data class DefaultSearchEngine(val id: String, val apiKey: String?)
+
+enum class DefaultSearchEngineFailure { SettingsUnreadable, DefaultUnavailable }

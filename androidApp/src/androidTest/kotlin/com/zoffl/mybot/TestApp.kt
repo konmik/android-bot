@@ -1,13 +1,10 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
@@ -84,7 +81,6 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
-import kotlinx.serialization.json.encodeToJsonElement
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.BackupSettingsState
@@ -219,14 +215,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         }
     }
     val search = fixtureSearch ?: StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.IO,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-        Result.Success(appJson.encodeToJsonElement(emptyList<SearchEngine>()))
-    }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(emptyList<SearchEngine>()))
     private fun webSearch() = search
     private fun appPermissions() = service.permissions
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
