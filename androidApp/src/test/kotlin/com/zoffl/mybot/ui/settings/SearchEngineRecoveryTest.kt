@@ -44,7 +44,7 @@ import kotlin.test.assertTrue
 class SearchEngineRecoveryTest {
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
-    private val engines = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true))
+    private val engines = listOf(SearchEngine("free", "Free", false, false), SearchEngine("keyed", "Keyed", true, true))
 
     @Test fun leavingTheEditorCancelsItsSettingsLoad() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
@@ -143,11 +143,10 @@ class SearchEngineRecoveryTest {
             assertEquals(SearchEngineDialog.Delete("Keyed"), model.state.value.dialog)
 
             File(directory.root, "search.json").writeText("invalid JSON")
-            search.defaultEngineConfiguration().assertFailure()
+            search.readDefaultEngine().assertFailure()
             val unavailable = model.state.first { it.engineIds.isEmpty() && it.defaultEngine == null }
 
             assertEquals(SearchEngineDialog.Delete("Keyed"), unavailable.dialog)
-            assertTrue(unavailable.engineNames.isEmpty())
             assertEquals("Keyed", unavailable.engine?.displayName)
             assertEquals("unsaved-key", unavailable.apiKey)
             assertEquals("saved-key", unavailable.savedKey)

@@ -153,7 +153,7 @@ class ChatRouteViewModelTest {
         service.update { it.copy(searchSettings = Readiness.Loading) }
         File(directory.root, "search.json").writeText("""{"engines":["fixture"],"defaultEngine":"fixture"}""")
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, UnconfinedTestDispatcher(testScheduler),
-            fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", true, false, false))))
+            fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))))
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, search::load, search = search.state)
         runCurrent()

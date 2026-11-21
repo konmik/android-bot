@@ -13,7 +13,6 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -30,18 +29,9 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -> Unit,
     model: SearchViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val loaded = when (val source = state) {
-        is Readiness.Ready -> source.state.settings to source.state.defaultEngine
-        is Readiness.Partial -> source.state.settings?.let { it to null }
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
-    val preferences = loaded?.first
-    val defaultEngine = loaded?.second
-    val loading = state == Readiness.Loading
-    val message = when (val source = state) {
-        is Readiness.Partial -> source.state.error
-        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
-    }
+    val preferences = state as? SearchScreenState.Loaded
+    val loading = state == SearchScreenState.Loading
+    val message = (state as? SearchScreenState.Unavailable)?.message
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     SettingsPage(SettingsDestination.Search()) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -51,17 +41,8 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
                 Box(Modifier.fillMaxWidth()) {
                     if (preferences != null) SettingsCategory("Your engines") {
                         if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
-                        preferences.engines.forEach { id ->
-                            val engine = preferences.providers.firstOrNull { it.id == id }
-                            val summary = when {
-                                defaultEngine == id -> "Default search engine"
-                                id in preferences.configuredKeys -> "API key saved"
-                                engine?.requiresKey == true -> "API key required"
-                                engine?.hasApiKey == true -> "API key optional"
-                                engine == null -> "Saved engine"
-                                else -> "No API key needed"
-                            }
-                            SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
+                        preferences.engines.forEach { engine ->
+                            SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
                         }
                         SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
                     }
@@ -69,7 +50,7 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
                 }
             }
             if (preferences != null && preferences.engines.isNotEmpty()) item {
-                Text(if (defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
+                Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }

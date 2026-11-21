@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import com.zoffl.mybot.stateful.readiness.Readiness
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -31,17 +30,12 @@ import com.zoffl.mybot.ui.settings.components.SettingsSearchField
 fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
     model: SearchCatalogueViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val preferences = when (val source = state.search) {
-        is Readiness.Ready -> source.state.settings
-        is Readiness.Partial -> source.state.settings
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     SettingsPage(SettingsDestination.SearchCatalogue()) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSearchField(state.query, model::editQuery, "Search engines")
             state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            val engines = preferences?.let { settings -> state.providers.filter { it.id !in settings.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) } }.orEmpty()
+            val engines = state.engines
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->

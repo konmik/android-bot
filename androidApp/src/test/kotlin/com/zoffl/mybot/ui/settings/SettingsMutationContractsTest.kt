@@ -61,7 +61,7 @@ class SettingsMutationContractsTest {
 
     @Test
     fun anInvalidKeyStaysEditableAndCanBeCorrectedWithoutLosingTheEditor() = test { store ->
-        val engines = listOf(SearchEngine("keyed", "Keyed", false, true, true))
+        val engines = listOf(SearchEngine("keyed", "Keyed", true, true))
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
             fixtureSearchCatalogue(engines))
         val model = fixtureSearchEngine(search, "keyed", true)
@@ -85,7 +85,7 @@ class SettingsMutationContractsTest {
 
     @Test
     fun changingOnlyTheDefaultNeedsDiscardConfirmationAndDoesNotWriteBeforeSave() = test { store ->
-        val engines = listOf(SearchEngine("first", "First", true, false, false), SearchEngine("second", "Second", false, false, false))
+        val engines = listOf(SearchEngine("first", "First", false, false), SearchEngine("second", "Second", false, false))
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
             fixtureSearchCatalogue(engines))
         search.saveEngine("first", "", true).assertSuccess()

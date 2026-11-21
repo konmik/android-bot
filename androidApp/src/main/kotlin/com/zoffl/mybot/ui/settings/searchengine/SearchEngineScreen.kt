@@ -145,15 +145,10 @@ fun SearchEngineScreen(destination: SettingsDestination.SearchEditor, onBack: ()
             dismissButton = { TextButton(onClick = model::dismissDialog) { Text("Keep editing") } },
             confirmButton = { TextButton(onClick = { model.discard(onBack) }) { Text("Discard") } })
         is SearchEngineDialog.Delete -> {
-            val replacement = state.engineIds.firstOrNull { it != state.engineId }
-            val detail = if (state.defaultEngine == state.engineId) {
-                if (replacement == null) " You will need to add an engine before searching again."
-                else " ${state.engineNames.getValue(replacement)} will become the default search engine."
-            } else ""
             AlertDialog(onDismissRequest = model::dismissDialog, title = { Text("Delete ${dialog.engineName}?") },
                 text = { Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("This removes the engine and its saved API key.$detail")
+                        Text(state.deleteDescription)
                         state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
                     LoadingLayer(state.saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)

@@ -1,1 +1,9 @@
-["braveapi", "tavily"]
+[
+  "braveapi",
+  "deepseek",
+  "exaapi",
+  "jina",
+  "keenable",
+  "mojeek",
+  "tavily"
+]

@@ -4,8 +4,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.serialization.Serializable
 
-@Serializable
-data class SearchEngine(val id: String, val displayName: String, val enabledByDefault: Boolean, val hasApiKey: Boolean, val requiresKey: Boolean)
+data class SearchEngine(val id: String, val displayName: String, val hasApiKey: Boolean, val requiresKey: Boolean)
 
 @Serializable
 data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null) {
@@ -26,12 +25,15 @@ typealias SearchState = Readiness<SearchPreferences, SearchSetupState>
 
 data class SearchSettings(
     val providers: List<SearchEngine> = emptyList(),
-    val engines: Set<String> = emptySet(),
     val configuredKeys: Set<String> = emptySet(),
 ) {
-    val displayNames: Map<String, String> = providers.associate { it.id to it.displayName }
+    val engines: Set<String> = providers.map(SearchEngine::id).toSet()
 }
 
 data class SearchPreferences(val settings: SearchSettings, val defaultEngine: String)
 
 data class SearchSetupState(val settings: SearchSettings? = null, val error: String? = null)
+
+data class DefaultSearchEngine(val id: String, val apiKey: String?)
+
+enum class DefaultSearchEngineFailure { SettingsUnreadable, DefaultUnavailable }

@@ -58,7 +58,7 @@ class SearchEngineScreenTest {
     private val store = ViewModelStore()
     private val restoration by lazy { StateRestorationTester(compose) }
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
-    private val catalogue = listOf(SearchEngine("free engine", "Free Engine", true, false, false), SearchEngine("keyed engine", "Keyed Engine", false, true, true))
+    private val catalogue = listOf(SearchEngine("free engine", "Free Engine", false, false), SearchEngine("keyed engine", "Keyed Engine", true, true))
     private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
             fixtureSearchCatalogue(catalogue)) }
     private val saved = AtomicInteger()
@@ -85,7 +85,7 @@ class SearchEngineScreenTest {
     @After fun close() { store.clear() }
 
     @Test fun theFirstEngineCanBeSavedWithoutAnOptionalApiKey() {
-        val engine = SearchEngine("optional", "Optional Engine", false, true, false)
+        val engine = SearchEngine("optional", "Optional Engine", true, false)
         val settings = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
             fixtureSearchCatalogue(listOf(engine)))
         val launch = SettingsDestination.SearchEditor(engine.id, true)
@@ -107,7 +107,7 @@ class SearchEngineScreenTest {
     }
 
     @Test fun deletingTheOnlyEngineWarnsThatSearchWillNeedSetupAgain() {
-        val engine = SearchEngine("only", "Only Engine", false, false, false)
+        val engine = SearchEngine("only", "Only Engine", false, false)
         val settings = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
             fixtureSearchCatalogue(listOf(engine)))
         runBlocking { settings.saveEngine(engine.id, "", true).assertSuccess() }

@@ -45,12 +45,12 @@ class SearchSettingsBehaviorTest {
     @Test
     fun savedEnginesExplainTheirCurrentKeyRequirementsAndOpenTheirOwnEditor() {
         val original = listOf(
-            SearchEngine("default", "Default engine", true, false, false),
-            SearchEngine("keyed", "Saved key engine", true, true, true),
-            SearchEngine("changed", "New key requirement", true, false, false),
-            SearchEngine("optional", "Optional key engine", true, true, false),
-            SearchEngine("removed", "Removed engine", true, false, false),
-            SearchEngine("free", "Free engine", true, false, false),
+            SearchEngine("default", "Default engine", false, false),
+            SearchEngine("keyed", "Saved key engine", true, true),
+            SearchEngine("changed", "New key requirement", false, false),
+            SearchEngine("optional", "Optional key engine", true, false),
+            SearchEngine("removed", "Removed engine", false, false),
+            SearchEngine("free", "Free engine", false, false),
         )
         val initial = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
             fixtureSearchCatalogue(original))

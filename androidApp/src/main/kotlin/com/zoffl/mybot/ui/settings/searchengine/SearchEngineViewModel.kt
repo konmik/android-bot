@@ -30,9 +30,10 @@ sealed interface SearchEngineDialog {
 }
 enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 
-data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val engineNames: Map<String, String> = emptyMap(), val defaultEngine: String? = null,
+data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val defaultEngine: String? = null,
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
-    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false) {
+    val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false,
+    val deleteDescription: String = "") {
     val busy: Boolean = phase != SearchEnginePhase.Editing
     val saving: Boolean = phase == SearchEnginePhase.Saving
     val hasChanges: Boolean = apiKey != savedKey || useAsDefault != savedDefault
@@ -43,7 +44,9 @@ private data class SearchEngineEditState(
     val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null,
     val dialog: SearchEngineDialog = SearchEngineDialog.None,
-)
+) {
+    fun clearDraft() = copy(apiKey = "", savedKey = "", useAsDefault = savedDefault, keyVisible = false, dialog = SearchEngineDialog.None)
+}
 
 private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, engineId: String, adding: Boolean): SearchEngineUiState {
     val preferences = when (source) {
@@ -55,11 +58,17 @@ private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, 
         is Readiness.Ready -> source.state.defaultEngine
         is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> null
     }
+    val replacement = preferences?.providers?.firstOrNull { it.id != engineId }
+    val deleteDetail = when {
+        defaultEngine != engineId -> ""
+        replacement == null -> " You will need to add an engine before searching again."
+        else -> " ${replacement.displayName} will become the default search engine."
+    }
     return SearchEngineUiState(engine = edit.engine,
-        engineIds = preferences?.engines.orEmpty(), engineNames = preferences?.displayNames.orEmpty(), defaultEngine = defaultEngine,
+        engineIds = preferences?.engines.orEmpty(), defaultEngine = defaultEngine,
         apiKey = edit.apiKey, useAsDefault = edit.useAsDefault, savedKey = edit.savedKey, savedDefault = edit.savedDefault,
         keyVisible = edit.keyVisible, phase = edit.phase, message = edit.message, dialog = edit.dialog,
-        engineId = engineId, adding = adding)
+        engineId = engineId, adding = adding, deleteDescription = "This removes the engine and its saved API key.$deleteDetail")
 }
 
 class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
@@ -104,7 +113,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     }
 
     fun editKey(value: String) { if (!current().busy) local.update { it.copy(apiKey = value, message = null) } }
-    fun revealKey() { local.update { it.copy(keyVisible = !it.keyVisible) } }
+    fun revealKey() { local.update { if (it.phase == SearchEnginePhase.Saving) it else it.copy(keyVisible = !it.keyVisible) } }
     fun selectDefault(value: Boolean) {
         if (!current().busy && current().defaultEngine != engineId && current().engineIds.isNotEmpty()) {
             local.update { it.copy(useAsDefault = value, message = null) }
@@ -134,7 +143,8 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     }
 
     fun delete() {
-        if (current().busy || adding || current().dialog !is SearchEngineDialog.Delete) return
+        val current = current()
+        if (current.busy || adding || current.dialog !is SearchEngineDialog.Delete) return
         mutate { settings.deleteEngine(engineId) }
     }
 
@@ -143,16 +153,25 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     }
 
     private fun mutate(action: suspend () -> Result<Unit, String>) {
-        local.update { it.copy(phase = SearchEnginePhase.Saving, message = null) }
+        val previous = local.value
+        if (previous.phase != SearchEnginePhase.Editing) return
+        val saving = previous.copy(phase = SearchEnginePhase.Saving, message = null)
+        if (!local.compareAndSet(previous, saving)) return
         viewModelScope.launch {
-            action().handleFailure { local.update { state -> state.copy(phase = SearchEnginePhase.Editing, message = it) }; return@launch }
-            clear()
-            local.update { it.copy(phase = SearchEnginePhase.Completed) }
+            val result = action()
+            currentCoroutineContext().ensureActive()
+            local.update { current ->
+                if (current !== saving) current
+                else when (result) {
+                    is Result.Success -> current.clearDraft().copy(phase = SearchEnginePhase.Completed)
+                    is Result.Failure -> current.copy(phase = SearchEnginePhase.Editing, message = result.error)
+                }
+            }
         }
     }
 
     fun clear() {
-        local.update { it.copy(apiKey = "", savedKey = "", useAsDefault = it.savedDefault, keyVisible = false, dialog = SearchEngineDialog.None) }
+        local.update { it.clearDraft() }
     }
 
     override fun onCleared() { clear() }

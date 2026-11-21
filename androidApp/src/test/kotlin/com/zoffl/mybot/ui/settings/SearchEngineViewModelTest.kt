@@ -24,6 +24,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
+import com.zoffl.mybot.ui.settings.search.SearchScreenState
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
@@ -50,8 +51,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 class SearchEngineViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
-    private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
-        SearchEngine("optional", "Optional", false, true, false))
+    private val catalogue = listOf(SearchEngine("free", "Free", false, false), SearchEngine("keyed", "Keyed", true, true),
+        SearchEngine("optional", "Optional", true, false))
     private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
             fixtureSearchCatalogue(catalogue)) }
 
@@ -70,7 +71,6 @@ class SearchEngineViewModelTest {
 
             val updated = model.state.first { it.defaultEngine == "optional" }
             assertEquals(setOf("free", "optional"), updated.engineIds)
-            assertEquals("Optional", updated.engineNames["optional"])
             assertEquals("unsaved draft", updated.apiKey)
             assertEquals("", updated.savedKey)
             assertTrue(updated.useAsDefault)
@@ -231,8 +231,8 @@ class SearchEngineViewModelTest {
         try {
             val list = SearchViewModel(search)
             store.put("list", list)
-            list.state.first { it != Readiness.Loading }
-            assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(list.state.value).state.settings)
+            val loaded = list.state.first { it is SearchScreenState.Loaded }
+            assertTrue(assertIs<SearchScreenState.Loaded>(loaded).engines.isEmpty())
             val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker", picker)
             picker.state.first { !it.busy }
@@ -241,10 +241,9 @@ class SearchEngineViewModelTest {
             store.put("list-again", reenteredList)
             val reenteredPicker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker-again", reenteredPicker)
-            assertTrue(reenteredList.state.value is Readiness.Partial)
+            assertTrue(reenteredList.state.value is SearchScreenState.Loaded)
             val pickerState = reenteredPicker.state.first { !it.busy }
-            assertEquals(catalogue, pickerState.providers)
-            assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(pickerState.search).state.settings)
+            assertEquals(catalogue, pickerState.engines)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -257,9 +256,7 @@ class SearchEngineViewModelTest {
             assertEquals(listOf(catalogue.first()), assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.providers)
             val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker", picker)
-            picker.state.first { !it.busy }
-            assertEquals(setOf("free"), assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.settings.engines)
-            assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.defaultEngine)
+            assertEquals(catalogue.drop(1), picker.state.first { !it.busy }.engines)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

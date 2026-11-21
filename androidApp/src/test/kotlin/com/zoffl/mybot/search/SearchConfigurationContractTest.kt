@@ -9,8 +9,8 @@ import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
 
 class SearchConfigurationContractTest {
-    private val catalogue = listOf(SearchEngine("free", "Free", true, false, false),
-        SearchEngine("keyed", "Keyed", false, true, true), SearchEngine("optional", "Optional", false, true, false))
+    private val catalogue = listOf(SearchEngine("free", "Free", false, false),
+        SearchEngine("keyed", "Keyed", true, true), SearchEngine("optional", "Optional", true, false))
 
     @Test
     fun aDefaultMustBelongToTheConfiguredEngines() {

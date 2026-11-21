@@ -7,6 +7,9 @@ import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import com.zoffl.mybot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
@@ -30,7 +33,16 @@ class DeviceCommandRouter(
             "search-config" -> {
                 deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 if (request.args.isNotEmpty()) return Result.Failure(DeviceError("invalid_arguments", "Search settings do not accept arguments."))
-                search.defaultEngineConfiguration()
+                val selection = search.readDefaultEngine().getOrElse {
+                    return Result.Failure(when (it) {
+                        DefaultSearchEngineFailure.SettingsUnreadable -> DeviceError("search_failed", "Could not read search settings.")
+                        DefaultSearchEngineFailure.DefaultUnavailable -> DeviceError("search_not_configured", "Select a default search engine in Web search settings.")
+                    })
+                }
+                Result.Success(buildJsonObject {
+                    put("engine", selection.id)
+                    selection.apiKey?.let { put("apiKey", it) }
+                })
             }
             "notification" -> {
                 val owner = deviceControl.ownerContext(request.owner).getOrElse { return Result.Failure(it) }

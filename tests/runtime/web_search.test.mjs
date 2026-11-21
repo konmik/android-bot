@@ -7,7 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import providers from '../../agent/.agents/skills/web-search/providers.json' with { type: 'json' };
+import catalogue from '../../agent/.agents/skills/web-search/providers.json' with { type: 'json' };
+import { providers } from '../../agent/.agents/skills/web-search/scripts/providers.mjs';
 import { parseArgs } from '../../agent/.agents/skills/web-search/scripts/search.mjs';
 
 const cli = fileURLToPath(new URL('../../agent/.agents/skills/web-search/scripts/search.mjs', import.meta.url));
@@ -19,6 +20,24 @@ globalThis.fetch = async (input, options) => {
   assert.equal(url.protocol, 'https:');
   assert.equal(options.redirect, 'error');
   assert.equal(options.signal.aborted, false);
+  if (url.hostname === 'api.keenable.ai') {
+    assert.deepEqual(JSON.parse(options.body), { query: process.argv[2], max_results: 5, disable_cards: true });
+    if (url.pathname === '/v1/search/public') {
+      assert.equal(headers.get('X-Keenable-Title'), 'MyPrivateBot');
+      assert.equal(headers.has('X-API-Key'), false);
+    } else {
+      assert.equal(url.pathname, '/v1/search');
+      assert.equal(headers.get('X-API-Key'), 'keenable-key');
+    }
+    return Response.json({ results: [{ title: 'Keenable', url: 'https://example.com', snippet: 'Summary' }] });
+  }
+  if (url.hostname === 'api.mojeek.com') {
+    assert.equal(url.searchParams.get('api_key'), 'fixture + key');
+    return Response.json({ response: { status: 'OK', results: [
+      { title: 'Reflected key URL', url: 'https://example.com/?key=fixture+%2B+key' },
+      { title: 'Mojeek', url: 'https://example.com/', desc: 'A fixture+%2B+key and fixture%20%2B%20key B' },
+    ] } });
+  }
   if (url.hostname === 'api.tavily.com') {
     assert.equal(url.href, 'https://api.tavily.com/search');
     assert.equal(options.method, 'POST');
@@ -42,6 +61,7 @@ globalThis.fetch = async (input, options) => {
     case 'fail': throw new Error('brave-key');
     case 'http error': return Response.json({ error: 'brave-key' }, { status: 401 });
     case 'invalid json': return new Response('brave-key');
+    case 'invalid array': return Response.json([]);
     case 'oversized': return new Response('x'.repeat(1024 * 1024 + 1));
     case 'no results': return Response.json({ type: 'search', web: null });
     case 'cancel':
@@ -72,7 +92,6 @@ async function run(args, socketPath = '') {
 }
 
 test('search CLI fetches current settings and calls the selected provider API', async t => {
-  assert.deepEqual([...providers].sort(), ['braveapi', 'tavily']);
   const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\mybot-search-${randomUUID()}` : path.join(os.tmpdir(), `search-${randomUUID()}.sock`);
   const received = [];
   let settings = { engine: 'braveapi', apiKey: 'brave-key' };
@@ -98,7 +117,7 @@ test('search CLI fetches current settings and calls the selected provider API', 
   assert.deepEqual(JSON.parse(response.stdout), {
     ok: true, result: [{ title: 'Brave [redacted]', url: 'https://example.com', summary: 'A & B \u{1f600} [redacted]' }],
   });
-  for (const query of ['fail', 'http error', 'invalid json', 'oversized']) {
+  for (const query of ['fail', 'http error', 'invalid json', 'invalid array', 'oversized']) {
     const failed = await run([query], socketPath);
     assert.equal(failed.code, 1);
     assert.equal(JSON.parse(failed.stdout).error.code, 'search_failed');
@@ -117,15 +136,73 @@ test('search CLI fetches current settings and calls the selected provider API', 
   const { result } = JSON.parse(afterChange.stdout);
   assert.equal(result.length, 5);
   assert.deepEqual(result[0], { title: 'Tavily 0', url: 'https://example.com/0', summary: 'A & B ' + '\u{1f600}'.repeat(794) });
+  for (const selection of [{ engine: 'keenable' }, { engine: 'keenable', apiKey: 'keenable-key' }]) {
+    settings = selection;
+    const response = await run([query], socketPath);
+    assert.equal(response.code, 0, response.stdout);
+    assert.deepEqual(JSON.parse(response.stdout), {
+      ok: true, result: [{ title: 'Keenable', url: 'https://example.com', summary: 'Summary' }],
+    });
+  }
+  settings = { engine: 'mojeek', apiKey: 'fixture + key' };
+  const mojeek = await run([query], socketPath);
+  assert.equal(mojeek.code, 0, mojeek.stdout);
+  assert.deepEqual(JSON.parse(mojeek.stdout), {
+    ok: true, result: [{ title: 'Mojeek', url: 'https://example.com/', summary: 'A [redacted] and [redacted] B' }],
+  });
   for (const unconfigured of [null, { engine: 'tavily' }, { engine: 'unknown', apiKey: 'private-key' }]) {
     settings = unconfigured;
     const failed = await run([query], socketPath);
     assert.equal(failed.code, 1);
     assert.equal(JSON.parse(failed.stdout).error.code, 'search_not_configured');
   }
-  assert.equal(received.length, 11);
+  assert.equal(received.length, 15);
   for (const { id, ...request } of received) {
     assert.deepEqual(request, { command: 'search-config', owner: 'search-conversation', args: {}, timeoutMs: 10_000 });
+  }
+});
+
+test('every configured search engine has its own direct provider', () => {
+  assert.deepEqual([...catalogue].sort(), Object.keys(providers).sort());
+  for (const engine of catalogue) {
+    const [url] = providers[engine].buildRequest('test + query', 'test-key');
+    assert.equal(url.protocol, 'https:', engine);
+  }
+});
+
+test('restored APIs send the query and key in the provider format', () => {
+  const query = 'test + query';
+  const key = 'fixture + key';
+  const cases = [
+    ['deepseek', 'https://api.deepseek.com/v1/tools/search', 'Authorization', 'Bearer ' + key, { query, count: 5 }],
+    ['exaapi', 'https://api.exa.ai/search', 'X-API-Key', key, { query, numResults: 5, contents: { text: { maxCharacters: 800 } } }],
+    ['jina', 'https://s.jina.ai/search', 'Authorization', 'Bearer ' + key, { q: query, num: 5 }],
+  ];
+  for (const [engine, endpoint, header, value, body] of cases) {
+    const [url, options] = providers[engine].buildRequest(query, key);
+    assert.equal(url.href, endpoint, engine);
+    assert.equal(options.method, 'POST', engine);
+    assert.equal(new Headers(options.headers).get(header), value, engine);
+    assert.deepEqual(JSON.parse(options.body), body, engine);
+  }
+  const [url, options] = providers.mojeek.buildRequest(query, key);
+  assert.equal(url.origin + url.pathname, 'https://api.mojeek.com/search');
+  assert.equal(options.method ?? 'GET', 'GET');
+  assert.deepEqual(Object.fromEntries(url.searchParams), { q: query, t: '5', fmt: 'json', api_key: key });
+});
+
+test('restored APIs normalize their results', () => {
+  const url = 'https://example.com/';
+  const example = { title: 'Example', url, summary: 'Summary' };
+  const cases = [
+    ['deepseek', { results: [example] }, example],
+    ['exaapi', { results: [{ title: 'Example', url, text: 'Summary' }] }, example],
+    ['jina', { data: [{ title: 'Example', url, description: 'Summary' }] }, example],
+    ['keenable', { results: [{ title: 'Example', url, snippet: 'Summary' }] }, example],
+    ['mojeek', { response: { status: 'OK', results: [{ title: 'Example', url, desc: 'Summary' }] } }, example],
+  ];
+  for (const [engine, payload, expected] of cases) {
+    assert.deepEqual(providers[engine].selectResults(payload), [expected], engine);
   }
 });
 

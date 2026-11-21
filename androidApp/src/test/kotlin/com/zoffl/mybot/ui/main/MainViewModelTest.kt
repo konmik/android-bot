@@ -54,7 +54,7 @@ class MainViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
-    private val catalogue = listOf(SearchEngine("free", "Free Engine", true, false, false))
+    private val catalogue = listOf(SearchEngine("free", "Free Engine", false, false))
     private val settings by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
             fixtureSearchCatalogue(catalogue)) }
 

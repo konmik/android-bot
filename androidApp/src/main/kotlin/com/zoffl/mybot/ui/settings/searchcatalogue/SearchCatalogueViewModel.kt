@@ -23,19 +23,32 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-data class SearchCatalogueUiState(val search: SearchState = Readiness.Loading, val query: String = "",
-    val busy: Boolean = true, val message: String? = null, val providers: List<SearchEngine> = emptyList())
+data class SearchCatalogueUiState(val query: String = "", val busy: Boolean = true, val message: String? = null,
+    val engines: List<SearchEngine> = emptyList())
 
-private data class SearchCatalogueLocalState(val query: String = "", val busy: Boolean = true, val message: String? = null,
-    val providers: List<SearchEngine> = emptyList())
+private sealed interface CatalogueLoad {
+    val providers: List<SearchEngine>
 
-private fun searchCatalogueState(search: SearchState, local: SearchCatalogueLocalState) =
-    SearchCatalogueUiState(search, local.query, local.busy, local.message, local.providers)
+    data object ReadingCatalogue : CatalogueLoad { override val providers = emptyList<SearchEngine>() }
+    data class ReadingSettings(override val providers: List<SearchEngine>) : CatalogueLoad
+    data class Loaded(override val providers: List<SearchEngine>) : CatalogueLoad
+    data class SettingsUnavailable(override val providers: List<SearchEngine>) : CatalogueLoad
+}
 
-private fun needsSettings(source: SearchState): Boolean = when (source) {
-    is Readiness.Ready -> false
-    is Readiness.Partial -> source.state.settings == null
-    Readiness.Loading, Readiness.NotSetUp -> true
+private data class SearchCatalogueLocalState(val query: String = "", val load: CatalogueLoad = CatalogueLoad.ReadingCatalogue)
+
+private fun searchCatalogueState(search: SearchState, local: SearchCatalogueLocalState): SearchCatalogueUiState {
+    val saved = when (search) {
+        is Readiness.Ready -> search.state.settings.engines
+        is Readiness.Partial -> search.state.settings?.engines
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val engines = if (saved == null) emptyList() else local.load.providers.filter { engine ->
+        engine.id !in saved && (engine.displayName.contains(local.query, ignoreCase = true) || engine.id.contains(local.query, ignoreCase = true))
+    }
+    val busy = local.load is CatalogueLoad.ReadingCatalogue || local.load is CatalogueLoad.ReadingSettings
+    val message = if (local.load is CatalogueLoad.SettingsUnavailable) "Could not load search engines." else null
+    return SearchCatalogueUiState(local.query, busy, message, engines)
 }
 
 class SearchCatalogueViewModel(
@@ -50,12 +63,10 @@ class SearchCatalogueViewModel(
     init {
         viewModelScope.launch {
             val providers = withContext(ioDispatcher) { catalogue.load() }
-            local.update { it.copy(providers = providers) }
-            val error = "Could not load search engines."
-            val result = if (needsSettings(settings.state.value)) captureResult(error) { settings.load() }.flatMap { it }
-                else Result.Success(Unit)
+            local.update { it.copy(load = CatalogueLoad.ReadingSettings(providers)) }
+            val result = captureResult("Could not load search engines.") { settings.load() }.flatMap { it }
             currentCoroutineContext().ensureActive()
-            local.update { it.copy(busy = false, message = if (result is Result.Failure) error else null) }
+            local.update { it.copy(load = if (result is Result.Failure) CatalogueLoad.SettingsUnavailable(providers) else CatalogueLoad.Loaded(providers)) }
         }
     }
 

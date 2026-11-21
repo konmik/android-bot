@@ -48,10 +48,10 @@ class SearchCatalogueScreenTest {
     @get:Rule val directory = TemporaryFolder()
     private val store = ViewModelStore()
     private val catalogue = listOf(
-        SearchEngine("saved", "Saved engine", true, false, false),
-        SearchEngine("meta-key", "Private catalogue", false, true, true),
-        SearchEngine("optional", "Optional engine", true, true, false),
-        SearchEngine("free", "Free engine", true, false, false),
+        SearchEngine("saved", "Saved engine", false, false),
+        SearchEngine("meta-key", "Private catalogue", true, true),
+        SearchEngine("optional", "Optional engine", true, false),
+        SearchEngine("free", "Free engine", false, false),
     )
 
     @After fun close() { compose.runOnUiThread { store.clear() } }
@@ -112,16 +112,21 @@ class SearchCatalogueScreenTest {
 
     @Test fun initialLoadKeepsSearchAndPublishedEnginesVisible() {
         val source = MutableStateFlow<SearchState>(Readiness.Loading)
+        val loadingSettings = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
         val search = mockk<StoredWebSearch> {
             every { state } returns source
-            coEvery { load() } coAnswers { finish.await(); Result.Success(Unit) }
+            coEvery { load() } coAnswers {
+                loadingSettings.complete(Unit)
+                finish.await()
+                Result.Success(Unit)
+            }
         }
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
 
-        compose.waitUntil { model.state.value.busy && model.state.value.providers.isNotEmpty() }
+        compose.waitUntil { model.state.value.busy && loadingSettings.isCompleted }
         val field = compose.onNodeWithContentDescription("Search engines").assertIsDisplayed()
         val progress = compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
         assertTrue(field.fetchSemanticsNode().boundsInRoot.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)

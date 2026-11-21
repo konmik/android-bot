@@ -50,6 +50,14 @@ class DirectSearchRuntimeTest {
                 import assert from 'node:assert/strict';
                 globalThis.fetch = async (input, options) => {
                   const url = new URL(input);
+                  if (url.origin === 'https://api.keenable.ai') {
+                    assert.equal(url.pathname, '/v1/search/public');
+                    assert.equal(JSON.parse(options.body).query, 'search runtime');
+                    assert.equal(new Headers(options.headers).has('X-API-Key'), false);
+                    return Response.json({results: [
+                      {title: 'Keenable result', url: 'https://example.com/', snippet: 'Fixture summary'},
+                    ]});
+                  }
                   assert.equal(url.origin, 'https://api.search.brave.com');
                   assert.equal(url.pathname, '/res/v1/web/search');
                   assert.equal(url.searchParams.get('q'), 'search runtime');
@@ -61,8 +69,8 @@ class DirectSearchRuntimeTest {
             """.trimIndent())
             val catalogue = SearchEngineCatalogue(app)
             val providers = catalogue.load()
-            assertEquals(setOf("braveapi", "tavily"), providers.map { it.id }.toSet())
-            assertTrue(providers.all { it.requiresKey })
+            assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "mojeek", "tavily"), providers.map { it.id }.toSet())
+            assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
             val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
@@ -73,9 +81,12 @@ class DirectSearchRuntimeTest {
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"
-                val stdout = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
                 val expected = """{"ok":true,"result":[{"title":"Example","url":"https://example.com/","summary":"Fixture summary"}]}"""
-                assertEquals(appJson.parseToJsonElement(expected), appJson.parseToJsonElement(stdout))
+                val braveResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
+                assertEquals(appJson.parseToJsonElement(expected), appJson.parseToJsonElement(braveResult))
+                settings.saveEngine("keenable", "", true).assertSuccess()
+                val keenableResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
+                assertEquals(appJson.parseToJsonElement(expected.replace("Example", "Keenable result")), appJson.parseToJsonElement(keenableResult))
             } finally {
                 device.unregister(owner).join()
             }

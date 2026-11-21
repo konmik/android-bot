@@ -29,6 +29,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.stateful.settings.CredentialStatus
@@ -60,7 +61,7 @@ fun readyProvider(): ProviderState {
 }
 
 fun readySearch(engine: String = "fixture"): SearchState =
-    Readiness.Ready(SearchPreferences(SearchSettings(engines = setOf(engine)), engine))
+    Readiness.Ready(SearchPreferences(SearchSettings(listOf(SearchEngine(engine, engine, false, false))), engine))
 
 class TestComponents(initial: TestComponentState = TestComponentState(), dispatcher: CoroutineDispatcher = Dispatchers.Unconfined) {
     val sessions = MutableStateFlow(ProjectChatsState(chat = initial.chat, projects = initial.projects))

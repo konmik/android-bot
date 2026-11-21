@@ -11,6 +11,7 @@ import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import android.app.Application
 import android.content.res.AssetManager
 
+import com.zoffl.mybot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
@@ -19,7 +20,6 @@ import java.io.File
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -32,11 +32,11 @@ import com.zoffl.mybot.stateful.search.SearchPreferences
 class WebSearchRecoveryTest {
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
-    private val engines = listOf(SearchEngine("free", "Free", true, false, false))
+    private val engines = listOf(SearchEngine("free", "Free", false, false))
 
     @Test fun savedSearchWorksWithoutOpeningTheBundledCatalogue() = runTest(dispatcher) {
         val bundledAssets = mockk<AssetManager> {
-            every { open("search-providers.json") } returns "invalid-json".byteInputStream()
+            every { open("search-providers.json") } returns """["unknown-provider"]""".byteInputStream()
         }
         val app = mockk<Application> {
             every { assets } returns bundledAssets
@@ -46,10 +46,10 @@ class WebSearchRecoveryTest {
         val search = StoredWebSearch(app, dispatcher, catalogue)
         search.saveEngine("braveapi", "saved-key", true).assertSuccess()
         val reopened = StoredWebSearch(app, dispatcher, catalogue)
-        val result = reopened.defaultEngineConfiguration().assertSuccess()
+        val result = reopened.readDefaultEngine().assertSuccess()
 
-        assertEquals("braveapi", result.getValue("engine").jsonPrimitive.content)
-        assertEquals("saved-key", result.getValue("apiKey").jsonPrimitive.content)
+        assertEquals("braveapi", result.id)
+        assertEquals("saved-key", result.apiKey)
         verify(exactly = 0) { bundledAssets.open(any<String>()) }
         assertFailsWith<SerializationException> { catalogue.load() }
     }
@@ -62,9 +62,9 @@ class WebSearchRecoveryTest {
             fixtureSearchCatalogue(engines))
         search.load().assertSuccess()
         file.writeText("""{"engines":["free"]}""")
-        assertEquals("search_not_configured", search.defaultEngineConfiguration().assertFailure().code)
+        assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
         file.writeText(saved)
-        assertEquals("free", search.defaultEngineConfiguration().assertSuccess().getValue("engine").jsonPrimitive.content)
+        assertEquals("free", search.readDefaultEngine().assertSuccess().id)
         assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
     }
 }
