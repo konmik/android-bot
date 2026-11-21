@@ -7,6 +7,7 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionAvailability
@@ -42,19 +43,84 @@ class ProjectSessionRegistryTest {
     @Test
     fun snapshotAndDeletionExcludeOneAnotherUntilTheOwnerReleasesAdmission() = runTest {
         val registry = registry(testScheduler)
-        val captured = CompletableDeferred<Result<Unit, String>>()
-        val backup = async { registry.captureBackup { captured.await() } }
-        runCurrent()
-        try {
-            registry.beginDeletion("/projects/calendar").assertFailure()
-        } finally {
-            captured.complete(Result.Success(Unit))
-        }
-        backup.await().assertSuccess()
+        val first = registry.reserveBackup().assertSuccess()
+        registry.beginDeletion("/projects/calendar").assertFailure()
+        registry.releaseBackup(first)
         registry.beginDeletion("/projects/calendar").assertSuccess()
-        registry.captureBackup { Result.Success(Unit) }.assertFailure()
+        registry.reserveBackup().assertFailure()
         registry.cancelDeletion("/projects/calendar")
-        registry.captureBackup { Result.Success(Unit) }.assertSuccess()
+        val second = registry.reserveBackup().assertSuccess()
+        registry.releaseBackup(first)
+        registry.beginDeletion("/projects/calendar").assertFailure()
+        registry.releaseBackup(second)
+    }
+
+    @Test
+    fun cancellingCaptureReleasesSessionsAndProjectChanges() = runTest {
+        val registry = registry(testScheduler)
+        val location = project("calendar", "/projects/calendar")
+        val session = registry.resolve(location).assertSuccess()
+        val entered = CompletableDeferred<Unit>()
+        val backup = async {
+            val reservation = registry.reserveBackup().assertSuccess()
+            try {
+                entered.complete(Unit)
+                awaitCancellation()
+            } finally {
+                registry.releaseBackup(reservation)
+            }
+        }
+        entered.await()
+        try {
+            session.send(ChatPrompt("Check calendar", emptyList())).assertFailure()
+            registry.resolve(project("notes", "/projects/notes")).assertFailure()
+            registry.reserveProjectChange().assertFailure()
+        } finally {
+            backup.cancel()
+            backup.join()
+        }
+        registry.releaseProjectChange(registry.reserveProjectChange().assertSuccess())
+        session.open().assertSuccess()
+        registry.reserveBackup().assertFailure()
+    }
+
+    @Test
+    fun captureRejectsOngoingProjectChangesAndClosingWorkers() = runTest {
+        val closing = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val registry = registry(testScheduler) {
+            closing.complete(Unit)
+            release.await()
+            Result.Success(Unit)
+        }
+        val change = registry.reserveProjectChange().assertSuccess()
+        registry.reserveBackup().assertFailure()
+        registry.releaseProjectChange(change)
+        val location = project("notes", "/projects/notes")
+        registry.resolve(location).assertSuccess().open().assertSuccess()
+        val unload = async { registry.unloadAll() }
+        closing.await()
+        try {
+            registry.reserveBackup().assertFailure()
+        } finally {
+            release.complete(Unit)
+        }
+        unload.await().assertSuccess()
+        registry.releaseBackup(registry.reserveBackup().assertSuccess())
+    }
+
+    @Test
+    fun shutdownWaitsForCaptureToReleaseAnIdleSession() = runTest {
+        val registry = registry(testScheduler)
+        val location = project("calendar", "/projects/calendar")
+        registry.resolve(location).assertSuccess()
+        val capture = registry.reserveBackup().assertSuccess()
+        val shutdown = async { registry.unloadAll() }
+        runCurrent()
+        assertFalse(shutdown.isCompleted)
+        registry.releaseBackup(capture)
+        shutdown.await().assertSuccess()
+        assertFalse(registry.state.value.available)
     }
 
     @Test

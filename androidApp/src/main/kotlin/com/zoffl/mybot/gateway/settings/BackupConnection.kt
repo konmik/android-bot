@@ -14,7 +14,7 @@ data class BackupConnection(
         port.toIntOrNull() !in 1..65535 -> "Enter a backup port between 1 and 65535."
         username.isBlank() || username.any { it.isISOControl() } -> "Enter a backup username."
         password.isBlank() -> "Enter a backup password."
-        !folder.startsWith('/') || folder.any { it.isISOControl() } -> "Enter an absolute backup folder starting with /."
+        !folder.startsWith('/') || folder.any { it.isISOControl() } || ".." in folder.split('/') -> "Enter an absolute backup folder starting with /."
         else -> null
     }
 }

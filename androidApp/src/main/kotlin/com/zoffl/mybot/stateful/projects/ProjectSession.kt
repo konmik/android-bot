@@ -134,6 +134,7 @@ class ProjectSession(
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
+    private val backupOwner = Any()
     private val turns = Mutex()
     private val scheduledJobs = linkedMapOf<String, Job>()
     private val finishedRuns = linkedMapOf<String, Result<String?, String>>()
@@ -161,7 +162,29 @@ class ProjectSession(
 
     private fun snapshot() = projectSessionState(location, local.value, loaded.value?.session?.state?.value)
 
-    suspend fun importImage(uri: Uri): Result<ChatImage, String> = images.import(location.id, uri)
+    fun reserveBackup(): Boolean {
+        if (!gate.tryLock(backupOwner)) return false
+        val current = local.value
+        if (current.closing || current.scheduled > 0 || current.historyRequests > 0 || current.control != null ||
+            current.pending?.let { it.requestId == null } == true || loaded.value?.session?.permitsBackup() == false) {
+            releaseBackup()
+            return false
+        }
+        return true
+    }
+
+    fun releaseBackup() = gate.unlock(backupOwner)
+
+    private suspend fun <T> withAdmission(block: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatcher) {
+        if (gate.holdsLock(backupOwner)) Result.Failure("A project backup is being captured.") else block()
+    }
+
+    suspend fun importImage(uri: Uri): Result<ChatImage, String> = withAdmission {
+        gate.withLock {
+            available().getOrElse { return@withLock Result.Failure(it) }
+            images.import(location.id, uri)
+        }
+    }
 
     private suspend fun awaitPublished() {
         state.first { it == snapshot() }
@@ -216,7 +239,7 @@ class ProjectSession(
         return Result.Success(session)
     }
 
-    suspend fun open(): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun open(): Result<Unit, String> = withAdmission {
         val result = gate.withLock {
             ensureLoaded().getOrElse { return@withLock Result.Failure(it) }
             touch()
@@ -226,7 +249,7 @@ class ProjectSession(
         result
     }
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = withAdmission {
         val result = gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
             if (prompt.text.isBlank() && prompt.images.isEmpty()) return@withLock Result.Failure("Enter a message or attach an image.")
@@ -250,7 +273,7 @@ class ProjectSession(
         result
     }
 
-    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = withAdmission {
         gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
             if (local.value.control != null) return@withLock Result.Failure("The chat control is in progress.")
@@ -259,22 +282,22 @@ class ProjectSession(
         }
     }
 
-    suspend fun control(action: ChatControl): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun control(action: ChatControl): Result<Unit, String> = withAdmission {
         val session = gate.withLock {
-            available().getOrElse { return@withContext Result.Failure(it) }
-            if (action == ChatControl.Clear) ensureLoaded().getOrElse { return@withContext Result.Failure(it) }
-            else loaded.value?.session ?: return@withContext Result.Failure("The conversation is not running.")
+            available().getOrElse { return@withAdmission Result.Failure(it) }
+            if (action == ChatControl.Clear) ensureLoaded().getOrElse { return@withAdmission Result.Failure(it) }
+            else loaded.value?.session ?: return@withAdmission Result.Failure("The conversation is not running.")
         }
         if (action == ChatControl.Clear) session.state.first { it.terminal || it.chat.phase != ChatPhase.Starting }
         val request = gate.withLock {
-            available().getOrElse { return@withContext Result.Failure(it) }
+            available().getOrElse { return@withAdmission Result.Failure(it) }
             val current = local.value
-            if (loaded.value?.session !== session || current.closing) return@withContext Result.Failure("The conversation changed.")
-            if (current.control != null) return@withContext Result.Failure("The chat control is in progress.")
+            if (loaded.value?.session !== session || current.closing) return@withAdmission Result.Failure("The conversation changed.")
+            if (current.control != null) return@withAdmission Result.Failure("The chat control is in progress.")
             if (action == ChatControl.Clear && (current.scheduled > 0 || current.pending?.requestId == null && current.pending != null)) {
-                return@withContext Result.Failure("The conversation has queued work.")
+                return@withAdmission Result.Failure("The conversation has queued work.")
             }
-            val accepted = session.requestControl(action).getOrElse { return@withContext Result.Failure(it) }
+            val accepted = session.requestControl(action).getOrElse { return@withAdmission Result.Failure(it) }
             local.update { it.copy(control = ControlRequest(accepted, action)) }
             accepted
         }
@@ -298,16 +321,16 @@ class ProjectSession(
         result
     }
 
-    suspend fun loadOlder(): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun loadOlder(): Result<Unit, String> = withAdmission {
         var reserved = false
         try {
             val session = gate.withLock {
-                available().getOrElse { return@withContext Result.Failure(it) }
-                if (local.value.control != null) return@withContext Result.Failure("The chat control is in progress.")
-                if (local.value.activeTurn != null) return@withContext Result.Failure("A scheduled turn is running.")
+                available().getOrElse { return@withAdmission Result.Failure(it) }
+                if (local.value.control != null) return@withAdmission Result.Failure("The chat control is in progress.")
+                if (local.value.activeTurn != null) return@withAdmission Result.Failure("A scheduled turn is running.")
                 local.update { it.copy(historyRequests = it.historyRequests + 1) }
                 reserved = true
-                ensureLoaded().getOrElse { return@withContext Result.Failure(it) }
+                ensureLoaded().getOrElse { return@withAdmission Result.Failure(it) }
             }
             session.state.first { it.terminal || it.chat.phase != ChatPhase.Starting }
             gate.withLock {
@@ -320,12 +343,12 @@ class ProjectSession(
         }
     }
 
-    suspend fun runScheduled(runId: String, prompt: String): Result<String?, String> = withContext(dispatcher) {
+    suspend fun runScheduled(runId: String, prompt: String): Result<String?, String> = withAdmission {
         val caller = currentCoroutineContext().job
         gate.withLock {
-            available().getOrElse { return@withContext Result.Failure(it) }
-            finishedRuns[runId]?.let { return@withContext it }
-            if (scheduledJobs.containsKey(runId)) return@withContext Result.Failure("The scheduled turn is already running.")
+            available().getOrElse { return@withAdmission Result.Failure(it) }
+            finishedRuns[runId]?.let { return@withAdmission it }
+            if (scheduledJobs.containsKey(runId)) return@withAdmission Result.Failure("The scheduled turn is already running.")
             scheduledJobs[runId] = caller
             local.update { it.copy(scheduled = scheduledJobs.size) }
         }

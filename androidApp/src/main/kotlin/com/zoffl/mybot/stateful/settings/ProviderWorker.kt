@@ -5,6 +5,7 @@ import com.zoffl.mybot.gateway.settings.ProviderEvent
 import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.ProviderCommand
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -88,6 +89,7 @@ class ProviderWorker(
     private val host: AgentHostGateway,
     private val idleTimeout: ProviderIdleTimeout,
     private val sessions: ProjectChats,
+    private val registry: ProjectSessionRegistry,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val operations = Mutex()
@@ -143,7 +145,12 @@ class ProviderWorker(
             val registered = deviceControl.register(DisplayPolicy.VirtualOnly, requestContext.cwd)
             owner = registered
             val transport = withContext(NonCancellable) {
-                host.open(id, requestContext.cwd, registered, settings = true).also { if (it is Result.Success) acquired = it.value }
+                val reservation = registry.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
+                try {
+                    host.open(id, requestContext.cwd, registered, settings = true).also { if (it is Result.Success) acquired = it.value }
+                } finally {
+                    registry.releaseProjectChange(reservation)
+                }
             }.getOrElse { currentCoroutineContext().ensureActive(); return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
             val resource = transport

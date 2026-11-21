@@ -26,6 +26,10 @@ class ProjectStore(context: Context, private val storage: AgentStorage) {
 
     fun load(): Result<ProjectsState, String> {
         storage.prepare { Result.Success(Unit) }.getOrElse { return Result.Failure(it) }
+        return saved()
+    }
+
+    fun saved(): Result<ProjectsState, String> {
         return captureResult({ it.message ?: "Could not read projects." }) {
             val items = appJson.decodeFromString<List<Project>>(preferences.getString("items", "[]") ?: "[]")
             ProjectsState(items.map { it.copy(sessionId = it.sessionId?.takeIf { id -> id.isNotBlank() }) }, preferences.getString("selected-folder", null))

@@ -105,6 +105,17 @@ class ConversationSession(
         state.first { it == conversationState(local.value, device.state.value) }
     }
 
+    fun permitsBackup(): Boolean {
+        val current = local.value
+        return when (val status = current.status) {
+            ConversationStatus.Starting, ConversationStatus.Closing -> false
+            is ConversationStatus.Closed -> status.result is Result.Success
+            ConversationStatus.Active -> current.chat.phase == ChatPhase.Ready && !current.chat.agentBusy &&
+                current.chat.activity == PiActivity.Idle && !current.chat.loadingHistory && current.chat.pendingControl == null &&
+                current.submission == null && current.steering == null
+        }
+    }
+
     private fun canSend(state: ConversationState): Boolean =
         state.status == ConversationStatus.Active && state.chat.phase == ChatPhase.Ready && !state.chat.agentBusy &&
             !state.chat.loadingHistory && state.chat.pendingControl == null

@@ -270,7 +270,14 @@ class ScheduleTasks(
             val output = conversation.runScheduled(run.id, action.prompt).getOrElse { return Result.Failure(it) }
             Result.Success("completed" to output?.takeLast(16384))
         }
-        is TaskAction.Shell -> shell(task, action.command)
+        is TaskAction.Shell -> {
+            val reservation = conversations.reserveProjectChange().getOrElse { return Result.Failure(it) }
+            try {
+                shell(task, action.command)
+            } finally {
+                conversations.releaseProjectChange(reservation)
+            }
+        }
         is TaskAction.AndroidIntent -> {
             validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
             currentCoroutineContext().ensureActive()

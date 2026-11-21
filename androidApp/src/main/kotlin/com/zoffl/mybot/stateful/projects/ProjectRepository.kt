@@ -23,11 +23,12 @@ class StoredProjectRepository(
     identityStore: ChatIdentityStore,
     storage: AgentStorage,
     private val dispatcher: CoroutineDispatcher,
+    private val registry: ProjectSessionRegistry,
 ) {
-    private val folders = FolderSessionIds(storage.sessions)
+    private val folders by lazy { FolderSessionIds(storage.sessions) }
     private val gate = Mutex()
     private val loaded = store.load()
-    private val chatSessionId = identityStore.current()
+    private val chatSessionId by lazy { identityStore.current() }
     private val mutableState = MutableStateFlow<ProjectsState>(when (val result = loaded) {
         is Result.Success -> result.value
         is Result.Failure -> ProjectsState(error = result.error)
@@ -40,73 +41,72 @@ class StoredProjectRepository(
         return Result.Success(Unit)
     }
 
-    suspend fun create(name: String, folder: String): Result<Project, String> = withContext(dispatcher) {
-        gate.withLock {
-            initialized().getOrElse { return@withLock Result.Failure(it) }
-            val current = state.value
-            val project = store.create(name, folder, current).getOrElse { return@withLock Result.Failure(it) }
-            when (val saved = save(current.copy(projects = current.projects + project))) {
-                is Result.Success -> Result.Success(project)
-                is Result.Failure -> {
-                    val removed = store.deleteDirectory(project)
-                    Result.Failure(saved.error + if (removed is Result.Failure) " ${removed.error}" else "")
-                }
+    private suspend fun <T> change(operation: () -> Result<T, String>): Result<T, String> {
+        val reservation = registry.reserveProjectChange().getOrElse { return Result.Failure(it) }
+        return try {
+            withContext(dispatcher) { gate.withLock { operation() } }
+        } finally {
+            registry.releaseProjectChange(reservation)
+        }
+    }
+
+    suspend fun create(name: String, folder: String): Result<Project, String> = change {
+        initialized().getOrElse { return@change Result.Failure(it) }
+        val current = state.value
+        val project = store.create(name, folder, current).getOrElse { return@change Result.Failure(it) }
+        when (val saved = save(current.copy(projects = current.projects + project))) {
+            is Result.Success -> Result.Success(project)
+            is Result.Failure -> {
+                val removed = store.deleteDirectory(project)
+                Result.Failure(saved.error + if (removed is Result.Failure) " ${removed.error}" else "")
             }
         }
     }
 
     fun project(folder: String): Result<Project, String> {
-        initialized().getOrElse { return Result.Failure(it) }
+        if (loaded is Result.Failure) return loaded
         return state.value.projects.firstOrNull { it.folder == folder }?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
     }
 
-    suspend fun checkDirectory(project: Project): Result<Unit, String> = withContext(dispatcher) {
-        store.checkedDirectory(project).getOrElse { return@withContext Result.Failure(it) }
+    suspend fun checkDirectory(project: Project): Result<Unit, String> = change {
+        store.checkedDirectory(project).getOrElse { return@change Result.Failure(it) }
         folders.within(project.cwd).map { }
     }
 
-    suspend fun remove(project: Project): Result<Unit, String> = withContext(dispatcher) {
-        gate.withLock {
-            initialized().getOrElse { return@withLock Result.Failure(it) }
-            if (state.value.projects.none { it.folder == project.folder }) return@withLock Result.Failure("Unknown project.")
-            store.deleteDirectory(project).getOrElse { return@withLock Result.Failure(it) }
-            folders.removeDirectory(project.cwd).getOrElse { return@withLock Result.Failure(it) }
-            val current = state.value
-            save(current.copy(projects = current.projects.filter { it.folder != project.folder }, selectedFolder = current.selectedFolder.takeUnless { it == project.folder }))
-        }
+    suspend fun remove(project: Project): Result<Unit, String> = change {
+        initialized().getOrElse { return@change Result.Failure(it) }
+        if (state.value.projects.none { it.folder == project.folder }) return@change Result.Failure("Unknown project.")
+        store.deleteDirectory(project).getOrElse { return@change Result.Failure(it) }
+        folders.removeDirectory(project.cwd).getOrElse { return@change Result.Failure(it) }
+        val current = state.value
+        save(current.copy(projects = current.projects.filter { it.folder != project.folder }, selectedFolder = current.selectedFolder.takeUnless { it == project.folder }))
     }
 
-    suspend fun select(folder: String?): Result<SessionLocation, String> = withContext(dispatcher) {
-        gate.withLock {
-            initialized().getOrElse { return@withLock Result.Failure(it) }
-            val current = state.value
-            val assigned = folder?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
-                ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
-            if (assigned != null) store.directory(assigned).getOrElse { return@withLock Result.Failure(it) }
-            save(current.copy(selectedFolder = folder, projects = current.projects.map { if (it.folder == folder && assigned != null) assigned else it }))
-                .getOrElse { return@withLock Result.Failure(it) }
-            location(assigned)
-        }
+    suspend fun select(folder: String?): Result<SessionLocation, String> = change {
+        initialized().getOrElse { return@change Result.Failure(it) }
+        val current = state.value
+        val assigned = folder?.let { project(it).getOrElse { message -> return@change Result.Failure(message) } }
+            ?.let { it.copy(sessionId = it.sessionId ?: UUID.randomUUID().toString()) }
+        if (assigned != null) store.directory(assigned).getOrElse { return@change Result.Failure(it) }
+        save(current.copy(selectedFolder = folder, projects = current.projects.map { if (it.folder == folder && assigned != null) assigned else it }))
+            .getOrElse { return@change Result.Failure(it) }
+        location(assigned)
     }
 
-    suspend fun selectedLocation(): Result<SessionLocation, String> = withContext(dispatcher) {
-        gate.withLock {
-            initialized().getOrElse { return@withLock Result.Failure(it) }
-            val selected = state.value.selectedFolder?.let { project(it).getOrElse { message -> return@withLock Result.Failure(message) } }
-            assign(selected)
-        }
+    suspend fun selectedLocation(): Result<SessionLocation, String> = change {
+        initialized().getOrElse { return@change Result.Failure(it) }
+        val selected = state.value.selectedFolder?.let { project(it).getOrElse { message -> return@change Result.Failure(message) } }
+        assign(selected)
     }
 
-    suspend fun forDirectory(cwd: String): Result<SessionLocation, String> = withContext(dispatcher) {
-        gate.withLock {
-            initialized().getOrElse { return@withLock Result.Failure(it) }
-            if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return@withLock Result.Failure("Invalid conversation folder.")
-            val directory = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
-            if (directory == OPEN_CHAT_CWD) return@withLock location(null)
-            val project = state.value.projects.firstOrNull { directory == it.cwd }
-            if (project != null) return@withLock assign(project)
-            Result.Success(SessionLocation(folders.forDirectory(directory).getOrElse { return@withLock Result.Failure(it) }, directory, ConversationOrigin.Bot))
-        }
+    suspend fun forDirectory(cwd: String): Result<SessionLocation, String> = change {
+        initialized().getOrElse { return@change Result.Failure(it) }
+        if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) return@change Result.Failure("Invalid conversation folder.")
+        val directory = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
+        if (directory == OPEN_CHAT_CWD) return@change location(null)
+        val project = state.value.projects.firstOrNull { directory == it.cwd }
+        if (project != null) return@change assign(project)
+        Result.Success(SessionLocation(folders.forDirectory(directory).getOrElse { return@change Result.Failure(it) }, directory, ConversationOrigin.Bot))
     }
 
     private fun assign(project: Project?): Result<SessionLocation, String> {

@@ -1,10 +1,14 @@
 package com.zoffl.mybot.backup
 
+import android.app.Application
 import android.util.AtomicFile
-import org.junit.After
-import org.junit.Before
+import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.JSch
-import io.mockk.unmockkConstructor
+import com.jcraft.jsch.Session
+import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupFiles
+import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
@@ -15,7 +19,10 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -31,19 +38,17 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.backup.ProjectBackup
-import com.zoffl.mybot.gateway.backup.SessionBackup
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import io.mockk.mockk
+import io.mockk.every
+import io.mockk.verify
+import io.mockk.verifyOrder
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = SessionBackupSftpTest.BackupApplication::class)
+@Config(application = Application::class)
 class ProjectBackupBehaviorTest {
-    @Before
-    fun prepareSftpMock() { mockSftpConnection(RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication) }
-
-    @After
-    fun releaseSftpMock() { unmockkConstructor(JSch::class) }
-
     @Test
     fun backingUpAColdWorkspaceUsesTheSavedDestinationAndItsStableChatIdentity() = runTest {
         val fixture = Fixture(testScheduler)
@@ -51,12 +56,15 @@ class ProjectBackupBehaviorTest {
         val source = File(fixture.storage.workspace, "notes.txt").apply { writeText("Keep these notes") }
         val identity = fixture.identities.current().assertSuccess()
         val name = fixture.backup.run().assertSuccess()
-        assertEquals(setOf(name), fixture.app.remote.files.keys)
-        assertEquals(2222, fixture.app.remote.port)
-        assertEquals("/archives", fixture.app.remote.folder)
+        verify { fixture.ssh.getSession("backup-user", "backup.example.test", 2222) }
+        verifyOrder {
+            fixture.channel.cd("/archives")
+            fixture.channel.put(".$name.part")
+            fixture.channel.rename(".$name.part", name)
+        }
         var metadata: String? = null
         var notes: String? = null
-        ZipInputStream(ByteArrayInputStream(fixture.app.remote.files.getValue(name))).use { archive ->
+        ZipInputStream(ByteArrayInputStream(fixture.upload.toByteArray())).use { archive ->
             while (true) {
                 val entry = archive.nextEntry ?: break
                 when (entry.name) {
@@ -76,25 +84,122 @@ class ProjectBackupBehaviorTest {
         val fixture = Fixture(testScheduler)
         File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
         assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
-        assertTrue(fixture.app.remote.operations.isEmpty())
+        verify(exactly = 0) { fixture.ssh.getSession(any(), any(), any()) }
         assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
         fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
+        val name = fixture.backup.run().assertSuccess()
+        verify(exactly = 1) { fixture.channel.rename(".$name.part", name) }
+    }
+
+    @Test
+    fun failedPublicationRemovesThePartialUploadAndPreservesTheFirstFailure() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
+        every { fixture.channel.rename(any(), any()) } throws IOException("rename failed")
+        every { fixture.channel.rm(any()) } throws IOException("remove failed")
+        assertEquals("rename failed", fixture.backup.run().assertFailure())
+        verify(exactly = 1) { fixture.channel.rm(match { it.endsWith(".part") }) }
+        assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
+    }
+
+    @Test
+    fun cancellationDuringTransferRemovesBothTemporaryFilesBeforePublication() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
+        val transfer = async(start = CoroutineStart.LAZY) { fixture.backup.run() }
+        every { fixture.channel.put(any<String>()) } answers {
+            transfer.cancel()
+            fixture.upload
+        }
+        transfer.start()
+        transfer.join()
+        assertTrue(transfer.isCancelled)
+        verify(exactly = 0) { fixture.channel.rename(any(), any()) }
+        verify(exactly = 1) { fixture.channel.rm(any()) }
+        assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
+    }
+
+    @Test
+    fun requiredLocalCleanupCanFailAfterPublication() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
+        val archive = File.createTempFile("backup-", ".zip", fixture.app.cacheDir)
+        try {
+            val files = mockk<BackupFiles> {
+                every { create() } returns Result.Success(archive)
+                every { remove(archive) } returns Result.Failure("Could not remove the backup file.")
+            }
+            assertEquals("Could not remove the backup file.", fixture.backupUsing(files).run().assertFailure())
+            verify(exactly = 1) { fixture.channel.rename(".${archive.name}.part", archive.name) }
+        } finally {
+            assertTrue(archive.delete())
+        }
+    }
+
+    @Test
+    fun reopeningTransportRemembersTheKeyForTheSavedEndpoint() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
         fixture.backup.run().assertSuccess()
-        assertEquals(1, fixture.app.remote.files.size)
+        val file = File(fixture.app.noBackupFilesDir, "backup-known-hosts")
+        val original = "backup.example.test ssh-ed25519 ${fixture.key.key}\n"
+        assertEquals(original, file.readText())
+        val reopened = Fixture(testScheduler)
+        reopened.backup.run().assertSuccess()
+        verify { reopened.session.setConfig("StrictHostKeyChecking", "yes") }
+        verify { reopened.session.setConfig("PreferredAuthentications", "password,keyboard-interactive") }
+        assertEquals(original, file.readText())
+    }
+
+    @Test
+    fun existingOpenSshTrustRejectsAChangedServerKeyBeforeUploading() = runTest {
+        val fixture = Fixture(testScheduler)
+        fixture.settings.save(BackupConnection("backup.example.test", "2222", "user", "secret", "/")).assertSuccess()
+        val known = File(fixture.app.noBackupFilesDir, "backup-known-hosts")
+        val original = "[backup.example.test]:2222 ssh-ed25519 ${fixture.key.key}\n"
+        known.writeText(original)
+        every { fixture.session.hostKey } returns serverKey(2)
+        assertEquals("The backup server key changed.", fixture.backup.run().assertFailure())
+        verify { fixture.session.setConfig("StrictHostKeyChecking", "yes") }
+        verify(exactly = 0) { fixture.session.openChannel("sftp") }
+        assertEquals(original, known.readText())
     }
 
     private class Fixture(scheduler: TestCoroutineScheduler) {
-        val app = RuntimeEnvironment.getApplication() as SessionBackupSftpTest.BackupApplication
+        val app: Application = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val store = ProjectStore(app, storage)
         val identities = ChatIdentityStore(app)
         val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
         private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())
-        val backup = ProjectBackup(store, identities, SessionBackup(app, dispatcher), settings, dispatcher, sessions)
+        val upload = ByteArrayOutputStream()
+        val key = serverKey(1)
+        val channel = mockk<ChannelSftp>(relaxUnitFun = true) {
+            every { put(any<String>()) } returns upload
+        }
+        val session = mockk<Session>(relaxUnitFun = true) {
+            every { hostKey } returns key
+            every { openChannel("sftp") } returns channel
+        }
+        private val trust = JSch()
+        val ssh = mockk<JSch> {
+            every { setKnownHosts(any<InputStream>()) } answers { trust.setKnownHosts(firstArg<InputStream>()) }
+            every { hostKeyRepository } answers { trust.hostKeyRepository }
+            every { getSession(any(), any(), any()) } returns session
+        }
+        fun backupUsing(files: BackupFiles) = ProjectBackup(settings, sessions, files,
+            BackupArchive(app, storage, store, identities, dispatcher), BackupSftp(app, ssh, dispatcher), dispatcher)
+        val backup = backupUsing(BackupFiles(app))
 
         init {
             storage.prepare { Result.Success(Unit) }.assertSuccess()
         }
     }
+}
+
+private fun serverKey(value: Byte): HostKey {
+    val type = "ssh-ed25519".encodeToByteArray()
+    val wire = byteArrayOf(0, 0, 0, type.size.toByte()) + type + byteArrayOf(0, 0, 0, 32) + ByteArray(32) { value }
+    return HostKey("backup.example.test", wire)
 }

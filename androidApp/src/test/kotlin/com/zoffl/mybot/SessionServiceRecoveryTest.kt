@@ -179,7 +179,6 @@ class SessionServiceRecoveryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
-        val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage, dispatcher)
         val workers = mutableMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
         val owners = mutableMapOf<AgentWorkerId, String>()
         val device = DeviceTestOwners(dispatcher).deviceControl
@@ -212,6 +211,7 @@ class SessionServiceRecoveryTest {
             }
         }
         val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
+        val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage, dispatcher, registry)
         val chats = ProjectChats(repository, registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {

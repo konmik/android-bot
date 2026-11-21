@@ -6,7 +6,10 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 
 import android.app.Application
-import com.zoffl.mybot.gateway.backup.SessionBackup
+import com.jcraft.jsch.JSch
+import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupFiles
+import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -56,7 +59,10 @@ fun sharedModule() = module {
     singleOf(::SearchEngineNames)
     singleOf(::SearchProcess)
     singleOf(::StoredWebSearch)
-    singleOf(::SessionBackup)
+    singleOf(::JSch)
+    singleOf(::BackupArchive)
+    singleOf(::BackupFiles)
+    singleOf(::BackupSftp)
     singleOf(::ScreenCredentials)
     singleOf(::ScreenStatus)
     singleOf(::ScreenUnlockService)

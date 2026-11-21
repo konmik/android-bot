@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
@@ -132,7 +133,8 @@ class ProviderInitializationTest {
                 awaitCancellation()
                 Unit
             } }; wait(900_000) } },
-            mockk<ProjectChats> { coEvery { this@mockk.providerContext() } returns Result.Success(ProviderContext()) })
+            mockk<ProjectChats> { coEvery { this@mockk.providerContext() } returns Result.Success(ProviderContext()) },
+            ProjectSessionRegistry(mockk(), dispatcher, mockk()))
         val client = ProviderModelsClient(catalogs, worker, ProviderCatalogCommands(worker), dispatcher)
         try {
             assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)

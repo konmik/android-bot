@@ -9,6 +9,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -116,6 +117,8 @@ class ProjectRepositoryTest {
         val store = mockk<ProjectStore> { every { load() } returns loaded }
         private val identity = mockk<ChatIdentityStore> { every { current() } returns Result.Success("workspace-session") }
         private val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
-        val repository = StoredProjectRepository(store, identity, storage, StandardTestDispatcher(scheduler))
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        private val registry = ProjectSessionRegistry(mockk(), dispatcher, mockk())
+        val repository = StoredProjectRepository(store, identity, storage, dispatcher, registry)
     }
 }

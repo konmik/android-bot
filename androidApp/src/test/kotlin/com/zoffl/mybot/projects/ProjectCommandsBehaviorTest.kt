@@ -308,7 +308,7 @@ class ProjectCommandsBehaviorTest {
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
-            repository = StoredProjectRepository(store, ChatIdentityStore(app), storage, dispatcher)
+            repository = StoredProjectRepository(store, ChatIdentityStore(app), storage, dispatcher, registry)
             sessions = ProjectChats(repository, registry, dispatcher)
             manager = ProjectManager(sessions, registry, repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 val cwd = firstArg<String>()
