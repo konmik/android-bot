@@ -32,11 +32,10 @@ test("retry status retains its reason, attempt and remaining delay", () => {
 test("committed tool output is not duplicated when the session becomes idle", () => {
   const tool = { role: "toolResult", content: "done" };
   const event = snapshot({ conversation: { entries: [{ model: [tool] }], docs: {
-    "pi.live": { tools: [{ entry: "committed", output: "done" }] }, "pi.agent": { thinkingLevel: "high" },
+    "pi.live": { tools: [{ entry: "committed", output: "done" }] },
   } } });
   assert.deepEqual(event.data.messages.map(({ id, ...message }) => message), [tool]);
   assert.equal(event.data.isStreaming, false);
-  assert.equal(event.data.thinkingLevel, "high");
 });
 
 function historyView(count) {

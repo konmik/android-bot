@@ -85,6 +85,7 @@ data class ChatTopBarState(
     val activity: PiActivity = PiActivity.Idle,
     val activityMessage: String? = null,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
+    val modelName: String? = null,
 )
 
 data class ChatHistoryState(
@@ -228,6 +229,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             activity = conversation.activity,
             activityMessage = conversation.activityMessage,
             thinkingLevel = conversation.thinkingLevel,
+            modelName = conversation.modelName,
         ),
         history = ChatHistoryState(
             cwd = conversation.cwd,

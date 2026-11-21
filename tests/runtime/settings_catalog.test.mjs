@@ -6,7 +6,6 @@ import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { createModelRuntime } from "../../scripts/runtime/environment/models.mjs";
 import { settingsWorker } from "../../scripts/runtime/environment/settings.mjs";
 
 function deferred() {
@@ -128,7 +127,7 @@ async function fixture() {
     return waitFor(() => events.find(event => event.type === "response" && event.id === id));
   };
   return {
-    state, events, command, waitFor, api,
+    state, events, command, waitFor,
     dispatch(type, fields = {}) { input.emit("line", JSON.stringify({ type, ...fields })); },
     async close() {
       try {
@@ -631,11 +630,12 @@ test("runtime lookup and availability expose image models and reject text-only s
   const worker = await fixture();
   try {
     worker.state.models.push({ provider: "native", id: "text-only", name: "Text only", input: ["text"] });
-    const runtime = await createModelRuntime(worker.api);
+    const runtime = worker.state.runtime;
     assert.deepEqual(runtime.getModels().map(model => model.id), ["first", "second"]);
     assert.deepEqual((await runtime.getAvailable()).map(model => model.id), ["first", "second"]);
     assert.deepEqual(runtime.getAvailableSnapshot().map(model => model.id), ["first", "second"]);
     assert.equal(runtime.getModel("native", "first").id, "first");
+    assert.equal(runtime.getModelName("native", "text-only"), "Text only");
     assert.throws(() => runtime.getModel("native", "text-only"), /supporting images/);
     assert.equal(runtime.getModel("native", "missing"), undefined);
   } finally { await worker.close(); }

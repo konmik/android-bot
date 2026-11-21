@@ -6,22 +6,26 @@ function fixture(busy = true) {
   const settled = Promise.withResolvers();
   const context = {};
   const events = [];
-  const view = { value: { entries: [], docs: {
-    "pi.live": busy ? { run: "run" } : {}, "pi.agent": { model: { provider: "provider", modelId: "model" } },
-  } } };
+  const agent = { model: { provider: "provider", modelId: "model" }, thinkingLevel: "off" };
+  const view = { value: { entries: [], docs: { "pi.live": busy ? { run: "run" } : {} } } };
   const conversation = {
     watch: mock.fn(async () => ({ value: structuredClone(view.value), stop: mock.fn(async () => ({ kind: "stopped" })) })),
+    agent: mock.fn(async () => structuredClone(agent)),
     context: mock.fn(async () => ({ entries: view.value.entries })),
     submit: mock.fn(async () => ({ wait: mock.fn(() => settled.promise) })),
     abort: mock.fn(async () => { view.value.docs["pi.live"] = {}; }),
     reset: mock.fn(async () => { view.value.entries = []; }),
-    configure: mock.fn(async () => {}),
+    configure: mock.fn(async change => { Object.assign(agent, change); }),
   };
   const images = { prompt: mock.fn((text, images) => images?.length ? [{ type: "text", text }, ...images] : text), messages: mock.fn(messages => messages) };
-  const runtime = { refresh: mock.fn(async () => {}), getModel: mock.fn(() => ({ input: ["text", "image"] })) };
+  const runtime = {
+    refresh: mock.fn(async () => {}),
+    getModel: mock.fn(() => ({ input: ["text", "image"] })),
+    getModelName: mock.fn((provider, modelId) => `${provider}/${modelId} display name`),
+  };
   const durable = { conversation, context, view, reset: mock.fn(() => conversation.reset(undefined, context)) };
   const commands = new ConversationCommands(durable, images, runtime, event => events.push(event), error => events.push({ type: "fatal", error: error.message }));
-  return { commands, durable, conversation, context, images, runtime, events, view, settled };
+  return { commands, durable, conversation, context, images, runtime, events, view, agent, settled };
 }
 
 test("steering uses public durable admission and acknowledges before the run finishes", async () => {
@@ -288,16 +292,25 @@ test("snapshots use active context beyond the watch window and exclude reset his
 
 test("state reads use current model and activity while notification delivery is delayed", async () => {
   const f = fixture();
-  const current = {
-    entries: [], docs: { "pi.live": {}, "pi.agent": { model: { provider: "provider", modelId: "current" } } },
-  };
+  const current = { entries: [], docs: {
+    "pi.live": {}, "pi.agent": { model: { provider: "provider", modelId: "stale" }, thinkingLevel: "off" },
+  } };
+  f.agent.model = { provider: "provider", modelId: "current" };
+  f.agent.thinkingLevel = "high";
   f.conversation.watch.mock.mockImplementation(async () => ({ value: current, stop: mock.fn(async () => ({ kind: "stopped" })) }));
   await f.commands.command({ id: "current", type: "get_state" });
   assert.deepEqual(f.events[0].data.model, { provider: "provider", modelId: "current" });
+  assert.equal(f.events[0].data.modelName, "provider/current display name");
+  assert.equal(f.events[0].data.thinkingLevel, "high");
   assert.equal(f.events[0].data.isBusy, false);
   await f.commands.command({ id: "late", type: "steer", message: "Too late" });
   assert.equal(f.events.at(-1).success, false);
   assert.equal(f.conversation.submit.mock.callCount(), 0);
+
+  await f.commands.command({ id: "switch", type: "set_model", model: { provider: "other", modelId: "current" } });
+  assert.equal(f.events.find(event => event.id === "switch").success, true);
+  assert.deepEqual(f.events.at(-1).data.model, { provider: "other", modelId: "current" });
+  assert.equal(f.events.at(-1).data.modelName, "other/current display name");
 });
 
 test("state reads retain their captured model and transcript when the conversation advances", async () => {
@@ -306,11 +319,15 @@ test("state reads retain their captured model and transcript when the conversati
   f.view.value.entries.push(entry);
   f.conversation.context.mock.mockImplementation(async (context, options) => {
     assert.deepEqual(options, { at: "captured" });
-    f.view.value = { entries: [], docs: { "pi.live": { run: "new-run" }, "pi.agent": { model: { provider: "provider", modelId: "new-model" } } } };
+    f.view.value = { entries: [], docs: { "pi.live": { run: "new-run" } } };
+    f.agent.model = { provider: "provider", modelId: "new-model" };
+    f.agent.thinkingLevel = "low";
     return { entries: [entry] };
   });
   const state = await f.commands.snapshot();
   assert.deepEqual(state.data.model, { provider: "provider", modelId: "model" });
+  assert.equal(state.data.modelName, "provider/model display name");
+  assert.equal(state.data.thinkingLevel, "off");
   assert.equal(state.data.isBusy, false);
   assert.equal(state.data.messages[0].content, "Captured history");
 });

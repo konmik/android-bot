@@ -92,6 +92,7 @@ data class ChatState(
     val historyError: String? = null,
     val rejectedPrompt: ChatPrompt? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
+    val modelName: String? = null,
 ) {
     fun rows(): List<ChatRow> = items().map { it.row }
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,15 +36,21 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
@@ -116,21 +123,35 @@ fun ChatUiState.ChatPromptComposer(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val statusMessage = topBar.activityMessage?.takeIf { topBar.activity != PiActivity.Idle && it.isNotEmpty() }
+                    Row(Modifier.weight(1f).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (statusMessage != null) {
+                            PiStatus(topBar.activity, topBar.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
+                            Text(
+                                statusMessage,
+                                modifier = Modifier.semantics { contentDescription = "${BuildConfig.APP_NAME} status: $statusMessage" },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (history.phase == ChatPhase.Responding) {
+                        TextButton(onClick = onSteer, enabled = canSteerDraft()) { Text("Steer") }
+                    }
                     attachmentMenu()
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (history.phase == ChatPhase.Responding) {
-                            TextButton(onClick = onSteer, enabled = canSteerDraft()) { Text("Steer") }
-                        }
-                        DictationButton(
-                            phase = dictation.recognition.phase,
-                            enabled = canToggleDictation(),
-                            onToggle = onToggleDictation,
-                            onScreenResumedChanged = onDictationResumedChanged,
-                        )
-                        FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
-                        }
+                    Spacer(Modifier.width(4.dp))
+                    DictationButton(
+                        phase = dictation.recognition.phase,
+                        enabled = canToggleDictation(),
+                        onToggle = onToggleDictation,
+                        onScreenResumedChanged = onDictationResumedChanged,
+                    )
+                    Spacer(Modifier.width(15.dp))
+                    FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
                     }
                 }
             }

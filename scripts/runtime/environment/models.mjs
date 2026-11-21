@@ -69,6 +69,7 @@ export async function createModelRuntime({ ModelRuntime, readStoredCredential })
   const getModel = runtime.getModel.bind(runtime);
   const getAvailable = runtime.getAvailable.bind(runtime);
   const getAvailableSnapshot = runtime.getAvailableSnapshot.bind(runtime);
+  runtime.getModelName = (provider, modelId) => getModel(provider, modelId)?.name;
   runtime.getModels = (...args) => getModels(...args).filter(supportsImages);
   runtime.getModel = (...args) => {
     const model = getModel(...args);

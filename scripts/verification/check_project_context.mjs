@@ -31,6 +31,7 @@ const faux = fauxProvider();
 const models = createModels();
 models.setProvider(faux.provider);
 models.getAvailableSnapshot = () => faux.models;
+models.getModelName = (provider, modelId) => models.getModel(provider, modelId)?.name;
 const model = faux.getModel();
 const settings = SettingsManager.inMemory({
   defaultProvider: model.provider,

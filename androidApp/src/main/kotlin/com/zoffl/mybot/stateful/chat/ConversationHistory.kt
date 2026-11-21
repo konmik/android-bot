@@ -42,6 +42,7 @@ private fun ChatState.receiveNativeStatus(event: SessionEvent): ChatState {
     val data = event.data!!
     return copy(
         model = data.model,
+        modelName = data.modelName,
         phase = if (data.isStreaming || data.isBusy) ChatPhase.Responding else ChatPhase.Ready,
         agentBusy = data.isBusy,
         thinkingLevel = thinkingLevel(data.thinkingLevel)!!,

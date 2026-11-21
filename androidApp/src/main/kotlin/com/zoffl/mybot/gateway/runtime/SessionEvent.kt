@@ -63,6 +63,7 @@ data class SessionResponseData(
     val historyCursor: String? = null,
     val hasOlderMessages: Boolean = false,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
+    val modelName: String? = null,
 )
 
 @Serializable

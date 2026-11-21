@@ -91,7 +91,6 @@ export function snapshot(view, nativeStatus, now = Date.now(), history = {}) {
       historyCursor: messages[start]?.id ?? null,
       hasOlderMessages: start > 0,
       isStreaming,
-      thinkingLevel: conversation.docs["pi.agent"]?.thinkingLevel ?? "off",
       activity: nativeStatus.activity,
       activityMessage: nativeStatus.message,
     },

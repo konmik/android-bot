@@ -1,6 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -8,6 +10,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -24,15 +27,10 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.R
-import com.zoffl.mybot.BuildConfig
 
 @Composable
 fun ChatUiState.ChatTopBar(
@@ -44,8 +42,8 @@ fun ChatUiState.ChatTopBar(
     val shape = RoundedCornerShape(8.dp)
     val container = MaterialTheme.colorScheme.surfaceContainer
     val background = MaterialTheme.colorScheme.background
-    val statusStyle = MaterialTheme.typography.labelSmall
-    val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle }.orEmpty()
+    val subtitleStyle = MaterialTheme.typography.bodySmall
+    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         Modifier.fillMaxWidth().drawBehind {
             val fadeHeight = size.height + 44.dp.toPx()
@@ -77,20 +75,28 @@ fun ChatUiState.ChatTopBar(
                     overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.titleLarge,
                 )
-                Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (statusMessage.isNotEmpty()) {
-                        PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 20.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    state.modelName?.let { name ->
+                        Text(
+                            name,
+                            modifier = Modifier.weight(1f, fill = false),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = subtitleStyle,
+                            color = subtitleColor,
+                        )
+                        Box(Modifier.padding(horizontal = 5.dp).size(3.dp).background(subtitleColor, CircleShape))
+                        Text(
+                            state.thinkingLevel.name,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            style = subtitleStyle,
+                            color = subtitleColor,
+                        )
                     }
-                    Text(
-                        statusMessage,
-                        modifier = if (statusMessage.isEmpty()) Modifier.clearAndSetSemantics {} else Modifier.semantics {
-                            contentDescription = "${BuildConfig.APP_NAME} status: $statusMessage"
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        style = statusStyle,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
             if (history.phase == ChatPhase.Responding) {

@@ -50,21 +50,25 @@ export class ConversationCommands {
   }
 
   async snapshot(before) {
-    const view = await this.#durable.conversation.watch(this.#durable.context);
+    const { conversation, context } = this.#durable;
+    const view = await conversation.watch(context);
     let revision;
+    let agent;
     try {
       revision = view.value;
+      agent = await conversation.agent(context);
     } finally {
       await view.stop();
     }
     const last = revision.entries.at(-1);
-    const entries = last ? (await this.#durable.conversation.context(this.#durable.context, { at: last.id })).entries : [];
-    const conversation = { ...revision, entries };
-    const status = workingStatus(conversation.docs["pi.live"] ?? {});
-    const event = snapshot({ conversation }, status, Date.now(), { start: this.#historyStart, before, identities: this.#identities });
+    const entries = last ? (await conversation.context(context, { at: last.id })).entries : [];
+    const status = workingStatus(revision.docs["pi.live"] ?? {});
+    const event = snapshot({ conversation: { ...revision, entries } }, status, Date.now(), { start: this.#historyStart, before, identities: this.#identities });
     event.data.isBusy = event.data.isStreaming || status.activity !== "idle";
     event.data.messages = this.#images.messages(event.data.messages);
-    event.data.model = conversation.docs["pi.agent"]?.model;
+    event.data.model = agent.model;
+    event.data.modelName = agent.model && this.#runtime.getModelName(agent.model.provider, agent.model.modelId);
+    event.data.thinkingLevel = agent.thinkingLevel;
     this.#historyStart = event.data.historyCursor;
     if (this.#error) event.error = this.#error;
     return event;
