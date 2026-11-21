@@ -1,7 +1,5 @@
 package com.zoffl.mybot.search
 
-import kotlinx.serialization.json.JsonElement
-
 import kotlinx.serialization.json.JsonObject
 
 import io.mockk.coEvery
@@ -27,7 +25,6 @@ import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
@@ -35,7 +32,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -46,17 +42,6 @@ import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSetupState
 
 class WebSearchTest {
-    @Test fun missingAndStructuredQueriesCannotStartSearchOrLoadSettings() = runTest(dispatcher) {
-        for (args in listOf(JsonObject(emptyMap()), buildJsonObject { put("query", JsonNull) },
-            buildJsonObject { put("query", JsonArray(emptyList())) },
-            buildJsonObject { put("query", JsonObject(emptyMap())) })) {
-            assertEquals("invalid_arguments", search.search(args).assertFailure().code)
-        }
-        assertEquals(Readiness.Loading, search.state.value)
-        assertTrue(requests.isEmpty())
-        assertFalse(File(directory.root, "search.json").exists())
-    }
-
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(
@@ -73,8 +58,6 @@ class WebSearchTest {
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
     private fun assertPartial(service: StoredWebSearch = search): SearchSetupState =
         assertIs<Readiness.Partial<SearchSetupState>>(service.state.value).state
-
-    private fun query(text: String) = buildJsonObject { put("query", text) }
 
     @Test fun readinessTracksLoadingSetupAndDefaultRemoval() = runTest(dispatcher) {
         assertEquals(Readiness.Loading, search.state.value)
@@ -184,15 +167,15 @@ class WebSearchTest {
         assertTrue(assertNotNull(assertPartial().settings).engines.isEmpty())
     }
 
-    @Test fun searchUsesOnlyDefaultAndItsKeyDespiteSeveralSavedEngines() = runTest(dispatcher) {
+    @Test fun agentConfigurationContainsOnlyTheCurrentDefaultAndItsKey() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "first-key", true).assertSuccess()
         search.saveEngine("optional key engine", "other-key", false).assertSuccess()
         assertEquals(setOf("new paid engine", "optional key engine"), assertReady().settings.engines)
-        search.search(query("A search")).assertSuccess()
-        val sent = requests.last().getValue("configuration").jsonObject
-        assertEquals(listOf("new paid engine"), sent.getValue("engines").jsonArray.map { it.jsonPrimitive.content })
-        assertEquals(setOf("new paid engine"), sent.getValue("apiKeys").jsonObject.keys)
-        assertEquals("other-key", search.readApiKey("optional key engine").assertSuccess())
+        assertEquals(buildJsonObject { put("engine", "new paid engine"); put("apiKey", "first-key") },
+            search.defaultEngineConfiguration().assertSuccess())
+        search.saveEngine("new free engine", "", true).assertSuccess()
+        assertEquals(buildJsonObject { put("engine", "new free engine") }, search.defaultEngineConfiguration().assertSuccess())
+        assertEquals(listOf("catalogue"), requests.map { it.getValue("operation").jsonPrimitive.content })
     }
 
     @Test fun editingKeyPreservesOtherKeysAndPublishesOnlyKeyPresence() = runTest(dispatcher) {
@@ -217,7 +200,7 @@ class WebSearchTest {
         search.deleteEngine("new free engine").assertSuccess()
         assertTrue(assertNotNull(assertPartial().settings).engines.isEmpty())
         assertNotNull(assertPartial().settings)
-        assertEquals("search_not_configured", search.search(query("A search")).assertFailure().code)
+        assertEquals("search_not_configured", search.defaultEngineConfiguration().assertFailure().code)
     }
 
     @Test fun invalidRequiredKeysAndUnknownChoicesDoNotOverwriteSavedValues() = runTest(dispatcher) {
@@ -248,46 +231,26 @@ class WebSearchTest {
         assertEquals(setOf("new paid engine"), assertNotNull(assertPartial().settings).engines)
         assertEquals("saved-key", search.readApiKey("new paid engine").assertSuccess())
         assertNotNull(assertPartial().settings)
-        assertEquals("search_not_configured", search.search(query("A search")).assertFailure().code)
+        assertEquals("search_not_configured", search.defaultEngineConfiguration().assertFailure().code)
         search.saveEngine("new paid engine", search.readApiKey("new paid engine").assertSuccess(), true).assertSuccess()
-        search.search(query("A search")).assertSuccess()
+        search.defaultEngineConfiguration().assertSuccess()
     }
 
     @Test fun anUnsavedDefaultCannotProduceReadyConfiguration() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":[],"defaultEngine":"missing"}""")
         search.load().assertSuccess()
         assertTrue(assertNotNull(assertPartial().settings).engines.isEmpty())
-        assertEquals("search_not_configured", search.search(query("A search")).assertFailure().code)
+        assertEquals("search_not_configured", search.defaultEngineConfiguration().assertFailure().code)
         assertTrue(requests.isEmpty())
     }
 
-    @Test fun queriesAreValidatedBeforeRequestsAndSupportUnicode() = runTest(dispatcher) {
-        search.saveEngine("new free engine", "", true).assertSuccess()
-        search.search(query("\uD83D\uDE00".repeat(128))).assertSuccess()
-        val before = requests.size
-        for (text in listOf("", "  ", "\uD83D\uDE00".repeat(129))) {
-            assertEquals("invalid_arguments", search.search(query(text)).assertFailure().code)
-        }
-        assertEquals(before, requests.size)
-        search.search(buildJsonObject { put("query", 7) }).assertFailure()
-    }
-
-    @Test fun failuresConcealDetailsAndCancellationPropagates() = runTest(dispatcher) {
-        search.saveEngine("new free engine", "", true).assertSuccess()
-        val failing = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); Result.Failure("private-key") } })
-        assertFalse(failing.search(query("A search")).assertFailure().message.orEmpty().contains("private-key"))
-        val cancelled = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { catalogue.associate { it.id to it.displayName } } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val it = firstArg<JsonObject>(); throw CancellationException() } })
-        assertFailsWith<CancellationException> { cancelled.search(query("A search")) }
-    }
-    @Test fun corruptSettingsRejectEveryOperationAndSearchDoesNotLeakDetails() = runTest(dispatcher) {
-        File(directory.root, "search.json").writeText("{")
+    @Test fun corruptSettingsRejectConfigurationRequestsWithoutLeakingDetails() = runTest(dispatcher) {
+        File(directory.root, "search.json").writeText("""{"apiKeys":{"engine":"private-key"}""")
         search.readApiKey("new free engine").assertFailure()
         search.deleteEngine("new free engine").assertFailure()
-        assertEquals("search_failed", search.search(query("Example")).assertFailure().code)
+        val error = search.defaultEngineConfiguration().assertFailure()
+        assertEquals("search_failed", error.code)
+        assertFalse(error.message.contains("private-key"))
         assertTrue(requests.isEmpty())
     }
 
@@ -297,7 +260,7 @@ class WebSearchTest {
         search.readApiKey("new free engine").assertFailure()
         search.saveEngine("new free engine", "", true).assertFailure()
         search.deleteEngine("new free engine").assertFailure()
-        assertEquals("search_failed", search.search(query("Example")).assertFailure().code)
+        assertEquals("search_failed", search.defaultEngineConfiguration().assertFailure().code)
         assertNull(assertPartial().settings)
         assertEquals("{", File(directory.root, "search.json").readText())
     }

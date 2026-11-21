@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import signal
 import sys
 import tempfile
 
@@ -42,11 +43,11 @@ def search(request, directory):
              **({"api_key": saved["apiKeys"][name]} if name in saved["apiKeys"] else {})}
             for name in selected
         ]
-    settings = os.path.join(directory, "settings.yml")
-    with open(settings, "w", encoding="utf-8") as output:
+    with tempfile.NamedTemporaryFile(mode="w", dir=directory, suffix=".yml", encoding="utf-8", delete_on_close=False) as output:
         json.dump(configuration, output)
-    os.environ["SEARXNG_SETTINGS_PATH"] = settings
-    from searx.webapp import app
+        output.flush()
+        os.environ["SEARXNG_SETTINGS_PATH"] = output.name
+        from searx.webapp import app
 
     with app.test_client() as client:
         response = client.get("/search", query_string={"q": request["query"], "format": "json"})
@@ -65,15 +66,16 @@ def search(request, directory):
 def main():
     try:
         request = json.load(sys.stdin)
-        with tempfile.TemporaryDirectory(prefix="mybot-search-") as directory, contextlib.redirect_stdout(sys.stderr):
-            os.environ["XDG_CACHE_HOME"] = os.environ["TMPDIR"] = directory
-            tempfile.tempdir = directory
-            if request["operation"] == "catalogue":
-                result = catalogue()
-            elif request["operation"] == "search":
-                result = search(request, directory)
-            else:
-                raise ValueError("Unknown search operation")
+        with tempfile.TemporaryDirectory(prefix="mybot-search-") as directory, open(os.devnull, "w") as quiet:
+            with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+                os.environ["XDG_CACHE_HOME"] = os.environ["TMPDIR"] = directory
+                tempfile.tempdir = directory
+                if request["operation"] == "catalogue":
+                    result = catalogue()
+                elif request["operation"] == "search":
+                    result = search(request, directory)
+                else:
+                    raise ValueError("Unknown search operation")
         encoded = json.dumps(result, ensure_ascii=True)
         if len(encoded) > 65536:
             raise ValueError("Search output is too large")
@@ -83,5 +85,10 @@ def main():
         sys.exit(1)
 
 
+def terminate(_signal, _frame):
+    raise SystemExit(1)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, terminate)
     main()

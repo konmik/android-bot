@@ -27,9 +27,10 @@ class DeviceCommandRouter(
                 deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
                 hiddenApps.lookup(request.owner, request.args)
             }
-            "search" -> {
+            "search-config" -> {
                 deviceControl.displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
-                search.search(request.args)
+                if (request.args.isNotEmpty()) return Result.Failure(DeviceError("invalid_arguments", "Search settings do not accept arguments."))
+                search.defaultEngineConfiguration()
             }
             "notification" -> {
                 val owner = deviceControl.ownerContext(request.owner).getOrElse { return Result.Failure(it) }

@@ -161,5 +161,5 @@ class DeviceSocketServer(private val ioDispatcher: CoroutineDispatcher) {
         return Result.Failure(DeviceError("invalid_request", "Device request is too large."))
     }
 
-    private val commands = setOf("apps", "search", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
+    private val commands = setOf("apps", "search-config", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 }

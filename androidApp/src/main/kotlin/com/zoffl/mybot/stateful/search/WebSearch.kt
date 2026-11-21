@@ -12,7 +12,6 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.mapFailure
 import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.nio.file.Files
@@ -78,26 +77,18 @@ class StoredWebSearch(
         }
     }
 
-    suspend fun search(args: JsonObject): Result<JsonElement, DeviceError> {
-        val query = (args["query"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?: return Result.Failure(DeviceError("invalid_arguments", "query must be a string."))
-        if (query.isBlank() || query.codePointCount(0, query.length) !in 1..128) return Result.Failure(DeviceError("invalid_arguments", "Search requires a query of 1 to 128 characters."))
-        val prepared = mutex.withLock {
-            val loaded = loadWithinLock().getOrElse { return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings.")) }
-            val configuration = withContext(ioDispatcher) { read() }.getOrElse {
-                mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
-                return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings."))
-            }
-            val selected = publish(configuration, loaded.settings).defaultEngine
-                ?: return@withLock Result.Failure(DeviceError("search_not_configured", "Select a default search engine in Web search settings."))
-            Result.Success(configuration to selected)
-        }.getOrElse { return Result.Failure(it) }
-        val (configuration, selected) = prepared
-        return process.execute(buildJsonObject {
-            put("operation", "search")
-            put("query", query)
-            put("configuration", appJson.encodeToJsonElement(configuration.copy(engines = setOf(selected), apiKeys = configuration.apiKeys.filterKeys { it == selected })))
-        }).mapFailure { DeviceError("search_failed", "Web search failed. Check search settings and the network.") }
+    suspend fun defaultEngineConfiguration(): Result<JsonObject, DeviceError> = mutex.withLock {
+        val loaded = loadWithinLock().getOrElse { return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings.")) }
+        val configuration = withContext(ioDispatcher) { read() }.getOrElse {
+            mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
+            return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings."))
+        }
+        val selected = publish(configuration, loaded.settings).defaultEngine
+            ?: return@withLock Result.Failure(DeviceError("search_not_configured", "Select a default search engine in Web search settings."))
+        Result.Success(buildJsonObject {
+            put("engine", selected)
+            configuration.apiKeys[selected]?.let { put("apiKey", it) }
+        })
     }
 
     private suspend fun catalogue(loaded: LoadedSearch): Result<LoadedSearch, String> {

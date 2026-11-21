@@ -20,8 +20,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import java.io.File
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
@@ -195,7 +193,7 @@ class SearchEngineRecoveryTest {
             assertEquals(SearchEngineDialog.Delete("Keyed"), model.state.value.dialog)
 
             File(directory.root, "search.json").writeText("invalid JSON")
-            search.search(buildJsonObject { put("query", "test") }).assertFailure()
+            search.defaultEngineConfiguration().assertFailure()
             val unavailable = model.state.first { it.engineIds.isEmpty() && it.defaultEngine == null }
 
             assertEquals(SearchEngineDialog.Delete("Keyed"), unavailable.dialog)

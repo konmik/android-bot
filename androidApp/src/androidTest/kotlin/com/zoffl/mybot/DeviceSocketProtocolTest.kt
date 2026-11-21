@@ -86,7 +86,7 @@ class DeviceSocketProtocolTest {
         val revoked = checkNotNull(owner)
         testDeviceControl().unregister(revoked)
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
-        for (command in listOf("search", "notification", "projects", "schedule")) {
+        for (command in listOf("search-config", "notification", "projects", "schedule")) {
             val request = request().put("owner", revoked).put("command", command)
             val rejected = exchange((request.toString() + "\n").toByteArray())
             assertFalse(rejected.toString(), rejected.getBoolean("ok"))
@@ -94,6 +94,14 @@ class DeviceSocketProtocolTest {
             assertEquals("invalid_owner", rejected.getJSONObject("error").getString("code"))
         }
         assertStatusAvailable()
+    }
+
+    @Test
+    fun searchConfigurationRejectsArgumentsBeforeReadingSettings() {
+        val request = request().put("command", "search-config").put("args", JSONObject().put("query", "ignored"))
+        val response = exchange((request.toString() + "\n").toByteArray())
+        assertFalse(response.getBoolean("ok"))
+        assertEquals("invalid_arguments", response.getJSONObject("error").getString("code"))
     }
 
     @Test

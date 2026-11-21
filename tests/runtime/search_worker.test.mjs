@@ -49,6 +49,7 @@ class Client:
     def __enter__(self): return self
     def __exit__(self, *args): pass
     def get(self, path, query_string):
+        assert not os.path.exists(os.environ["SEARXNG_SETTINGS_PATH"])
         assert path == "/search"
         assert query_string == {"q":"A search", "format":"json"}
         return types.SimpleNamespace(status_code=payload.get("status", 200), get_json=lambda: payload["body"])
@@ -58,7 +59,11 @@ class AppLoader(importlib.abc.MetaPathFinder, importlib.abc.Loader):
     def create_module(self, spec): return None
     def exec_module(self, module):
         ready()
-        with open(os.environ["SEARXNG_SETTINGS_PATH"], encoding="utf-8") as stream:
+        path = os.environ["SEARXNG_SETTINGS_PATH"]
+        if os.name == "posix":
+            assert os.stat(path).st_mode & 0o777 == 0o600
+        print("private-key", file=sys.stderr)
+        with open(path, encoding="utf-8") as stream:
             settings = json.load(stream)
         if payload.get("defaults"):
             assert settings["use_default_settings"] is True
@@ -97,6 +102,7 @@ test('search preserves native engine aliases and options and bounds plain-text r
     title: 'A source', url: 'https://example.com', content: '<b>A &amp; B</b> ' + '\u{1f600}'.repeat(1000),
   })) });
   assert.equal(response.status, 0, response.stderr);
+  assert.equal(response.stderr, '');
   const results = JSON.parse(response.stdout);
   assert.equal(results.length, 5);
   assert.equal(results[0].summary.startsWith('A & B '), true);
