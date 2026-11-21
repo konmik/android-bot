@@ -12,9 +12,8 @@ import com.zoffl.mybot.ExactAlarmAccessRule
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.notifications.UserNotifications
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -27,11 +26,8 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -74,7 +70,7 @@ class AgentIdentifierBoundaryTest {
         }).assertSuccess()
         val project = projects.state.value.projects.single { it.folder == folder }
         var owner: String? = null
-        var process: Process? = null
+
         try {
             assertTrue(File(storage.projects, "$folder/child").mkdirs())
             owner = device.register(DisplayPolicy.VirtualOnly, cwd)
@@ -126,20 +122,8 @@ class AgentIdentifierBoundaryTest {
                 assert.equal((await call('notification', { title: '$title', body: 'Open the originating bot' })).posted, true);
                 console.log('identifier-boundary-passed');
             """.trimIndent()
-            val running = dependencies.get<AgentProcessLauncher>().launch(null, session, owner, cwd,
-                listOf("/usr/local/bin/node", "--input-type=module", "--eval", script)).assertSuccess()
-            process = running
-            coroutineScope {
-                val output = async(Dispatchers.IO) { running.inputStream.bufferedReader().use { it.readText() } }
-                val errors = async(Dispatchers.IO) { running.errorStream.bufferedReader().use { it.readText() } }
-                val exited = withContext(Dispatchers.IO) { running.waitFor(120, TimeUnit.SECONDS) }
-                if (!exited) stopAgentProcess(running).assertSuccess()
-                val stdout = output.await()
-                val stderr = errors.await()
-                assertTrue("Packaged client timed out: $stderr", exited)
-                assertEquals("$stdout\n$stderr", 0, running.exitValue())
-                assertTrue(stdout, "identifier-boundary-passed" in stdout)
-            }
+            val stdout = runGuestCommand(dependencies.get<LinuxProcesses>(), cwd, owner, nodeCommand(script, session), 120_000)
+            assertTrue(stdout, "identifier-boundary-passed" in stdout)
             val notification = manager.activeNotifications.single {
                 it.notification.extras.getString(Notification.EXTRA_TITLE) == title
             }.notification
@@ -153,7 +137,6 @@ class AgentIdentifierBoundaryTest {
             assertEquals(MainActivity::class.java.name, delivered.get().component?.className)
             assertEquals(project.folder, UserNotifications.notificationProjectFolder(delivered.get()))
         } finally {
-            process?.let { if (it.isAlive) stopAgentProcess(it).assertSuccess() }
             owner?.let { device.unregister(it).join() }
             instrumentation.waitForIdleSync()
             instrumentation.runOnMainSync {

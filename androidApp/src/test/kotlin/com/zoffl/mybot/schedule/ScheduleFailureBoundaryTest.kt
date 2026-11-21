@@ -4,7 +4,6 @@ import com.zoffl.mybot.service.schedule.ScheduleService
 
 import android.util.AtomicFile
 
-import android.content.Context
 
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
@@ -18,11 +17,8 @@ import android.content.Intent
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentInstaller
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
-import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.DeviceTestOwners
 import java.io.File
 import java.nio.file.Files
@@ -163,9 +159,7 @@ class ScheduleFailureBoundaryTest {
             every { filesDir } returns root
         }
         private val control = DeviceTestOwners(dispatcher).deviceControl
-        private val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
-        private val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
-            AgentInstaller(app, storage), control, mockk(), dispatcher)
+        private val launcher = mockk<LinuxProcesses>()
         var allowed = true
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null

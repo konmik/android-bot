@@ -34,12 +34,12 @@ import kotlinx.serialization.json.put
 data class AgentWorkerId(val value: String)
 
 class AgentHostGateway(
-    private val launcher: AgentProcessLauncher,
+    private val launcher: LinuxProcesses,
     private val storage: AgentStorage,
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private class Host(val process: Process, val group: Int) {
+    private class Host(val process: LinuxProcessId) {
         val frames = Channel<JsonObject>(Channel.UNLIMITED)
         val stopped = CompletableDeferred<Result<Unit, String>>()
         var failure: String? = null
@@ -216,23 +216,14 @@ class AgentHostGateway(
             existing = synchronized(lock) { host }
         }
         withContext(NonCancellable + ioDispatcher) {
-            val process = launcher.launch(null, UUID.randomUUID().toString(), "agent-host", "/workspace", listOf("/usr/local/bin/node", "/opt/mybot/host.mjs"))
-                .getOrElse { return@withContext Result.Failure(it) }
-            val group = agentProcessGroup(process).getOrElse {
-                captureResult({ error -> error.message ?: "Could not stop the unclaimed agent process." }) {
-                    process.outputStream.close()
-                    process.destroyForcibly()
-                    process.waitFor()
-                }.getOrElse { cleanup -> return@withContext Result.Failure("$it $cleanup") }
-                return@withContext Result.Failure(it)
-            }
-            val created = Host(process, group)
+            val process = launcher.openHost().getOrElse { return@withContext Result.Failure(it) }
+            val created = Host(process)
             synchronized(lock) { host = created }
             scope.launch { write(created) }
             scope.launch { read(created) }
             scope.launch { diagnostics(created) }
             scope.launch {
-                val exit = captureResult({ it.message ?: "Could not await the agent process." }) { process.waitFor() }
+                val exit = launcher.awaitExit(process)
                 stop(created, (exit as? Result.Failure)?.error ?: "The agent process stopped.")
             }
             Result.Success(created)
@@ -240,42 +231,32 @@ class AgentHostGateway(
     }
 
     private suspend fun write(process: Host) {
-        try {
-            val output = process.process.outputStream
-            for (frame in process.frames) {
-                output.write((frame.toString() + '\n').toByteArray(Charsets.UTF_8))
-                output.flush()
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            stop(process, error.message ?: "Could not write to the agent process.")
+        for (frame in process.frames) {
+            launcher.send(process.process, frame.toString() + '\n').getOrElse { stop(process, it); return }
         }
     }
 
-    private fun read(process: Host) {
+    private suspend fun read(process: Host) {
         try {
-            process.process.inputStream.bufferedReader().use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    val frame = appJson.parseToJsonElement(line).jsonObject
-                    val savedId = frame["sessionId"]?.jsonPrimitive?.content ?: run {
-                        stop(process, "Missing conversation ID.")
-                        return
-                    }
-                    val event = frame.getValue("event").jsonObject
-                    val worker = synchronized(lock) { owners[savedId]?.takeIf { it.host === process } } ?: continue
-                    when (event["type"]?.jsonPrimitive?.content) {
-                        "closed" -> finish(worker)
-                        "fatal" -> {
-                            synchronized(lock) {
-                                if (worker.failure == null) worker.failure = event["error"]?.jsonPrimitive?.content ?: "The conversation stopped."
-                                worker.events.trySend(event)
-                            }
-                            close(worker.id)
+            while (true) {
+                val line = launcher.nextLine(process.process).getOrElse { stop(process, it); return } ?: break
+                val frame = appJson.parseToJsonElement(line).jsonObject
+                val savedId = frame["sessionId"]?.jsonPrimitive?.content ?: run {
+                    stop(process, "Missing conversation ID.")
+                    return
+                }
+                val event = frame.getValue("event").jsonObject
+                val worker = synchronized(lock) { owners[savedId]?.takeIf { it.host === process } } ?: continue
+                when (event["type"]?.jsonPrimitive?.content) {
+                    "closed" -> finish(worker)
+                    "fatal" -> {
+                        synchronized(lock) {
+                            if (worker.failure == null) worker.failure = event["error"]?.jsonPrimitive?.content ?: "The conversation stopped."
+                            worker.events.trySend(event)
                         }
-                        else -> synchronized(lock) { if (!worker.closing) worker.events.trySend(event) }
+                        close(worker.id)
                     }
+                    else -> synchronized(lock) { if (!worker.closing) worker.events.trySend(event) }
                 }
             }
             stop(process, "The agent process output closed.")
@@ -284,18 +265,10 @@ class AgentHostGateway(
         }
     }
 
-    private fun diagnostics(process: Host) {
-        try {
-            val buffer = CharArray(1024)
-            process.process.errorStream.reader().use { reader ->
-                while (true) {
-                    val count = reader.read(buffer)
-                    if (count < 0) break
-                    synchronized(lock) { process.diagnostics = (process.diagnostics + String(buffer, 0, count)).takeLast(4096) }
-                }
-            }
-        } catch (error: Exception) {
-            stop(process, error.message ?: "Could not read agent diagnostics.")
+    private suspend fun diagnostics(process: Host) {
+        while (true) {
+            val text = launcher.nextDiagnostic(process.process).getOrElse { stop(process, it); return } ?: break
+            synchronized(lock) { process.diagnostics = (process.diagnostics + text).takeLast(4096) }
         }
     }
 
@@ -342,7 +315,7 @@ class AgentHostGateway(
     private fun shutdown(process: Host) {
         process.frames.cancel()
         scope.launch {
-            val termination = stopAgentProcess(process.process, process.group)
+            val termination = launcher.release(process.process)
             if (termination is Result.Failure) {
                 synchronized(lock) {
                     owners.values.filter { it.host === process }.forEach { worker ->

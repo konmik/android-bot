@@ -40,7 +40,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.runtime.agentProcessLauncher
+import com.zoffl.mybot.runtime.linuxProcesses
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.TaskReference
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
@@ -63,7 +63,7 @@ class ScheduledSessionTest {
         fun save(task: ScheduledTask) = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
         fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
-            ScheduleTasks(app, agentProcessLauncher(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
+            ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
 
         override fun close() { root.deleteRecursively() }
     }

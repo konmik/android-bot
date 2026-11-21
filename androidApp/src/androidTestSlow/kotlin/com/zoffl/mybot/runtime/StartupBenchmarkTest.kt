@@ -9,7 +9,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -41,7 +41,7 @@ class StartupBenchmarkTest {
         val dependencies = GlobalContext.get()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
         val storage = dependencies.get<AgentStorage>()
-        val host = AgentHostGateway(dependencies.get<AgentProcessLauncher>(), storage, deviceControl, Dispatchers.IO)
+        val host = AgentHostGateway(dependencies.get<LinuxProcesses>(), storage, deviceControl, Dispatchers.IO)
         val samples = JSONArray()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {

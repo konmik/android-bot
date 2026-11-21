@@ -3,7 +3,7 @@ package com.zoffl.mybot.runtime
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
@@ -39,7 +39,7 @@ class AgentHostLifecycleTest {
     @Test
     fun concurrentConversationsReuseRetainedHostAndRestartAfterRelease() = runBlocking {
         val dependencies = GlobalContext.get()
-        val launcher = spyk(dependencies.get<AgentProcessLauncher>())
+        val launcher = spyk(dependencies.get<LinuxProcesses>())
         val storage = dependencies.get<AgentStorage>()
         val device = dependencies.get<AndroidDeviceControl>()
         val host = AgentHostGateway(launcher, storage, device, Dispatchers.IO)
@@ -72,7 +72,7 @@ class AgentHostLifecycleTest {
             }
             val afterUnload = host.open(firstId, "/workspace", device.register(DisplayPolicy.VirtualOnly)).assertSuccess().also(workers::add)
             assertTrue(readWorkerState(host, afterUnload).messages.isEmpty())
-            coVerify(exactly = 1) { launcher.launch(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 1) { launcher.openHost() }
             host.close(afterUnload)
             withTimeout(30_000) { host.awaitClosed(afterUnload).assertSuccess() }
             workers.remove(afterUnload)
@@ -80,7 +80,7 @@ class AgentHostLifecycleTest {
             retention = withTimeout(30_000) { host.retain().assertSuccess() }
             val afterRestart = host.open(firstId, "/workspace", device.register(DisplayPolicy.VirtualOnly)).assertSuccess().also(workers::add)
             assertTrue(readWorkerState(host, afterRestart).messages.isEmpty())
-            coVerify(exactly = 2) { launcher.launch(any(), any(), any(), any(), any()) }
+            coVerify(exactly = 2) { launcher.openHost() }
         } finally {
             withContext(NonCancellable) {
                 for (worker in workers) {

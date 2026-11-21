@@ -16,7 +16,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.runtime.agentProcessLauncher
+import com.zoffl.mybot.runtime.linuxProcesses
 import java.io.Closeable
 import java.io.File
 import java.time.Instant
@@ -61,7 +61,7 @@ class ScheduleTimingTest {
                 Result.Success("result-$executions")
             }
         }
-        val schedules = ScheduleTasks(app, agentProcessLauncher(app), alarms, testDeviceControl(), Dispatchers.IO,
+        val schedules = ScheduleTasks(app, linuxProcesses(app), alarms, testDeviceControl(), Dispatchers.IO,
             mockScheduledProjects(location), mockScheduledConversations(location, session))
         val job = Job()
 

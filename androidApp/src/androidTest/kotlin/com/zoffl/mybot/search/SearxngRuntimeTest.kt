@@ -2,7 +2,6 @@ package com.zoffl.mybot.search
 
 import com.zoffl.mybot.gateway.search.SearchProcess
 
-import android.util.AtomicFile
 
 import android.content.Context
 
@@ -19,11 +18,11 @@ import android.os.ParcelFileDescriptor
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.testAdbSetup
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.testDeviceSocketServer
@@ -86,11 +85,11 @@ class SearxngRuntimeTest {
                 assertEquals("{\"apiKey\":null}", input.bufferedReader().readText())
             }
             testDeviceSocketServer().directory().assertSuccess()
-            val launcher = AgentProcessLauncher(app, storage, ProviderSettings(AtomicFile(File(File(root, "credentials"), "auth.json"))),
-                AgentInstaller(app, storage), deviceControl, testDeviceSocketServer(), Dispatchers.IO)
+            val launcher = LinuxProcesses(app, storage,
+                AgentInstaller(app, storage), deviceControl, testDeviceSocketServer(), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
 
             val payload = withTimeout(180_000) {
-                SearchProcess(mockk<AgentStorage> { every { this@mockk.temporary } returns storage.temporary }, Dispatchers.IO, launcher).execute(buildJsonObject { put("operation", "catalogue") }).assertSuccess()
+                SearchProcess(storage, Dispatchers.IO, launcher).execute(buildJsonObject { put("operation", "catalogue") }).assertSuccess()
             }
             val engines = appJson.decodeFromJsonElement<List<SearchEngine>>(payload)
 

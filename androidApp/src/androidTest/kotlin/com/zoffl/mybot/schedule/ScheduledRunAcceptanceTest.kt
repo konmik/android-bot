@@ -20,7 +20,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.runtime.agentProcessLauncher
+import com.zoffl.mybot.runtime.linuxProcesses
 import java.io.Closeable
 import java.io.File
 import java.time.Instant
@@ -57,7 +57,7 @@ class ScheduledRunAcceptanceTest {
         fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
         fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
-            ScheduleTasks(app, agentProcessLauncher(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
+            ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
 
         override fun close() { root.deleteRecursively() }
     }

@@ -8,20 +8,14 @@ import android.os.Process as AndroidProcess
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.stopAgentProcess
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.testDeviceSocketServer
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,29 +43,14 @@ class AgentHostFilesystemRuntimeTest {
         val dependencies = GlobalContext.get()
         val storage = dependencies.get<AgentStorage>()
         val device = dependencies.get<AndroidDeviceControl>()
-        val launcher = dependencies.get<AgentProcessLauncher>()
+        val launcher = dependencies.get<LinuxProcesses>()
         testDeviceSocketServer().directory().assertSuccess()
         val owner = device.register(DisplayPolicy.VirtualOnly)
         val session = UUID.randomUUID().toString()
-        var process: Process? = null
 
-        suspend fun run(script: String): String {
-            val running = launcher.launch(null, session, owner, "/workspace",
-                listOf("/usr/local/bin/node", "--input-type=module", "--eval", script)).assertSuccess()
-            process = running
-            return coroutineScope {
-                val output = async(Dispatchers.IO) { running.inputStream.bufferedReader().use { it.readText() } }
-                val errors = async(Dispatchers.IO) { running.errorStream.bufferedReader().use { it.readText() } }
-                val exited = withContext(Dispatchers.IO) { running.waitFor(30, TimeUnit.SECONDS) }
-                if (!exited) stopAgentProcess(running).assertSuccess()
-                val stdout = output.await()
-                val stderr = errors.await()
-                assertTrue("Linux host access timed out: $stderr", exited)
-                assertEquals("$stdout\n$stderr", 0, running.exitValue())
-                process = null
-                stdout.trim()
-            }
-        }
+
+        suspend fun run(script: String): String =
+            runGuestCommand(launcher, "/workspace", owner, nodeCommand(script, session), 30_000)
 
         try {
             assertEquals("linux-created-and-read", run("""
@@ -100,7 +79,6 @@ class AgentHostFilesystemRuntimeTest {
             assertFalse(file.exists())
             println("PASS app-UID Linux and Android share read/write access to Downloads through /host")
         } finally {
-            process?.let { if (it.isAlive) stopAgentProcess(it).assertSuccess() }
             device.unregister(owner).join()
             assertEquals(downloads, file.canonicalFile.parentFile)
             if (file.exists()) assertTrue(file.delete())

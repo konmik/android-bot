@@ -23,8 +23,8 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.mapFailure
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
-import com.zoffl.mybot.gateway.runtime.stopAgentProcess
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.primitive
 import java.io.File
@@ -33,16 +33,11 @@ import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,7 +45,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
-import com.zoffl.mybot.gateway.schedule.readShellOutput
 
 data class ScheduleState(val runs: Map<String, List<ScheduledRun>> = emptyMap())
 
@@ -67,7 +61,7 @@ private fun ScheduledTask.finishRun(run: TaskRun, status: String, now: Instant, 
 
 class ScheduleTasks(
     private val app: Application,
-    private val launcher: AgentProcessLauncher,
+    private val launcher: LinuxProcesses,
     private val alarms: AndroidScheduleAlarms,
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
@@ -303,39 +297,30 @@ class ScheduleTasks(
     }
 
     @Synchronized
-    private fun startShell(task: ScheduledTask, process: Process): Result<Unit, String> {
+    private fun startShell(task: ScheduledTask, process: LinuxProcessId): Result<Unit, String> {
         requireActive(task).getOrElse { return Result.Failure(it) }
-        return captureResult("Could not start the scheduled shell command.") {
-            process.outputStream.write("run\n".toByteArray())
-            process.outputStream.flush()
-            process.outputStream.close()
-        }
+        return launcher.start(process, closeInput = true)
     }
 
-    private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = coroutineScope {
+    private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = withContext(ioDispatcher) {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
-        var child: Process? = null
-        var cleanup: Result<Unit, String> = Result.Success(Unit)
-        val result = try {
-            val launched = withContext(NonCancellable) { launcher.openShell(task.cwd, command, owner) }
-            val process = launched.getOrElse { return@coroutineScope Result.Failure(it) }
-            child = process
-            currentCoroutineContext().ensureActive()
-            startShell(task, process).getOrElse { return@coroutineScope Result.Failure(it) }
-            val output = async(ioDispatcher) { readShellOutput(process.inputStream) }
-            val errors = async(ioDispatcher) { readShellOutput(process.errorStream) }
-            while (!captureResult({ it.message ?: "Could not await the scheduled shell command." }) { process.waitFor(100, TimeUnit.MILLISECONDS) }.getOrElse { return@coroutineScope Result.Failure(it) }) delay(25.milliseconds)
-            val text = output.await().getOrElse { return@coroutineScope Result.Failure(it) } + errors.await().getOrElse { return@coroutineScope Result.Failure(it) }
-            val exit = captureResult({ it.message ?: "Could not read the shell exit status." }) { process.exitValue() }.getOrElse { return@coroutineScope Result.Failure(it) }
-            if (exit != 0) return@coroutineScope Result.Failure("Shell exited with $exit.\n${text.takeLast(4096)}")
-            Result.Success("completed" to text.takeLast(16384))
-        } finally {
-            withContext(NonCancellable) {
-                cleanup = child?.let(::stopAgentProcess) ?: Result.Success(Unit)
-                deviceControl.unregister(owner).join()
+        try {
+            val process = launcher.prepareShell(task.cwd, command, owner).getOrElse { return@withContext Result.Failure(it) }
+            val cleanup: Result<Unit, String>
+            val result = try {
+                currentCoroutineContext().ensureActive()
+                startShell(task, process).flatMap { launcher.collect(process, 16384) }.flatMap { output ->
+                    val text = output.output + output.errors
+                    if (output.exitCode == 0) Result.Success("completed" to text.takeLast(16384))
+                    else Result.Failure("Shell exited with ${output.exitCode}.\n${text.takeLast(4096)}")
+                }
+            } finally {
+                cleanup = launcher.release(process)
             }
+            result.flatMap { value -> cleanup.map { value } }
+        } finally {
+            withContext(NonCancellable) { deviceControl.unregister(owner).join() }
         }
-        result.flatMap { value -> cleanup.map { value } }
     }
 
     private fun access() = buildJsonObject {

@@ -2,19 +2,13 @@ package com.zoffl.mybot.runtime
 
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.runtime.AgentProcessLauncher
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.stopAgentProcess
-import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,7 +23,7 @@ class ConversationStateTest {
         val storage = dependencies.get<AgentStorage>()
         val owner = device.register(DisplayPolicy.VirtualOnly)
         val session = UUID.randomUUID().toString()
-        var process: Process? = null
+
         try {
             val script = """
                 import assert from 'node:assert/strict';
@@ -103,25 +97,12 @@ class ConversationStateTest {
                   console.log('PASS shutdown waits for in-flight publication');
                 }
             """.trimIndent()
-            val running = dependencies.get<AgentProcessLauncher>().launch(null, session, owner, "/opt/mybot",
-                listOf("/usr/local/bin/node", "--input-type=module", "--eval", script)).assertSuccess()
-            process = running
-            coroutineScope {
-                val output = async(Dispatchers.IO) { running.inputStream.bufferedReader().use { it.readText() } }
-                val errors = async(Dispatchers.IO) { running.errorStream.bufferedReader().use { it.readText() } }
-                val exited = withContext(Dispatchers.IO) { running.waitFor(120, TimeUnit.SECONDS) }
-                if (!exited) stopAgentProcess(running).assertSuccess()
-                val stdout = output.await()
-                val stderr = errors.await()
-                assertTrue("Conversation state test timed out: $stderr", exited)
-                assertEquals("$stdout\n$stderr", 0, running.exitValue())
-                assertTrue(stdout, "PASS current model is visible" in stdout)
-                assertTrue(stdout, "PASS idle steering is rejected" in stdout)
-                assertTrue(stdout, "PASS shutdown waits" in stdout)
-                println(stdout.trim())
-            }
+            val stdout = runGuestCommand(dependencies.get<LinuxProcesses>(), "/opt/mybot", owner, nodeCommand(script, session), 120_000)
+            assertTrue(stdout, "PASS current model is visible" in stdout)
+            assertTrue(stdout, "PASS idle steering is rejected" in stdout)
+            assertTrue(stdout, "PASS shutdown waits" in stdout)
+            println(stdout.trim())
         } finally {
-            process?.let { if (it.isAlive) stopAgentProcess(it).assertSuccess() }
             device.unregister(owner).join()
             val directory = File(storage.sessions, session)
             assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
