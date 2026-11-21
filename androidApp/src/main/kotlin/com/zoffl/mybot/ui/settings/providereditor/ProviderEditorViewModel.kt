@@ -3,20 +3,46 @@ package com.zoffl.mybot.ui.settings.providereditor
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
 
 enum class ProviderEditorPhase { Loading, Editing, Saving, Discarding, Completed }
+
+sealed interface ProviderKeyInput {
+    data object Idle : ProviderKeyInput
+    data object Waiting : ProviderKeyInput
+    data class Prompt(val request: AuthPrompt, val answer: String = "", val active: Boolean = false) : ProviderKeyInput
+}
 
 data class ProviderEditorUiState(
     val provider: ModelProvider? = null, val method: ProviderMethod? = null,
@@ -24,26 +50,43 @@ data class ProviderEditorUiState(
     val phase: ProviderEditorPhase = ProviderEditorPhase.Loading, val error: String? = null,
     val discard: Boolean = false, val hasChanges: Boolean = false,
     val draftConnected: Boolean = false,
+    val keyInput: ProviderKeyInput = ProviderKeyInput.Idle,
 ) {
     val busy: Boolean get() = phase != ProviderEditorPhase.Editing
     val leaving: Boolean get() = phase == ProviderEditorPhase.Saving || phase == ProviderEditorPhase.Discarding || phase == ProviderEditorPhase.Completed
-    val canConnect: Boolean get() = !busy && method?.interactive == true && !draftConnected
+    private val connecting: Boolean get() = keyInput == ProviderKeyInput.Waiting || (keyInput as? ProviderKeyInput.Prompt)?.active == true
+    val handlesBack: Boolean get() = leaving || hasChanges || connecting
+    val canConnect: Boolean get() = !busy && method?.interactive == true && !draftConnected && when (val input = keyInput) {
+        ProviderKeyInput.Idle -> true
+        ProviderKeyInput.Waiting -> false
+        is ProviderKeyInput.Prompt -> input.request.type != "select" && (input.request.type != "secret" || input.answer.isNotBlank())
+    }
     val canSave: Boolean get() = !busy && method?.let {
-        if (it.interactive) draftConnected || it.configured else provider?.configured == true
+        (it.interactive && draftConnected) || it.configured && when (val input = keyInput) {
+            ProviderKeyInput.Idle -> true
+            ProviderKeyInput.Waiting -> false
+            is ProviderKeyInput.Prompt -> !input.active && input.answer.isEmpty()
+        }
     } == true
     val selectable: Boolean get() = !busy && !firstProvider && !currentDefault
+    val canChooseMethod: Boolean get() = !busy && !draftConnected && !connecting
 }
 
 private data class ProviderEditorEditState(
-    val selected: Boolean = false, val phase: ProviderEditorPhase = ProviderEditorPhase.Loading,
-    val error: String? = null, val discard: Boolean = false,
+    val methodId: String?, val selected: Boolean = false, val phase: ProviderEditorPhase = ProviderEditorPhase.Loading,
+    val error: String? = null, val discard: Boolean = false, val keyInput: ProviderKeyInput = ProviderKeyInput.Idle,
+    val initialKeyPrompt: AuthPrompt? = null, val keyLoadError: String? = null,
 )
 
 class ProviderEditorViewModel(private val session: ProviderModelsClient, private val savedState: SavedStateHandle) : ViewModel() {
     private val providerId = savedState.get<String>("provider")!!
-    private val methodId = savedState.get<String>("method")!!
     private val draftId = savedState.get<String>("draft-id") ?: UUID.randomUUID().toString().also { savedState["draft-id"] = it }
-    private val local = MutableStateFlow(ProviderEditorEditState(selected = savedState.get<Boolean>("use-as-default") == true))
+    private val local = MutableStateFlow(ProviderEditorEditState(
+        methodId = savedState.get<String>("authentication-method"),
+        selected = savedState.get<Boolean>("use-as-default") == true,
+    ))
+    private var keyJob: Job? = null
+    private var keyAnswer: CompletableDeferred<String>? = null
     val state = combine(session.state, local, ::project)
         .stateIn(viewModelScope, SharingStarted.Eagerly, project(session.state.value, local.value))
 
@@ -54,17 +97,39 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
             Readiness.Loading, Readiness.NotSetUp -> null
         }
         val provider = catalog?.providers?.firstOrNull { it.id == providerId }
+        val connected = catalog?.connectedDraftId == draftId
+        val methods = provider?.methods.orEmpty()
+        val selectedMethod = methods.firstOrNull { it.id == edit.methodId }
+        val method = selectedMethod ?: if (connected) null else {
+            methods.firstOrNull { it.configured } ?: methods.firstOrNull { it.id == "oauth" } ?: methods.firstOrNull()
+        }
         val defaultProvider = catalog?.authenticatedDefaultModel?.provider
         val first = defaultProvider == null && catalog?.providers?.none { it.configured && it.id != providerId } == true
         val currentDefault = defaultProvider == providerId
         val required = first || currentDefault
-        val connected = catalog?.connectedDraftId == draftId
-        return ProviderEditorUiState(provider, provider?.methods?.firstOrNull { it.id == methodId },
-            required || edit.selected, first, currentDefault, edit.phase, edit.error, edit.discard,
-            hasChanges = connected || !required && edit.selected, draftConnected = connected)
+        val hasKey = (edit.keyInput as? ProviderKeyInput.Prompt)?.answer?.isNotEmpty() == true
+        val apiKeySelected = method?.id == "api_key"
+        return ProviderEditorUiState(provider, method,
+            required || edit.selected, first, currentDefault, edit.phase,
+            edit.error ?: edit.keyLoadError.takeIf { apiKeySelected }, edit.discard,
+            hasChanges = connected || hasKey || !required && edit.selected, draftConnected = connected,
+            keyInput = edit.keyInput.takeIf { apiKeySelected && !connected } ?: ProviderKeyInput.Idle)
+    }
+
+    fun selectMethod(methodId: String) {
+        val current = current()
+        if (!current.canChooseMethod || current.method?.id == methodId ||
+            current.provider?.methods?.none { it.id == methodId } != false) return
+        savedState["authentication-method"] = methodId
+        local.update { it.copy(methodId = methodId, error = null, keyInput = it.preparedKeyInput()) }
     }
 
     private fun current() = project(session.state.value, local.value)
+
+    private fun useMethod(methodId: String) {
+        savedState["authentication-method"] = methodId
+        local.update { it.copy(methodId = methodId, error = null) }
+    }
 
     init {
         viewModelScope.launch {
@@ -73,10 +138,51 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
                 return@launch
             }
             val loaded = current()
-            local.value = local.value.copy(phase = ProviderEditorPhase.Editing,
-                error = if (loaded.provider == null || loaded.method == null) "This provider setup is no longer available." else null)
+            val keyMethod = loaded.provider?.methods?.firstOrNull { it.id == "api_key" && it.interactive }
+            val prompt = if (keyMethod != null && !loaded.draftConnected) loadKeyPrompt(keyMethod.id) else Result.Success(null)
+            local.update {
+                val prepared = it.copy(
+                    phase = ProviderEditorPhase.Editing,
+                    error = if (loaded.provider == null || loaded.method == null) "This provider setup is no longer available." else null,
+                    initialKeyPrompt = (prompt as? Result.Success)?.value,
+                    keyLoadError = (prompt as? Result.Failure)?.error,
+                )
+                prepared.copy(keyInput = prepared.preparedKeyInput())
+            }
         }
     }
+
+    private suspend fun loadKeyPrompt(methodId: String): Result<AuthPrompt?, String> = coroutineScope {
+        val previewId = UUID.randomUUID().toString()
+        val prompt = CompletableDeferred<AuthPrompt>()
+        val attempt = async {
+            captureResult({ it.message ?: "Could not load API key setup." }) {
+                session.connectProvider(providerId, methodId, previewId, AuthenticationInteraction(
+                    onStateChanged = {},
+                    requestAnswer = { request ->
+                        prompt.complete(request)
+                        awaitCancellation()
+                    },
+                ))
+            }.flatMap { it }
+        }
+        val cleanup: Result<Unit, String>
+        val prepared: Result<AuthPrompt?, String> = try {
+            select {
+                prompt.onAwait { Result.Success(it) }
+                attempt.onAwait { it.map { null } }
+            }
+        } finally {
+            cleanup = withContext(NonCancellable) {
+                attempt.cancelAndJoin()
+                session.discardProvider(previewId)
+            }
+        }
+        cleanup.flatMap { prepared }
+    }
+
+    private fun ProviderEditorEditState.preparedKeyInput(): ProviderKeyInput =
+        initialKeyPrompt?.let { ProviderKeyInput.Prompt(it) } ?: ProviderKeyInput.Idle
 
     fun selectDefault(value: Boolean) {
         if (!current().selectable) return
@@ -89,7 +195,11 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
         if (!current.canSave) return
         local.value = local.value.copy(phase = ProviderEditorPhase.Saving, error = null)
         viewModelScope.launch {
-            if (current.draftConnected) session.saveProvider(draftId).handleFailure {
+            val saved = if (current.draftConnected) {
+                keyJob?.join()
+                session.saveProvider(draftId)
+            } else stopConnection()
+            saved.handleFailure {
                 local.value = local.value.copy(phase = ProviderEditorPhase.Editing, error = it)
                 return@launch
             }
@@ -101,28 +211,131 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
         }
     }
 
-    fun connect(onConnect: (String) -> Unit) {
-        if (!current().canConnect) return
-        local.value = local.value.copy(error = null)
-        onConnect(draftId)
+    fun connect(onConnect: (String, String) -> Unit) {
+        val current = current()
+        val method = current.method ?: return
+        if (!current.canConnect) return
+        if (method.id == "api_key") {
+            if (current.keyInput == ProviderKeyInput.Idle) startKeyEntry()
+        } else {
+            useMethod(method.id)
+            onConnect(method.id, draftId)
+        }
+    }
+
+    fun editKeyAnswer(promptId: String, answer: String) {
+        val current = current()
+        if (current.busy || current.method?.id != "api_key") return
+        local.update { edit ->
+            val prompt = edit.keyInput as? ProviderKeyInput.Prompt ?: return@update edit
+            if (prompt.request.id != promptId || prompt.request.type == "select") edit
+            else edit.copy(keyInput = prompt.copy(answer = answer))
+        }
+    }
+
+    fun submitKeyAnswer(promptId: String) {
+        val current = current()
+        val prompt = current.keyInput as? ProviderKeyInput.Prompt ?: return
+        if (prompt.request.id == promptId && current.canConnect) sendKeyAnswer(prompt.answer)
+    }
+
+    fun chooseKeyAnswer(promptId: String, optionId: String) {
+        val current = current()
+        val prompt = (current.keyInput as? ProviderKeyInput.Prompt)?.request ?: return
+        if (!current.busy && prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
+            sendKeyAnswer(optionId)
+        }
+    }
+
+    private fun sendKeyAnswer(answer: String) {
+        val pending = keyAnswer
+        if (pending == null) {
+            val form = current().keyInput as? ProviderKeyInput.Prompt ?: return
+            if (!form.active) startKeyEntry(form.request, answer)
+            return
+        }
+        local.update { it.copy(keyInput = ProviderKeyInput.Waiting, error = null) }
+        pending.complete(answer)
+    }
+
+    private fun startKeyEntry(preparedPrompt: AuthPrompt? = null, preparedAnswer: String = "") {
+        val current = current()
+        val method = current.method ?: return
+        if (current.busy || !method.interactive || current.draftConnected || method.id != "api_key" || keyJob != null) return
+        useMethod(method.id)
+        local.update { it.copy(keyInput = ProviderKeyInput.Waiting, keyLoadError = null) }
+        val attempt = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            var firstPrompt = preparedPrompt
+            val interaction = AuthenticationInteraction(
+                onStateChanged = { auth ->
+                    auth.error?.let { error -> local.update { it.copy(error = error) } }
+                },
+                requestAnswer = { prompt ->
+                    val expected = firstPrompt
+                    firstPrompt = null
+                    if (expected?.copy(id = prompt.id) == prompt) preparedAnswer else requestKeyAnswer(prompt)
+                },
+            )
+            try {
+                val result = session.connectProvider(providerId, method.id, draftId, interaction)
+                currentCoroutineContext().ensureActive()
+                result.handleFailure { error -> local.update { it.copy(error = error) } }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                local.update { it.copy(error = error.message ?: "Sign-in failed.") }
+            } finally {
+                keyJob = null
+                local.update { it.copy(keyInput = it.preparedKeyInput()) }
+            }
+        }
+        keyJob = attempt
+        attempt.start()
+    }
+
+    private suspend fun requestKeyAnswer(prompt: AuthPrompt): String {
+        currentCoroutineContext().ensureActive()
+        val pending = CompletableDeferred<String>()
+        keyAnswer = pending
+        local.update { edit ->
+            val previous = edit.keyInput as? ProviderKeyInput.Prompt
+            val answer = previous?.takeIf { it.request.id == prompt.id }?.answer.orEmpty()
+            edit.copy(keyInput = ProviderKeyInput.Prompt(prompt, answer, active = true))
+        }
+        try {
+            return pending.await()
+        } finally {
+            if (keyAnswer === pending) keyAnswer = null
+        }
+    }
+
+    private suspend fun stopConnection(): Result<Unit, String> {
+        val pending = keyJob
+        pending?.cancelAndJoin()
+        if (pending != null && keyJob === pending) {
+            keyJob = null
+            local.update { it.copy(keyInput = it.preparedKeyInput()) }
+        }
+        if (pending == null && !current().draftConnected) return Result.Success(Unit)
+        return session.discardProvider(draftId)
     }
 
     fun requestBack(onBack: () -> Unit) {
         val current = current()
         if (current.leaving) return
-        if (current.hasChanges) local.value = local.value.copy(discard = true) else onBack()
+        if (current.hasChanges) local.value = local.value.copy(discard = true) else discard(onBack)
     }
 
     fun discard(onBack: () -> Unit) {
         val current = current()
         if (current.leaving) return
-        if (!current.draftConnected) {
+        if (!current.draftConnected && keyJob == null) {
             onBack()
             return
         }
         local.value = local.value.copy(phase = ProviderEditorPhase.Discarding, discard = false, error = null)
         viewModelScope.launch {
-            session.discardProvider(draftId).handleFailure {
+            stopConnection().handleFailure {
                 local.value = local.value.copy(phase = ProviderEditorPhase.Editing, error = it)
                 return@launch
             }

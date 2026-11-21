@@ -635,21 +635,42 @@ class SettingsTest {
     }
 
     @Test
-    fun addProviderSwitchesMethodsInPlaceAndReturnsToProviders() {
+    fun addProviderChoosesTheProviderBeforeChoosingItsMethod() {
         val catalog = ProviderCatalog(providers = listOf(
-            provider("account", "Example account", false, listOf(method("oauth", "Account"))),
+            provider("both", "Example provider", false, listOf(method("oauth", "Account"), method("api_key", "API key"))),
             provider("api", "Example API", false, listOf(method("api_key", "API key"))),
-        ), providerMatches = listOf("account", "api"))
+        ))
         val queries = mutableListOf<ProviderQuery>()
+        val logins = mutableListOf<Pair<String, String>>()
+        val answers = mutableListOf<Pair<String, String>>()
+        val auth = mutableStateOf(ProviderAuthState())
+        val authenticated = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
+                providerAuth = auth.value,
                 loadProviders = { Result.Success(catalog) },
                 queryProviders = { query ->
                     queries.add(query)
                     Result.Success(catalog)
                 },
+                loginProvider = { provider, method ->
+                    logins.add(provider to method)
+                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    Result.Success(authenticated.await())
+                },
+                respondToAuth = { id, answer ->
+                    answers.add(id to answer)
+                    if (id == "key") {
+                        auth.value = ProviderAuthState(prompt = AuthPrompt("endpoint", "input", "Enter an endpoint"))
+                    } else {
+                        auth.value = ProviderAuthState()
+                        authenticated.complete(catalog)
+                    }
+                    Result.Success(Unit)
+                },
+                cancelAuth = { auth.value = ProviderAuthState() },
             )
         }
         openSettings()
@@ -660,27 +681,50 @@ class SettingsTest {
         val apiKey = compose.onNode(hasText("Sign in with an API key") and radio)
         val search = compose.onNodeWithContentDescription("Search providers")
         compose.onNode(isDialog()).assertDoesNotExist()
-        account.assertIsSelected()
-        apiKey.assertIsNotSelected()
-        compose.onNodeWithText("Example account").assertIsDisplayed()
-        compose.onNodeWithText("Example API").assertDoesNotExist()
+        account.assertDoesNotExist()
+        apiKey.assertDoesNotExist()
+        compose.onNodeWithText("Example provider").assertIsDisplayed()
+        compose.onNodeWithText("Example API").assertIsDisplayed()
 
         search.performTextReplacement("Example")
         closeSoftKeyboard()
+        compose.onNodeWithText("Example provider").performClick()
+        search.assertDoesNotExist()
+        account.assertIsSelected()
+        apiKey.assertIsNotSelected()
+        compose.runOnIdle { assertEquals(listOf("both" to "api_key"), logins) }
+        compose.onNodeWithText("API key").assertDoesNotExist()
         apiKey.performClick().assertIsSelected()
+        compose.onNodeWithTag("content-reload-progress").assertDoesNotExist()
         account.assertIsNotSelected()
-        search.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("Example")))
-        compose.onNodeWithText("Example API").assertIsDisplayed()
-        compose.onNodeWithText("Example account").assertDoesNotExist()
+        compose.onNodeWithText("Enter your API key").assertIsDisplayed()
+        val keyField = compose.onNodeWithText("API key")
+        keyField.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
+            .performTextInput("discarded-key")
+        closeSoftKeyboard()
         account.performClick().assertIsSelected()
-        compose.onNodeWithText("Example account").assertIsDisplayed()
+        keyField.assertDoesNotExist()
+        apiKey.performClick().assertIsSelected()
+        compose.onNodeWithTag("content-reload-progress").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(listOf("both" to "api_key"), logins) }
+        keyField.performTextInput("test-key")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Save").assertIsNotEnabled()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Enter an endpoint").assertIsDisplayed()
+        compose.onNodeWithText("Response").performTextInput("test-endpoint")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("Connected").assertIsDisplayed()
+        apiKey.assertIsSelected().assertIsNotEnabled()
         compose.runOnIdle {
-            assertEquals(listOf("oauth" to "", "oauth" to "Example", "api_key" to "Example", "oauth" to "Example"),
-                queries.map { it.method to it.providerSearch })
+            assertEquals(listOf(ProviderQuery(), ProviderQuery(providerSearch = "Example")), queries)
+            assertEquals(List(2) { "both" to "api_key" }, logins)
+            assertEquals(listOf("key" to "test-key", "endpoint" to "test-endpoint"), answers)
         }
         pressBack()
-        compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
-        compose.onNodeWithText("Add provider").performClick()
+        compose.onNodeWithText("Discard").performClick()
+        search.assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("Example")))
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
@@ -808,7 +852,6 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
@@ -874,7 +917,6 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
@@ -919,19 +961,16 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
-        compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Connect").performClick()
 
         compose.onNode(isDialog()).assertDoesNotExist()
-        compose.onNodeWithText("Response").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
-        compose.onNodeWithText("Response").performTextInput("private-provider-key")
+        compose.onNodeWithText("API key").assert(SemanticsMatcher.expectValue(SemanticsProperties.Password, Unit))
+        compose.onNodeWithText("API key").performTextInput("private-provider-key")
         closeSoftKeyboard()
         compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Discard").performClick()
         compose.onNodeWithText("Enter your API key").assertDoesNotExist()
         compose.runOnIdle { assertEquals(1, cancellations) }
-        compose.onNodeWithText("Connect").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -981,7 +1020,6 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -1023,7 +1061,6 @@ class SettingsTest {
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performScrollTo().performClick()
-        compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithContentDescription("Search providers").performTextReplacement("missing")
         compose.onNodeWithText("No matching providers").assertIsDisplayed()
@@ -1044,12 +1081,25 @@ class SettingsTest {
             listOf(method("api_key", "OpenAI API key")))
         var catalog = ProviderCatalog(providers = listOf(provider))
         val result = CompletableDeferred<ProviderCatalog>()
+        val auth = mutableStateOf(ProviderAuthState())
+        val answered = CompletableDeferred<Unit>()
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
+                providerAuth = auth.value,
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                loginProvider = loginProvider@{ _, _ -> Result.Success(result.await().also { catalog = it }) },
+                loginProvider = loginProvider@{ _, _ ->
+                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    answered.await()
+                    Result.Success(result.await().also { catalog = it })
+                },
+                respondToAuth = { _, _ ->
+                    answered.complete(Unit)
+                    auth.value = ProviderAuthState()
+                    Result.Success(Unit)
+                },
+                cancelAuth = { auth.value = ProviderAuthState() },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
@@ -1057,9 +1107,10 @@ class SettingsTest {
         compose.onNodeWithText("No configured providers").assertDoesNotExist()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Connect").performClick()
+        compose.onNodeWithText("API key").performTextInput("test-key")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Connect").performScrollTo().performClick()
 
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.onNode(isDialog()).assertDoesNotExist()
@@ -1085,14 +1136,28 @@ class SettingsTest {
             listOf(method("api_key", "OpenAI API key")))
         val catalog = ProviderCatalog(providers = listOf(provider))
         val result = CompletableDeferred<ProviderCatalog>()
+        val auth = mutableStateOf(ProviderAuthState())
+        val answered = CompletableDeferred<Unit>()
         var cancellations = 0
+        var attempts = 0
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
+                providerAuth = auth.value,
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                loginProvider = loginProvider@{ _, _ -> Result.Success(withContext(NonCancellable) { result.await() }) },
-                cancelAuth = { cancellations++ },
+                loginProvider = loginProvider@{ _, _ ->
+                    attempts++
+                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    answered.await()
+                    Result.Success(withContext(NonCancellable) { result.await() })
+                },
+                respondToAuth = { _, _ ->
+                    answered.complete(Unit)
+                    auth.value = ProviderAuthState()
+                    Result.Success(Unit)
+                },
+                cancelAuth = { cancellations++; auth.value = ProviderAuthState() },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
@@ -1100,29 +1165,28 @@ class SettingsTest {
             openSettings()
             compose.onNodeWithText("Providers and models").performClick()
             compose.onNodeWithText("Add provider").performClick()
-            compose.onNodeWithText("Sign in with an API key").performClick()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("OpenAI").performClick()
-            compose.onNodeWithText("Connect").performClick()
-            compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
+            compose.onNodeWithText("API key").performTextInput("test-key")
+            closeSoftKeyboard()
+            compose.onNodeWithText("Connect").performScrollTo().performClick()
+            compose.runOnIdle { assertEquals(2, attempts); assertTrue(answered.isCompleted) }
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()
-            compose.onNodeWithText("Connect").assertIsDisplayed()
             compose.onNodeWithText("Login to OpenAI").assertDoesNotExist()
             compose.runOnIdle {
-                assertEquals(1, cancellations)
+                assertEquals(2, cancellations)
                 result.complete(catalog.copy(providers = listOf(provider.copy(configured = true,
                     status = "API key configured"))))
             }
             compose.onNodeWithText("Connected").assertDoesNotExist()
             compose.onNode(isDialog()).assertDoesNotExist()
-            compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
             compose.onNodeWithContentDescription("Back").performClick()
             compose.onNodeWithContentDescription("Search providers").assertDoesNotExist()
             compose.onNode(isDialog()).assertDoesNotExist()
             compose.onNodeWithText("No configured providers").assertIsDisplayed()
-            compose.runOnIdle { assertEquals(1, cancellations) }
+            compose.runOnIdle { assertEquals(2, cancellations) }
         } finally { result.cancel() }
     }
 

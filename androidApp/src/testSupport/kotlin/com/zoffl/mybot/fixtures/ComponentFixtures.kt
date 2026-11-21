@@ -119,7 +119,7 @@ fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operat
 fun fixtureProviderAuth(session: ProviderModelsClient, interaction: AndroidProviderInteraction, providerId: String, method: String, observationScope: CoroutineScope? = null, savedState: SavedStateHandle = SavedStateHandle()) =
     ProviderAuthViewModel(session, interaction, observationScope, savedState.apply { set("provider", providerId); set("method", method) })
 
-fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session, SavedStateHandle())
+fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session)
 
 fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)))
 

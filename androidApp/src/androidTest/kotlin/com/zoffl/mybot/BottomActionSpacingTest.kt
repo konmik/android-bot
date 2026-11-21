@@ -79,7 +79,7 @@ class BottomActionSpacingTest {
     fun providerEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
         val source = MutableStateFlow(ProviderEditorUiState(phase = ProviderEditorPhase.Editing))
         val model = mockk<ProviderEditorViewModel>(relaxed = true) { every { state } returns source }
-        open { ProviderEditorScreen(ProviderRoute.Editor("test", "oauth"), {}, {}, {}, model) }
+        open { ProviderEditorScreen(ProviderRoute.Editor("test"), {}, {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)
     }
 

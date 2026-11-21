@@ -89,7 +89,7 @@ fun SettingsScreen(
             entry<ProviderRoute.Selection> {
                 ProviderSelectionScreen(::navigate, back)
             }
-            entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}:${it.method}" }) { route ->
+            entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}" }) { route ->
                 ProviderEditorScreen(route, pop, { authentication ->
                     if (backStack.lastOrNull() == route) navigate(authentication)
                 }, {

@@ -48,7 +48,7 @@ class ProviderDefaultSelectionTest {
 
     @Test fun firstProviderIsRequiredAndLaterProviderChoiceSurvivesRecreation() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(false)) }
-        val first = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added", "method" to "oauth")))
+        val first = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added")))
         store.put("first", first)
         runCurrent()
         assertTrue(first.state.value.firstProvider)
@@ -57,7 +57,7 @@ class ProviderDefaultSelectionTest {
         assertTrue(first.state.value.useAsDefault)
 
         session.state.value = providerFixtureState(catalog(true).copy(defaultModel = null))
-        val saved = SavedStateHandle(mapOf("provider" to "added", "method" to "oauth"))
+        val saved = SavedStateHandle(mapOf("provider" to "added"))
         val later = ProviderEditorViewModel(session.mock, saved)
         store.put("later", later)
         runCurrent()
@@ -80,9 +80,9 @@ class ProviderDefaultSelectionTest {
         runCurrent()
         assertEquals(ProviderEditorPhase.Editing, model.state.value.phase)
 
-        val draftIds = mutableListOf<String>()
-        model.connect { draftIds.add(it) }
-        assertEquals(listOf("draft"), draftIds)
+        val requests = mutableListOf<Pair<String, String>>()
+        model.connect { method, draft -> requests.add(method to draft) }
+        assertEquals(listOf("oauth" to "draft"), requests)
         session.state.value = providerFixtureState(catalog.copy(connectedDraftId = "other-draft"))
         runCurrent()
         assertFalse(model.state.value.canSave)
@@ -97,10 +97,10 @@ class ProviderDefaultSelectionTest {
     @Test fun noninteractiveEditorRetriesAndWaitsForDefaultPersistence() = test { store ->
         val configured = catalog(true).copy(providers = catalog(true).providers.map { provider ->
             if (provider.id == "added") provider.copy(configured = true,
-                methods = listOf(ProviderMethod("api_key", "Environment", "Configured", false))) else provider
+                methods = listOf(ProviderMethod("api_key", "Environment", "Configured", false, configured = true))) else provider
         })
         val session = ProviderScenario().apply { state.value = providerFixtureState(configured) }
-        val model = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added", "method" to "api_key")))
+        val model = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added")))
         store.put("editor", model)
         runCurrent()
         model.selectDefault(true)
@@ -199,6 +199,6 @@ class ProviderDefaultSelectionTest {
     }
 
     private fun editor(session: ProviderScenario, store: ViewModelStore) = ProviderEditorViewModel(
-        session.mock, SavedStateHandle(mapOf("provider" to "added", "method" to "oauth", "draft-id" to "draft")),
+        session.mock, SavedStateHandle(mapOf("provider" to "added", "authentication-method" to "oauth", "draft-id" to "draft")),
     ).also { store.put("editor", it) }
 }

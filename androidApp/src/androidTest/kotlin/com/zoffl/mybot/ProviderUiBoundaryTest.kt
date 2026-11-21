@@ -52,7 +52,7 @@ class ProviderUiBoundaryTest {
         compose.onNodeWithText("removed-provider").assertIsDisplayed()
         compose.onNodeWithText("The selected model is no longer available.").assertIsDisplayed()
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("The selected model is no longer available.").assertIsDisplayed()
     }
 
@@ -123,7 +123,6 @@ class ProviderUiBoundaryTest {
                     initialDestination = Destination.Settings(SettingsDestination.Providers()))
             }
             compose.onNodeWithText("Add provider").performClick()
-            compose.onNodeWithText("Sign in with an account").performClick()
             compose.onNodeWithText("Native").performClick()
             compose.onNodeWithText("Connect").performClick()
             compose.onNodeWithText("ABCD-1234").assertIsDisplayed()
@@ -207,7 +206,6 @@ class ProviderUiBoundaryTest {
         }
         try {
             compose.onNodeWithText("Add provider").performClick()
-            compose.onNodeWithText("Sign in with an account").performClick()
             compose.onNodeWithText("Native").performClick()
             compose.onNodeWithText("Connect").performClick()
             compose.onNodeWithText("Choose an account").assertIsDisplayed()
@@ -231,7 +229,6 @@ class ProviderUiBoundaryTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("The provider rejected the sign-in.").assertIsDisplayed()

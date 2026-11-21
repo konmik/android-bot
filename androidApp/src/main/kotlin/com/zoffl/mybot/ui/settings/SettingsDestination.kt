@@ -67,7 +67,7 @@ sealed interface ProviderRoute : SettingsRoute {
     data object Selection : ProviderRoute
 
     @Serializable
-    data class Editor(val provider: String, val method: String) : ProviderRoute
+    data class Editor(val provider: String) : ProviderRoute
 
     @Serializable
     data class ProviderMethods(val provider: String) : ProviderRoute

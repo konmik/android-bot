@@ -19,9 +19,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -30,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,14 +36,10 @@ import androidx.compose.runtime.Composable
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.ui.settings.components.ProviderChoice
+import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import androidx.lifecycle.compose.LifecycleResumeEffect
 
@@ -111,24 +103,7 @@ fun ProviderAuthScreen(destination: ProviderRoute.Authentication,
                 copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 linkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                 auth.prompt?.let { prompt ->
-                    Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
-                    if (prompt.type == "select") prompt.options.forEach { option ->
-                        ProviderChoice(option.label) { model.choose(prompt.id, option.id) }
-                    } else OutlinedTextField(
-                        value = value,
-                        onValueChange = { model.editResponse(it) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(4.dp),
-                        label = { Text("Response") },
-                        placeholder = {
-                            if (prompt.type != "manual_code") prompt.placeholder?.let { Text(it) }
-                        },
-                        visualTransformation = if (prompt.type == "secret") PasswordVisualTransformation() else VisualTransformation.None,
-                        keyboardOptions = KeyboardOptions(keyboardType = if (prompt.type == "secret") KeyboardType.Password else KeyboardType.Text,
-                            imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { model.respond() }),
-                        singleLine = true,
-                    )
+                    ProviderAuthPrompt(prompt, value, model::editResponse, model::respond, model::choose)
                 }
             }
             LoadingLayer(state.cancelling || starting && state.error == null && !state.finished, Modifier.matchParentSize())

@@ -26,7 +26,6 @@ import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
-import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionMethod
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
@@ -107,10 +106,8 @@ class ViewModelGraphTest {
             assertEquals("graph-project", project.folder)
             assertEquals(null, koin.get<StoredProjectRepository>().state.value.selectedFolder)
 
-            val selection = model<ProviderSelectionViewModel>(owner, scope,
-                bundleOf("authentication-method" to ProviderSelectionMethod.ApiKey))
-            assertEquals(ProviderSelectionMethod.ApiKey, selection.state.value.method)
-            assertEquals("api_key", selection.query().method)
+            val selection = model<ProviderSelectionViewModel>(owner, scope)
+            assertEquals(null, selection.query().method)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
             assertEquals(true, authentication.state.value.finished)

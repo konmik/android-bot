@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings.providereditor
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,8 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -26,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -45,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -53,10 +58,10 @@ import org.koin.compose.viewmodel.koinViewModel
 fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
     onAuthenticate: (ProviderRoute.Authentication) -> Unit, onSaved: () -> Unit,
     model: ProviderEditorViewModel = koinViewModel(extras = viewModelArguments {
-        putString("provider", destination.provider); putString("method", destination.method)
+        putString("provider", destination.provider)
     })) {
     val state by model.state.collectAsState()
-    BackHandler(enabled = state.leaving || state.hasChanges) { model.requestBack(onBack) }
+    BackHandler(enabled = state.handlesBack) { model.requestBack(onBack) }
     LaunchedEffect(state.phase) {
         if (state.phase == ProviderEditorPhase.Completed) onSaved()
     }
@@ -87,15 +92,53 @@ fun ProviderEditorScreen(destination: ProviderRoute.Editor, onBack: () -> Unit,
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp)) {
                 state.provider?.let { Text(it.name, style = MaterialTheme.typography.headlineMedium) }
-                state.method?.let {
-                    if (it.interactive) {
-                        OutlinedButton(onClick = {
-                            model.connect { draftId ->
-                                onAuthenticate(ProviderRoute.Authentication(destination.provider, destination.method, draftId))
+                val methods = state.provider?.methods.orEmpty()
+                if (methods.size > 1) {
+                    Column(Modifier.fillMaxWidth().selectableGroup()) {
+                        methods.sortedBy { it.id != "oauth" }.forEach { option ->
+                            val selected = option.id == state.method?.id
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .selectable(selected, enabled = state.canChooseMethod, role = Role.RadioButton,
+                                        onClick = { model.selectMethod(option.id) }),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(selected = selected, onClick = null, enabled = state.canChooseMethod)
+                                Text(when (option.id) {
+                                    "oauth" -> "Sign in with an account"
+                                    "api_key" -> "Sign in with an API key"
+                                    else -> option.name
+                                }, style = MaterialTheme.typography.bodyMedium)
                             }
-                        }, enabled = state.canConnect) { Text("Connect") }
-                    } else {
-                        Text(it.name, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                state.method?.let {
+                    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        if (it.interactive) {
+                            val input = state.keyInput
+                            if (input is ProviderKeyInput.Prompt) {
+                                ProviderAuthPrompt(
+                                    input.request, input.answer,
+                                    { model.editKeyAnswer(input.request.id, it) },
+                                    { model.submitKeyAnswer(input.request.id) },
+                                    model::chooseKeyAnswer,
+                                    label = if (input.request.type == "secret") "API key" else "Response",
+                                )
+                            }
+                            ContentReloadProgress(input == ProviderKeyInput.Waiting)
+                            if ((input as? ProviderKeyInput.Prompt)?.request?.type != "select") {
+                                OutlinedButton(onClick = {
+                                    if (input is ProviderKeyInput.Prompt) model.submitKeyAnswer(input.request.id)
+                                    else model.connect { methodId, draftId ->
+                                        onAuthenticate(ProviderRoute.Authentication(destination.provider, methodId, draftId))
+                                    }
+                                }, enabled = state.canConnect) { Text("Connect") }
+                            }
+                        } else {
+                            Text(it.name, style = MaterialTheme.typography.bodyLarge)
+                        }
                     }
                     val status = if (state.draftConnected) "Connected" else it.status
                     if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)

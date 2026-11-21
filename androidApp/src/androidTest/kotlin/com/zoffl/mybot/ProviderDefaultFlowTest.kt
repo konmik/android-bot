@@ -50,7 +50,6 @@ class ProviderDefaultFlowTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Select as default provider").assertDoesNotExist()
         capture("provider-catalogue.png")
         compose.onNodeWithText("Native").performClick()
@@ -85,7 +84,6 @@ class ProviderDefaultFlowTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Select as default provider").assertDoesNotExist()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Account").assertDoesNotExist()
@@ -100,7 +98,7 @@ class ProviderDefaultFlowTest {
 
     @Test fun noninteractiveProviderRequiresSaveAndCanRetrySelectionFailure() {
         val provider = ModelProvider("native", "Native", true,
-            listOf(ProviderMethod("api_key", "Environment", "Use the environment", false)), null)
+            listOf(ProviderMethod("api_key", "Environment", "Use the environment", false, configured = true)), null)
         val initial = ProviderCatalog(providers = listOf(ModelProvider("old", "Old", true, emptyList(), null), provider),
             models = listOf(old, added), defaultModel = old.ref)
         val saved = mutableListOf<ModelRef>()
@@ -116,7 +114,6 @@ class ProviderDefaultFlowTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an API key").performClick()
         compose.onNodeWithText("Select as default provider").assertDoesNotExist()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Select as default provider").performClick()
@@ -160,7 +157,6 @@ class ProviderDefaultFlowTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Connected").assertIsDisplayed()
@@ -188,7 +184,6 @@ class ProviderDefaultFlowTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithText("Connected").assertIsDisplayed()

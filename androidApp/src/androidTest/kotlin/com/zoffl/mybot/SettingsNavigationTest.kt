@@ -14,9 +14,11 @@ import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.Destination
@@ -56,10 +58,16 @@ class SettingsNavigationTest {
     @Test
     fun libraryRestorationKeepsTheVisitedPagesAndDefaultBackPath() {
         val restoration = StateRestorationTester(compose)
+        val provider = catalog.providers.single()
+        val bothMethods = catalog.copy(providers = listOf(provider.copy(
+            methods = provider.methods + ProviderMethod("api_key", "API key", "", true),
+        )))
         restoration.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
-                onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(BackupConnection()) },
+                providerAuth = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key")),
+                onSend = {}, loadProviders = { Result.Success(bothMethods) },
+                loginProvider = { _, _ -> awaitCancellation() }, loadBackup = { Result.Success(BackupConnection()) },
             )
         }
         compose.onNodeWithContentDescription("Settings").performClick()
@@ -68,10 +76,12 @@ class SettingsNavigationTest {
         compose.onNodeWithText("Add provider").assertDoesNotExist()
         pressBack()
         compose.onNodeWithText("Add provider").performClick()
+        compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Sign in with an API key").performClick()
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         compose.onNodeWithText("Sign in with an API key").assertIsSelected()
+        pressBack()
+        compose.onNodeWithContentDescription("Search providers").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Native").assertIsDisplayed()
         pressBack()
@@ -94,7 +104,6 @@ class SettingsNavigationTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Add provider").performClick()
-        compose.onNodeWithText("Sign in with an account").performClick()
         compose.onNodeWithText("Native").performClick()
         compose.onNodeWithText("Connect").performClick()
         compose.onNodeWithTag("loading-layer").assertIsDisplayed()
