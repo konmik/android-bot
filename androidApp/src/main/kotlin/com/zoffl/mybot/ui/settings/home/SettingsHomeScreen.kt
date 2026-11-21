@@ -5,11 +5,11 @@ import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.runtime.collectAsState
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -19,6 +19,9 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import androidx.activity.compose.BackHandler
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.zoffl.mybot.R
 
 @Composable
 fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
@@ -41,30 +44,28 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
         val backupHost = state.connection?.host
         val enabled = !state.backingUp
         SettingsCategory("Connections", home = true) {
-            SettingsRow("Providers and models", defaultModelSummary, enabled, Icons.Default.AccountCircle, home = true) {
+            SettingsRow("Providers and models", defaultModelSummary, enabled, ImageVector.vectorResource(R.drawable.ic_provider_ai), home = true) {
                 onNavigate(SettingsDestination.Providers())
             }
-            SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Default.Build,
-                MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true) {
+            SettingsRow("Device control", if (connected) "Connected" else "Disconnected", enabled, Icons.Outlined.Build, home = true) {
                 onNavigate(SettingsDestination.DeviceControl())
             }
-            SettingsRow("Web search", "Search engines and API keys", enabled, Icons.Default.Settings, home = true) {
+            SettingsRow("Web search", "Search engines and API keys", enabled, ImageVector.vectorResource(R.drawable.ic_search_engine), home = true) {
                 onNavigate(SettingsDestination.Search())
             }
-            SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Default.Settings, home = true) {
+            SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Outlined.Lock, home = true) {
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
         SettingsCategory("Backup", home = true, loading = state.loading) {
-            SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Default.Settings,
-                MaterialTheme.colorScheme.tertiaryContainer, MaterialTheme.colorScheme.onTertiaryContainer, home = true) {
+            SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Outlined.Settings, home = true) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
-            SettingsRow("Back up now", "Conversations and projects", enabled && (!state.loading || state.connection != null), Icons.Default.Refresh,
-                MaterialTheme.colorScheme.secondaryContainer, MaterialTheme.colorScheme.onSecondaryContainer, home = true, onClick = model::runBackup)
+            SettingsRow("Back up now", "Conversations and projects", enabled && (!state.loading || state.connection != null), Icons.Outlined.Refresh,
+                home = true, onClick = model::runBackup)
         }
         SettingsCategory("System", home = true) {
-            SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Default.Info, home = true) {
+            SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Outlined.Info, home = true) {
                 onNavigate(SettingsDestination.AppInformation())
             }
         }

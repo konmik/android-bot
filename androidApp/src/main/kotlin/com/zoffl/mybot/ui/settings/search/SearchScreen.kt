@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +63,7 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
                             }
                             SettingsRow(preferences.displayNames.getValue(id), summary, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(id, adding = false)) })
                         }
-                        SettingsRow("Add search engine", icon = Icons.Default.Add, onClick = onAdd)
+                        SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
                     }
                     ContentReloadProgress(loading)
                 }

@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -37,7 +37,7 @@ fun SettingsSearchField(value: String, onValueChange: (String) -> Unit, label: S
             decorationBox = { field ->
                 Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 20.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Box(Modifier.weight(1f)) {
                         if (value.isEmpty()) Text(label, style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant)

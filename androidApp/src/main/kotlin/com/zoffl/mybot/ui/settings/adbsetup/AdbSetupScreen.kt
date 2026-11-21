@@ -19,11 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -69,7 +69,7 @@ fun AdbSetupScreen(
                 title = { Text("Android debugging", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onDone) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
@@ -96,7 +96,7 @@ fun AdbSetupScreen(
                             AdbSetupConnection.Waiting -> "Waiting for Wireless debugging"
                             AdbSetupConnection.Disconnected -> "Disconnected"
                         },
-                        icon = if (connection == AdbSetupConnection.Connected) Icons.Default.Check else Icons.Default.Settings,
+                        icon = if (connection == AdbSetupConnection.Connected) Icons.Outlined.Check else Icons.Outlined.Settings,
                         iconContainerColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.primaryContainer
                             else MaterialTheme.colorScheme.surfaceContainerHigh,
                         iconColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.onPrimaryContainer
@@ -117,9 +117,9 @@ fun AdbSetupScreen(
                         ) {
                             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(when (statusKind) {
-                                    AdbSetupStatusKind.Error -> Icons.Default.Warning
-                                    AdbSetupStatusKind.Success -> Icons.Default.Check
-                                    else -> Icons.Default.Info
+                                    AdbSetupStatusKind.Error -> Icons.Outlined.Warning
+                                    AdbSetupStatusKind.Success -> Icons.Outlined.Check
+                                    else -> Icons.Outlined.Info
                                 },
                                     contentDescription = null, modifier = Modifier.size(20.dp),
                                     tint = if (statusKind == AdbSetupStatusKind.Error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
@@ -130,7 +130,7 @@ fun AdbSetupScreen(
                     }
                 }
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("The app finds the ports and connects automatically. Device control stays on this phone.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
