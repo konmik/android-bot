@@ -13,7 +13,6 @@ from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 
 from environment_inputs import PREFIX, library_name, normalize_elf
-from search_environment import bundle_search, search_display_names
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "build/dependencies"
@@ -181,7 +180,7 @@ def main():
     with tarfile.open(checked(pin["durableDependencies"])) as archive:
         merge(common, archive, "opt/pi/")
     for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
-        if path.suffix not in (".mjs", ".py"):
+        if path.suffix != ".mjs":
             continue
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
     bundle_metadata = json.loads((bundles / "bundles.json").read_text())
@@ -230,8 +229,9 @@ def main():
             common[path] = (kind, mode, render_markdown(path, payload, variables))
     assets = output / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)
-    (output / "assets/search-engine-names.json").write_text(
-        json.dumps(search_display_names(pin["search"], checked), sort_keys=True, ensure_ascii=True) + "\n"
+    shutil.copyfile(
+        ROOT / "agent/.agents/skills/web-search/providers.json",
+        output / "assets/search-providers.json",
     )
     for license in pin["licenses"]:
         source = checked(license)
@@ -285,12 +285,6 @@ def main():
             ):
                 del files[path]
         files.update(common)
-        bundle_search(files, pin["search"], abi, checked, merge)
-        files["etc/profile.d/python.sh"] = (
-            "file",
-            0o644,
-            b'export PATH="$PATH:/opt/search/python/bin"\n',
-        )
         files["etc/resolv.conf"] = (
             "file",
             0o644,

@@ -41,7 +41,7 @@ fun SearchCatalogueScreen(onSelect: (SettingsDestination.SearchEditor) -> Unit,
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSearchField(state.query, model::editQuery, "Search engines")
             state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            val engines = preferences?.let { settings -> settings.catalogue.filter { it.id !in settings.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) } }.orEmpty()
+            val engines = preferences?.let { settings -> state.providers.filter { it.id !in settings.engines && (it.displayName.contains(state.query, ignoreCase = true) || it.id.contains(state.query, ignoreCase = true)) } }.orEmpty()
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->

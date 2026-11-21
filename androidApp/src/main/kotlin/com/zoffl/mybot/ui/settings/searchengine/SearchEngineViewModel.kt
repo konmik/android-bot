@@ -55,7 +55,7 @@ private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, 
         is Readiness.Ready -> source.state.defaultEngine
         is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> null
     }
-    return SearchEngineUiState(engine = edit.engine?.let { loaded -> preferences?.catalogue?.firstOrNull { it.id == engineId } ?: loaded },
+    return SearchEngineUiState(engine = edit.engine,
         engineIds = preferences?.engines.orEmpty(), engineNames = preferences?.displayNames.orEmpty(), defaultEngine = defaultEngine,
         apiKey = edit.apiKey, useAsDefault = edit.useAsDefault, savedKey = edit.savedKey, savedDefault = edit.savedDefault,
         keyVisible = edit.keyVisible, phase = edit.phase, message = edit.message, dialog = edit.dialog,
@@ -86,7 +86,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     }
 
     private suspend fun loadEngine(): Result<SearchEngineEditState, String> {
-        settings.loadCatalogue().handleFailure { return Result.Failure(it) }
+        settings.load().handleFailure { return Result.Failure(it) }
         val (preferences, defaultEngine) = when (val source = settings.state.value) {
             is Readiness.Ready -> source.state.settings to source.state.defaultEngine
             is Readiness.Partial -> {
@@ -95,7 +95,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
             }
             Readiness.Loading, Readiness.NotSetUp -> return Result.Failure("Could not load search engine settings.")
         }
-        val engine = preferences.catalogue.firstOrNull { it.id == engineId }
+        val engine = settings.findEngine(engineId)
             ?: return Result.Failure("This search engine is unavailable.")
         val savedKey = if (adding || !engine.hasApiKey) "" else settings.readApiKey(engineId).getOrElse { return Result.Failure(it) }
         val savedDefault = defaultEngine == engineId || preferences.engines.isEmpty()

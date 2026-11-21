@@ -2,16 +2,12 @@ package com.zoffl.mybot.ui.settings
 
 import io.mockk.every
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
-import io.mockk.coEvery
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.fixtures.fixtureAdb
@@ -24,7 +20,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -46,7 +41,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -69,14 +63,7 @@ class SettingsMutationContractsTest {
     fun anInvalidKeyStaysEditableAndCanBeCorrectedWithoutLosingTheEditor() = test { store ->
         val engines = listOf(SearchEngine("keyed", "Keyed", false, true, true))
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(engines))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)
         runCurrent()
@@ -100,14 +87,7 @@ class SettingsMutationContractsTest {
     fun changingOnlyTheDefaultNeedsDiscardConfirmationAndDoesNotWriteBeforeSave() = test { store ->
         val engines = listOf(SearchEngine("first", "First", true, false, false), SearchEngine("second", "Second", false, false, false))
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(engines))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         search.saveEngine("first", "", true).assertSuccess()
         search.saveEngine("second", "", false).assertSuccess()
         val model = fixtureSearchEngine(search, "second", false)

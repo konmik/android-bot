@@ -2,14 +2,11 @@ package com.zoffl.mybot
 
 import io.mockk.every
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.coEvery
 import io.mockk.mockk
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -31,16 +28,14 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
-import java.util.concurrent.atomic.AtomicInteger
+import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -63,16 +58,9 @@ class SearchCatalogueScreenTest {
 
     @Test fun availableEnginesCanBeFoundByNameOrIdAndSelectedForAdding() {
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(catalogue))
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
-        val model = SearchCatalogueViewModel(search)
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
         store.put("catalogue", model)
         val selected = mutableListOf<SettingsDestination.SearchEditor>()
         compose.setContent { MaterialTheme { SearchCatalogueScreen({ selected.add(it) }, model) } }
@@ -102,52 +90,43 @@ class SearchCatalogueScreenTest {
         compose.onNodeWithText("No matching engines").assertDoesNotExist()
     }
 
-    @Test fun aFailedCatalogueKeepsItsErrorWhenTheUserFilters() {
-        val requests = AtomicInteger()
+    @Test fun unreadableSettingsKeepTheirErrorWhenTheUserFilters() {
+        val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            requests.incrementAndGet()
-            Result.Failure("The catalogue is unavailable")
-        }
-            }; request(firstArg<JsonObject>()) } })
-        runBlocking { search.load().assertSuccess() }
-        val model = SearchCatalogueViewModel(search)
+            fixtureSearchCatalogue(catalogue))
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
         compose.waitUntil { !model.state.value.busy }
         compose.onNodeWithText("Could not load search engines.").assertIsDisplayed()
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("No matching engines").assertDoesNotExist()
+        settings.writeText("{}")
         compose.onNodeWithContentDescription("Search engines").performTextReplacement("Optional")
         closeSoftKeyboard()
         compose.onNodeWithText("Could not load search engines.").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals("Optional", model.state.value.query)
-            assertEquals(1, requests.get())
         }
     }
 
     @Test fun initialLoadKeepsSearchAndPublishedEnginesVisible() {
-        val source = MutableStateFlow<SearchState>(Readiness.Partial(SearchSetupState(SearchSettings())))
+        val source = MutableStateFlow<SearchState>(Readiness.Loading)
         val finish = CompletableDeferred<Unit>()
         val search = mockk<StoredWebSearch> {
             every { state } returns source
-            coEvery { loadCatalogue() } coAnswers { finish.await(); Result.Success(Unit) }
+            coEvery { load() } coAnswers { finish.await(); Result.Success(Unit) }
         }
-        val model = SearchCatalogueViewModel(search)
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
 
-        compose.waitUntil { model.state.value.busy }
+        compose.waitUntil { model.state.value.busy && model.state.value.providers.isNotEmpty() }
         val field = compose.onNodeWithContentDescription("Search engines").assertIsDisplayed()
         val progress = compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
         assertTrue(field.fetchSemanticsNode().boundsInRoot.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)
         compose.runOnIdle {
-            source.value = Readiness.Partial(SearchSetupState(SearchSettings(catalogue = catalogue, catalogueLoaded = true)))
+            source.value = Readiness.Partial(SearchSetupState(SearchSettings()))
         }
         compose.onNodeWithText("Optional engine").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()

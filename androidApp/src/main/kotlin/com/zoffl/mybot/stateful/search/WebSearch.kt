@@ -1,18 +1,14 @@
 package com.zoffl.mybot.stateful.search
 
 import android.app.Application
-import com.zoffl.mybot.gateway.search.SearchProcess
-import com.zoffl.mybot.gateway.search.SearchEngineNames
-
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.map
-import com.zoffl.mybot.util.flatMap
-import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.map
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -22,122 +18,112 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 class StoredWebSearch(
-    app: Application,
+    private val app: Application,
     private val ioDispatcher: CoroutineDispatcher,
-    private val names: SearchEngineNames,
-    private val process: SearchProcess,
+    private val catalogue: SearchEngineCatalogue,
 ) {
-    private val directory = app.noBackupFilesDir
-    private data class LoadedSearch(val settings: SearchSettings, val defaultEngine: String?)
+    private data class LoadedSearch(val configuration: SearchConfiguration, val settings: SearchSettings, val defaultEngine: String?)
 
-    private val file = File(directory, "search.json")
     private val mutex = Mutex()
     private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
     val state = mutableState.asStateFlow()
 
-    suspend fun load(): Result<Unit, String> = mutex.withLock { loadWithinLock().map {} }
+    fun findEngine(id: String): SearchEngine? = catalogue.find(id)
 
-    private suspend fun loadWithinLock(): Result<LoadedSearch, String> = when (val current = state.value) {
-        is Readiness.Ready -> Result.Success(LoadedSearch(current.state.settings, current.state.defaultEngine))
-        is Readiness.Partial -> if (current.state.settings != null && current.state.error == null) Result.Success(LoadedSearch(current.state.settings, null)) else loadPreferences()
-        Readiness.Loading, Readiness.NotSetUp -> loadPreferences()
-    }
-
-    suspend fun loadCatalogue(): Result<Unit, String> = mutex.withLock {
-        loadWithinLock().flatMap { catalogue(it) }.map {}
+    suspend fun load(): Result<Unit, String> = mutex.withLock {
+        if (loadedSettings() == null) {
+            mutableState.value = Readiness.Loading
+            withContext(ioDispatcher) { readCurrent().map {} }
+        } else Result.Success(Unit)
     }
 
     suspend fun readApiKey(id: String): Result<String, String> = mutex.withLock {
-        loadWithinLock().handleFailure { return@withLock Result.Failure(it) }
-        withContext(ioDispatcher) { read().getOrElse { return@withContext Result.Failure(it) }.let { Result.Success(it.apiKeys[id].orEmpty()) } }
+        withContext(ioDispatcher) { readCurrent().map { it.configuration.apiKeys[id].orEmpty() } }
     }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String> = mutex.withLock {
-        val loaded = loadWithinLock().flatMap { catalogue(it) }.getOrElse { return@withLock Result.Failure(it) }
-        val engine = loaded.settings.catalogue.firstOrNull { it.id == id } ?: return@withLock Result.Failure("Unknown search engine.")
         withContext(ioDispatcher) {
-            val current = read().getOrElse { return@withContext Result.Failure(it) }
-            val keys = current.apiKeys.toMutableMap()
-            if (engine.hasApiKey && apiKey.isNotBlank()) keys[id] = apiKey.trim() else keys.remove(id)
-            write(current.copy(engines = current.engines.orEmpty() + id, apiKeys = keys.toMap(),
-                defaultEngine = if (useAsDefault || current.engines.isNullOrEmpty()) id else current.defaultEngine), loaded.settings)
+            val (current, settings) = readCurrent().getOrElse { return@withContext Result.Failure(it) }
+            val engine = findEngine(id) ?: return@withContext Result.Failure("Unknown search engine.")
+            val keys = if (engine.hasApiKey && apiKey.isNotBlank()) current.apiKeys + (id to apiKey.trim()) else current.apiKeys - id
+            write(current.copy(engines = current.engines.orEmpty() + id, apiKeys = keys,
+                defaultEngine = if (useAsDefault || settings.engines.isEmpty()) id else current.defaultEngine))
         }
     }
 
     suspend fun deleteEngine(id: String): Result<Unit, String> = mutex.withLock {
-        val loaded = loadWithinLock().flatMap { catalogue(it) }.getOrElse { return@withLock Result.Failure(it) }
         withContext(ioDispatcher) {
-            val current = read().getOrElse { return@withContext Result.Failure(it) }
-            val remaining = current.engines.orEmpty() - id
-            write(current.copy(engines = remaining, apiKeys = current.apiKeys - id,
-                defaultEngine = if (current.defaultEngine == id) remaining.firstOrNull() else current.defaultEngine), loaded.settings)
+            val (current, settings) = readCurrent().getOrElse { return@withContext Result.Failure(it) }
+            if (findEngine(id) == null) return@withContext Result.Failure("Unknown search engine.")
+            write(current.copy(engines = current.engines.orEmpty() - id, apiKeys = current.apiKeys - id,
+                defaultEngine = if (current.defaultEngine == id) (settings.engines - id).firstOrNull() else current.defaultEngine))
         }
     }
 
     suspend fun defaultEngineConfiguration(): Result<JsonObject, DeviceError> = mutex.withLock {
-        val loaded = loadWithinLock().getOrElse { return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings.")) }
-        val configuration = withContext(ioDispatcher) { read() }.getOrElse {
-            mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
+        val loaded = withContext(ioDispatcher) { readCurrent() }.getOrElse {
             return@withLock Result.Failure(DeviceError("search_failed", "Could not read search settings."))
         }
-        val selected = publish(configuration, loaded.settings).defaultEngine
+        val selected = loaded.defaultEngine
             ?: return@withLock Result.Failure(DeviceError("search_not_configured", "Select a default search engine in Web search settings."))
         Result.Success(buildJsonObject {
             put("engine", selected)
-            configuration.apiKeys[selected]?.let { put("apiKey", it) }
+            loaded.configuration.apiKeys[selected]?.let { put("apiKey", it) }
         })
     }
 
-    private suspend fun catalogue(loaded: LoadedSearch): Result<LoadedSearch, String> {
-        if (loaded.settings.catalogueLoaded) return Result.Success(loaded)
-        val response = process.execute(buildJsonObject { put("operation", "catalogue") }).getOrElse { return Result.Failure(it) }
-        val catalogue = captureResult({ it.message ?: "Could not read the search catalogue." }) { appJson.decodeFromJsonElement<List<SearchEngine>>(response) }
-            .getOrElse { return Result.Failure(it) }
-        val updated = loaded.copy(settings = loaded.settings.copy(catalogue = catalogue, catalogueLoaded = true))
-        publish(updated)
-        return Result.Success(updated)
+    private fun loadedSettings(): SearchSettings? = when (val current = state.value) {
+        is Readiness.Ready -> current.state.settings
+        is Readiness.Partial -> current.state.settings
+        Readiness.Loading, Readiness.NotSetUp -> null
     }
 
-    private suspend fun loadPreferences(): Result<LoadedSearch, String> = withContext(ioDispatcher) {
-        mutableState.value = Readiness.Loading
-        val configuration = read().getOrElse {
-            mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
-            return@withContext Result.Failure(it)
-        }
-        val names = captureResult({ it.message ?: "Could not read search engine names." }) { names.load() }.getOrElse {
-            mutableState.value = Readiness.Partial(SearchSetupState(error = "Could not load search settings."))
-            return@withContext Result.Failure(it)
-        }
-        Result.Success(publish(configuration, SearchSettings(displayNames = names)))
+    private fun readCurrent(): Result<LoadedSearch, String> {
+        val configuration = captureResult("Could not load search settings.") {
+            val file = File(app.noBackupFilesDir, "search.json")
+            if (file.exists()) appJson.decodeFromString<SearchConfiguration>(file.readText()) else SearchConfiguration()
+        }.getOrElse { return failedLoad(it) }
+        return Result.Success(publish(configuration, settingsFor(configuration)))
     }
 
-    private fun read(): Result<SearchConfiguration, String> = captureResult({ it.message ?: "Could not read search settings." }) {
-        if (file.exists()) appJson.decodeFromString(file.readText()) else SearchConfiguration()
+    private fun failedLoad(error: String): Result<Nothing, String> {
+        mutableState.value = Readiness.Partial(SearchSetupState(error = error))
+        return Result.Failure(error)
     }
 
-    private fun write(configuration: SearchConfiguration, settings: SearchSettings): Result<Unit, String> {
-        configuration.validate(settings.catalogue).getOrElse { return Result.Failure(it) }
+    private fun write(configuration: SearchConfiguration): Result<Unit, String> {
+        val settings = settingsFor(configuration)
+        val keys = configuration.apiKeys.filterKeys { findEngine(it) != null }
+        configuration.copy(engines = settings.engines,
+            apiKeys = keys,
+            defaultEngine = configuration.defaultEngine?.takeIf { findEngine(it) != null })
+            .validate((settings.engines + keys.keys).mapNotNull(catalogue::find)).getOrElse { return Result.Failure(it) }
         return captureResult("Could not save search engine settings.") {
+            val directory = app.noBackupFilesDir
             if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not save search engine settings.")
             val temporary = File(directory, "search.json.tmp")
             temporary.writeText(appJson.encodeToString(configuration))
-            Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temporary.toPath(), File(directory, "search.json").toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
             publish(configuration, settings)
         }.map {}
     }
 
-    private fun publish(configuration: SearchConfiguration, previous: SearchSettings): LoadedSearch {
-        val settings = previous.copy(engines = configuration.engines.orEmpty(), configuredKeys = configuration.apiKeys.keys)
-        val selected = configuration.defaultEngine?.takeIf { it in settings.engines }
-        return LoadedSearch(settings, selected).also(::publish)
+    private fun settingsFor(configuration: SearchConfiguration): SearchSettings {
+        val providers = configuration.engines.orEmpty().mapNotNull(catalogue::find)
+        val ids = providers.map(SearchEngine::id).toSet()
+        return SearchSettings(providers, ids, configuration.apiKeys.keys.intersect(ids))
     }
 
-    private fun publish(loaded: LoadedSearch) {
-        val selected = loaded.defaultEngine
-        mutableState.value = if (selected != null) Readiness.Ready(SearchPreferences(loaded.settings, selected))
-            else Readiness.Partial(SearchSetupState(loaded.settings))
+    private fun publish(configuration: SearchConfiguration, settings: SearchSettings): LoadedSearch {
+        val selected = settings.providers.firstOrNull { it.id == configuration.defaultEngine }
+            ?.takeIf { !it.requiresKey || configuration.apiKeys[it.id]?.let(::validSearchKey) == true }?.id
+        mutableState.value = if (selected == null) Readiness.Partial(SearchSetupState(settings))
+            else Readiness.Ready(SearchPreferences(settings, selected))
+        return LoadedSearch(configuration, settings, selected)
     }
 }

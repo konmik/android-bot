@@ -52,7 +52,7 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
                     if (preferences != null) SettingsCategory("Your engines") {
                         if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
                         preferences.engines.forEach { id ->
-                            val engine = preferences.catalogue.firstOrNull { it.id == id }
+                            val engine = preferences.providers.firstOrNull { it.id == id }
                             val summary = when {
                                 defaultEngine == id -> "Default search engine"
                                 id in preferences.configuredKeys -> "API key saved"

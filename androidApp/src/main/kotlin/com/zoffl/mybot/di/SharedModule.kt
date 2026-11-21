@@ -39,8 +39,7 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.ui.chat.ChatRouteRegistry
-import com.zoffl.mybot.gateway.search.SearchEngineNames
-import com.zoffl.mybot.gateway.search.SearchProcess
+import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
@@ -56,8 +55,7 @@ fun sharedModule() = module {
     singleOf(::ChatIdentityStore)
     singleOf(::ProjectStore)
     singleOf<BackupSettings, Application, CoroutineDispatcher>(::BackupSettings)
-    singleOf(::SearchEngineNames)
-    singleOf(::SearchProcess)
+    singleOf(::SearchEngineCatalogue)
     singleOf(::StoredWebSearch)
     singleOf(::JSch)
     singleOf(::BackupArchive)

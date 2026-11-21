@@ -1,13 +1,11 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
+import com.zoffl.mybot.stateful.search.SearchEngine
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
@@ -155,14 +153,7 @@ class ChatRouteViewModelTest {
         service.update { it.copy(searchSettings = Readiness.Loading) }
         File(directory.root, "search.json").writeText("""{"engines":["fixture"],"defaultEngine":"fixture"}""")
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, UnconfinedTestDispatcher(testScheduler),
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { mapOf("fixture" to "Fixture") }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            error("Loading saved search must not request the catalogue")
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", true, false, false))))
         val projects = ProjectsScenario()
         val model = createChatRouteViewModel(service, "project", projects.mock, search::load, search = search.state)
         runCurrent()

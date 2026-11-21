@@ -2,31 +2,27 @@ package com.zoffl.mybot.ui.settings
 
 import io.mockk.every
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
 import io.mockk.coEvery
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSetupState
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
@@ -34,6 +30,7 @@ import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -41,7 +38,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -57,12 +53,7 @@ class SearchEngineViewModelTest {
     private val catalogue = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true),
         SearchEngine("optional", "Optional", false, true, false))
     private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers { Result.Success(appJson.encodeToJsonElement(catalogue)) }
-            }; request(firstArg<JsonObject>()) } }) }
+            fixtureSearchCatalogue(catalogue)) }
 
     @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
@@ -95,21 +86,18 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun backCanLeaveWhileTheCatalogueIsLoading() = runTest(dispatcher) {
+    @Test fun backCanLeaveWhileSettingsAreLoading() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         val requested = CompletableDeferred<Unit>()
-        val response = CompletableDeferred<JsonElement>()
-        val pending = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            requested.complete(Unit)
-            Result.Success(response.await())
+        val loading = MutableStateFlow<SearchState>(Readiness.Loading)
+        val pending = mockk<StoredWebSearch> {
+            every { state } returns loading
+            coEvery { load() } coAnswers {
+                requested.complete(Unit)
+                awaitCancellation()
+            }
         }
-            }; request(firstArg<JsonObject>()) } })
         try {
             val model = fixtureSearchEngine(pending, "keyed", true)
             store.put("loading-editor", model)
@@ -118,8 +106,12 @@ class SearchEngineViewModelTest {
             model.requestBack { back++ }
             assertEquals(1, back)
             assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            assertFalse(response.isCompleted)
-        } finally { store.clear(); Dispatchers.resetMain() }
+            assertEquals(SearchEnginePhase.Loading, model.state.value.phase)
+        } finally {
+            store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
     }
 
     @Test fun backCannotLeaveAnUnfinishedSave() = runTest(dispatcher) {
@@ -233,97 +225,41 @@ class SearchEngineViewModelTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun savedListDoesNotLoadCatalogueAndReenteredCatalogueUsesCacheImmediately() = runTest(dispatcher) {
+    @Test fun reenteredCatalogueUsesLoadedSettingsImmediately() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
-        var loads = 0
-        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            loads++
-            Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
-            }; request(firstArg<JsonObject>()) } })
         try {
-            val list = SearchViewModel(cached)
+            val list = SearchViewModel(search)
             store.put("list", list)
             list.state.first { it != Readiness.Loading }
             assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(list.state.value).state.settings)
-            assertEquals(0, loads)
-            val picker = SearchCatalogueViewModel(cached)
+            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker", picker)
             picker.state.first { !it.busy }
-            assertEquals(1, loads)
             store.clear()
-            val reenteredList = SearchViewModel(cached)
+            val reenteredList = SearchViewModel(search)
             store.put("list-again", reenteredList)
-            val reenteredPicker = SearchCatalogueViewModel(cached)
+            val reenteredPicker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker-again", reenteredPicker)
             assertTrue(reenteredList.state.value is Readiness.Partial)
-            assertFalse(reenteredPicker.state.value.busy)
-            assertEquals(catalogue, assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(reenteredPicker.state.value.search).state.settings).catalogue)
-            assertEquals(1, loads)
+            val pickerState = reenteredPicker.state.first { !it.busy }
+            assertEquals(catalogue, pickerState.providers)
+            assertNotNull(assertIs<Readiness.Partial<SearchSetupState>>(pickerState.search).state.settings)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun failedMutationKeepsSavedSettingsAndCatalogueCached() = runTest(dispatcher) {
+    @Test fun failedMutationKeepsSavedSettingsAndTheBundledCatalogueAvailable() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
-        var loads = 0
-        val cached = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { catalogue.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            loads++
-            Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
-            }; request(firstArg<JsonObject>()) } })
         try {
             File(directory.root, "search.json").writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
-            cached.saveEngine("keyed", "", true).assertFailure()
-            assertTrue(assertIs<Readiness.Ready<SearchPreferences>>(cached.state.value).state.settings.catalogueLoaded)
-            assertIs<Readiness.Ready<SearchPreferences>>(cached.state.value)
-            val picker = SearchCatalogueViewModel(cached)
+            search.saveEngine("keyed", "", true).assertFailure()
+            assertEquals(listOf(catalogue.first()), assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.providers)
+            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker", picker)
             picker.state.first { !it.busy }
             assertEquals(setOf("free"), assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.settings.engines)
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(picker.state.value.search).state.defaultEngine)
-            assertEquals(1, loads)
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test fun reopeningEditorLoadsItsCatalogueAfterAFailure() = runTest(dispatcher) {
-        Dispatchers.setMain(dispatcher)
-        val store = ViewModelStore()
-        var attempts = 0
-        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            if (++attempts == 1) Result.Failure("Catalogue unavailable")
-            else Result.Success(appJson.encodeToJsonElement(catalogue))
-        }
-            }; request(firstArg<JsonObject>()) } })
-        try {
-            val model = fixtureSearchEngine(source, "optional", true)
-            store.put("editor", model)
-            model.state.first { !it.busy }
-            assertEquals("Catalogue unavailable", model.state.value.message)
-            model.save()
-            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
-            val reopened = fixtureSearchEngine(source, "optional", true)
-            store.put("editor", reopened)
-            val ready = reopened.state.first { !it.busy }
-            assertEquals("optional", ready.engine?.id)
-            assertTrue(ready.adding)
-            assertNull(ready.message)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -366,13 +302,11 @@ class SearchEngineViewModelTest {
     @Test fun loadingBlocksEditsAndDeletionButDoesNotRetainAHiddenKey() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers { awaitCancellation() }
-            }; request(firstArg<JsonObject>()) } })
+        val loading = MutableStateFlow<SearchState>(Readiness.Loading)
+        val source = mockk<StoredWebSearch> {
+            every { state } returns loading
+            coEvery { load() } coAnswers { awaitCancellation() }
+        }
         try {
             val model = fixtureSearchEngine(source, "keyed", false)
             store.put("editor", model)
@@ -389,34 +323,29 @@ class SearchEngineViewModelTest {
             model.revealKey()
             runCurrent()
             assertFalse(model.state.value.keyVisible)
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally {
+            store.clear()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
     }
 
-    @Test fun cataloguePickerShowsTheFailureAndFiltersWithoutReloading() = runTest(dispatcher) {
+    @Test fun cataloguePickerKeepsTheSettingsErrorWhenFiltering() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        var attempts = 0
-        val source = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            attempts++
-            throw IllegalStateException("transport unavailable")
-        }
-            }; request(firstArg<JsonObject>()) } })
+        val settings = File(directory.root, "search.json")
+        settings.writeText("invalid JSON")
         try {
-            val model = SearchCatalogueViewModel(source)
+            val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
             store.put("picker", model)
             model.state.first { !it.busy }
             assertEquals("Could not load search engines.", model.state.value.message)
+            settings.writeText("{}")
             model.editQuery("optional")
             runCurrent()
             assertEquals("optional", model.state.value.query)
             assertEquals("Could not load search engines.", model.state.value.message)
             assertFalse(model.state.value.busy)
-            assertEquals(1, attempts)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

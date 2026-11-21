@@ -2,39 +2,36 @@ package com.zoffl.mybot.ui.settings
 
 import io.mockk.every
 
-import com.zoffl.mybot.gateway.search.SearchProcess
 
-import com.zoffl.mybot.gateway.search.SearchEngineNames
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import io.mockk.mockk
 import io.mockk.coEvery
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -49,48 +46,19 @@ class SearchEngineRecoveryTest {
     @get:Rule val directory = TemporaryFolder()
     private val engines = listOf(SearchEngine("free", "Free", true, false, false), SearchEngine("keyed", "Keyed", false, true, true))
 
-    @Test fun catalogueExceptionsBecomeEditorErrors() = runTest(dispatcher) {
-        Dispatchers.setMain(dispatcher)
-        try {
-            for ((failure, expected) in listOf(
-                IllegalArgumentException("Catalogue rejected") to "Catalogue rejected",
-                IllegalArgumentException() to "Could not load search engine settings.",
-                IllegalStateException("Private transport detail") to "Could not load search engine settings.",
-            )) {
-                val store = ViewModelStore()
-                val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers { throw failure }
-            }; request(firstArg<JsonObject>()) } })
-                try {
-                    val model = fixtureSearchEngine(search, "keyed", true)
-                    store.put("editor", model)
-                    model.state.first { !it.busy }
-                    assertEquals(expected, model.state.value.message)
-                    assertNull(model.state.value.engine)
-                } finally { store.clear() }
-            }
-        } finally { Dispatchers.resetMain() }
-    }
-
-    @Test fun leavingTheEditorCancelsItsCatalogueRequest() = runTest(dispatcher) {
+    @Test fun leavingTheEditorCancelsItsSettingsLoad() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val entered = CompletableDeferred<Unit>()
         val cancelled = CompletableDeferred<Unit>()
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            entered.complete(Unit)
-            try { awaitCancellation() } finally { cancelled.complete(Unit) }
+        val loading = MutableStateFlow<SearchState>(Readiness.Loading)
+        val search = mockk<StoredWebSearch> {
+            every { state } returns loading
+            coEvery { load() } coAnswers {
+                entered.complete(Unit)
+                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+            }
         }
-            }; request(firstArg<JsonObject>()) } })
         try {
             val model = fixtureSearchEngine(search, "keyed", true)
             store.put("editor", model)
@@ -103,16 +71,12 @@ class SearchEngineRecoveryTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun unavailableInitialEngineCannotOpenDeleteOrChangeStoredSettings() = runTest(dispatcher) {
+    @Test fun unreadableSettingsPreventDeletion() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
+        val saved = File(directory.root, "search.json").apply { writeText("invalid JSON") }
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers { Result.Failure("Catalogue unavailable") }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         try {
             val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
@@ -124,8 +88,8 @@ class SearchEngineRecoveryTest {
 
             assertNull(model.state.value.engine)
             assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            assertEquals("Catalogue unavailable", model.state.value.message)
-            assertFalse(File(directory.root, "search.json").exists())
+            assertEquals("Could not load search settings.", model.state.value.message)
+            assertEquals("invalid JSON", saved.readText())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -133,14 +97,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { engines.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(engines))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
             for (discard in listOf(false, true)) {
@@ -174,14 +131,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { engines.associate { it.id to it.displayName } }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(engines))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
             val model = fixtureSearchEngine(search, "keyed", false)
@@ -209,14 +159,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
-            mockk<SearchEngineNames> { coEvery { load() } coAnswers { val load: suspend () -> Map<String, String> = mockk<suspend () -> Map<String, String>> {
-                coEvery { this@mockk.invoke() } coAnswers { emptyMap() }
-            }; load() } },
-            mockk<SearchProcess> { coEvery { execute(any()) } coAnswers { val request: suspend (JsonObject) -> Result<JsonElement, String> = mockk<suspend (JsonObject) -> Result<JsonElement, String>> {
-                coEvery { this@mockk.invoke(any()) } coAnswers {
-            Result.Success(appJson.encodeToJsonElement(engines))
-        }
-            }; request(firstArg<JsonObject>()) } })
+            fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("free", "", true).assertSuccess()
             search.saveEngine("keyed", "original-key", false).assertSuccess()

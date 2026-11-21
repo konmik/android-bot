@@ -1,10 +1,33 @@
 #!/usr/bin/env node
-import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { request } from '../../device-control/scripts/phone.mjs';
 
 const help = 'Usage: search.mjs "query" (1-128 characters). Output is JSON. Configure search engines in app settings.\n';
 const searchFailed = 'Web search failed. Check search settings and the network.';
+const configureSearch = 'Select a supported search engine and enter its API key in Web search settings.';
+const maxResults = 5;
+const providers = {
+  braveapi: {
+    request(query, apiKey) {
+      const url = new URL('https://api.search.brave.com/res/v1/web/search');
+      url.search = new URLSearchParams({ q: query, count: String(maxResults), result_filter: 'web', text_decorations: 'false' });
+      return [url, { headers: { Accept: 'application/json', 'X-Subscription-Token': apiKey } }];
+    },
+    results: payload => payload.web == null ? [] : payload.web.results,
+    summary: 'description',
+  },
+  tavily: {
+    request(query, apiKey) {
+      return [new URL('https://api.tavily.com/search'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query, max_results: maxResults }),
+      }];
+    },
+    results: payload => payload.results,
+    summary: 'content',
+  },
+};
 
 function failure(code, message) {
   return Object.assign(new Error(message), { code });
@@ -20,35 +43,59 @@ export function parseArgs(argv) {
   return { query };
 }
 
-async function runWorker(input, signal) {
-  const limit = 65_537;
-  const child = spawn('/opt/search/python/bin/python3', ['-B', '/opt/mybot/search.py'], {
-    cwd: '/tmp',
-    env: { HOME: '/tmp', PATH: process.env.PATH, TMPDIR: '/tmp', LANG: 'C.UTF-8', PYTHONPATH: '/opt/search/site-packages' },
-    stdio: ['pipe', 'pipe', 'ignore'],
-    signal: AbortSignal.any([signal, AbortSignal.timeout(120_000)]),
-  });
+async function readResponse(response) {
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(searchFailed);
+  }
   const chunks = [];
   let size = 0;
-  let failed = false;
-  const fail = () => { failed = true; };
-  child.on('error', fail);
-  child.stdin.on('error', fail);
-  child.stdout.on('data', chunk => {
-    size += chunk.length;
-    if (size <= limit) chunks.push(chunk);
-    else child.kill();
-  });
-  const exited = new Promise(resolve => child.once('close', resolve));
-  child.stdin.end(JSON.stringify(input));
-  const code = await exited;
-  if (failed || code !== 0 || size > limit) throw failure('search_failed', searchFailed);
-  try {
-    const results = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (Array.isArray(results)) return results;
-  } catch {
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > 1024 * 1024) throw new Error(searchFailed);
+    chunks.push(chunk);
   }
-  throw failure('search_failed', searchFailed);
+  const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error(searchFailed);
+  return payload;
+}
+
+const htmlEntities = { amp: '&', apos: "'", gt: '>', lt: '<', nbsp: ' ', quot: '"' };
+
+function plainText(value, apiKey) {
+  return value.replace(/<\/?[a-z][^<>]*>/gi, '').replace(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, name) => {
+    if (Object.hasOwn(htmlEntities, name)) return htmlEntities[name];
+    if (!name.startsWith('#')) return entity;
+    const hex = name[1].toLowerCase() === 'x';
+    const code = Number.parseInt(name.slice(hex ? 2 : 1), hex ? 16 : 10);
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+  }).replaceAll(apiKey, '[redacted]');
+}
+
+async function searchProvider(provider, query, apiKey, signal) {
+  try {
+    const [url, options] = provider.request(query, apiKey);
+    const response = await fetch(url, { ...options, redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) });
+    const items = provider.results(await readResponse(response));
+    if (!Array.isArray(items)) throw new Error(searchFailed);
+    const results = [];
+    const encodedKey = encodeURIComponent(apiKey);
+    for (const item of items) {
+      if (typeof item?.title !== 'string' || typeof item.url !== 'string' || !/^https?:\/\//i.test(item.url) || !URL.canParse(item.url)) continue;
+      if (item.url.includes(apiKey) || item.url.includes(encodedKey)) continue;
+      const snippet = item[provider.summary];
+      results.push({
+        title: plainText(item.title, apiKey),
+        url: item.url,
+        summary: typeof snippet === 'string' ? [...plainText(snippet, apiKey)].slice(0, 800).join('') : '',
+      });
+      if (results.length === maxResults) break;
+    }
+    if (Buffer.byteLength(JSON.stringify(results)) > 65_536) throw new Error(searchFailed);
+    return results;
+  } catch {
+    throw failure('search_failed', searchFailed);
+  }
 }
 
 async function search(query, signal) {
@@ -65,8 +112,8 @@ async function search(query, signal) {
   if (typeof engine !== 'string' || !engine || (apiKey !== undefined && typeof apiKey !== 'string')) {
     throw failure('INVALID_RESPONSE', 'Could not read search settings.');
   }
-  const configuration = { engines: [engine], apiKeys: apiKey === undefined ? {} : { [engine]: apiKey } };
-  return runWorker({ operation: 'search', query, configuration }, signal);
+  if (!Object.hasOwn(providers, engine) || !apiKey?.trim()) throw failure('search_not_configured', configureSearch);
+  return searchProvider(providers[engine], query, apiKey, signal);
 }
 
 async function main() {

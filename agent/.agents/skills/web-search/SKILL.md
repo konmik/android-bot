@@ -11,5 +11,5 @@ search=scripts/search.mjs
 
 Run `node "$search" "query"`.
 Use a query of 1-128 characters. Results contain titles, URLs, and summaries. Cite the source URLs.
-The search uses SearXNG and the default engine selected in Settings > Web search.
+The search uses the default provider selected in Settings > Web search.
 If search fails, report the returned error. Search does not use AI provider credentials.
