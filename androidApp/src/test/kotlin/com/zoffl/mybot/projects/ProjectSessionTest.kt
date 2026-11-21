@@ -22,7 +22,6 @@ import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -37,8 +36,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -143,7 +140,7 @@ class ProjectSessionTest {
         try {
             session.send(draft).assertSuccess()
             runCurrent()
-            fixture.event(SessionEvent(type = "fatal", error = "Startup failed"))
+            fixture.fail("Startup failed")
             runCurrent()
             assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
             assertEquals("Startup failed", session.state.value.chat.error)
@@ -302,18 +299,20 @@ class ProjectSessionTest {
         var failedCommand: String? = null
         var holdClearReply = false
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val workers = linkedMapOf<AgentWorkerId, Channel<JsonObject>>()
+        private val workers = linkedMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
+        private val owners = mutableMapOf<AgentWorkerId, String>()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
                 policies.add(device.displayPolicy(thirdArg()).assertSuccess())
                 val worker = AgentWorkerId("worker-${workers.size}")
                 workers[worker] = Channel(Channel.UNLIMITED)
+                owners[worker] = thirdArg()
                 Result.Success(worker)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
-            every { send(any(), any()) } answers {
-                val command = appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg())
+            every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { sendConversation(any(), any()) } answers {
+                val command = secondArg<SessionCommand>()
                 requests.add(command)
                 if (command.type == failedCommand) return@answers Result.Failure("Could not send ${command.type}")
                 val data = when (command.type) {
@@ -331,7 +330,10 @@ class ProjectSessionTest {
                 Result.Success(Unit)
             }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
-            coEvery { awaitClosed(any()) } returns closeResult
+            coEvery { awaitClosed(any()) } coAnswers {
+                owners.remove(firstArg<AgentWorkerId>())?.let { device.unregister(it).join() }
+                closeResult
+            }
         }
         val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin), mockk())
 
@@ -343,8 +345,12 @@ class ProjectSessionTest {
         private fun respond(worker: AgentWorkerId, command: SessionCommand, data: SessionResponseData) =
             event(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = data), worker)
 
+        fun fail(message: String) {
+            check(workers.values.last().trySend(Result.Failure(message)).isSuccess)
+        }
+
         fun event(frame: SessionEvent, worker: AgentWorkerId = workers.keys.last()) {
-            check(workers.getValue(worker).trySend(appJson.encodeToJsonElement(SessionEvent.serializer(), frame).jsonObject).isSuccess)
+            check(workers.getValue(worker).trySend(Result.Success(frame)).isSuccess)
         }
     }
 }

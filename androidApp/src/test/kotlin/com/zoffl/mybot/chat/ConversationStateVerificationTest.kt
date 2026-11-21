@@ -4,6 +4,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.SessionContent
+import com.zoffl.mybot.gateway.runtime.SessionWorkerClosure
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionControlRequest
 import com.zoffl.mybot.gateway.runtime.SessionMessage
@@ -195,13 +196,13 @@ class ConversationStateVerificationTest {
             every { start(any(), any(), any(), any()) } just Runs
             every { prompt(any()) } returns Result.Success(promptId)
             every { close() } answers { received.close(); Unit }
-            coEvery { awaitClosed() } returns Result.Success(Unit)
+            coEvery { awaitClosed() } returns SessionWorkerClosure.NotOpened
         }
         val device = mockk<ConversationDeviceLease> {
             every { state } returns deviceState
             coEvery { resume() } returns Result.Success(Unit)
             coEvery { finish() } returns Result.Success(Unit)
-            coEvery { close() } coAnswers {
+            coEvery { close(SessionWorkerClosure.NotOpened) } coAnswers {
                 deviceState.value = ConversationDeviceLeaseState(phase = ConversationDeviceLeasePhase.Closed)
                 Result.Success(Unit)
             }

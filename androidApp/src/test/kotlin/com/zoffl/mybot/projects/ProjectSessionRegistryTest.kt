@@ -166,13 +166,24 @@ class ProjectSessionRegistryTest {
         closeWorker: suspend (AgentWorkerId) -> Result<Unit, String> = { Result.Success(Unit) },
     ): ProjectSessionRegistry {
         val dispatcher = StandardTestDispatcher(scheduler)
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val owners = mutableMapOf<AgentWorkerId, String>()
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers { Result.Success(AgentWorkerId(firstArg())) }
-            every { send(any(), any()) } returns Result.Success(Unit)
-            every { events(any()) } returns flow { awaitCancellation() }
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+                val worker = AgentWorkerId(firstArg())
+                owners[worker] = thirdArg()
+                Result.Success(worker)
+            }
+            every { sendConversation(any(), any()) } returns Result.Success(Unit)
+            every { conversationEvents(any()) } returns flow { awaitCancellation() }
             every { close(any()) } just Runs
-            coEvery { awaitClosed(any()) } coAnswers { closeWorker(firstArg()) }
+            coEvery { awaitClosed(any()) } coAnswers {
+                val worker = firstArg<AgentWorkerId>()
+                val result = closeWorker(worker)
+                owners.remove(worker)?.let { device.unregister(it).join() }
+                result
+            }
         }
-        return ProjectSessionRegistry(host, DeviceTestOwners(dispatcher).deviceControl, dispatcher, mockk())
+        return ProjectSessionRegistry(host, device, dispatcher, mockk())
     }
 }

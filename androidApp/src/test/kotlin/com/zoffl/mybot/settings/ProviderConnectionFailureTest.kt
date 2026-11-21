@@ -1,28 +1,19 @@
 package com.zoffl.mybot.settings
 
-import io.mockk.every
 
-import kotlinx.serialization.json.jsonObject
 
-import kotlinx.serialization.json.JsonObject
 
 import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.captureResult
-
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -142,29 +133,16 @@ class ProviderConnectionFailureTest {
             host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                 val registered = thirdArg<String>()
                 owner = registered
-            release.await()
-            Result.Success(run {
-                    val commandOutput = ByteArrayOutputStream()
-                    var resourceClosed = false
-                    every { events(any()) } returns flow { val source = ByteArrayInputStream(byteArrayOf()); source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
-                    every { send(any(), any()) } answers {
-                        val frame = secondArg<JsonObject>()
-                        captureResult({ it.message ?: "Provider settings stopped." }) {
-                            commandOutput.write((frame.toString() + "\n").toByteArray())
-                            commandOutput.flush()
-                        }
-                    }
-                    every { close(any()) } answers {
-                        if (!resourceClosed) { resourceClosed = true;
-                closures++
-                deviceControl.unregister(registered)
-                Unit
-             }
-                        Unit
-                    }
-                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    AgentWorkerId("provider")
-                })
+                release.await()
+                val worker = AgentWorkerId("provider")
+                every { providerEvents(worker) } returns flow { readers++ }
+                every { close(worker) } answers {
+                    closures++
+                    deviceControl.unregister(registered)
+                    Unit
+                }
+                coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                Result.Success(worker)
             } })
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
@@ -199,32 +177,18 @@ class ProviderConnectionFailureTest {
             host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                 val registered = thirdArg<String>()
                 attempts++
-            owner = registered
-            if (attempts == 1) {
-                release.await()
-                Result.Success(run {
-                    val commandOutput = ByteArrayOutputStream()
-                    var resourceClosed = false
-                    every { events(any()) } returns flow { val source = ByteArrayInputStream(byteArrayOf()); source.bufferedReader().use { lines -> for (line in lines.lineSequence()) if (line.isNotBlank()) emit(appJson.parseToJsonElement(line).jsonObject) } }
-                    every { send(any(), any()) } answers {
-                        val frame = secondArg<JsonObject>()
-                        captureResult({ it.message ?: "Provider settings stopped." }) {
-                            commandOutput.write((frame.toString() + "\n").toByteArray())
-                            commandOutput.flush()
-                        }
-                    }
-                    every { close(any()) } answers {
-                        if (!resourceClosed) { resourceClosed = true;
-                closures++
-                    deviceControl.unregister(registered)
-                Unit
-             }
+                owner = registered
+                if (attempts == 1) {
+                    release.await()
+                    val worker = AgentWorkerId("provider")
+                    every { close(worker) } answers {
+                        closures++
+                        deviceControl.unregister(registered)
                         Unit
                     }
-                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    AgentWorkerId("provider")
-                })
-            } else Result.Failure("retry")
+                    coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                    Result.Success(worker)
+                } else Result.Failure("retry")
             } })
         try {
             val waiting = backgroundScope.async { client.refresh() }

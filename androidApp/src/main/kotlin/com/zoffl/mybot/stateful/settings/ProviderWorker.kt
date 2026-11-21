@@ -1,27 +1,23 @@
 package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
-
-
+import com.zoffl.mybot.gateway.settings.ProviderEvent
+import com.zoffl.mybot.gateway.settings.ProviderOperation
+import com.zoffl.mybot.gateway.settings.ProviderCommand
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
-import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.util.primitive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
 import kotlin.uuid.ExperimentalUuidApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
@@ -53,11 +49,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.*
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderQuery
 
 private sealed interface ProviderConnectionStatus {
     data object Disconnected : ProviderConnectionStatus
@@ -101,7 +95,7 @@ class ProviderWorker(
     private val control = MutableStateFlow(ProviderControlState())
     val state: StateFlow<ProviderWorkState> = control.map(::providerWorkState).stateIn(scope, SharingStarted.Eagerly, providerWorkState(control.value))
     private var connection: AgentWorkerId? = null
-    private var pendingResponse: CompletableDeferred<Result<JsonObject, String>>? = null
+    private var pendingResponse: CompletableDeferred<Result<ProviderCatalog, String>>? = null
 
     init {
         combine(control, catalogs.state) { worker, data ->
@@ -146,7 +140,7 @@ class ProviderWorker(
         var acquired: AgentWorkerId? = null
         var installed = false
         try {
-            val registered = deviceControl.register(DisplayPolicy.VirtualOnly)
+            val registered = deviceControl.register(DisplayPolicy.VirtualOnly, requestContext.cwd)
             owner = registered
             val transport = withContext(NonCancellable) {
                 host.open(id, requestContext.cwd, registered, settings = true).also { if (it is Result.Success) acquired = it.value }
@@ -162,14 +156,18 @@ class ProviderWorker(
             }
             scope.launch {
                 try {
-                    host.events(transport).collect { event -> receive(resource, id, event) }
+                    host.providerEvents(transport).collect { event ->
+                        when (event) {
+                            is Result.Failure -> disconnect(resource, event.error)
+                            is Result.Success -> receive(resource, event.value)
+                        }
+                    }
                     disconnect(resource, "Provider settings stopped.")
                 } catch (cancelled: CancellationException) {
+                    disconnect(resource, "Provider settings stopped.")
                     throw cancelled
                 } catch (error: Exception) {
                     disconnect(resource, error.message ?: "Provider settings stopped.")
-                } finally {
-                    withContext(NonCancellable) { host.close(transport); host.awaitClosed(transport).handleFailure { } }
                 }
             }
             return Result.Success(resource)
@@ -184,42 +182,40 @@ class ProviderWorker(
             if (current.connection == ProviderConnectionStatus.Opening(id)) current.copy(connection = ProviderConnectionStatus.Disconnected) else current
         }
         withContext(NonCancellable) {
-            try { acquired?.let { host.close(it); host.awaitClosed(it).handleFailure { } } }
-            finally { owner?.let { deviceControl.unregister(it).join() } }
+            if (acquired == null) owner?.let { deviceControl.unregister(it).join() }
+            else {
+                host.close(acquired)
+                host.awaitClosed(acquired).handleFailure { }
+            }
         }
     }
 
-    private fun receive(resource: AgentWorkerId, sourceId: String, event: JsonObject): Boolean {
-        val type = event.primitive("type")?.content
-        if (type == "fatal") {
-            disconnect(resource, event.primitive("error")?.content ?: "Provider settings stopped.")
-            return false
-        }
-        if (type in setOf("auth_prompt", "auth_prompt_closed", "auth_event")) {
-            control.update { current ->
-                val auth = current.authentication
-                if (auth == null || !auth.state.running || (current.connection as? ProviderConnectionStatus.Connected)?.id != sourceId || auth.requestId != event.primitive("requestId")?.content) current
-                else current.copy(authentication = auth.copy(state = auth.state.receive(event)))
-            }
-            return true
-        }
-        val response = synchronized(lock) {
-            if (connection !== resource) return false
-            when (type) {
-                "catalog" -> {
-                    val catalog = appJson.decodeFromJsonElement<ProviderCatalog>(event.getValue("data"))
-                    if (catalogs.state.value.catalog?.refreshing == true || catalog.refreshing) {
+    private fun receive(resource: AgentWorkerId, event: ProviderEvent) {
+        synchronized(lock) {
+            if (connection !== resource) return
+            when (event) {
+                is ProviderEvent.Catalog -> {
+                    if (catalogs.state.value.catalog?.refreshing == true || event.value.refreshing) {
                         control.update { it.copy(activityRevision = it.activityRevision + 1) }
                     }
-                    catalogs.publish(catalog)
-                    null
+                    catalogs.publish(event.value)
                 }
-                "response" -> if (control.value.activeRequestId == event.primitive("id")?.content) pendingResponse else null
-                else -> null
+                is ProviderEvent.Reply -> {
+                    if (event.id != control.value.activeRequestId) return
+                    pendingResponse?.complete(event.result)
+                }
+                is ProviderEvent.Authentication -> {
+                    val auth = control.value.authentication
+                    if (auth?.requestId != event.requestId || !auth.state.running) return
+                    val update = event.update.getOrElse { disconnect(resource, it); return }
+                    control.update { current ->
+                        val active = current.authentication
+                        if (active?.requestId != event.requestId || !active.state.running) current
+                        else current.copy(authentication = active.copy(state = active.state.receive(update)))
+                    }
+                }
             }
         }
-        response?.complete(Result.Success(event))
-        return true
     }
 
     private fun disconnect(resource: AgentWorkerId, message: String) {
@@ -236,14 +232,13 @@ class ProviderWorker(
     }
 
     suspend fun execute(
-        type: String,
-        fields: JsonObject = JsonObject(emptyMap()),
-        query: ProviderQuery? = null,
+        operation: ProviderOperation,
         interaction: AuthenticationInteraction? = null,
     ): Result<ProviderCatalog, String> = coroutineScope {
         currentCoroutineContext().ensureActive()
         val id = Uuid.random().toString()
-        val login = type == "login"
+        val login = operation is ProviderOperation.Login
+        val query = (operation as? ProviderOperation.Query)?.query
         val caller = currentCoroutineContext().job
         val admitted = control.getAndUpdate { current ->
             if (current.connection == ProviderConnectionStatus.Closed || login && current.authentication != null) current
@@ -256,7 +251,7 @@ class ProviderWorker(
         fun cancelAuthentication() {
             val active = resource ?: return
             if (!login) return
-            host.send(active, buildJsonObject { put("type", "cancel_auth"); put("requestId", id) }).handleFailure { }
+            host.sendProvider(active, ProviderCommand.CancelAuthentication(id)).handleFailure { }
         }
         try {
             val result = operations.withLock {
@@ -267,7 +262,7 @@ class ProviderWorker(
                 val version = catalogs.state.value.version
                 val active = connect(context).getOrElse { return@withLock Result.Failure(it) }
                 resource = active
-                val response = CompletableDeferred<Result<JsonObject, String>>()
+                val response = CompletableDeferred<Result<ProviderCatalog, String>>()
                 val sourceId = synchronized(lock) {
                     if (connection !== active) return@withLock Result.Failure("Provider settings stopped.")
                     val sourceId = (control.value.connection as ProviderConnectionStatus.Connected).id
@@ -290,7 +285,8 @@ class ProviderWorker(
                                     else current.copy(authentication = currentAuth.copy(state = currentAuth.state.copy(submission = submission)))
                                 }
                                 if (control.value.authentication?.state?.submission == submission) {
-                                    val sent = send(active, buildJsonObject { put("type", "auth_response"); put("promptId", prompt.id); put("value", answer) }, caller)
+                                    caller.ensureActive()
+                                    val sent = host.sendProvider(active, ProviderCommand.AnswerAuthentication(prompt.id, answer))
                                     control.update { current ->
                                         val currentAuth = current.authentication
                                         if (currentAuth?.requestId != id || currentAuth.state.submission != submission) current
@@ -305,17 +301,14 @@ class ProviderWorker(
                 } }
                 try {
                     currentCoroutineContext().ensureActive()
-                    send(active, JsonObject(fields + mapOf("id" to JsonPrimitive(id), "type" to JsonPrimitive(type), "context" to appJson.encodeToJsonElement(context))), caller)
+                    host.sendProvider(active, ProviderCommand.Request(id, operation, context))
                         .handleFailure { return@withLock Result.Failure(it) }
-                    val received = try { withTimeout((if (login) 600_000 else 60_000).milliseconds) { response.await() } }
+                    val catalog = try { withTimeout((if (login) 600_000 else 60_000).milliseconds) { response.await() } }
                     catch (_: TimeoutCancellationException) { currentCoroutineContext().ensureActive(); return@withLock Result.Failure("Provider operation timed out.") }
                         .getOrElse { return@withLock Result.Failure(it) }
-                    if ((received["success"] as? JsonPrimitive)?.booleanOrNull != true) return@withLock Result.Failure((received["error"] as? JsonPrimitive)?.content ?: "Provider operation failed.")
-                    captureResult("Provider operation failed.") { appJson.decodeFromJsonElement<ProviderCatalog>(received.getValue("data")) }.flatMap { catalog ->
-                        synchronized(lock) {
-                            caller.ensureActive()
-                            catalogs.acceptReply(sourceId, context, query, catalog, version)
-                        }
+                    synchronized(lock) {
+                        caller.ensureActive()
+                        catalogs.acceptReply(sourceId, context, query, catalog, version)
                     }
                 } finally {
                     observation?.cancel()
@@ -336,11 +329,6 @@ class ProviderWorker(
             interaction?.onStateChanged(ProviderAuthState())
         }
     }.also { state.first { it == providerWorkState(control.value) } }
-
-    private fun send(worker: AgentWorkerId, command: JsonObject, requestJob: Job): Result<Unit, String> {
-        requestJob.ensureActive()
-        return host.send(worker, command)
-    }
 
     private fun closeWorker(worker: AgentWorkerId) {
         host.close(worker)

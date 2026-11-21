@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.gateway.settings.encodeProviderCommand
+import com.zoffl.mybot.fixtures.decodeProviderFrames
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
 import java.io.Closeable
@@ -777,9 +779,9 @@ class ProviderModelsClientTest {
         var onCommand: (JsonObject) -> Unit = {}
         fun connection(host: AgentHostGateway, owner: String): Result<AgentWorkerId, String> {
             val id = AgentWorkerId(UUID.randomUUID().toString())
-            every { host.events(id) } returns events.receiveAsFlow()
-            every { host.send(id, any()) } answers {
-                val command = secondArg<JsonObject>()
+            every { host.providerEvents(id) } returns events.receiveAsFlow().decodeProviderFrames()
+            every { host.sendProvider(id, any()) } answers {
+                val command = encodeProviderCommand(secondArg())
                 if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
                 commands.add(command)
                 onCommand(command)

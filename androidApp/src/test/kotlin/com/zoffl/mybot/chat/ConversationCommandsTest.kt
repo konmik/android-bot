@@ -2,11 +2,9 @@ package com.zoffl.mybot.chat
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import kotlinx.serialization.json.jsonObject
 
-import kotlinx.serialization.json.JsonObject
 
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.receiveAsFlow
 
 import com.zoffl.mybot.fixtures.conversationSession
 
@@ -23,7 +21,6 @@ import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionContent
-import com.zoffl.mybot.util.appJson
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -67,7 +64,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertEquals(listOf("prompt", "abort"), transport.commands().takeLast(2).map { it.type })
             val stop = transport.commands().last()
-            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+            transport.events.send(Result.Success(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(
                     SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "native-user"))))))
             runCurrent()
@@ -92,7 +89,7 @@ class ConversationCommandsTest {
             runCurrent()
             val stop = transport.commands().last()
             val saved = SessionMessage("user", listOf(SessionContent("text", text = "Saved message")), id = "saved")
-            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+            transport.events.send(Result.Success(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(saved)))))
             runCurrent()
             stopping.await().assertSuccess()
@@ -102,11 +99,11 @@ class ConversationCommandsTest {
             runCurrent()
             val clear = transport.commands().last()
             val empty = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
-            transport.events.send(appJson.encodeToString(SessionEvent(id = "another-request", type = "response", command = "clear", success = true, data = empty)))
+            transport.events.send(Result.Success(SessionEvent(id = "another-request", type = "response", command = "clear", success = true, data = empty)))
             runCurrent()
             assertFalse(clearing.isCompleted)
             assertEquals(listOf("Saved message"), transport.session.state.value.chat.messages.map { it.text })
-            transport.events.send(appJson.encodeToString(SessionEvent(id = clear.id, type = "response", command = "clear", success = true, data = empty)))
+            transport.events.send(Result.Success(SessionEvent(id = clear.id, type = "response", command = "clear", success = true, data = empty)))
             runCurrent()
             clearing.await().assertSuccess()
             assertTrue(transport.session.state.value.chat.messages.isEmpty())
@@ -126,7 +123,7 @@ class ConversationCommandsTest {
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             runCurrent()
             val command = transport.commands().last()
-            transport.events.send(appJson.encodeToString(SessionEvent(id = command.id, type = "response", command = "abort", success = false, error = "Stop rejected")))
+            transport.events.send(Result.Success(SessionEvent(id = command.id, type = "response", command = "abort", success = false, error = "Stop rejected")))
             runCurrent()
             stopping.await().assertFailure()
             assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
@@ -147,8 +144,8 @@ class ConversationCommandsTest {
             runCurrent()
             val prompt = transport.commands().single { it.type == "prompt" }
             val stop = transport.commands().single { it.type == "abort" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = prompt.id, type = "response", command = "prompt", success = false, error = "Prompt rejected")))
-            transport.events.send(appJson.encodeToString(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
+            transport.events.send(Result.Success(SessionEvent(id = prompt.id, type = "response", command = "prompt", success = false, error = "Prompt rejected")))
+            transport.events.send(Result.Success(SessionEvent(id = stop.id, type = "response", command = "abort", success = true,
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = ""))))
             runCurrent()
             stopping.await().assertSuccess()
@@ -187,7 +184,7 @@ class ConversationCommandsTest {
             transport.session.steer("Wait for the native run").assertFailure()
             runCurrent()
             val original = transport.commands().single { it.type == "prompt" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            transport.events.send(Result.Success(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
             transport.busy()
             runCurrent()
             transport.session.steer(" ").assertFailure()
@@ -201,10 +198,10 @@ class ConversationCommandsTest {
             assertEquals(image.path, steering.images.single().path)
             assertEquals(image.mimeType, steering.images.single().mimeType)
             assertEquals(before, transport.session.state.value.chat.messages)
-            transport.events.send(appJson.encodeToString(SessionEvent(id = "unrelated", type = "response", command = "steer", success = true)))
+            transport.events.send(Result.Success(SessionEvent(id = "unrelated", type = "response", command = "steer", success = true)))
             runCurrent()
             transport.session.steer("Still awaiting acknowledgement").assertFailure()
-            transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = true)))
+            transport.events.send(Result.Success(SessionEvent(id = steering.id, type = "response", command = "steer", success = true)))
             runCurrent()
             assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
             transport.session.steer("Another instruction").assertSuccess()
@@ -220,13 +217,13 @@ class ConversationCommandsTest {
             transport.session.send("Original instruction").assertSuccess()
             runCurrent()
             val original = transport.commands().single { it.type == "prompt" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            transport.events.send(Result.Success(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
             transport.busy()
             runCurrent()
             transport.session.steer("Recover this instruction").assertSuccess()
             runCurrent()
             val steering = transport.commands().single { it.type == "steer" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = steering.id, type = "response", command = "steer", success = false, error = "Steering rejected")))
+            transport.events.send(Result.Success(SessionEvent(id = steering.id, type = "response", command = "steer", success = false, error = "Steering rejected")))
             runCurrent()
             val rejected = transport.session.state.value.chat
             assertEquals("Recover this instruction", rejected.rejectedPrompt?.text)
@@ -234,7 +231,7 @@ class ConversationCommandsTest {
             assertEquals(ChatPhase.Responding, rejected.phase)
             assertTrue(rejected.agentBusy)
             assertEquals(listOf("Original instruction"), rejected.messages.map { it.text })
-            transport.events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = SessionResponseData(
+            transport.events.send(Result.Success(SessionEvent(type = "snapshot", data = SessionResponseData(
                 thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(
                     SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"),
                     SessionMessage("assistant", listOf(SessionContent("text", text = "Original answer")), id = "original-answer"))))))
@@ -256,7 +253,7 @@ class ConversationCommandsTest {
                 transport.failDelivery = failure == "write"
                 transport.session.steer("Keep this steering draft").assertSuccess()
                 when (failure) {
-                    "fatal" -> transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = "Agent stopped")))
+                    "fatal" -> transport.events.send(Result.Failure("Agent stopped"))
                     "close" -> transport.session.close()
                 }
                 runCurrent()
@@ -327,7 +324,7 @@ class ConversationCommandsTest {
                 runCurrent()
                 transport.ready()
                 runCurrent()
-                transport.events.send(appJson.encodeToString(SessionEvent(type = "fatal", error = message)))
+                transport.events.send(Result.Failure(message ?: "The agent session stopped."))
                 runCurrent()
                 assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.error)
                 assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
@@ -361,14 +358,14 @@ class ConversationCommandsTest {
             historyCursor = "older-page", hasOlderMessages = true)
         try {
             runCurrent()
-            transport.events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = history)))
+            transport.events.send(Result.Success(SessionEvent(type = "snapshot", data = history)))
             runCurrent()
             assertEquals(ChatPhase.Starting, transport.session.state.value.chat.phase)
             transport.session.loadOlder()
             runCurrent()
             assertTrue(transport.commands().none { it.type == "load_history" })
             val startup = transport.commands().first { it.type == "get_messages" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = startup.id, type = "response",
+            transport.events.send(Result.Success(SessionEvent(id = startup.id, type = "response",
                 command = "get_messages", success = true, data = history)))
             runCurrent()
             repeat(2) { transport.session.loadOlder() }
@@ -376,7 +373,7 @@ class ConversationCommandsTest {
             val loading = transport.commands().single { it.type == "load_history" }
             assertEquals("older-page", loading.before)
             assertTrue(transport.session.state.value.chat.loadingHistory)
-            transport.events.send(appJson.encodeToString(SessionEvent(id = loading.id, type = "response",
+            transport.events.send(Result.Success(SessionEvent(id = loading.id, type = "response",
                 command = "load_history", success = true, data = history.copy(historyCursor = null, hasOlderMessages = false))))
             runCurrent()
             transport.session.loadOlder()
@@ -424,7 +421,7 @@ class ConversationCommandsTest {
             try {
                 runCurrent()
                 val request = transport.commands().first { it.type == "get_messages" }
-                transport.events.send(appJson.encodeToString(SessionEvent(id = request.id, type = "response",
+                transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response",
                     command = request.type, success = false, error = message)))
                 runCurrent()
                 assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
@@ -440,7 +437,7 @@ class ConversationCommandsTest {
             try {
                 runCurrent()
                 val request = transport.commands().first { it.type == "get_messages" }
-                transport.events.send(appJson.encodeToString(SessionEvent(id = request.id, type = "response",
+                transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response",
                     command = request.type, success = true, data = data.copy(thinkingLevel = "off", activity = "working", activityMessage = ""))))
                 runCurrent()
                 assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
@@ -455,7 +452,7 @@ class ConversationCommandsTest {
         try {
             runCurrent()
             val request = transport.commands().first { it.type == "get_messages" }
-            transport.events.send(appJson.encodeToString(SessionEvent(id = request.id, type = "response",
+            transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response",
                 command = request.type, success = true, data = SessionResponseData(thinkingLevel = "off", activity = "idle",
                     activityMessage = "", hasOlderMessages = true))))
             runCurrent()
@@ -468,43 +465,51 @@ class ConversationCommandsTest {
     }
 
     private class Commands(scheduler: TestCoroutineScheduler) {
-        val events = Channel<String>(Channel.UNLIMITED)
+        val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
         private val sent = mutableListOf<SessionCommand>()
         var failDelivery = false
         var rejectCommands = false
         var closeOnSend = false
         private val dispatcher = StandardTestDispatcher(scheduler)
+        private val device = DeviceTestOwners(dispatcher).deviceControl
+        private var owner = ""
         private val worker = AgentWorkerId("worker")
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
-            every { send(worker, any()) } answers {
+            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+                owner = thirdArg()
+                Result.Success(worker)
+            }
+            every { conversationEvents(worker) } returns events.receiveAsFlow()
+            every { sendConversation(worker, any()) } answers {
                 if (rejectCommands) Result.Failure("Pipe is closed")
                 else {
-                    sent.add(appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg<JsonObject>()))
+                    sent.add(secondArg())
                     if (closeOnSend) session.close()
                     else if (failDelivery) {
-                        events.trySend(appJson.encodeToString(SessionEvent(type = "fatal", error = "Pipe is closed")))
+                        events.trySend(Result.Failure("Pipe is closed"))
                     }
                     Result.Success(Unit)
                 }
             }
             every { close(worker) } answers { events.close(); Unit }
-            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+            coEvery { awaitClosed(worker) } coAnswers {
+                device.unregister(owner).join()
+                Result.Success(Unit)
+            }
         }
-        val session: ConversationSession = conversationSession(deviceControl = DeviceTestOwners(dispatcher).deviceControl,
+        val session: ConversationSession = conversationSession(deviceControl = device,
             ioDispatcher = dispatcher, host = host)
 
         fun commands() = sent.toList()
 
         suspend fun ready() {
             val id = commands().first { it.type == "get_messages" }.id
-            events.send(appJson.encodeToString(SessionEvent(id = id, type = "response", command = "get_messages", success = true,
+            events.send(Result.Success(SessionEvent(id = id, type = "response", command = "get_messages", success = true,
                 data = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "", historyCursor = "older-page", hasOlderMessages = true))))
         }
 
         suspend fun busy() {
-            events.send(appJson.encodeToString(SessionEvent(type = "snapshot", data = SessionResponseData(
+            events.send(Result.Success(SessionEvent(type = "snapshot", data = SessionResponseData(
                 thinkingLevel = "off", activity = "working", activityMessage = "Working", isStreaming = true, isBusy = true,
                 messages = listOf(SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"))))))
         }

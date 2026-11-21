@@ -2,15 +2,14 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
@@ -99,14 +98,7 @@ class ProviderStateTest {
     @Test
     fun closedAuthenticationIgnoresLatePrompts() {
         var authentication = ProviderAuthState(running = true)
-        val event = buildJsonObject {
-            put("type", "auth_prompt")
-            putJsonObject("prompt") {
-                put("id", "prompt")
-                put("type", "secret")
-                put("message", "Key")
-            }
-        }
+        val event = ProviderAuthUpdate.Prompt(AuthPrompt("prompt", "secret", "Key"))
         authentication = authentication.receive(event)
         assertEquals("prompt", authentication.prompt?.id)
         authentication = ProviderAuthState()

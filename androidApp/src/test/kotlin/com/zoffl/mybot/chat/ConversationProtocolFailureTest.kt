@@ -26,9 +26,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
+import com.zoffl.mybot.gateway.runtime.SessionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,10 +41,7 @@ class ConversationProtocolFailureTest {
     @Test
     fun rejectedStartupPublishesTheAgentErrorAndRejectsFurtherWork() = runTest {
         val error = "Runtime worker operation failed. Workspace is unavailable"
-        val fixture = Transport(StandardTestDispatcher(testScheduler), flowOf(buildJsonObject {
-            put("type", "fatal")
-            put("error", error)
-        }))
+        val fixture = Transport(StandardTestDispatcher(testScheduler), flowOf(Result.Failure(error)))
         try {
             runCurrent()
             val failed = fixture.session.state.value.chat
@@ -112,7 +107,10 @@ class ConversationProtocolFailureTest {
                 Result.Success(worker)
             }
             every { close(worker) } returns Unit
-            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+            coEvery { awaitClosed(worker) } coAnswers {
+                device.unregister(owner).join()
+                Result.Success(Unit)
+            }
         }
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
         try {
@@ -126,8 +124,8 @@ class ConversationProtocolFailureTest {
             session.awaitClosed().assertSuccess()
             assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
             verify(exactly = 1) { host.close(worker) }
-            verify(exactly = 0) { host.events(any()) }
-            verify(exactly = 0) { host.send(any(), any()) }
+            verify(exactly = 0) { host.conversationEvents(any()) }
+            verify(exactly = 0) { host.sendConversation(any(), any()) }
             session.send("Rejected after close").assertFailure()
         } finally {
             release.complete(Unit)
@@ -137,7 +135,7 @@ class ConversationProtocolFailureTest {
 
     private class Transport(
         dispatcher: CoroutineDispatcher,
-        events: Flow<JsonObject> = emptyFlow(),
+        events: Flow<Result<SessionEvent, String>> = emptyFlow(),
         sendFailure: String? = null,
         closureFailure: String? = null,
     ) {
@@ -149,12 +147,15 @@ class ConversationProtocolFailureTest {
                 owner = thirdArg()
                 Result.Success(worker)
             }
-            every { events(worker) } returns events
-            every { send(worker, any()) } answers {
+            every { conversationEvents(worker) } returns events
+            every { sendConversation(worker, any()) } answers {
                 sendFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
             }
             every { close(worker) } returns Unit
-            coEvery { awaitClosed(worker) } returns (closureFailure?.let { Result.Failure(it) } ?: Result.Success(Unit))
+            coEvery { awaitClosed(worker) } coAnswers {
+                device.unregister(owner).join()
+                closureFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+            }
         }
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
 

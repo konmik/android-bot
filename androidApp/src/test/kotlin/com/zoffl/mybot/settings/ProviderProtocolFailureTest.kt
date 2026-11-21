@@ -1,15 +1,11 @@
 package com.zoffl.mybot.settings
 
-import io.mockk.every
-
+import com.zoffl.mybot.gateway.settings.encodeProviderCommand
+import com.zoffl.mybot.gateway.settings.ProviderOperation
+import com.zoffl.mybot.fixtures.decodeProviderFrames
 import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.captureResult
-
 import com.zoffl.mybot.stateful.projects.ProjectChats
-
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
-
 import io.mockk.*
 import android.app.Application
 import com.zoffl.mybot.util.Result
@@ -19,10 +15,7 @@ import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.Closeable
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.io.OutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,7 +45,6 @@ import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderWorker
-import com.zoffl.mybot.stateful.settings.receive
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -212,27 +204,6 @@ class ProviderProtocolFailureTest {
         var connections = 0
         var closures = 0
         var owner = ""
-        private val frame = ByteArrayOutputStream()
-        private val output = mockk<OutputStream> {
-            every { write(any<Int>()) } answers {
-                val value = firstArg<Int>()
-                writeFailure?.let { throw it }
-                if (value == 10) {
-                    check(commands.trySend(appJson.parseToJsonElement(frame.toString(Charsets.UTF_8)).jsonObject).isSuccess)
-                    frame.reset()
-                } else frame.write(value)
-
-            }
-            every { flush() } just Runs
-            every { close() } just Runs
-            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
-            every { write(any<ByteArray>(), any(), any()) } answers {
-                val bytes = firstArg<ByteArray>()
-                val offset = secondArg<Int>()
-                val count = thirdArg<Int>()
-                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
-            }
-        }
         val sessions = mockk<ProjectChats> {
             coEvery { providerContext() } returns Result.Success(ProviderContext())
         }
@@ -240,41 +211,38 @@ class ProviderProtocolFailureTest {
             deviceControl,
             dispatcher,
             mockk<AgentHostGateway> {
-            coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                val registered = thirdArg<String>()
-                connections++
-            owner = registered
-            Result.Success(run {
-                    val commandOutput = output
-                    var resourceClosed = false
-                    every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject); readerFailure?.let { throw it } }
-                    every { send(any(), any()) } answers {
-                        val frame = secondArg<JsonObject>()
-                        captureResult({ it.message ?: "Provider settings stopped." }) {
-                            commandOutput.write((frame.toString() + "\n").toByteArray())
-                            commandOutput.flush()
+                coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+                    val registered = thirdArg<String>()
+                    connections++
+                    owner = registered
+                    val worker = AgentWorkerId("provider")
+                    every { providerEvents(worker) } returns flow {
+                        for (event in events) emit(appJson.parseToJsonElement(event).jsonObject)
+                        readerFailure?.let { throw it }
+                    }.decodeProviderFrames()
+                    every { sendProvider(worker, any()) } answers {
+                        if (writeFailure != null) Result.Failure(writeFailure?.message ?: "Provider settings stopped.")
+                        else {
+                            check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
+                            Result.Success(Unit)
                         }
                     }
-                    every { close(any()) } answers {
-                        if (!resourceClosed) { resourceClosed = true;
-                closures++
-                events.close()
-                deviceControl.unregister(registered)
-                Unit
-             }
+                    every { close(worker) } answers {
+                        closures++
+                        events.close()
+                        deviceControl.unregister(registered)
                         Unit
                     }
-                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    AgentWorkerId("provider")
-                })
-            }
-        },
+                    coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                    Result.Success(worker)
+                }
+            },
             mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
             } }; wait(900_000) } }, sessions)
 
-        suspend fun execute() = worker.execute("catalog")
+        suspend fun execute() = worker.execute(ProviderOperation.GetCatalog)
 
         suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = appJson.encodeToJsonElement(ProviderCatalog())) {
             events.send(buildJsonObject {

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 
+import com.zoffl.mybot.gateway.runtime.SessionWorkerClosure
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -38,6 +39,7 @@ class ConversationDeviceLease(
     private val owner = deviceControl.register(location.origin.displayPolicy, location.cwd)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
+    private var closure: Result<Unit, String>? = null
     private val phase = MutableStateFlow(ConversationDeviceLeasePhase.Registered)
     val state: StateFlow<ConversationDeviceLeaseState> = combine(phase, deviceControl.state) { own, device -> deviceLeaseState(own, device, owner) }
         .stateIn(scope, SharingStarted.Eagerly, deviceLeaseState(phase.value, deviceControl.state.value, owner))
@@ -59,11 +61,15 @@ class ConversationDeviceLease(
         }
     }
 
-    suspend fun close(): Result<Unit, String> = withContext(NonCancellable) {
+    suspend fun close(worker: SessionWorkerClosure): Result<Unit, String> = withContext(NonCancellable) {
         gate.withLock {
-            if (phase.value == ConversationDeviceLeasePhase.Closed) return@withLock Result.Success(Unit)
+            closure?.let { return@withLock it }
             phase.value = ConversationDeviceLeasePhase.Closing
-            val result = captureResult("Could not release device control.") { deviceControl.unregister(owner).join() }
+            val result = when (worker) {
+                SessionWorkerClosure.NotOpened -> captureResult("Could not release device control.") { deviceControl.unregister(owner).join() }
+                is SessionWorkerClosure.Closed -> worker.result
+            }
+            closure = result
             phase.value = ConversationDeviceLeasePhase.Closed
             state.first { it.phase == ConversationDeviceLeasePhase.Closed }
             scope.cancel()

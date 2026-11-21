@@ -35,7 +35,6 @@ import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -53,8 +52,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -182,7 +179,9 @@ class SessionServiceRecoveryTest {
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
         val repository = StoredProjectRepository(ProjectStore(app, storage), ChatIdentityStore(app), storage, dispatcher)
-        val workers = mutableMapOf<AgentWorkerId, Channel<JsonObject>>()
+        val workers = mutableMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
+        val owners = mutableMapOf<AgentWorkerId, String>()
+        val device = DeviceTestOwners(dispatcher).deviceControl
         val history = SessionResponseData(
             messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", text = "Saved response")), id = "saved")),
             thinkingLevel = "off",
@@ -195,19 +194,22 @@ class SessionServiceRecoveryTest {
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
                 val id = AgentWorkerId("worker-${workers.size}")
                 workers[id] = Channel(Channel.UNLIMITED)
+                owners[id] = thirdArg()
                 Result.Success(id)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
-            every { send(any(), any()) } answers {
-                val command = appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg())
+            every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { sendConversation(any(), any()) } answers {
+                val command = secondArg<SessionCommand>()
                 val response = SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = history)
-                check(workers.getValue(firstArg()).trySend(appJson.encodeToJsonElement(SessionEvent.serializer(), response).jsonObject).isSuccess)
+                check(workers.getValue(firstArg()).trySend(Result.Success(response)).isSuccess)
                 Result.Success(Unit)
             }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
-            coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+            coEvery { awaitClosed(any()) } coAnswers {
+                owners.remove(firstArg<AgentWorkerId>())?.let { device.unregister(it).join() }
+                Result.Success(Unit)
+            }
         }
-        val device = DeviceTestOwners(dispatcher).deviceControl
         val registry = ProjectSessionRegistry(host, device, dispatcher, mockk())
         val chats = ProjectChats(repository, registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
@@ -230,7 +232,8 @@ class SessionServiceRecoveryTest {
             original.destroy()
             originalDestroyed = true
             runCurrent()
-            coVerify(exactly = 1) { host.awaitClosed(AgentWorkerId("worker-0")) }
+            val firstWorker = workers.keys.first()
+            coVerify(exactly = 1) { host.awaitClosed(firstWorker) }
             verify(exactly = 1) { host.release("service") }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chats.state.value.chat.messages.single().text)

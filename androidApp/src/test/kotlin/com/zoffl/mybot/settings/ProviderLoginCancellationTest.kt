@@ -1,11 +1,8 @@
 package com.zoffl.mybot.settings
 
-import io.mockk.every
-
-import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.captureResult
-
+import com.zoffl.mybot.gateway.settings.encodeProviderCommand
+import kotlinx.coroutines.flow.receiveAsFlow
+import com.zoffl.mybot.fixtures.decodeProviderFrames
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import io.mockk.*
 import kotlinx.coroutines.cancelAndJoin
@@ -16,9 +13,6 @@ import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.Closeable
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
-import java.io.OutputStream
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -31,7 +25,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -41,7 +34,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.stateful.settings.receive
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderLoginCancellationTest {
@@ -135,29 +127,8 @@ class ProviderLoginCancellationTest {
 
     private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
         private val deviceControl = testDeviceControl(dispatcher)
-        private val events = Channel<String>(Channel.UNLIMITED)
+        private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
-        private val pending = ByteArrayOutputStream()
-        private val output = mockk<OutputStream> {
-            every { write(any<Int>()) } answers {
-                val value = firstArg<Int>()
-                if (value == 10) {
-                    val command = appJson.parseToJsonElement(pending.toString("UTF-8")).jsonObject
-                    pending.reset()
-                    check(commands.trySend(command).isSuccess)
-                } else pending.write(value)
-
-            }
-            every { flush() } just Runs
-            every { close() } just Runs
-            every { write(any<ByteArray>()) } answers { firstArg<ByteArray>().forEach { write(it.toInt() and 255) } }
-            every { write(any<ByteArray>(), any(), any()) } answers {
-                val bytes = firstArg<ByteArray>()
-                val offset = secondArg<Int>()
-                val count = thirdArg<Int>()
-                for (index in offset until offset + count) write(bytes[index].toInt() and 255)
-            }
-        }
         val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
@@ -169,28 +140,19 @@ class ProviderLoginCancellationTest {
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
                 val owner = thirdArg<String>()
-                Result.Success(run {
-                    val commandOutput = output
-                    var resourceClosed = false
-                    every { events(any()) } returns flow { for (event in events) emit(appJson.parseToJsonElement(event).jsonObject) }
-                    every { send(any(), any()) } answers {
-                        val frame = secondArg<JsonObject>()
-                        captureResult({ it.message ?: "Provider settings stopped." }) {
-                            commandOutput.write((frame.toString() + "\n").toByteArray())
-                            commandOutput.flush()
-                        }
-                    }
-                    every { close(any()) } answers {
-                        if (!resourceClosed) { resourceClosed = true;
-                deviceControl.unregister(owner)
-                events.close()
-                Unit
-             }
-                        Unit
-                    }
-                    coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    AgentWorkerId("provider")
-                })
+                val worker = AgentWorkerId("provider")
+                every { providerEvents(worker) } returns events.receiveAsFlow().decodeProviderFrames()
+                every { sendProvider(worker, any()) } answers {
+                    check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
+                    Result.Success(Unit)
+                }
+                every { close(worker) } answers {
+                    deviceControl.unregister(owner)
+                    events.close()
+                    Unit
+                }
+                coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                Result.Success(worker)
             } })
 
         fun respond(command: JsonObject) {
@@ -200,7 +162,7 @@ class ProviderLoginCancellationTest {
                 put("success", true)
                 put("data", appJson.encodeToJsonElement(ProviderCatalog()))
             }
-            check(events.trySend(response.toString()).isSuccess)
+            check(events.trySend(response).isSuccess)
         }
 
         override fun close() {

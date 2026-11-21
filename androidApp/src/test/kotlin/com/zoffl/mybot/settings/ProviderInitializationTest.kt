@@ -1,5 +1,7 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.gateway.settings.encodeProviderCommand
+import com.zoffl.mybot.fixtures.decodeProviderFrames
 import io.mockk.every
 
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -926,9 +928,9 @@ class ProviderInitializationTest {
                     val owner = thirdArg<String>()
                     connections.incrementAndGet()
                     var resourceClosed = false
-                    every { events(any()) } returns events.receiveAsFlow()
-                    every { send(any(), any()) } answers {
-                        val frame = secondArg<JsonObject>()
+                    every { providerEvents(any()) } returns events.receiveAsFlow().decodeProviderFrames()
+                    every { sendProvider(any(), any()) } answers {
+                        val frame = encodeProviderCommand(secondArg())
                         val type = frame["type"]?.jsonPrimitive?.content
                         if (type == "login") loginId = frame.getValue("id").jsonPrimitive.content
                         check(commands.trySend(frame).isSuccess)

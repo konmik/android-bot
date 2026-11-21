@@ -18,6 +18,20 @@ class AgentStorage(context: Context) {
     val home = File(root, "home")
     val temporary = File(root, "tmp")
 
+    fun prepareWorker(sessionId: String, directory: File?): Result<Unit, String> {
+        if (!sessionId.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
+            return Result.Failure("Invalid conversation ID.")
+        }
+        return prepare {
+            if (directory != null && !directory.isDirectory && !directory.mkdirs()) {
+                return@prepare Result.Failure("Could not create the workspace.")
+            }
+            val session = File(sessions, sessionId)
+            if (!session.isDirectory && !session.mkdirs()) Result.Failure("Could not create the session.")
+            else Result.Success(Unit)
+        }
+    }
+
     fun <T> prepare(action: () -> Result<T, String>): Result<T, String> = synchronized(storageLock) {
         captureResult({ it.message ?: "Could not prepare agent storage." }) {
             val linux = File(files, "linux")

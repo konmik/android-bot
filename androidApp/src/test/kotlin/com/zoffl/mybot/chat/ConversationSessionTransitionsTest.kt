@@ -19,7 +19,6 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -32,7 +31,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -44,7 +42,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlinx.serialization.json.jsonObject
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -79,7 +76,7 @@ class ConversationSessionTransitionsTest {
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             runCurrent()
             val request = transport.commands().last()
-            transport.events.send(SessionEvent(id = request.id, type = "response", command = "abort", success = true, data = transport.idle))
+            transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response", command = "abort", success = true, data = transport.idle)))
             runCurrent()
             assertFalse(stopping.isCompleted)
             assertEquals(ChatPhase.Finishing, transport.session.state.value.chat.phase)
@@ -106,8 +103,8 @@ class ConversationSessionTransitionsTest {
             runCurrent()
             transport.ready()
             runCurrent()
-            transport.events.send(SessionEvent(type = "fatal", error = "Original failure"))
-            transport.events.send(SessionEvent(type = "snapshot", data = transport.idle))
+            transport.events.send(Result.Failure("Original failure"))
+            transport.events.send(Result.Success(SessionEvent(type = "snapshot", data = transport.idle)))
             runCurrent()
             assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
             assertEquals("Original failure", transport.session.state.value.chat.error)
@@ -120,7 +117,7 @@ class ConversationSessionTransitionsTest {
     }
 
     private class Transport(scheduler: TestCoroutineScheduler) {
-        val events = Channel<SessionEvent>(Channel.UNLIMITED)
+        val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
         val cleanup = Job()
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         private val sent = mutableListOf<SessionCommand>()
@@ -136,15 +133,16 @@ class ConversationSessionTransitionsTest {
         private val worker = AgentWorkerId("worker")
         private val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns events.receiveAsFlow().map {
-                appJson.encodeToJsonElement(SessionEvent.serializer(), it).jsonObject
-            }
-            every { send(worker, any()) } answers {
-                sent.add(appJson.decodeFromJsonElement(SessionCommand.serializer(), secondArg()))
+            every { conversationEvents(worker) } returns events.receiveAsFlow()
+            every { sendConversation(worker, any()) } answers {
+                sent.add(secondArg())
                 Result.Success(Unit)
             }
             every { close(worker) } answers { events.close(); Unit }
-            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+            coEvery { awaitClosed(worker) } coAnswers {
+                device.unregister("owner").join()
+                Result.Success(Unit)
+            }
         }
         val session = conversationSession(deviceControl = device, host = host,
             ioDispatcher = StandardTestDispatcher(scheduler))
@@ -153,7 +151,7 @@ class ConversationSessionTransitionsTest {
 
         suspend fun ready() {
             val command = commands().single { it.type == "get_messages" }
-            events.send(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = idle))
+            events.send(Result.Success(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = idle)))
         }
     }
 }

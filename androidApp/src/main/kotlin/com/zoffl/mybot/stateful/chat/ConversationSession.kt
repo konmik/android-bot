@@ -84,9 +84,7 @@ class ConversationSession(
                 withContext(NonCancellable) {
                     local.update { it.beginClosing("The conversation stopped.") }
                     gateway.close()
-                    val workerClosed = gateway.awaitClosed()
-                    val deviceClosed = device.close()
-                    val closure = if (workerClosed is Result.Failure) workerClosed else deviceClosed
+                    val closure = device.close(gateway.awaitClosed())
                     local.update { it.copy(status = ConversationStatus.Closed(closure)) }
                     awaitPublished()
                     scope.cancel()

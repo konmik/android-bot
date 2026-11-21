@@ -3,7 +3,6 @@ package com.zoffl.mybot.gateway.runtime
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import java.util.UUID
@@ -23,10 +22,14 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonObject
 
 class SessionControlRequest(val id: String, private val response: Deferred<Result<SessionEvent, String>>) {
     suspend fun await(): Result<SessionEvent, String> = response.await()
+}
+
+sealed interface SessionWorkerClosure {
+    data object NotOpened : SessionWorkerClosure
+    data class Closed(val result: Result<Unit, String>) : SessionWorkerClosure
 }
 
 class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: CoroutineDispatcher) {
@@ -42,7 +45,7 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
     private var phase = Phase.New
     private var worker: AgentWorkerId? = null
     private var failure: String? = null
-    private var closure: Result<Unit, String> = Result.Success(Unit)
+    private var closure: SessionWorkerClosure = SessionWorkerClosure.NotOpened
 
     fun start(directory: File?, savedId: String, cwd: String, owner: String) {
         synchronized(lock) {
@@ -66,9 +69,8 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
                     if (withTimeoutOrNull(60_000) { initialized.await() } == null) fail("Could not start the session.")
                 }
                 try {
-                    host.events(opened).collect { frame ->
-                        val event = decodeSessionEvent(frame.toString()).getOrElse { fail(it); return@collect }
-                        if (event.type == "fatal") { fail(event.error ?: "The agent session stopped."); return@collect }
+                    host.conversationEvents(opened).collect { result ->
+                        val event = result.getOrElse { fail(it); return@collect }
                         synchronized(lock) {
                             if (phase == Phase.Closed) return@synchronized
                             if (event.type == "response") {
@@ -94,7 +96,10 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
                 fail(error.message ?: "Could not start the session.")
             } finally {
                 withContext(NonCancellable) {
-                    acquired?.let { host.close(it); closure = host.awaitClosed(it) }
+                    acquired?.let {
+                        host.close(it)
+                        closure = SessionWorkerClosure.Closed(host.awaitClosed(it))
+                    }
                     received.close()
                 }
             }
@@ -130,8 +135,7 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
         val opened = worker
         if (opened == null || phase != (if (startup) Phase.Opening else Phase.Ready)) return Result.Failure(failure ?: "The session is not running.")
         pending[command.id] = Pending(command.type, response)
-        val frame = appJson.encodeToJsonElement(SessionCommand.serializer(), command) as JsonObject
-        host.send(opened, frame).getOrElse {
+        host.sendConversation(opened, command).getOrElse {
             pending.remove(command.id)
             return Result.Failure(it)
         }
@@ -153,13 +157,12 @@ class PiSessionGateway(private val host: AgentHostGateway, ioDispatcher: Corouti
             phase = Phase.Closed
             pending.values.forEach { it.response?.complete(Result.Failure(failure ?: "The session is closed.")) }
             pending.clear()
-            worker?.let(host::close)
         }
         scope.cancel()
         received.close()
     }
 
-    suspend fun awaitClosed(): Result<Unit, String> {
+    suspend fun awaitClosed(): SessionWorkerClosure {
         job.join()
         return closure
     }
