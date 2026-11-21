@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.markdownDimens
@@ -530,12 +531,10 @@ private fun ChatUiState.ChatConversationLayout(
                 }
                 SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
                 if (displayedTurns.isEmpty()) {
-                    Box(Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-                            Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
+                    EmptyChatContent(
+                        isGeneralChat = cwd == OPEN_CHAT_CWD,
+                        modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
+                    )
                 } else {
                     LazyColumn(
                         state = historyListState,
