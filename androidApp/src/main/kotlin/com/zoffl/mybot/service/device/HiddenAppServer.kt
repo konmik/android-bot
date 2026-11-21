@@ -33,6 +33,8 @@ import android.system.Os
 import kotlin.system.exitProcess
 import android.app.ActivityOptions
 import android.util.Log
+import com.zoffl.mybot.gateway.device.AndroidKeyguard
+import com.zoffl.mybot.di.IoDispatcher
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenCapture
@@ -42,17 +44,22 @@ import com.zoffl.mybot.gateway.device.HiddenIntents
 import com.zoffl.mybot.gateway.device.InstalledApps
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.gateway.device.ScreenUnlock
+import com.zoffl.mybot.gateway.device.UnlockDeadline
+import com.zoffl.mybot.gateway.device.UnlockPhase
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.runBlocking
 import com.zoffl.mybot.gateway.device.readBoundedLine
 import com.zoffl.mybot.gateway.device.authenticateHelperApp
 
 @SuppressLint("PrivateApi")
 class HiddenAppServer {
     private val commands = Executors.newSingleThreadScheduledExecutor()
+    private val ioDispatcher = IoDispatcher()
     private lateinit var tasks: HiddenTasks
     private lateinit var displays: HiddenDisplayController
     private lateinit var capture: HiddenCapture
     private lateinit var input: HiddenInputController
-    private enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
     private val owners = ConcurrentHashMap<String, DisplayPolicy>()
     private var output = System.out
     private var protocolInput: InputStream = System.`in`
@@ -162,23 +169,13 @@ class HiddenAppServer {
                     val cancelled = AtomicBoolean()
                     if (unlocking) unlocks[id] = cancelled
                     commands.submit {
-                        var unlocker: ScreenUnlock? = null
                         try {
+                            if (unlocking) {
+                                send(unlockReply(request, cancelled).put("id", id))
+                                return@submit
+                            }
                             val result = try {
-                                if (unlocking) {
-                                    if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) {
-                                        Result.Failure(DeviceError("policy_denied", "Physical unlock is unavailable."))
-                                    } else {
-                                        unlocker = ScreenUnlock(context, cancelled)
-                                        val arguments = request.getJSONObject("args")
-                                        val secret = arguments.getString("secret").toCharArray()
-                                        arguments.remove("secret")
-                                        when (val unlocked = unlocker.unlock(arguments.getString("kind"), secret)) {
-                                            is Result.Success -> Result.Success(JSONObject().put("unlocked", true))
-                                            is Result.Failure -> unlocked
-                                        }
-                                    }
-                                } else this@HiddenAppServer.input.preservingFocus(request) { execute(request) }
+                                this@HiddenAppServer.input.preservingFocus(request) { execute(request) }
                             } catch (error: Exception) {
                                 Result.Failure(nativeFailure(error, if (operation == "launch") "hidden_launch_failed" else "adb_failed"))
                             } catch (error: LinkageError) {
@@ -187,10 +184,7 @@ class HiddenAppServer {
                             when (result) {
                                 is Result.Success -> send(JSONObject().put("id", id).put("ok", true).put("result", result.value))
                                 is Result.Failure -> {
-                                    val failure = if (unlocking) JSONObject()
-                                        .put("code", "screen_unlock_failed").put("stage", unlocker?.stage() ?: "initialization")
-                                        .put("message", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
-                                    else JSONObject().put("code", result.error.code).put("message", result.error.message)
+                                    val failure = JSONObject().put("code", result.error.code).put("message", result.error.message)
                                     send(JSONObject().put("id", id).put("ok", false).put("error", failure))
                                 }
                             }
@@ -215,6 +209,39 @@ class HiddenAppServer {
             displays.close()
             callback?.close()
             exitProcess(0)
+        }
+    }
+
+    private fun unlockReply(request: JSONObject, cancelled: AtomicBoolean): JSONObject {
+        fun failure(phase: UnlockPhase) = JSONObject().put("ok", false).put("error", JSONObject()
+            .put("code", "screen_unlock_failed").put("stage", phase.wireName)
+            .put("message", "Screen unlock was not confirmed. Replace the screen credential in Settings."))
+
+        if (owners[request.optString("owner")] != DisplayPolicy.PhysicalAllowed) return failure(UnlockPhase.Initialization)
+        val arguments = request.remove("args") as? JSONObject ?: return failure(UnlockPhase.Initialization)
+        val kind = CredentialKind.entries.firstOrNull { it.name == arguments.opt("kind") } ?: return failure(UnlockPhase.Initialization)
+        val secret = (arguments.remove("secret") as? String)?.toCharArray() ?: return failure(UnlockPhase.Initialization)
+        try {
+            val valid = when (kind) {
+                CredentialKind.None -> secret.isEmpty()
+                CredentialKind.Password -> secret.size in 4..64 && secret.none { it.isISOControl() }
+                CredentialKind.Pin -> secret.size in 4..64 && secret.all { it in '0'..'9' }
+            }
+            if (!valid) return failure(UnlockPhase.Initialization)
+            val time = UnlockDeadline(cancelled)
+            val unlock = ScreenUnlock(AndroidKeyguard(context, time), time, ioDispatcher)
+            return when (val result = runBlocking { unlock.unlock(kind, secret) }) {
+                is Result.Success -> JSONObject().put("ok", true).put("result", JSONObject().put("unlocked", true))
+                is Result.Failure -> failure(result.error)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            return failure(UnlockPhase.Initialization)
+        } catch (_: LinkageError) {
+            return failure(UnlockPhase.Initialization)
+        } finally {
+            secret.fill('\u0000')
         }
     }
 

@@ -1,265 +1,108 @@
 package com.zoffl.mybot.gateway.device
 
-import android.accessibilityservice.AccessibilityServiceInfo
-import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.getOrElse
-import android.app.UiAutomation
-import android.annotation.SuppressLint
-import android.content.Context
-import android.hardware.display.DisplayManager
-import android.os.IBinder
-import android.os.Looper
 import android.os.SystemClock
-import android.util.DisplayMetrics
-import android.view.Display
-import android.view.InputEvent
-import android.view.KeyCharacterMap
-import android.view.KeyEvent
-import android.view.accessibility.AccessibilityNodeInfo
-import java.util.Arrays
+import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.util.Result
 import java.util.concurrent.atomic.AtomicBoolean
-import android.os.Process
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.runInterruptible
 
-@SuppressLint("PrivateApi")
+enum class UnlockPhase(val wireName: String) {
+    Initialization("initialization"),
+    Wake("wake-display"),
+    Dismiss("dismiss-keyguard"),
+    Connect("connect"),
+    Controls("lock-controls"),
+    Focus("focus"),
+    Input("credential-input"),
+    Submit("submit"),
+    Confirm("confirm"),
+}
+
+enum class UnlockConfirmation { AlreadyUnlocked, Dismissed, CredentialAccepted }
+
+class UnlockDeadline(private val cancelled: AtomicBoolean) {
+    private val deadline = SystemClock.elapsedRealtime() + 15_000
+
+    fun active(): Boolean = !cancelled.get() && !Thread.currentThread().isInterrupted &&
+        SystemClock.elapsedRealtime() < deadline
+
+    fun pause() = Thread.sleep(50)
+}
+
 class ScreenUnlock(
-    private val context: Context,
-    private val cancelled: AtomicBoolean,
-    private val dismiss: () -> Result<Unit, DeviceError> = ::dismissKeyguardSurface,
-    private val pause: (Long) -> Unit = Thread::sleep,
+    private val screen: AndroidKeyguard,
+    private val time: UnlockDeadline,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private val deadline = SystemClock.uptimeMillis() + 8000
-    private var trust: Any? = null
-    private var window: Any? = null
-    private lateinit var automation: UiAutomation
-    private val pressed = HashMap<Int, KeyEvent>()
-    private var stage = "initialization"
-
-    fun stage(): String = stage
-
-    fun unlock(kind: String, secret: CharArray): Result<Unit, DeviceError> {
-        var events = emptyArray<KeyEvent>()
-        var connected = false
-        var connection: Any? = null
-        fun perform(): Result<Unit, DeviceError> {
-            trust = service("trust", "android.app.trust.ITrustManager")
-            window = service("window", "android.view.IWindowManager")
-            stage = "validation"
-            checkActive().handleFailure { return Result.Failure(it) }
-            if (unlocked()) return Result.Success(Unit)
-            if (kind == "None") {
-                if (secret.isNotEmpty()) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-            } else {
-                if ((kind != "Pin" && kind != "Password") || secret.size < 4 || secret.size > 64) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                if (kind == "Pin") for (value in secret) if (value !in '0'..'9') return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                for (value in secret) if (Character.isISOControl(value)) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret)
-                    ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-            }
-            val activities = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null)
-            val currentUser = Class.forName("android.app.IActivityManager").getMethod("getCurrentUser").invoke(activities)
-            val user = currentUser.javaClass.getField("id").getInt(currentUser)
-            if (user != Process.myUid() / 100000) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-            stage = "automation_connection"
-            connection = Class.forName("android.app.UiAutomationConnection").getConstructor().newInstance()
-            automation = UiAutomation::class.java.getConstructor(Looper::class.java,
-                Class.forName("android.app.IUiAutomationConnection")).newInstance(Looper.getMainLooper(), connection)
-            UiAutomation::class.java.getMethod("connectWithTimeout", Int::class.javaPrimitiveType, Long::class.javaPrimitiveType)
-                .invoke(automation, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES, 1500L)
-            connected = true
-            val info = automation.serviceInfo
-            info.flags = info.flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-            automation.serviceInfo = info
-            stage = "wake"
-            if (!interactive()) key(KeyEvent.KEYCODE_WAKEUP).handleFailure { return Result.Failure(it) }
-            var awakeSince = 0L
-            while (true) {
-                checkActive().handleFailure { return Result.Failure(it) }
-                val display = context.getSystemService(DisplayManager::class.java).getDisplay(0)
-                if (interactive() && display != null && display.state == Display.STATE_ON) {
-                    if (awakeSince == 0L) awakeSince = SystemClock.uptimeMillis()
-                    if (SystemClock.uptimeMillis() - awakeSince >= 350) break
-                } else awakeSince = 0
-                pause(40)
-            }
-            if (unlocked()) return Result.Success(Unit)
-            stage = "credential_surface"
-            dismiss().handleFailure { return Result.Failure(it) }
-            if (kind == "None") {
-                if (deviceLocked()) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                if (!unlocked()) swipe().handleFailure { return Result.Failure(it) }
-                while (!unlocked()) {
-                    checkActive().handleFailure { return Result.Failure(it) }
-                    if (deviceLocked()) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                    pause(50)
-                }
-                return Result.Success(Unit)
-            }
-            var field = field(kind).getOrElse { return Result.Failure(it) }
-            if (field == null) {
-                swipe().handleFailure { return Result.Failure(it) }
-                field = field(kind).getOrElse { return Result.Failure(it) }
-                while (field == null) {
-                    checkActive().handleFailure { return Result.Failure(it) }
-                    if (unlocked()) return Result.Success(Unit)
-                    pause(60)
-                    field = field(kind).getOrElse { return Result.Failure(it) }
-                }
-            }
-            checkActive().handleFailure { return Result.Failure(it) }
-            stage = "clear_field"
-            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-            var currentField: AccessibilityNodeInfo = field
-            var deleted = 0
-            while (currentField.text != null && currentField.text.isNotEmpty() && !currentField.isShowingHintText) {
-                if (deleted++ >= 64) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                key(KeyEvent.KEYCODE_DEL).handleFailure { return Result.Failure(it) }
-                currentField = field(kind).getOrElse { return Result.Failure(it) } ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-            }
-            field = field(kind).getOrElse { return Result.Failure(it) } ?: return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-            stage = "credential_input"
-            for (event in events) {
-                checkActive().handleFailure { return Result.Failure(it) }
-                if (unlocked()) return Result.Success(Unit)
-                if (event.action == KeyEvent.ACTION_DOWN && field != field(kind).getOrElse { return Result.Failure(it) }) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                inject(KeyEvent.changeTimeRepeat(event, SystemClock.uptimeMillis(), 0)).handleFailure { return Result.Failure(it) }
-            }
-            stage = "confirmation"
-            while (true) {
-                checkActive().handleFailure { return Result.Failure(it) }
-                if (unlocked()) return Result.Success(Unit)
-                val ready = field(kind).getOrElse { return Result.Failure(it) }
-                if (ready != null) {
-                    val text = ready.text
-                    if (field != ready || text == null || ready.isShowingHintText || text.length != secret.size) return Result.Failure(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."))
-                    if (canConfirm(kind, ready)) {
-                        checkActive().handleFailure { return Result.Failure(it) }
-                        if (unlocked()) return Result.Success(Unit)
-                        key(KeyEvent.KEYCODE_ENTER).handleFailure { return Result.Failure(it) }
-                        break
-                    }
-                }
-                pause(35)
-            }
-            while (!unlocked()) {
-                checkActive().handleFailure { return Result.Failure(it) }
-                pause(50)
-            }
-            return Result.Success(Unit)
-        }
-        var cleanupFailure: DeviceError? = null
-        val result = try { perform() }
-        catch (error: Exception) { Result.Failure(DeviceError("screen_unlock_failed", error.message ?: "Screen unlock was not confirmed.")) }
-        finally {
-            Arrays.fill(secret, '\u0000')
-            Arrays.fill(events, null)
-            for (event in pressed.values) {
-                try {
-                    when (send(KeyEvent.changeAction(event, KeyEvent.ACTION_UP))) {
-                        is Result.Success -> Unit
-                        is Result.Failure -> cleanupFailure = DeviceError("screen_unlock_failed", "Screen unlock cleanup failed.")
-                    }
-                } catch (error: Exception) {
-                    cleanupFailure = DeviceError("screen_unlock_failed", error.message ?: "Screen unlock cleanup failed.")
-                }
-            }
-            pressed.clear()
-            if (connected) {
-                try { UiAutomation::class.java.getMethod("disconnect").invoke(automation) }
-                catch (error: Exception) { cleanupFailure = DeviceError("screen_unlock_failed", error.message ?: "Screen unlock cleanup failed.") }
-            }
-            else connection?.let { previous ->
-                try { previous.javaClass.getMethod("disconnect").invoke(previous) } catch (_: Exception) { }
-            }
-        }
-        return if (result is Result.Failure) result else cleanupFailure?.let { Result.Failure(it) } ?: result
-    }
-
-    private fun service(name: String, type: String): Any? {
-        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, name) as IBinder?
-        return Class.forName($$"$${type}$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-    }
-
-    private fun interactive(): Boolean = context.getSystemService(DisplayManager::class.java).getDisplay(0).state == Display.STATE_ON
-
-    private fun deviceLocked(): Boolean = Class.forName("android.app.trust.ITrustManager")
-        .getMethod("isDeviceLocked", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-        .invoke(trust, Process.myUid() / 100000, 0) as Boolean
-
-    private fun keyguardLocked(): Boolean = Class.forName("android.view.IWindowManager").getMethod("isKeyguardLocked").invoke(window) as Boolean
-
-    private fun unlocked(): Boolean = interactive() && !deviceLocked() && !keyguardLocked()
-
-    private fun checkActive(): Result<Unit, DeviceError> {
-        if (cancelled.get() || Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() >= deadline) {
-            return Result.Failure(DeviceError("screen_unlock_failed", "screen_unlock_failed"))
-        }
-        return Result.Success(Unit)
-    }
-
-    private fun field(kind: String): Result<AccessibilityNodeInfo?, DeviceError> {
-        checkActive().handleFailure { return Result.Failure(it) }
-        if (!deviceLocked() || !keyguardLocked()) return Result.Success(null)
-        automation.clearCache()
-        for (window in automation.windows) {
-            if (window.displayId != 0 || !window.isFocused) continue
-            val root = window.root
-            if (root == null || !"com.android.systemui".contentEquals(root.packageName ?: "")) continue
-            val id = "com.android.systemui:id/" + if (kind == "Pin") "pinEntry" else "passwordEntry"
-            for (node in nodes(root).filter { it.viewIdResourceName == id }) {
-                if (!node.isPassword || !node.isVisibleToUser || !node.isEnabled) continue
-                return Result.Success(node)
-            }
-        }
-        return Result.Success(null)
-    }
-
-    private fun key(code: Int): Result<Unit, DeviceError> {
-        val now = SystemClock.uptimeMillis()
-        inject(KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0)).handleFailure { return Result.Failure(it) }
-        return inject(KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
-    }
-
-    private fun canConfirm(kind: String, field: AccessibilityNodeInfo): Boolean {
-        if (kind == "Password") return true
-        for (window in automation.windows) {
-            if (window.displayId != 0 || !window.isFocused) continue
-            val root = window.root
-            if (root == null || !"com.android.systemui".contentEquals(root.packageName ?: "")) continue
-            if (nodes(root).none { it == field }) continue
-            for (enter in nodes(root).filter { it.viewIdResourceName == "com.android.systemui:id/key_enter" }) {
-                if (enter.isVisibleToUser && enter.isEnabled) return true
-            }
+    private fun await(ready: () -> Boolean): Boolean {
+        while (time.active()) {
+            if (ready()) return time.active()
+            time.pause()
         }
         return false
     }
 
-    private fun nodes(root: AccessibilityNodeInfo): Sequence<AccessibilityNodeInfo> = sequence {
-        yield(root)
-        for (index in 0 until root.childCount) {
-            root.getChild(index)?.let { yieldAll(nodes(it)) }
+    suspend fun unlock(kind: CredentialKind, secret: CharArray): Result<UnlockConfirmation, UnlockPhase> =
+        runInterruptible(ioDispatcher) { attempt(kind, secret) }
+
+    private fun attempt(kind: CredentialKind, secret: CharArray): Result<UnlockConfirmation, UnlockPhase> {
+        var phase = UnlockPhase.Initialization
+        try {
+            val result = screen.use {
+                if (!time.active() || !screen.currentUser()) return Result.Failure(phase)
+                if (screen.unlocked()) return@use UnlockConfirmation.AlreadyUnlocked
+
+                phase = UnlockPhase.Wake
+                if (!screen.awake() && (!screen.wake() || !await(screen::awake))) return Result.Failure(phase)
+                if (screen.unlocked()) return@use UnlockConfirmation.Dismissed
+
+                phase = UnlockPhase.Dismiss
+                if (!time.active() || !screen.dismiss()) return Result.Failure(phase)
+                if (kind == CredentialKind.None || !screen.secure()) {
+                    phase = UnlockPhase.Confirm
+                    if (!await(screen::unlocked)) return Result.Failure(phase)
+                    return@use UnlockConfirmation.Dismissed
+                }
+
+                phase = UnlockPhase.Connect
+                if (!time.active()) return Result.Failure(phase)
+                if (!screen.connect()) return Result.Failure(phase)
+                phase = UnlockPhase.Controls
+                if (!await { screen.hasControls(kind) }) return Result.Failure(phase)
+                phase = UnlockPhase.Focus
+                if (kind == CredentialKind.Password && (!screen.focusPassword() || !await(screen::passwordFocused))) {
+                    return Result.Failure(phase)
+                }
+                val manualSubmit = kind == CredentialKind.Password || screen.hasPinSubmit()
+
+                phase = UnlockPhase.Input
+                when (kind) {
+                    CredentialKind.Pin -> for (digit in secret) {
+                        if (!time.active() || !screen.pressDigit(digit)) return Result.Failure(phase)
+                    }
+                    CredentialKind.Password -> if (!time.active() || !screen.setPassword(secret)) return Result.Failure(phase)
+                    CredentialKind.None -> return Result.Failure(phase)
+                }
+                if (manualSubmit) {
+                    phase = UnlockPhase.Submit
+                    if (!time.active() || !screen.submit(kind)) return Result.Failure(phase)
+                }
+                phase = UnlockPhase.Confirm
+                if (!await(screen::unlocked)) return Result.Failure(phase)
+                UnlockConfirmation.CredentialAccepted
+            }
+            return if (time.active() && screen.unlocked()) Result.Success(result) else Result.Failure(UnlockPhase.Confirm)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return Result.Failure(phase)
+        } catch (_: Exception) {
+            return Result.Failure(phase)
+        } catch (_: LinkageError) {
+            return Result.Failure(phase)
         }
-    }
-
-    private fun swipe(): Result<Unit, DeviceError> {
-        val metrics = DisplayMetrics()
-        context.getSystemService(DisplayManager::class.java).getDisplay(0).getRealMetrics(metrics)
-        return injectKeyguardSwipe(metrics, ::checkActive, ::send, pause)
-    }
-
-    private fun inject(event: KeyEvent): Result<Unit, DeviceError> {
-        checkActive().handleFailure { return Result.Failure(it) }
-        send(event).handleFailure { return Result.Failure(it) }
-        if (event.action == KeyEvent.ACTION_DOWN) pressed[event.keyCode] = event
-        else pressed.remove(event.keyCode)
-        return Result.Success(Unit)
-    }
-
-    private fun send(event: InputEvent): Result<Unit, DeviceError> {
-        InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType).invoke(event, 0)
-        val manager = Class.forName("android.hardware.input.InputManagerGlobal")
-        val accepted = manager.getMethod("injectInputEvent", InputEvent::class.java, Int::class.javaPrimitiveType)
-            .invoke(manager.getMethod("getInstance").invoke(null), event, 2) as Boolean
-        return if (accepted) Result.Success(Unit) else Result.Failure(DeviceError("screen_unlock_failed", "screen_unlock_failed"))
     }
 }
