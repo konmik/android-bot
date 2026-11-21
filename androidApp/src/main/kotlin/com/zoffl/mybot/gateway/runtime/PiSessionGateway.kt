@@ -71,9 +71,6 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
             synchronized(lock) {
                 if (closing) return
                 worker = opened
-                for (command in listOf("get_state", "get_messages")) {
-                    enqueue { SessionCommand(it, command) }.getOrElse { stop(it); return }
-                }
             }
             host.conversationEvents(opened).collect { frame ->
                 synchronized(lock) {
@@ -139,20 +136,17 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     }
 
     private fun receive(event: SessionEvent) {
+        if (event.isSnapshot) {
+            startupDeadline?.cancel()
+            startupDeadline = null
+        }
         if (event.type == "response") {
             if (pending[event.id]?.command != event.command) return
             pending.remove(event.id)?.deadline?.cancel()
-            when (event.command) {
-                "get_messages" -> {
-                    startupDeadline?.cancel()
-                    startupDeadline = null
-                    pending.entries.removeAll { it.value.command == "get_state" }
-                }
-                "abort", "clear" -> {
-                    if (event.success) pending.values.removeAll { request ->
-                        (request.command in setOf("prompt", "steer", "load_history")).also { removed ->
-                            if (removed) request.deadline?.cancel()
-                        }
+            if (event.success && event.operation?.control != null) {
+                pending.values.removeAll { request ->
+                    (request.command in setOf("prompt", "steer", "load_history")).also { removed ->
+                        if (removed) request.deadline?.cancel()
                     }
                 }
             }

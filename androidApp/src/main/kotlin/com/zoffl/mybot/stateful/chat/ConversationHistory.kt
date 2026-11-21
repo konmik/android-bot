@@ -21,10 +21,7 @@ fun ChatState.receive(event: SessionEvent): ChatState {
             error = event.error ?: "${BuildConfig.APP_NAME} rejected the request.")
     }
     return when (operation) {
-        SessionOperation.State -> receiveNativeStatus(event)
-        SessionOperation.History -> receiveNativeStatus(event).receiveHistory(event.data!!).copy(loadingHistory = false, historyError = null)
-        SessionOperation.Messages, SessionOperation.Stop, SessionOperation.Clear -> receiveNativeStatus(event).receiveHistory(event.data!!)
-            .copy(loadingHistory = false, historyError = null, error = event.error)
+        SessionOperation.History, SessionOperation.Stop, SessionOperation.Clear -> copy(loadingHistory = false, historyError = null)
         SessionOperation.Prompt, SessionOperation.Steer -> this
         null -> this
     }

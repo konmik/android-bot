@@ -60,9 +60,10 @@ function runWorker() {
           void close();
         }, thinking);
         durable.view.start(async call => {
-          if (call.kind !== "value") return;
+          if (closing || call.kind !== "value") return;
           try { await commands.publish(); }
           catch (error) {
+            if (closing) return;
             send({ type: "fatal", error: "Could not publish the session. " + error.message });
             void close();
           }

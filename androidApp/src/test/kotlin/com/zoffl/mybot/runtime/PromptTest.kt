@@ -42,7 +42,7 @@ class PromptTest {
         assertEquals(ChatPhase.Responding, state.phase)
         assertEquals(PiActivity.Idle, state.activity)
         assertFalse(turn.complete)
-        receive("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
+        receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[]}}""")
         assertEquals(ChatPhase.Responding, state.phase)
         receive("""{"id":"another-prompt","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""")
         receive("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[{"id":"new","role":"user","content":"Run"}],"isStreaming":true}}""")

@@ -90,11 +90,10 @@ class SessionProtocolBoundariesTest {
         assertEquals(CompletedAssistantMessage("entry:reply:0", "generation:task:0:100"), completed.completedAssistantMessage)
         assertEquals(ChatPhase.Responding, completed.phase)
 
-        val status = snapshot("idle", "").replace("\"type\":\"snapshot\"",
-            """"type":"response","id":"state","command":"get_state","success":true""")
-        val afterStatus = completed.receive(decodeSessionEvent(status).assertSuccess())
-        assertEquals(completed.messages, afterStatus.messages)
-        assertEquals(completed.completedAssistantMessage, afterStatus.completedAssistantMessage)
+        val reply = """{"type":"response","id":"history","command":"load_history","success":true}"""
+        val acknowledged = completed.receive(decodeSessionEvent(reply).assertSuccess())
+        assertEquals(completed.messages, acknowledged.messages)
+        assertEquals(completed.completedAssistantMessage, acknowledged.completedAssistantMessage)
     }
 
     @Test

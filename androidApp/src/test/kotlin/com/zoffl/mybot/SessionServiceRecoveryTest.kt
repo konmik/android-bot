@@ -31,7 +31,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionMessage
@@ -193,17 +192,13 @@ class SessionServiceRecoveryTest {
             every { release(any()) } returns Unit
             coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
                 val id = AgentWorkerId("worker-${workers.size}")
-                workers[id] = Channel(Channel.UNLIMITED)
+                val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
+                workers[id] = events
                 owners[id] = thirdArg()
+                check(events.trySend(Result.Success(SessionEvent(type = "snapshot", data = history))).isSuccess)
                 Result.Success(id)
             }
             every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
-            every { sendConversation(any(), any()) } answers {
-                val command = secondArg<SessionCommand>()
-                val response = SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = history)
-                check(workers.getValue(firstArg()).trySend(Result.Success(response)).isSuccess)
-                Result.Success(Unit)
-            }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
             coEvery { awaitClosed(any()) } coAnswers {
                 owners.remove(firstArg<AgentWorkerId>())?.let { device.unregister(it).join() }

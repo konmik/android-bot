@@ -42,11 +42,12 @@ class SessionCompatibilityTest {
     }
 
     @Test
-    fun incompleteStateRepliesAreNotAcceptedAsSuccessfulConversationReads() {
-        for (command in listOf("get_state", "get_messages", "load_history")) {
-            decodeSessionEvent("""{"id":"test-response","type":"response","command":"$command","success":true,"data":{}}""").assertFailure()
+    fun commandAcknowledgementsCanOmitConversationState() {
+        for (command in listOf("load_history", "abort", "clear", "set_model")) {
+            val reply = decodeSessionEvent("""{"id":"test-response","type":"response","command":"$command","success":true}""").assertSuccess()
+            assertTrue(reply.success)
+            assertEquals(null, reply.data)
         }
-        assertTrue(decodeSessionEvent("""{"id":"test-response","type":"response","command":"set_model","success":true,"data":{}}""").assertSuccess().success)
         assertEquals("accepted", decodeSessionEvent("""{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess().data?.disposition)
     }
 
@@ -106,17 +107,6 @@ class SessionCompatibilityTest {
     }
 
     @Test
-    fun startupRejectionShowsAnErrorWithoutDiscardingSavedMessages() {
-        val state = ChatState(messages = listOf(ChatMessage(ChatRole.User, "Saved question")))
-
-        val failed = state.receive(event("""{"id":"test-response","type":"response","command":"get_messages","success":false,"error":"Session unavailable"}"""))
-
-        assertEquals(ChatPhase.Failed, failed.phase)
-        assertEquals("Session unavailable", failed.error)
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Saved question")), failed.rows())
-    }
-
-    @Test
     fun historyFailureCanBeRetriedWithoutReleasingTheCurrentAnswer() {
         val initial = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true,
             messages = listOf(ChatMessage(ChatRole.Assistant, "Current answer")), historyCursor = "recent", hasOlderMessages = true)
@@ -130,9 +120,11 @@ class SessionCompatibilityTest {
         assertTrue(failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
 
-        val retried = failed.copy(loadingHistory = true).receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[
+        val retried = failed.copy(loadingHistory = true).receive(event("""{"type":"snapshot","data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[
             {"role":"user","content":"Earlier question"},{"role":"assistant","content":"Current answer"}
-        ],"historyCursor":"earlier","hasOlderMessages":false}}"""))
+        ],"historyCursor":"earlier","hasOlderMessages":false}}""")).receive(
+            event("""{"id":"test-response","type":"response","command":"load_history","success":true}"""),
+        )
 
         assertEquals(listOf("Earlier question", "Current answer"), retried.messages.map { it.text })
         assertEquals("earlier", retried.historyCursor)
@@ -169,14 +161,15 @@ class SessionCompatibilityTest {
     }
 
     @Test
-    fun refreshingAgentSettingsDoesNotDiscardChatHistory() {
-        val state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.Assistant, "Saved answer")))
+    fun aHistoryReplyCannotReplaceThePublishedModelEffortOrMessages() {
+        val state = ChatState(loadingHistory = true).receive(event("""{"type":"snapshot","data":{"model":{"provider":"pi","modelId":"current"},"modelName":"Current Model","messages":[{"role":"assistant","content":"Saved answer"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working...","thinkingLevel":"max","isBusy":true}}"""))
+        val acknowledged = state.receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"model":{"provider":"pi","modelId":"older"},"modelName":"Older Model","messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"idle","activityMessage":"","thinkingLevel":"off","isBusy":false}}"""))
 
-        val refreshed = state.receive(event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working...","thinkingLevel":"max","isBusy":true}}"""))
-
-        assertEquals(ThinkingLevel.Max, refreshed.thinkingLevel)
-        assertTrue(refreshed.agentBusy)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), refreshed.rows())
+        assertEquals("Current Model", acknowledged.modelName)
+        assertEquals(ThinkingLevel.Max, acknowledged.thinkingLevel)
+        assertTrue(acknowledged.agentBusy)
+        assertFalse(acknowledged.loadingHistory)
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), acknowledged.rows())
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

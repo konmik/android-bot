@@ -42,7 +42,7 @@ class ChatImageTest {
         val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[$message]}}""").assertSuccess())
         assertEquals(listOf(ChatContent.Image(image)), state.messages.single().content)
         assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows())
-        val expanded = state.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}""").assertSuccess())
+        val expanded = state.receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}""").assertSuccess())
         assertEquals(state.items().single(), expanded.items().last())
         assertEquals(image, (expanded.rows().last() as ChatRow.Image).image)
     }

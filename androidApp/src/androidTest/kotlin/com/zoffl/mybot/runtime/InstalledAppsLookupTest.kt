@@ -74,6 +74,7 @@ class InstalledAppsLookupTest {
                 const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
                 models.setProvider(faux.provider);
                 models.getAvailableSnapshot = () => faux.models;
+                models.getModelName = (provider, id) => models.getModel(provider, id)?.name;
                 const model = faux.getModel();
                 const settings = SettingsManager.inMemory({
                   defaultProvider: model.provider, defaultModel: model.id,
@@ -93,7 +94,7 @@ class InstalledAppsLookupTest {
                   await durable.resume();
                   const result = await (await durable.conversation.submit({ type: 'input', content: 'Find installed apps.' }, durable.context)).wait(durable.context);
                   assert.equal(result.status, 'done');
-                  const tool = (await commands.snapshot()).data.messages.filter(message => message.role === 'toolResult').at(-1);
+                  const tool = (await commands.publish()).data.messages.filter(message => message.role === 'toolResult').at(-1);
                   assert.equal(tool.isError, false, JSON.stringify(tool));
                   assert.deepEqual(tool.content.map(block => block.type), ['text']);
                   apps = JSON.parse(tool.content[0].text).apps;

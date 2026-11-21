@@ -57,7 +57,7 @@ class ConversationSessionTransitionsTest {
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             runCurrent()
-            assertEquals(listOf("get_state", "get_messages", "prompt", "abort"), transport.commands().map { it.type })
+            assertEquals(listOf("prompt", "abort"), transport.commands().map { it.type })
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             transport.session.close()
             runCurrent()
@@ -76,7 +76,8 @@ class ConversationSessionTransitionsTest {
             val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
             runCurrent()
             val request = transport.commands().last()
-            transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response", command = "abort", success = true, data = transport.idle)))
+            transport.ready()
+            transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response", command = "abort", success = true)))
             runCurrent()
             assertFalse(stopping.isCompleted)
             assertEquals(ChatPhase.Finishing, transport.session.state.value.chat.phase)
@@ -149,9 +150,6 @@ class ConversationSessionTransitionsTest {
 
         fun commands() = sent.toList()
 
-        suspend fun ready() {
-            val command = commands().single { it.type == "get_messages" }
-            events.send(Result.Success(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = idle)))
-        }
+        suspend fun ready() = events.send(Result.Success(SessionEvent(type = "snapshot", data = idle)))
     }
 }

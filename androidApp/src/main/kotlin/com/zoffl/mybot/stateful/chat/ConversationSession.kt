@@ -4,6 +4,7 @@ import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionOperation
 import com.zoffl.mybot.gateway.runtime.isFatal
+import com.zoffl.mybot.gateway.runtime.isSnapshot
 import com.zoffl.mybot.gateway.runtime.operation
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -47,20 +48,17 @@ private fun ConversationState.afterEvent(event: SessionEvent): ConversationState
     val operation = event.operation
     val controlReply = operation?.control != null
     if (controlReply && (controlId != event.id || chat.pendingControl != operation?.control)) return this
-    if (status == ConversationStatus.Starting && operation != null && !event.success) {
-        return beginClosing(event.error ?: "Could not connect to the session.")
-    }
-    val initialized = operation == SessionOperation.Messages && event.success
-    val observation = submission?.takeUnless { controlReply && event.success }?.observe(chat, event)
+    val controlSucceeded = controlReply && event.success
+    val observation = submission?.takeUnless { controlSucceeded }?.observe(chat, event)
     val received = observation?.chat ?: chat.receive(event)
+    val settled = if (controlSucceeded) submission?.finishIn(received) ?: received else received
     val steeringReply = steering?.takeIf { operation == SessionOperation.Steer && event.id == it.requestId }
-    val steered = if (steeringReply != null && !event.success) received.copy(rejectedPrompt = steeringReply.prompt) else received
+    val steered = if (steeringReply != null && !event.success) settled.copy(rejectedPrompt = steeringReply.prompt) else settled
     val controlled = if (controlReply) steered.copy(pendingControl = null,
         rejectedPrompt = if (event.success && operation == SessionOperation.Clear) null else steered.rejectedPrompt) else steered
-    val displayed = if (status == ConversationStatus.Starting && !initialized) controlled.copy(phase = ChatPhase.Starting) else controlled
-    return copy(status = if (initialized) ConversationStatus.Active else status, chat = displayed, controlId = controlId.takeUnless { controlReply },
-        submission = if (controlReply && event.success) null else observation?.submission?.takeUnless { it.complete },
-        steering = if (steeringReply != null || controlReply && event.success) null else steering)
+    return copy(status = if (event.isSnapshot) ConversationStatus.Active else status, chat = controlled, controlId = controlId.takeUnless { controlReply },
+        submission = observation?.submission?.takeUnless { it.complete },
+        steering = if (steeringReply != null || controlSucceeded) null else steering)
 }
 
 class ConversationSession(

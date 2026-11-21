@@ -75,21 +75,19 @@ class PiActivityTest {
 
     @Test
     fun thinkingLevelComesFromPiAndDoesNotInventAnActivity() {
-        val state = ChatState().event("""{"id":"test-response","type":"response","command":"get_state","success":true,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"activity":"idle","activityMessage":"","thinkingLevel":"xhigh"}}""")
+        val state = ChatState().event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"activity":"idle","activityMessage":"","thinkingLevel":"xhigh"}}""")
         assertEquals(ThinkingLevel.Xhigh, state.thinkingLevel)
         assertEquals(PiActivity.Idle, state.activity)
     }
 
     @Test
-    fun fullStateResponsesReplaceNativeStatusWithoutInventingLabels() {
-        for (command in listOf("get_state", "get_messages", "load_history")) {
-            val state = ChatState(phase = ChatPhase.Ready).event("""{"id":"state-1","type":"response","command":"$command","success":true,"attempt":3,"delayMs":1200,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"activity":"retrying","activityMessage":"Retrying (attempt 3): source error","thinkingLevel":"max"}}""")
-            assertEquals(ChatPhase.Responding, state.phase)
-            assertEquals(true, state.agentBusy)
-            assertEquals(ThinkingLevel.Max, state.thinkingLevel)
-            assertEquals(3, (state.activity as PiActivity.Retrying).attempt)
-            assertEquals("Retrying (attempt 3): source error", state.activityMessage)
-        }
+    fun snapshotsReplaceNativeStatusWithoutInventingLabels() {
+        val state = ChatState(phase = ChatPhase.Ready).event("""{"type":"snapshot","attempt":3,"delayMs":1200,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"activity":"retrying","activityMessage":"Retrying (attempt 3): source error","thinkingLevel":"max"}}""")
+        assertEquals(ChatPhase.Responding, state.phase)
+        assertEquals(true, state.agentBusy)
+        assertEquals(ThinkingLevel.Max, state.thinkingLevel)
+        assertEquals(3, (state.activity as PiActivity.Retrying).attempt)
+        assertEquals("Retrying (attempt 3): source error", state.activityMessage)
     }
 
     @Test

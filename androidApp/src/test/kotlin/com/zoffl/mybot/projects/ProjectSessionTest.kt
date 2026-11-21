@@ -207,7 +207,8 @@ class ProjectSessionTest {
             fixture.ready(fixture.idle.copy(messages = listOf(recent), historyCursor = recent.id, hasOlderMessages = true))
             loading.await().assertSuccess()
             assertEquals("recent", fixture.requests.single { it.type == "load_history" }.before)
-            fixture.reply("load_history", fixture.idle.copy(messages = listOf(older, recent)))
+            fixture.ready(fixture.idle.copy(messages = listOf(older, recent)))
+            fixture.reply("load_history")
             runCurrent()
             assertEquals(listOf("Older", "Recent"), session.state.value.chat.messages.map { it.text })
             assertFalse(session.state.value.chat.loadingHistory)
@@ -237,7 +238,10 @@ class ProjectSessionTest {
             session.unload().assertSuccess()
             clearing.await().assertFailure()
         } finally {
-            if (!clearing.isCompleted && "clear" in fixture.commands) fixture.reply("clear", fixture.idle)
+            if (!clearing.isCompleted && "clear" in fixture.commands) {
+                fixture.ready()
+                fixture.reply("clear")
+            }
             session.retire().assertSuccess()
         }
     }
@@ -309,6 +313,7 @@ class ProjectSessionTest {
                 val worker = AgentWorkerId("worker-${workers.size}")
                 workers[worker] = Channel(Channel.UNLIMITED)
                 owners[worker] = thirdArg()
+                if (finishStartupAutomatically) event(SessionEvent(type = "snapshot", data = idle), worker)
                 Result.Success(worker)
             }
             every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
@@ -316,15 +321,14 @@ class ProjectSessionTest {
                 val command = secondArg<SessionCommand>()
                 requests.add(command)
                 if (command.type == failedCommand) return@answers Result.Failure("Could not send ${command.type}")
-                val data = when (command.type) {
-                    "get_state" -> idle
-                    "clear" -> idle.takeUnless { holdClearReply }
-                    "get_messages" -> idle.takeIf { finishStartupAutomatically }
-                    "prompt", "steer" -> SessionResponseData(disposition = "accepted")
-                    else -> null
-                }
                 val worker = firstArg<AgentWorkerId>()
-                if (data != null) respond(worker, command, data)
+                when (command.type) {
+                    "clear" -> if (!holdClearReply) {
+                        event(SessionEvent(type = "snapshot", data = idle), worker)
+                        respond(worker, command)
+                    }
+                    "prompt", "steer" -> respond(worker, command, SessionResponseData(disposition = "accepted"))
+                }
                 if (command.type == "prompt") {
                     event(SessionEvent(type = "snapshot", data = idle.copy(isBusy = true, activity = "working")), worker)
                 }
@@ -338,12 +342,11 @@ class ProjectSessionTest {
         }
         val session = ProjectSession(ConversationSessionFactory(host, device, dispatcher), dispatcher, SessionLocation("session", cwd, origin), mockk())
 
-        fun ready(data: SessionResponseData = idle) = reply("get_messages", data)
+        fun ready(data: SessionResponseData = idle) = event(SessionEvent(type = "snapshot", data = data))
 
-        fun reply(type: String, data: SessionResponseData) =
-            respond(workers.keys.last(), requests.last { it.type == type }, data)
+        fun reply(type: String) = respond(workers.keys.last(), requests.last { it.type == type })
 
-        private fun respond(worker: AgentWorkerId, command: SessionCommand, data: SessionResponseData) =
+        private fun respond(worker: AgentWorkerId, command: SessionCommand, data: SessionResponseData? = null) =
             event(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = data), worker)
 
         fun fail(message: String) {

@@ -5,6 +5,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -12,6 +13,7 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -49,18 +51,21 @@ class AgentEnvironmentStartupTest {
             withTimeout(45_000) {
                 val first = open(conversations[0])
                 val second = open(conversations[1])
-                assertFalse(readWorkerState(host, first).isBusy)
-                assertFalse(readWorkerState(host, second).isBusy)
+                assertFalse(awaitWorkerSnapshot(host, first).isBusy)
+                assertFalse(awaitWorkerSnapshot(host, second).isBusy)
 
                 host.close(first)
                 val replacement = async { open(conversations[0]) }
                 host.awaitClosed(first).assertSuccess()
                 live.remove(first)
-                assertFalse(readWorkerState(host, second).isBusy)
+                val request = UUID.randomUUID().toString()
+                host.sendConversation(second, SessionCommand(request, "abort")).assertSuccess()
+                val reply = host.conversationEvents(second).first { it.assertSuccess().id == request }.assertSuccess()
+                assertTrue(reply.success)
 
                 val next = replacement.await()
                 assertNotEquals(first, next)
-                assertFalse(readWorkerState(host, next).isBusy)
+                assertFalse(awaitWorkerSnapshot(host, next).isBusy)
                 host.awaitClosed(first).assertSuccess()
             }
         } finally {
@@ -112,7 +117,7 @@ class AgentEnvironmentStartupTest {
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
             val worker = host.open(id, "/workspace", owner).assertSuccess()
             try {
-                val state = readWorkerState(host, worker)
+                val state = awaitWorkerSnapshot(host, worker)
                 assertFalse(state.isBusy)
                 assertTrue(state.messages.isEmpty())
                 assertTrue(session.isDirectory)

@@ -31,7 +31,7 @@ data class SessionEvent(
 )
 
 enum class SessionOperation(val command: String, val control: ChatControl? = null) {
-    State("get_state"), Messages("get_messages"), History("load_history"), Prompt("prompt"), Steer("steer"),
+    History("load_history"), Prompt("prompt"), Steer("steer"),
     Stop("abort", ChatControl.Stop), Clear("clear", ChatControl.Clear),
 }
 
@@ -43,12 +43,6 @@ val SessionEvent.isSnapshot: Boolean get() = type == "snapshot"
 val SessionEvent.isRejected: Boolean get() = type == "response" && !success
 
 val SessionEvent.isFatal: Boolean get() = type == "fatal"
-
-val SessionEvent.hasNativeState: Boolean
-    get() = isSnapshot || success && when (operation) {
-        SessionOperation.State, SessionOperation.Messages, SessionOperation.History, SessionOperation.Stop, SessionOperation.Clear -> true
-        else -> false
-    }
 
 @Serializable
 data class SessionResponseData(

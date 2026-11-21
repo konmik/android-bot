@@ -31,16 +31,18 @@ class ChatHistoryTest {
         assertEquals(state.historyPageRevision, state.receive(snapshot).historyPageRevision)
         assertTrue(state.hasOlderMessages)
         assertTrue(state.loadingHistory)
-        val restored = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[],"historyCursor":"older","hasOlderMessages":true}}""").assertSuccess())
+        val restored = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[],"historyCursor":"older","hasOlderMessages":true}}""").assertSuccess())
         assertEquals("older", restored.historyCursor)
         assertTrue(restored.hasOlderMessages)
     }
 
     @Test
-    fun loadedHistoryReplacesTheWindowAndUsesNativeStatus() {
-        val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true, historyError = "Retry").receive(
-            decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"},{"id":"new","role":"assistant","content":"Streaming"}],"historyCursor":"old","hasOlderMessages":true}}""").assertSuccess(),
+    fun historySnapshotReplacesTheWindowBeforeAcknowledgementCompletesTheRequest() {
+        val published = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true, historyError = "Retry").receive(
+            decodeSessionEvent("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"},{"id":"new","role":"assistant","content":"Streaming"}],"historyCursor":"old","hasOlderMessages":true}}""").assertSuccess(),
         )
+        assertTrue(published.loadingHistory)
+        val state = published.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true}""").assertSuccess())
         assertEquals(listOf("old", "new"), state.messages.map { it.id })
         assertEquals("old", state.historyCursor)
         assertEquals(1L, state.historyPageRevision)
@@ -70,7 +72,7 @@ class ChatHistoryTest {
     @Test
     fun prependingHistoryPreservesVisibleRowKeys() {
         val recent = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}""").assertSuccess())
-        val expanded = recent.receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"older","role":"user","content":"Earlier"},{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}""").assertSuccess())
+        val expanded = recent.receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"older","role":"user","content":"Earlier"},{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}""").assertSuccess())
         assertEquals(recent.items(), expanded.items().drop(1))
         assertEquals(recent.items().size, recent.items().map { it.key }.toSet().size)
     }
@@ -87,7 +89,7 @@ class ChatHistoryTest {
 
     @Test
     fun sessionHistoryIncludesUserAssistantAndToolText() {
-        val state = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Hi"}]},{"role":"toolResult","content":[{"type":"text","text":"Done"}]}]}}""").assertSuccess())
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"role":"user","content":"Hello"},{"role":"assistant","content":[{"type":"thinking","thinking":"hidden"},{"type":"text","text":"Hi"}]},{"role":"toolResult","content":[{"type":"text","text":"Done"}]}]}}""").assertSuccess())
         assertEquals(listOf("Hello", "Hi", "Done"), state.messages.map { it.text })
         assertEquals(ChatRole.Tool, state.messages.last().role)
     }
@@ -109,7 +111,7 @@ class ChatHistoryTest {
 
     @Test
     fun historyGroupsToolsAndRetainsArgumentsOutputAndFailure() {
-        val state = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
             {"role":"user","content":"Check files"},
             {"role":"assistant","content":[{"type":"text","text":"Checking."},{"type":"toolCall","id":"a","name":"bash","arguments":{"command":"secret command"}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]},
             {"role":"toolResult","toolCallId":"a","content":[{"type":"text","text":"secret result"}]},
@@ -139,14 +141,14 @@ class ChatHistoryTest {
         assertEquals(2, (live.rows().single() as ChatRow.Tools).count)
         val complete = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
         assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), (complete.rows().single() as ChatRow.Tools).tools.map { it.status })
-        val restored = ChatState().receive(decodeSessionEvent("""{"id":"history-1","type":"response","command":"get_messages","success":true,"data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
+        val restored = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
         assertEquals(restored.rows(), complete.rows())
         assertEquals(3, complete.messages.size)
     }
 
     @Test
     fun textSeparatesToolGroupsAndPreservesOrderWithinMessages() {
-        val state = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
             {"role":"assistant","content":[{"type":"toolCall","id":"a"},{"type":"text","text":"Between calls."},{"type":"toolCall","id":"b"}]},
             {"role":"toolResult","toolCallId":"a","content":"hidden"},
             {"role":"toolResult","toolCallId":"b","content":"hidden"},
@@ -164,7 +166,7 @@ class ChatHistoryTest {
 
     @Test
     fun resultOnlyHistoryCountsDistinctCallsIncludingFailures() {
-        val state = ChatState().receive(decodeSessionEvent("""{"id":"test-response","type":"response","command":"get_messages","success":true,"data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
+        val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
             {"role":"toolResult","toolCallId":"a","content":"hidden"},
             {"role":"toolResult","toolCallId":"a","content":"replayed"},
             {"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}

@@ -30,7 +30,7 @@ fun decodeSessionEvent(element: JsonObject): Result<SessionEvent, String> {
         if (event.command.isBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its command.")
         if ("success" !in element) return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
     }
-    if (event.hasNativeState) {
+    if (event.isSnapshot) {
         val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
         val data = element.getValue("data").jsonObject
         for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity", "activityMessage")) {

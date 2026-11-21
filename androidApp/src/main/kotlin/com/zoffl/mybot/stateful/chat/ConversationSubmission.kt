@@ -2,8 +2,8 @@ package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionOperation
+import com.zoffl.mybot.gateway.runtime.isSnapshot
 import com.zoffl.mybot.gateway.runtime.operation
-import com.zoffl.mybot.gateway.runtime.hasNativeState
 
 data class SubmissionStatus(val phase: ChatPhase, val busy: Boolean, val activity: PiActivity, val message: String?)
 
@@ -37,6 +37,10 @@ fun ConversationSubmission.restoreDraft(chat: ChatState): ChatState = if (accept
     messages = chat.messages.filterNot { it.id == "pending:$id" }, rejectedPrompt = prompt,
 )
 
+fun ConversationSubmission.finishIn(chat: ChatState): ChatState = chat.copy(
+    phase = nativeStatus.phase, messages = chat.messages.filterNot { it.id == "pending:$id" },
+)
+
 fun ConversationSubmission.observe(chat: ChatState, event: SessionEvent): SubmissionObservation {
     val reply = event.operation == SessionOperation.Prompt && event.id == id
     val rejected = reply && !event.success
@@ -47,12 +51,12 @@ fun ConversationSubmission.observe(chat: ChatState, event: SessionEvent): Submis
             message.content.filterIsInstance<ChatContent.Image>().map { it.image.mimeType } == prompt.images.map { it.mimeType }
     }
     val overlay = pendingMessage.takeUnless { present || rejected }
-    val native = if (event.hasNativeState) submissionStatus(received) else nativeStatus
+    val native = if (event.isSnapshot) submissionStatus(received) else nativeStatus
     val corrected = if (rejected) received.copy(phase = native.phase, agentBusy = native.busy, activity = native.activity,
         activityMessage = native.message, rejectedPrompt = prompt) else received
     val acknowledged = accepted || reply && event.success
     val finished = corrected.phase == ChatPhase.Failed || rejected || acknowledged && present &&
-        event.hasNativeState && corrected.phase == ChatPhase.Ready
+        event.isSnapshot && corrected.phase == ChatPhase.Ready
     return SubmissionObservation(copy(pendingMessage = overlay, nativeStatus = native, accepted = acknowledged, complete = finished),
         corrected.copy(phase = if (!finished && corrected.phase == ChatPhase.Ready) ChatPhase.Responding else corrected.phase,
             messages = corrected.messages + listOfNotNull(overlay)))

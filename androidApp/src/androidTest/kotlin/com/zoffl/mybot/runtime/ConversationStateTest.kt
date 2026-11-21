@@ -7,7 +7,6 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import java.io.File
 import java.util.UUID
-import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,12 +33,13 @@ class ConversationStateTest {
                 import { SessionImages } from '/opt/mybot/images.mjs';
                 const faux = fauxProvider({ models: [
                   { id: 'first', input: ['text', 'image'] },
-                  { id: 'second', input: ['text', 'image'] },
+                  { id: 'second', name: 'Second test model', reasoning: true, input: ['text', 'image'] },
                 ] });
                 const models = createModels();
                 const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
                 models.setProvider(faux.provider);
                 models.getAvailableSnapshot = () => faux.models;
+                models.getModelName = (provider, id) => models.getModel(provider, id)?.name;
                 const model = faux.getModel();
                 const settings = SettingsManager.inMemory({
                   defaultProvider: model.provider, defaultModel: model.id,
@@ -70,16 +70,24 @@ class ConversationStateTest {
                   assert.equal(events.find(event => event.id === 'prompt').success, true);
                   await Promise.all([blocked.promise, requested.promise]);
                   const selected = { provider: model.provider, modelId: 'second' };
+                  await durable.conversation.configure({ thinkingLevel: 'high' }, durable.context);
                   await commands.command({ id: 'switch', type: 'set_model', model: selected });
-                  assert.equal(events.find(event => event.id === 'switch').success, true);
-                  await commands.command({ id: 'model', type: 'get_state' });
-                  assert.deepEqual(events.find(event => event.id === 'model').data.model, selected);
-                  assert.deepEqual((await durable.conversation.agent(durable.context)).model, selected);
-                  console.log('PASS current model is visible while notification delivery is blocked');
+                  const reply = events.at(-1);
+                  assert.equal(reply.id, 'switch');
+                  assert.equal(reply.success, true);
+                  assert.equal(reply.data, undefined);
+                  const published = events.at(-2);
+                  const agent = await durable.conversation.agent(durable.context);
+                  assert.equal(published.type, 'snapshot');
+                  assert.deepEqual(published.data.model, selected);
+                  assert.deepEqual(published.data.model, agent.model);
+                  assert.equal(published.data.modelName, 'Second test model');
+                  assert.equal(published.data.thinkingLevel, 'high');
+                  assert.equal(published.data.thinkingLevel, agent.thinkingLevel);
+                  console.log('PASS current model and effort are visible while watch delivery is blocked');
                   response.resolve();
                   await durable.conversation.waitForIdle(durable.context);
-                  await commands.command({ id: 'idle', type: 'get_state' });
-                  assert.equal(events.find(event => event.id === 'idle').data.isBusy, false);
+                  assert.equal((await commands.publish()).data.isBusy, false);
                   const calls = faux.state.callCount;
                   await commands.command({ id: 'steer', type: 'steer', message: 'This run has already ended.' });
                   assert.equal(events.find(event => event.id === 'steer').success, false);
@@ -98,7 +106,7 @@ class ConversationStateTest {
                 }
             """.trimIndent()
             val stdout = runGuestCommand(dependencies.get<LinuxProcesses>(), "/opt/mybot", owner, nodeCommand(script, session), 120_000)
-            assertTrue(stdout, "PASS current model is visible" in stdout)
+            assertTrue(stdout, "PASS current model and effort are visible" in stdout)
             assertTrue(stdout, "PASS idle steering is rejected" in stdout)
             assertTrue(stdout, "PASS shutdown waits" in stdout)
             println(stdout.trim())

@@ -58,7 +58,7 @@ class PromptSubmissionTest {
     }
 
     @Test
-    fun olderHistoryAndStatusResponsesKeepThePendingPromptVisible() {
+    fun anExpandedHistorySnapshotAndAcknowledgementKeepThePendingPromptVisible() {
         val initial = ChatState(phase = ChatPhase.Ready, messages = listOf(
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Recent question")), id = "recent-user"),
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Recent answer")), id = "recent-answer"),
@@ -67,9 +67,8 @@ class PromptSubmissionTest {
         var state = turn.showIn(initial)
         val pendingMessage = state.messages.last()
         val data = """{"historyCursor":"old-user","hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"id":"old-user","role":"user","content":"Old question"},{"id":"recent-user","role":"user","content":"Recent question"},{"id":"recent-answer","role":"assistant","content":"Recent answer"}]}"""
-        state = turn.observe(state, event("""{"id":"history-1","type":"response","command":"load_history","success":true,"data":$data}""")).also { turn = it.submission }.chat
-        state = turn.observe(state, event("""{"id":"state-1","type":"response","command":"get_state","success":true,"data":$data}""")).also { turn = it.submission }.chat
         state = turn.observe(state, event("""{"type":"snapshot","data":$data}""")).also { turn = it.submission }.chat
+        state = turn.observe(state, event("""{"id":"history-1","type":"response","command":"load_history","success":true}""")).also { turn = it.submission }.chat
 
         assertEquals(listOf("old-user", "recent-user", "recent-answer", pendingMessage.id), state.messages.map { it.id })
         assertEquals(pendingMessage, state.messages.last())
@@ -143,22 +142,20 @@ class PromptSubmissionTest {
     @Test
     fun rejectedPromptsPreserveANewerNativeBusyOrRetryState() {
         for ((activity, metadata) in listOf("working" to "", "retrying" to "\"attempt\":2,\"delayMs\":1000,")) {
-            for (envelope in listOf("\"type\":\"snapshot\"", "\"id\":\"state-1\",\"type\":\"response\",\"command\":\"get_state\",\"success\":true")) {
-                val initial = ChatState(phase = ChatPhase.Ready, messages = history)
-                var turn = conversationSubmission("send-1", initial, prompt)
-                var state = initial.copy(phase = ChatPhase.Responding)
-                state = turn.observe(state, event("""{${envelope},${metadata}"data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"high","activity":"$activity","activityMessage":"Native $activity","isStreaming":false,"messages":[{"role":"assistant","content":"Native work"}]}}""")).also { turn = it.submission }.chat
-                val native = state
-                state = turn.observe(state, event("""{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Request rejected"}""")).also { turn = it.submission }.chat
-                assertEquals(native.phase, state.phase)
-                assertEquals(native.activity, state.activity)
-                assertEquals(native.activityMessage, state.activityMessage)
-                assertEquals(native.agentBusy, state.agentBusy)
-                assertEquals(native.model, state.model)
-                assertEquals(native.messages.filterNot { it.id == "pending:send-1" }, state.messages)
-                assertEquals(prompt, state.rejectedPrompt)
-                assertTrue(turn.complete)
-            }
+            val initial = ChatState(phase = ChatPhase.Ready, messages = history)
+            var turn = conversationSubmission("send-1", initial, prompt)
+            var state = initial.copy(phase = ChatPhase.Responding)
+            state = turn.observe(state, event("""{"type":"snapshot",${metadata}"data":{"model":{"provider":"deepseek","modelId":"deepseek-v4-pro"},"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"high","activity":"$activity","activityMessage":"Native $activity","isStreaming":false,"messages":[{"role":"assistant","content":"Native work"}]}}""")).also { turn = it.submission }.chat
+            val native = state
+            state = turn.observe(state, event("""{"id":"send-1","type":"response","command":"prompt","success":false,"error":"Request rejected"}""")).also { turn = it.submission }.chat
+            assertEquals(native.phase, state.phase)
+            assertEquals(native.activity, state.activity)
+            assertEquals(native.activityMessage, state.activityMessage)
+            assertEquals(native.agentBusy, state.agentBusy)
+            assertEquals(native.model, state.model)
+            assertEquals(native.messages.filterNot { it.id == "pending:send-1" }, state.messages)
+            assertEquals(prompt, state.rejectedPrompt)
+            assertTrue(turn.complete)
         }
     }
 

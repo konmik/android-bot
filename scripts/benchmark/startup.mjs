@@ -64,18 +64,14 @@ async function runBenchmark() {
         await mkdir(`/sessions/${sessionId}`, { recursive: true });
         const start = scenario === "cold_chat" ? started : performance.now();
         const settings = scenario === "settings";
-        const command = settings ? "get_catalog" : "get_messages";
         send({ type: "open", sessionId, cwd: "/workspace", deviceOwner: "startup-benchmark", displayPolicy: "VirtualOnly", settings });
-        if (!settings) send({ type: "command", sessionId, command: { type: "get_state", id: `${sessionId}-state` } });
-        send({ type: "command", sessionId, command: { type: command, id: sessionId } });
-        if (!settings) {
-          const state = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === `${sessionId}-state`);
-          if (!state.success) throw new Error(state.error ?? "get_state failed.");
-        }
-        const response = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === sessionId);
+        if (settings) send({ type: "command", sessionId, command: { type: "get_catalog", id: sessionId } });
+        const response = await until(event => event.sessionId === sessionId && (settings
+          ? event.event.type === "response" && event.event.id === sessionId
+          : event.event.type === "snapshot"));
         const elapsedMs = performance.now() - start;
-        if (!response.success) throw new Error(response.error ?? `${command} failed.`);
         if (settings) {
+          if (!response.success) throw new Error(response.error ?? "get_catalog failed.");
           if (!Array.isArray(response.data?.providers)) throw new Error("Missing provider catalog.");
         } else if (!Array.isArray(response.data?.messages) || response.data.messages.length || response.data.isBusy) {
           throw new Error("Expected an empty, idle conversation.");
@@ -94,7 +90,7 @@ async function runBenchmark() {
         await mkdir(`/sessions/${sessionId}`, { recursive: true });
         const open = () => send({ type: "open", sessionId, cwd: "/workspace", deviceOwner: "startup-benchmark", displayPolicy: "VirtualOnly" });
         open();
-        await until(event => event.sessionId === sessionId && event.event.type === "ready");
+        await until(event => event.sessionId === sessionId && event.event.type === "snapshot");
         const promptId = randomUUID();
         send({ type: "command", sessionId, command: { type: "prompt", id: promptId, message: `Use the bash tool to run printf '${marker}', then reply with exactly ${marker}.` } });
         const accepted = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === promptId);
@@ -106,18 +102,14 @@ async function runBenchmark() {
         await until(event => event.sessionId === sessionId && event.event.type === "closed");
         events.length = 0;
         open();
-        const restoredId = randomUUID();
-        send({ type: "command", sessionId, command: { type: "get_messages", id: restoredId } });
-        const restored = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === restoredId);
-        if (!restored.success || !restored.data?.messages?.some(message => message.role === "assistant" && text(message).includes(marker))) throw new Error("Conversation history was not restored.");
+        const restored = await until(event => event.sessionId === sessionId && event.event.type === "snapshot");
+        if (!restored.data?.messages?.some(message => message.role === "assistant" && text(message).includes(marker))) throw new Error("Conversation history was not restored.");
         const clearId = randomUUID();
         send({ type: "command", sessionId, command: { type: "clear", id: clearId } });
         const cleared = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === clearId);
         if (!cleared.success) throw new Error(cleared.error ?? "Could not clear the benchmark conversation.");
-        const emptyId = randomUUID();
-        send({ type: "command", sessionId, command: { type: "get_messages", id: emptyId } });
-        const empty = await until(event => event.sessionId === sessionId && event.event.type === "response" && event.event.id === emptyId);
-        if (!empty.success || empty.data?.messages?.length !== 0) throw new Error("Cleared conversation still has messages.");
+        const empty = events.findLast(event => event.sessionId === sessionId && event.event.type === "snapshot");
+        if (empty?.event.data?.messages?.length !== 0) throw new Error("Cleared conversation still has messages.");
         send({ type: "close", sessionId });
         await until(event => event.sessionId === sessionId && event.event.type === "closed");
         verification.push({ prompt: true, shellTool: true, restoredHistory: true, clear: true });

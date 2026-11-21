@@ -7,35 +7,22 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentWorkerId
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
+import com.zoffl.mybot.gateway.runtime.isSnapshot
 import com.zoffl.mybot.result.assertSuccess
-import java.util.UUID
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.koin.core.context.GlobalContext
 
 fun agentEnvironment(app: Application): AgentHostGateway =
     AgentHostGateway(linuxProcesses(app), AgentStorage(app), GlobalContext.get().get(), Dispatchers.IO)
 
-suspend fun readWorkerState(host: AgentHostGateway, worker: AgentWorkerId): SessionResponseData = coroutineScope {
-    val request = UUID.randomUUID().toString()
-    val response = async(start = CoroutineStart.UNDISPATCHED) {
-        withTimeout(30_000) {
-            host.conversationEvents(worker).first { it.assertSuccess().id == request }.assertSuccess()
-        }
-    }
-    host.sendConversation(worker, SessionCommand(request, "get_state")).assertSuccess()
-    val event = response.await()
-    assertTrue(event.success)
-    requireNotNull(event.data)
+suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: AgentWorkerId): SessionResponseData = withTimeout(30_000) {
+    val snapshot = host.conversationEvents(worker).first { it.assertSuccess().isSnapshot }.assertSuccess()
+    requireNotNull(snapshot.data)
 }
 
 fun linuxProcesses(app: Application): LinuxProcesses {

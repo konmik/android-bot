@@ -55,8 +55,8 @@ class ConversationProtocolFailureTest {
     }
 
     @Test
-    fun startupWriteFailureKeepsItsErrorWhenTransportCleanupAlsoFails() = runTest {
-        val fixture = Transport(StandardTestDispatcher(testScheduler), sendFailure = "Pipe is closed", closureFailure = "Cleanup failed")
+    fun startupFailureKeepsItsErrorWhenTransportCleanupAlsoFails() = runTest {
+        val fixture = Transport(StandardTestDispatcher(testScheduler), flowOf(Result.Failure("Pipe is closed")), closureFailure = "Cleanup failed")
         try {
             runCurrent()
             assertEquals(ChatPhase.Failed, fixture.session.state.value.chat.phase)
@@ -136,7 +136,6 @@ class ConversationProtocolFailureTest {
     private class Transport(
         dispatcher: CoroutineDispatcher,
         events: Flow<Result<SessionEvent, String>> = emptyFlow(),
-        sendFailure: String? = null,
         closureFailure: String? = null,
     ) {
         private val device = DeviceTestOwners(dispatcher).deviceControl
@@ -148,9 +147,6 @@ class ConversationProtocolFailureTest {
                 Result.Success(worker)
             }
             every { conversationEvents(worker) } returns events
-            every { sendConversation(worker, any()) } answers {
-                sendFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
-            }
             every { close(worker) } returns Unit
             coEvery { awaitClosed(worker) } coAnswers {
                 device.unregister(owner).join()

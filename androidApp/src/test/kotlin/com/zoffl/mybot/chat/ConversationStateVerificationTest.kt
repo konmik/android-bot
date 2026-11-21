@@ -43,13 +43,14 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationStateVerificationTest {
-    @Test fun successfulStateResponseAloneDoesNotAdmitPrompts() = runTest {
+    @Test fun theFirstSnapshotEnablesPromptAdmission() = runTest {
         val fixture = Fixture(testScheduler)
         try {
-            fixture.emit(SessionEvent(id = "state", type = "response", command = "get_state", success = true, data = fixture.idle))
             assertEquals(ChatPhase.Starting, fixture.session.state.value.chat.phase)
-            fixture.session.send("Wait for history").assertFailure()
+            fixture.session.send("Wait for the conversation").assertFailure()
             verify(exactly = 0) { fixture.gateway.prompt(any()) }
+            fixture.ready()
+            fixture.session.send("The conversation is ready").assertSuccess()
         } finally { fixture.session.close(); runCurrent() }
     }
 
@@ -93,7 +94,7 @@ class ConversationStateVerificationTest {
         } finally { fixture.session.close(); runCurrent() }
     }
 
-    @Test fun immediateClearReplyPublishesEmptyHistoryBeforeReturning() = runTest {
+    @Test fun clearReturnsAfterPublishingEmptyHistory() = runTest {
         val fixture = Fixture(testScheduler)
         try {
             fixture.ready()
@@ -210,8 +211,9 @@ class ConversationStateVerificationTest {
 
         fun replyToClear() {
             val id = "clear"
-            val reply = SessionEvent(id = id, type = "response", command = "clear", success = true, data = idle)
+            val reply = SessionEvent(id = id, type = "response", command = "clear", success = true)
             every { gateway.requestControl(ChatControl.Clear) } answers {
+                check(received.trySend(SessionEvent(type = "snapshot", data = idle)).isSuccess)
                 check(received.trySend(reply).isSuccess)
                 Result.Success(id)
             }
@@ -222,6 +224,6 @@ class ConversationStateVerificationTest {
             scheduler.runCurrent()
         }
 
-        suspend fun ready() = emit(SessionEvent(id = "history", type = "response", command = "get_messages", success = true, data = idle))
+        suspend fun ready() = emit(SessionEvent(type = "snapshot", data = idle))
     }
 }
