@@ -40,8 +40,10 @@ import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -70,6 +72,48 @@ class ChatViewModelTest {
         chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, cwd = "/projects/first"),
         searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+
+    @Test
+    fun instructionsFollowTheCurrentEmptyBotAndAreRemovedWhenMessagesArrive() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val bot = Project("Bot", "first", "fixture")
+        val chat = ChatState(phase = ChatPhase.Ready, cwd = bot.cwd)
+        val components = TestComponents(TestComponentState(chat = chat, projects = ProjectsState(listOf(bot))))
+        val session = MutableStateFlow(ProjectSessionState("old-session", bot.cwd, chat, hasConfirmedEmptyHistory = true))
+        val instructions = "# Bot instructions"
+        val projects = mockk<ProjectStore> {
+            coEvery { readInstructions(bot) } returnsMany listOf(Result.Success(instructions), Result.Success("  "))
+        }
+        val model = createChatViewModel(SavedStateHandle(), bot.cwd, components, actions = mockChatActions({}, null, {}),
+            chat = Result.Success(session), projectStore = projects)
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            runCurrent()
+            assertNull(model.state.value.history.botDetails)
+            coVerify(exactly = 0) { assertNotNull(projects.readInstructions(bot)) }
+            session.value = session.value.copy(id = "fixture")
+            runCurrent()
+            assertEquals(instructions, model.state.value.history.botDetails?.instructions)
+
+            session.value = session.value.copy(chat = chat.copy(modelName = "Changed model"))
+            runCurrent()
+            assertEquals(instructions, model.state.value.history.botDetails?.instructions)
+            coVerify(exactly = 1) { assertNotNull(projects.readInstructions(bot)) }
+            session.value = session.value.copy(
+                chat = chat.copy(messages = listOf(ChatMessage(ChatRole.Assistant, "Reply"))),
+                hasConfirmedEmptyHistory = false,
+            )
+            runCurrent()
+            assertNull(model.state.value.history.botDetails)
+            session.value = session.value.copy(chat = chat.copy(historyPageRevision = 1), hasConfirmedEmptyHistory = true)
+            runCurrent()
+            assertNotNull(model.state.value.history.botDetails)
+            assertNull(model.state.value.history.botDetails?.instructions)
+        } finally {
+            store.clear()
+            runCurrent()
+        }
+    }
 
     @Test
     fun replacesAnInstructionsReadWhenTheSameBotHasNewlyEmptyHistory() = runTest {

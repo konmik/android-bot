@@ -1,4 +1,6 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.CompileUsingKotlinDaemon
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompilerExecutionStrategy
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -15,6 +17,12 @@ kotlin {
         jvmTarget = JvmTarget.JVM_11
     }
 }
+tasks.withType<CompileUsingKotlinDaemon>().matching { name in setOf("compileDebugKotlin", "compileSlowKotlin") }.configureEach {
+    compilerExecutionStrategy.set(KotlinCompilerExecutionStrategy.IN_PROCESS)
+    inputs.property("kotlinCompilerExecutionStrategy", KotlinCompilerExecutionStrategy.IN_PROCESS)
+    if (name == "compileSlowKotlin") mustRunAfter("compileDebugKotlin")
+}
+
 val fixtureRuntime by configurations.creating
 
 dependencies {

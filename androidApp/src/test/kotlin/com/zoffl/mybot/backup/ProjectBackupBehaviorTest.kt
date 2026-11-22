@@ -38,7 +38,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.backup.ProjectBackup
+import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.verify
@@ -165,12 +167,73 @@ class ProjectBackupBehaviorTest {
         assertEquals(original, known.readText())
     }
 
+    @Test
+    fun invalidMetadataLeavesTheExistingArchiveIntact() = runTest {
+        val fixture = Fixture(testScheduler)
+        val marker = "Existing archive"
+        val output = File(fixture.app.cacheDir, "backup.zip").apply { writeText(marker) }
+        val invalidFolders = listOf("", ".", "..", "nested/notes", "nested\\notes", "C:notes", "\u0001notes")
+        for (folder in invalidFolders) {
+            fixture.store.save(ProjectsState(listOf(Project("Notes", folder)))).assertSuccess()
+            fixture.archive.write(output).assertFailure()
+            assertEquals(marker, output.readText())
+        }
+        fixture.store.save(ProjectsState(selectedFolder = "../notes")).assertSuccess()
+        fixture.archive.write(output).assertFailure()
+        fixture.store.save(ProjectsState(listOf(Project("Notes", "notes", "../session")))).assertSuccess()
+        fixture.archive.write(output).assertFailure()
+        assertEquals(marker, output.readText())
+
+        fixture.store.save(ProjectsState(listOf(Project("Notes", "n")), selectedFolder = "n")).assertSuccess()
+        fixture.archive.write(output).assertSuccess()
+        ZipInputStream(output.inputStream()).use { assertEquals("projects.json", it.nextEntry.name) }
+    }
+
+    @Test
+    fun anInvalidDestinationOrSourceCannotReplaceTheArchive() = runTest {
+        val fixture = Fixture(testScheduler)
+        val marker = "Existing output"
+        val external = File(fixture.app.filesDir, "external.zip").apply { writeText(marker) }
+        fixture.archive.write(external).assertFailure()
+        assertEquals(marker, external.readText())
+        fixture.archive.write(File(fixture.app.cacheDir, "missing.zip")).assertFailure()
+        fixture.archive.write(File(fixture.app.cacheDir, "directory").apply { mkdir() }).assertFailure()
+
+        val output = File(fixture.app.cacheDir, "backup.zip").apply { writeText(marker) }
+        val source = fixture.storage.workspace
+        assertTrue(source.delete())
+        source.writeText("Blocked workspace")
+        fixture.archive.write(output).assertFailure()
+        assertEquals(marker, output.readText())
+        assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-stage-") })
+
+        assertTrue(source.delete())
+        fixture.archive.write(output).assertSuccess()
+    }
+
+    @Test
+    fun sessionCredentialCopiesAreExcludedWhileConversationAndWorkspaceFilesAreKept() = runTest {
+        val fixture = Fixture(testScheduler)
+        val session = File(fixture.storage.sessions, "session").apply { mkdir() }
+        listOf("auth.json", "auth.json.tmp", "search.json~").forEach { File(session, it).writeText("credential") }
+        File(session, "conversation.jsonl").writeText("session history")
+        File(fixture.storage.workspace, "auth.json").writeText("ordinary workspace file")
+        val output = File(fixture.app.cacheDir, "backup.zip").apply { createNewFile() }
+        fixture.archive.write(output).assertSuccess()
+
+        val files = ZipInputStream(output.inputStream()).use { archive ->
+            generateSequence { archive.nextEntry }.filterNot { it.isDirectory }.map { it.name }.toSet()
+        }
+        assertEquals(setOf("projects.json", "sessions/session/conversation.jsonl", "workspace/auth.json"), files)
+    }
+
     private class Fixture(scheduler: TestCoroutineScheduler) {
         val app: Application = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val store = ProjectStore(app, storage)
+        val store = ProjectStore(app, storage)
         val identities = ChatIdentityStore(app)
+        val archive = BackupArchive(app, storage, store, identities, dispatcher)
         val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
         private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())
         val upload = ByteArrayOutputStream()
@@ -189,7 +252,7 @@ class ProjectBackupBehaviorTest {
             every { getSession(any(), any(), any()) } returns session
         }
         fun backupUsing(files: BackupFiles) = ProjectBackup(settings, sessions, files,
-            BackupArchive(app, storage, store, identities, dispatcher), BackupSftp(app, ssh, dispatcher), dispatcher)
+            archive, BackupSftp(app, ssh, dispatcher), dispatcher)
         val backup = backupUsing(BackupFiles(app))
 
         init {

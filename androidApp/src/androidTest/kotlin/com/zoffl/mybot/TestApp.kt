@@ -77,7 +77,6 @@ import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchConfiguration
-import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
@@ -201,21 +200,25 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
     }, { actions.loadOlder() })
+    private val initialSearch = service.state.value.searchSettings
+    private val searchSettings = when (initialSearch) {
+        is Readiness.Ready -> initialSearch.state.settings
+        is Readiness.Partial -> initialSearch.state.settings
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
     private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply {
         mkdirs()
-        when (val preferences = service.state.value.searchSettings) {
-            is Readiness.Ready -> File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(
-                engines = preferences.state.settings.engines + preferences.state.defaultEngine,
-                defaultEngine = preferences.state.defaultEngine,
-            )))
-            is Readiness.Partial -> preferences.state.settings?.let { settings ->
-                File(this, "search.json").writeText(appJson.encodeToString(SearchConfiguration(engines = settings.engines)))
-            }
-            Readiness.Loading, Readiness.NotSetUp -> Unit
+        searchSettings?.let { settings ->
+            val defaultEngine = (initialSearch as? Readiness.Ready)?.state?.defaultEngine
+            val config = SearchConfiguration(engines = settings.engines, defaultEngine = defaultEngine)
+            File(this, "search.json").writeText(appJson.encodeToString(config))
         }
     }
-    val search = fixtureSearch ?: StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.IO,
-            fixtureSearchCatalogue(emptyList<SearchEngine>()))
+    val search = fixtureSearch ?: StoredWebSearch(
+        mockk<Application> { every { noBackupFilesDir } returns searchDirectory },
+        Dispatchers.Main.immediate,
+        fixtureSearchCatalogue(searchSettings?.providers.orEmpty()),
+    )
     private fun webSearch() = search
     private fun appPermissions() = service.permissions
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)

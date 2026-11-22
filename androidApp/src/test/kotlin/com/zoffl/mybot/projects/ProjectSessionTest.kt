@@ -51,6 +51,169 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionTest {
     @Test
+    fun historyIsEmptyOnlyAfterTheWorkerConfirmsThereAreNoMessagesOrOlderPages() = runTest {
+        val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
+        val session = fixture.session
+        try {
+            assertFalse(session.state.value.hasConfirmedEmptyHistory)
+            session.open().assertSuccess()
+            runCurrent()
+            assertFalse(session.state.value.hasConfirmedEmptyHistory)
+
+            fixture.ready(fixture.idle.copy(historyCursor = "older", hasOlderMessages = true))
+            runCurrent()
+            assertFalse(session.state.value.hasConfirmedEmptyHistory)
+            val recent = SessionMessage("assistant", listOf(SessionContent("text", text = "Recent")), id = "recent")
+            fixture.ready(fixture.idle.copy(messages = listOf(recent)))
+            runCurrent()
+            assertFalse(session.state.value.hasConfirmedEmptyHistory)
+
+            session.control(ChatControl.Clear).assertSuccess()
+            assertTrue(session.state.value.hasConfirmedEmptyHistory)
+            session.unload().assertSuccess()
+            runCurrent()
+            assertFalse(session.state.value.hasConfirmedEmptyHistory)
+        } finally {
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun aBackupReservationBlocksCommandsUntilReleasedAndCannotStartDuringAResponse() = runTest {
+        val fixture = Fixture(testScheduler)
+        val session = fixture.session
+        val question = ChatPrompt("Question", emptyList())
+        try {
+            assertTrue(session.reserveBackup())
+            try {
+                session.open().assertFailure()
+                session.send(question).assertFailure()
+                session.steer(question).assertFailure()
+                session.loadOlder().assertFailure()
+                session.control(ChatControl.Clear).assertFailure()
+                session.runScheduled("queued", question.text).assertFailure()
+                assertTrue(fixture.commands.isEmpty())
+            } finally {
+                session.releaseBackup()
+            }
+            session.open().assertSuccess()
+            runCurrent()
+            fixture.failedCommand = "prompt"
+            session.send(question).assertFailure()
+            fixture.failedCommand = null
+            session.send(question).assertSuccess()
+            runCurrent()
+            assertFalse(session.reserveBackup())
+            val sent = SessionMessage("user", listOf(SessionContent("text", text = question.text)), id = "sent")
+            val answer = SessionMessage("assistant", listOf(SessionContent("text", text = "Answer")), id = "answer")
+            fixture.ready(fixture.idle.copy(messages = listOf(sent, answer)))
+            runCurrent()
+            assertTrue(session.reserveBackup())
+            session.releaseBackup()
+        } finally {
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun aPendingClearBlocksCompetingWorkAndReleasesAdmissionAfterItsReply() = runTest {
+        val fixture = Fixture(testScheduler).apply { holdClearReply = true }
+        val session = fixture.session
+        val clearing = backgroundScope.async { session.control(ChatControl.Clear) }
+        try {
+            runCurrent()
+            val prompt = ChatPrompt("After clear", emptyList())
+            session.send(prompt).assertFailure()
+            session.steer(prompt).assertFailure()
+            session.loadOlder().assertFailure()
+            session.control(ChatControl.Stop).assertFailure()
+            assertFalse(session.reserveBackup())
+            assertFalse(clearing.isCompleted)
+            fixture.ready()
+            fixture.reply("clear")
+            clearing.await().assertSuccess()
+            assertTrue(session.reserveBackup())
+            session.releaseBackup()
+            session.send(prompt).assertSuccess()
+            assertEquals(1, fixture.commands.count { it == "clear" })
+        } finally {
+            clearing.cancelAndJoin()
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun aFailedHistoryRequestReleasesItsReservation() = runTest {
+        val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
+        val session = fixture.session
+        val loading = backgroundScope.async { session.loadOlder() }
+        try {
+            runCurrent()
+            assertFalse(session.reserveBackup())
+            val recent = SessionMessage("assistant", listOf(SessionContent("text", text = "Recent")), id = "recent")
+            fixture.failedCommand = "load_history"
+            fixture.ready(fixture.idle.copy(messages = listOf(recent), historyCursor = recent.id, hasOlderMessages = true))
+            loading.await().assertFailure()
+            runCurrent()
+            assertFalse(session.state.value.chat.loadingHistory)
+            assertTrue(session.reserveBackup())
+            session.releaseBackup()
+            fixture.failedCommand = null
+            session.loadOlder().assertSuccess()
+            fixture.reply("load_history")
+            runCurrent()
+            assertEquals(2, fixture.commands.count { it == "load_history" })
+        } finally {
+            loading.cancelAndJoin()
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun suspendingAdmissionCancelsScheduledWorkAndAllowsAConversationAfterResume() = runTest {
+        val fixture = Fixture(testScheduler)
+        val session = fixture.session
+        val scheduled = backgroundScope.async { session.runScheduled("scheduled", "Question") }
+        try {
+            runCurrent()
+            assertFalse(session.reserveBackup())
+            assertFalse(scheduled.isCompleted)
+            session.suspendAdmission()
+            scheduled.join()
+            runCurrent()
+            assertTrue(scheduled.isCancelled)
+            assertEquals(SessionAvailability.Suspended, session.state.value.availability)
+            session.open().assertFailure()
+            session.resumeAdmission()
+            session.resumeAdmission()
+            session.open().assertSuccess()
+            assertEquals(SessionAvailability.Open, session.state.value.availability)
+        } finally {
+            scheduled.cancelAndJoin()
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun aScheduledTurnReportsWorkerFailureAndNeverSendsTheSameTurnAgain() = runTest {
+        val fixture = Fixture(testScheduler)
+        val session = fixture.session
+        val run = backgroundScope.async { session.runScheduled("scheduled", "Question") }
+        try {
+            runCurrent()
+            assertFalse(run.isCompleted)
+            val failure = "The worker stopped during the turn"
+            fixture.fail(failure)
+            assertEquals(failure, run.await().assertFailure())
+            assertEquals(failure, session.runScheduled("scheduled", "Must not replay").assertFailure())
+            assertEquals(1, fixture.commands.count { it == "prompt" })
+        } finally {
+            run.cancelAndJoin()
+            session.retire().assertSuccess()
+        }
+    }
+
+    @Test
     fun scheduledWorkAllowsSteerAndStopButRejectsConcurrentSendAndClear() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
