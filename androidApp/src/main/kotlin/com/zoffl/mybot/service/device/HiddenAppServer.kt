@@ -27,6 +27,7 @@ import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
+import org.json.JSONException
 import java.io.RandomAccessFile
 import java.nio.channels.FileLock
 import android.os.Process
@@ -184,9 +185,9 @@ class HiddenAppServer {
         try {
             BufferedReader(InputStreamReader(protocolInput, StandardCharsets.UTF_8)).use { input ->
                 while (true) {
-                    val source = readBoundedLine(input, 1_048_576, DeviceError("invalid_arguments", "Hidden request is too large.")).getOrElse { break } ?: break
-                    val request = JSONObject(source)
-                    val id = request.getString("id")
+                    val source = readBoundedLine(input, 1_048_576, DeviceError("invalid_arguments", "Hidden request is too large.")).getOrElse { continue } ?: break
+                    val request = try { JSONObject(source) } catch (_: JSONException) { continue }
+                    val id = request.opt("id") as? String ?: continue
                     val operation = request.optString("operation")
                     if (operation == "cancel") {
                         pendingCommands.remove(id)?.cancel()

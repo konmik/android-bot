@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import io.mockk.every
+import io.mockk.coEvery
 import io.mockk.spyk
 import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
@@ -30,6 +31,7 @@ import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.util.Result
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -46,6 +48,7 @@ class AdbSetupStateTest {
         val transport = MutableStateFlow(AdbConnectionState())
         val connection = mockk<AdbConnection> {
             every { state } returns transport
+            coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
             every { disconnectTransport(any()) } answers { transport.value = transport.value.copy(connected = false) }
         }
         val setup = AndroidAdbSetup(connection, StandardTestDispatcher(testScheduler))

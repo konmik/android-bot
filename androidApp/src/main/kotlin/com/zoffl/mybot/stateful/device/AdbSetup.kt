@@ -110,6 +110,11 @@ class AndroidAdbSetup(private val connection: AdbConnection, private val ioDispa
         discovery = scope.launch {
             var discoveryDelayMillis = 1_000L
             while (mutableState.value.enabled && generation == mutableState.value.setupGeneration && !connection.state.value.connected) {
+                val restored = setupLock.withLock {
+                    if (!mutableState.value.enabled || generation != mutableState.value.setupGeneration) return@launch
+                    connection.restartHelper()
+                }
+                if (restored is Result.Success) return@launch
                 AdbDiscovery.endpoints(app, "_adb-tls-connect._tcp.")
                     .combine(connection.state.map { it.connected }.distinctUntilChanged()) { result, connected -> result to connected }
                     .takeWhile { (result, connected) -> result is Result.Success && !connected }

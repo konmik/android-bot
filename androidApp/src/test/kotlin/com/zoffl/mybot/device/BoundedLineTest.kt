@@ -58,19 +58,18 @@ class BoundedLineTest {
     }
 
     @Test
-    fun overflowReturnsTheCallersErrorAndConsumesTheExcessCharacter() {
-        StringReader("abcd\nnext").use { reader ->
+    fun overflowReturnsTheCallersErrorAndLeavesTheNextLineIntact() {
+        StringReader("abcdef\nnext").use { reader ->
             assertSame(overflow, readBoundedLine(reader, 3, overflow).assertFailure())
-            assertEquals("", readBoundedLine(reader, 4, overflow).assertSuccess())
             assertEquals("next", readBoundedLine(reader, 4, overflow).assertSuccess())
         }
     }
 
     @Test
-    fun aCarriageReturnAfterTheLimitStillOverflows() {
+    fun exactLimitAllowsCarriageReturnBeforeNewline() {
         StringReader("abc\r\n").use { reader ->
-            assertSame(overflow, readBoundedLine(reader, 3, overflow).assertFailure())
-            assertEquals("", readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertEquals("abc", readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
         }
     }
 

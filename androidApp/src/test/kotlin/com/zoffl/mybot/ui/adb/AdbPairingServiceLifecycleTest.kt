@@ -20,13 +20,10 @@ import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.util.Result
-import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.just
 import io.mockk.Runs
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -107,20 +104,14 @@ class AdbPairingServiceLifecycleTest {
     }
 
     @Test
-    fun cancellingDoesNotExpireWhileDisconnectIsPending() = runTest {
+    fun cancellingPairingLeavesPreviouslyEnabledSetupUntouched() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
-        val disconnected = CompletableDeferred<Unit>()
-        val setupState = MutableStateFlow(AdbSetupState())
+        val setupState = MutableStateFlow(AdbSetupState(enabled = true))
         val connectionState = MutableStateFlow(AdbConnectionState())
         val setup = mockk<AndroidAdbSetup> {
             every { state } returns setupState
             every { start(any()) } just Runs
-            coEvery { disconnect() } coAnswers {
-                setupState.value = setupState.value.copy(setupGeneration = 1)
-                disconnected.await()
-                Result.Success(Unit)
-            }
         }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
         val pairing = AdbPairing(connection, setup, dispatcher)
@@ -131,15 +122,10 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             deliver(controller.get(), action(controller.get(), "Cancel"))
             runCurrent()
-            advanceTimeBy(5.minutes)
-            runCurrent()
             assertEquals("Pairing cancelled.", pairing.state.value.message)
-            assertFalse(pairing.state.value.lifecycle is PairingLifecycle.Finished)
-            assertFalse(shadowOf(controller.get()).isStoppedBySelf)
-            disconnected.complete(Unit)
-            runCurrent()
             assertTrue(pairing.state.value.lifecycle is PairingLifecycle.Finished)
             assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+            assertEquals(AdbSetupState(enabled = true), setup.state.value)
         } finally {
             controller.destroy()
             runCurrent()

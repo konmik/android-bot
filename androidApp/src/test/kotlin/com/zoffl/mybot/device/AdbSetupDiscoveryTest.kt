@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import io.mockk.EqMatcher
+import io.mockk.coEvery
 import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
 import io.mockk.every
@@ -43,6 +44,7 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -126,6 +128,7 @@ class AdbSetupDiscoveryTest {
         val connectionState = MutableStateFlow(AdbConnectionState())
         val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
+            coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
             every { disconnectTransport(any()) } answers {
                 connectionState.value = connectionState.value.copy(connected = false, generation = connectionState.value.generation + 1)
             }
@@ -165,6 +168,7 @@ class AdbSetupDiscoveryTest {
         val connectionState = MutableStateFlow(AdbConnectionState(connecting = true))
         val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
+            coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
             every { disconnectTransport(any()) } answers {
                 connectionState.value = connectionState.value.copy(connected = false, connecting = false, generation = connectionState.value.generation + 1)
             }

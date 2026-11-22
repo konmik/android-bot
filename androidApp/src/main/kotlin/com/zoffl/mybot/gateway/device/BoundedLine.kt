@@ -9,7 +9,11 @@ fun readBoundedLine(reader: Reader, maximumChars: Int, overflowError: DeviceErro
         val value = reader.read()
         if (value == -1) return Result.Success(line.toString().takeIf { it.isNotEmpty() })
         if (value == '\n'.code) return Result.Success(line.toString())
-        if (line.length >= maximumChars) return Result.Failure(overflowError)
-        if (value != '\r'.code) line.append(value.toChar())
+        if (value == '\r'.code) continue
+        if (line.length >= maximumChars) {
+            do { val remaining = reader.read() } while (remaining != -1 && remaining != '\n'.code)
+            return Result.Failure(overflowError)
+        }
+        line.append(value.toChar())
     }
 }

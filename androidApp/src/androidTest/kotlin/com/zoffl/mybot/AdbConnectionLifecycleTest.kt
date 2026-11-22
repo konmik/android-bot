@@ -3,8 +3,10 @@ package com.zoffl.mybot
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.device.AdbConnection
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CompletableDeferred
@@ -33,7 +35,7 @@ class AdbConnectionLifecycleTest {
         if (Build.VERSION.SDK_INT >= 37) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
-        val connection = testAdbConnection()
+        val connection = AdbConnection(app, AdbInputLeases(), Dispatchers.IO)
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val accepted = CompletableDeferred<Unit>()
             val peer = async(Dispatchers.IO) {
@@ -61,7 +63,7 @@ class AdbConnectionLifecycleTest {
     }
 
     @Test
-    fun reconnectServesConcurrentCommandsAndIgnoresStaleCleanup() = runBlocking {
+    fun retainedAdbRestartsTheHelperAndIgnoresStaleCleanup() = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = instrumentation.targetContext.applicationContext
         val automation = instrumentation.uiAutomation
@@ -85,7 +87,8 @@ class AdbConnectionLifecycleTest {
             assertFalse(connection.state.value.connected)
             assertEquals("adb_disconnected", connection.rpc("owner", "ping").assertFailure().code)
 
-            helperCoverage.reconnect(port).assertSuccess()
+            connection.restartHelper().assertSuccess()
+            helperCoverage.attachAfterReconnect()
             val replacement = connection.state.value
             assertTrue(replacement.connected)
             assertTrue(replacement.generation > firstGeneration)

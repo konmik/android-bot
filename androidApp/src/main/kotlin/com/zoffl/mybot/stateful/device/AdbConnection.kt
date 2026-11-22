@@ -32,13 +32,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -51,6 +49,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -75,10 +74,12 @@ data class AdbTargetState(val connectionGeneration: Long, val generation: Long, 
 class AdbConnection(private val context: Context, private val leases: AdbInputLeases, private val ioDispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val lock = ReentrantLock()
+    private val adbLock = Mutex()
     private val mutableState = MutableStateFlow(AdbConnectionState())
     val state = mutableState.asStateFlow()
     private var attempt: Attempt? = null
     private var session: Session? = null
+    private var adbManager: Manager? = null
 
     fun forgetTarget(owner: String) { lock.withLock { mutableState.value = mutableState.value.copy(targets = mutableState.value.targets - owner) } }
 
@@ -86,8 +87,17 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         if (session != null) Result.Success(Unit) else Result.Failure(disconnected())
     }
 
-    suspend fun connect(port: Int, allowAuthorizationPrompt: Boolean = false): Result<Unit, String> {
-        if (port !in 1..65535) return Result.Failure("Enter a valid connection port.")
+    suspend fun connect(port: Int, allowAuthorizationPrompt: Boolean = false): Result<Unit, String> =
+        if (port in 1..65535) startHelper(port, allowAuthorizationPrompt)
+        else Result.Failure("Enter a valid connection port.")
+
+    suspend fun restartHelper(): Result<Unit, String> =
+        if (state.value.connected) Result.Success(Unit) else startHelper(null, false)
+
+    private suspend fun startHelper(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> {
+        if (port == null && !adbLock.withLock { adbManager?.isConnected == true }) {
+            return Result.Failure("Android debugging disconnected.")
+        }
         val caller = currentCoroutineContext()
         val connecting = Attempt()
         val retired = lock.withLock {
@@ -101,59 +111,46 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         }
         retired?.close()
         val worker = scope.async {
-            val identity = AdbIdentityStore(context).load().getOrElse { return@async Result.Failure(it) }
-            val manager = Manager(identity).apply { isThrowOnUnauthorised = !allowAuthorizationPrompt }
-            try {
-                connecting.own(manager)
-                currentCoroutineContext().ensureActive()
-                val authenticated = try {
-                    runInterruptible { manager.connect("127.0.0.1", port) }
-                } catch (_: AdbAuthenticationFailedException) {
-                    return@async pairingRequired(connecting)
-                } catch (_: AdbPairingRequiredException) {
-                    return@async pairingRequired(connecting)
+            val connectedAdb = try { connectAdb(port, allowAuthorizationPrompt) }
+            catch (_: AdbAuthenticationFailedException) { return@async pairingRequired(connecting) }
+            catch (_: AdbPairingRequiredException) { return@async pairingRequired(connecting) }
+            val manager = connectedAdb.getOrElse { return@async Result.Failure(it) }
+            lock.withLock {
+                val previous = mutableState.value
+                if (attempt === connecting && previous.authorization == AdbAuthorization.PairingRequired) {
+                    mutableState.value = previous.copy(authorization = AdbAuthorization.Unknown)
                 }
-                if (!authenticated) return@async Result.Failure("Android debugging connection failed.")
-                lock.withLock {
-                    val previous = mutableState.value
-                    if (attempt === connecting && previous.authorization == AdbAuthorization.PairingRequired) {
-                        mutableState.value = previous.copy(authorization = AdbAuthorization.Unknown)
-                    }
-                }
-                val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
-                connecting.own(listener)
-                listener.soTimeout = 15_000
-                val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-                val source = "'" + context.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
-                val command = "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.mybot.service.device.HiddenAppServer ${context.packageName} --callback ${listener.localPort} $secret </dev/null >/dev/null 2>&1 & read -r ready"
-                val bootstrap = runInterruptible { manager.openStream(command) }
-                connecting.own(bootstrap)
-                val socket = listener.accept()
-                connecting.own(socket)
-                socket.soTimeout = 10_000
-                authenticateHelper(socket, secret).getOrElse { return@async Result.Failure(it) }
-                val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
-                val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large.")).getOrElse { return@async Result.Failure(it.message) }
-                    ?: return@async Result.Failure("The Android debugging helper stopped.")
-                val event = Json.parseToJsonElement(ready).jsonObject
-                if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") return@async Result.Failure(event["message"]?.jsonPrimitive?.contentOrNull ?: "The Android debugging helper did not start.")
-                socket.soTimeout = 0
-                runInterruptible {
-                    bootstrap.openOutputStream().apply { write(10); flush() }
-                    try {
-                        bootstrap.openInputStream().read()
-                        Result.Success(Unit)
-                    } catch (error: IOException) {
-                        if (bootstrap.isClosed) Result.Success(Unit)
-                        else Result.Failure(error.message ?: "Could not complete Android debugging bootstrap.")
-                    }
-                }.getOrElse { return@async Result.Failure(it) }
-                bootstrap.close()
-                listener.close()
-                Result.Success(Session(socket, reader))
-            } finally {
-                try { manager.close() } catch (_: Exception) { }
             }
+            val listener = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+            connecting.own(listener)
+            listener.soTimeout = 15_000
+            val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            val source = "'" + context.applicationInfo.sourceDir.replace("'", "'\\''") + "'"
+            val command = "shell:CLASSPATH=$source nohup setsid app_process /system/bin com.zoffl.mybot.service.device.HiddenAppServer ${context.packageName} --callback ${listener.localPort} $secret </dev/null >/dev/null 2>&1 & read -r ready"
+            val bootstrap = runInterruptible { manager.openStream(command).also(connecting::own) }
+            val socket = listener.accept()
+            connecting.own(socket)
+            socket.soTimeout = 10_000
+            authenticateHelper(socket, secret).getOrElse { return@async Result.Failure(it) }
+            val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+            val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large.")).getOrElse { return@async Result.Failure(it.message) }
+                ?: return@async Result.Failure("The Android debugging helper stopped.")
+            val event = Json.parseToJsonElement(ready).jsonObject
+            if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") return@async Result.Failure(event["message"]?.jsonPrimitive?.contentOrNull ?: "The Android debugging helper did not start.")
+            socket.soTimeout = 0
+            runInterruptible {
+                bootstrap.openOutputStream().apply { write(10); flush() }
+                try {
+                    bootstrap.openInputStream().read()
+                    Result.Success(Unit)
+                } catch (error: IOException) {
+                    if (bootstrap.isClosed) Result.Success(Unit)
+                    else Result.Failure(error.message ?: "Could not complete Android debugging bootstrap.")
+                }
+            }.getOrElse { return@async Result.Failure(it) }
+            bootstrap.close()
+            listener.close()
+            Result.Success(Session(socket, reader))
         }
         var connected: Session? = null
         try {
@@ -176,6 +173,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             }
             if (!accepted) return Result.Failure("Android debugging setup was cancelled.")
             scope.launch { read(active) }
+            scope.launch { write(active) }
             return Result.Success(Unit)
         } catch (error: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
@@ -198,6 +196,24 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         }
     }
 
+    private suspend fun connectAdb(port: Int?, allowAuthorizationPrompt: Boolean): Result<Manager, String> = adbLock.withLock {
+        adbManager?.let { previous ->
+            if (previous.isConnected) return@withLock Result.Success(previous)
+            try { previous.disconnect() } catch (_: IOException) { }
+        }
+        adbManager = null
+        if (port == null) return@withLock Result.Failure("Android debugging disconnected.")
+        val identity = AdbIdentityStore(context).load().getOrElse { return@withLock Result.Failure(it) }
+        val manager = Manager(identity).apply { isThrowOnUnauthorised = !allowAuthorizationPrompt }
+        try {
+            if (runInterruptible { manager.connect("127.0.0.1", port) }) Result.Success(manager)
+            else Result.Failure("Android debugging connection failed.")
+        } finally {
+            if (manager.isConnected) adbManager = manager
+            else try { manager.disconnect() } catch (_: IOException) { }
+        }
+    }
+
     private fun pairingRequired(connecting: Attempt): Result.Failure<String> {
         lock.withLock {
             if (attempt === connecting) mutableState.value = mutableState.value.copy(authorization = AdbAuthorization.PairingRequired)
@@ -217,52 +233,42 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         if (encoded.size > 1_048_576) return@withContext Result.Failure(DeviceError("invalid_arguments", "Hidden request is too large."))
         val response = CompletableDeferred<Result<JsonObject, DeviceError>>()
         val active = lock.withLock {
-            session?.also { it.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, response) }
-        } ?: return@withContext Result.Failure(disconnected())
-        var sent = false
-        val worker = scope.async {
-            active.writes.withLock {
-                currentCoroutineContext().ensureActive()
-                if (lock.withLock { session !== active || id !in active.pending }) return@async Result.Failure(disconnected())
-                sent = write(active, encoded)
-                if (!sent) return@async Result.Failure(disconnected())
+            val current = session ?: return@withContext Result.Failure(disconnected())
+            if (current.pending.size >= 32) {
+                return@withContext Result.Failure(DeviceError("busy", "Too many pending phone commands."))
             }
-            response.await()
+            val generation = (args["targetGeneration"] as? JsonPrimitive)?.longOrNull
+            current.pending[id] = Pending(owner, operation, generation, response, encoded)
+            current.outgoing.trySend(Unit)
+            current
         }
         try {
-            withTimeout(30_000L) { worker.await() }
+            withTimeout(30_000L) { response.await() }
         } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Result.Failure(DeviceError("adb_timeout", "Android debugging command timed out."))
         } finally {
-            worker.cancel()
-            val pending = lock.withLock { active.pending.remove(id) }
-            if (pending != null) withContext(NonCancellable) {
-                active.writes.withLock {
-                    if (sent && lock.withLock { session === active }) {
-                        val cancel = buildJsonObject {
-                            put("id", id)
-                            put("operation", "cancel")
-                        }
-                        write(active, cancel.toString().toByteArray(Charsets.UTF_8))
-                    }
+            lock.withLock {
+                val pending = active.pending.remove(id)
+                if (pending != null && pending.frame == null && session === active) {
+                    active.cancelled.add(id)
+                    active.outgoing.trySend(Unit)
                 }
             }
         }
     }
 
-    private fun write(active: Session, encoded: ByteArray): Boolean {
-        val deadline = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            delay(10_000L)
-            retire(active)
-        }
-        return try {
-            active.write(encoded)
-            true
+    private suspend fun write(active: Session) {
+        try {
+            for (signal in active.outgoing) {
+                while (true) {
+                    val frame = lock.withLock { if (session === active) active.nextFrame() else null } ?: break
+                    active.write(frame)
+                }
+            }
         } catch (_: IOException) {
             retire(active)
-            false
-        } finally { deadline.cancel() }
+        }
     }
 
     fun disconnectTransport(expectedGeneration: Long? = null) {
@@ -294,19 +300,20 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
     private fun read(active: Session) {
         try {
             while (true) {
-                val line = readBoundedLine(active.reader, 16_777_216, DeviceError("adb_failed", "Android debugging response is too large.")).getOrElse { break }
+                val line = readBoundedLine(active.reader, 16_777_216, DeviceError("adb_failed", "Android debugging response is too large.")).getOrElse { continue }
                     ?: break
-                val value = Json.parseToJsonElement(line).jsonObject
+                val value = try { Json.parseToJsonElement(line) as? JsonObject }
+                catch (_: SerializationException) { null } ?: continue
                 lock.withLock {
                     if (session !== active) return
-                    if (value["event"]?.jsonPrimitive?.contentOrNull == "takeover") {
-                        val owner = value["owner"]?.jsonPrimitive?.contentOrNull
-                        val generation = value["generation"]?.jsonPrimitive?.longOrNull
+                    if ((value["event"] as? JsonPrimitive)?.contentOrNull == "takeover") {
+                        val owner = (value["owner"] as? JsonPrimitive)?.contentOrNull
+                        val generation = (value["generation"] as? JsonPrimitive)?.longOrNull
                         if (owner != null && generation != null) publishTarget(owner, active.generation, generation, AdbTargetStatus.TakenOver)
                     } else {
-                        val id = value["id"]?.jsonPrimitive?.contentOrNull
-                        val result = decodeAdbReply(value)
-                        active.pending[id]?.let { pending ->
+                        val id = (value["id"] as? JsonPrimitive)?.contentOrNull
+                        active.pending.remove(id)?.let { pending ->
+                            val result = decodeAdbReply(value)
                             when (result) {
                                 is Result.Success -> when (pending.operation) {
                                     "launch" -> when (val launched = validateHiddenLaunchReply(result.value)) {
@@ -324,12 +331,12 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
                                     }
                                 }
                             }
-                            active.pending.remove(id)?.response?.complete(result)
+                            pending.response.complete(result)
                         }
                     }
                 }
             }
-        } catch (_: Exception) {
+        } catch (_: IOException) {
         } finally { retire(active) }
     }
 
@@ -343,19 +350,44 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         mutableState.value = previous.copy(targets = previous.targets + (owner to AdbTargetState(connectionGeneration, generation, status)))
     }
 
-    private class Pending(val owner: String, val operation: String, val targetGeneration: Long?, val response: CompletableDeferred<Result<JsonObject, DeviceError>>)
+    private class Pending(
+        val owner: String,
+        val operation: String,
+        val targetGeneration: Long?,
+        val response: CompletableDeferred<Result<JsonObject, DeviceError>>,
+        var frame: ByteArray?,
+    )
 
     private class Session(val socket: Socket, val reader: BufferedReader) : Closeable {
         var generation = 0L
         val pending = mutableMapOf<String, Pending>()
-        val writes = Mutex()
+        val cancelled = mutableSetOf<String>()
+        val outgoing = Channel<Unit>(Channel.CONFLATED)
+
+        fun nextFrame(): ByteArray? {
+            val id = cancelled.firstOrNull()
+            if (id != null) {
+                cancelled.remove(id)
+                return buildJsonObject {
+                    put("id", id)
+                    put("operation", "cancel")
+                }.toString().toByteArray(Charsets.UTF_8)
+            }
+            return pending.values.firstNotNullOfOrNull { request ->
+                request.frame?.also { request.frame = null }
+            }
+        }
+
         fun write(encoded: ByteArray) {
             val output = socket.getOutputStream()
             output.write(encoded)
             output.write('\n'.code)
             output.flush()
         }
-        override fun close() { try { socket.close() } catch (_: Exception) { } }
+        override fun close() {
+            outgoing.close()
+            try { socket.close() } catch (_: IOException) { }
+        }
     }
 
     private class Attempt : Closeable {

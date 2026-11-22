@@ -7,7 +7,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertThrows
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.decodeAdbReply
@@ -51,9 +50,9 @@ class AdbReplyTest {
     }
 
     @Test
-    fun nonObjectKnownReplyPayloadsKeepTheirNativeJsonFailure() {
+    fun nonObjectReplyPayloadsReturnACommandError() {
         for (text in listOf("""{"id":"invalid-1","result":[]}""", """{"id":"invalid-1","error":[]} """, """{"id":"invalid-1","error":null}""")) {
-            assertThrows(IllegalArgumentException::class.java) { decodeAdbReply(frame(text)).assertSuccess() }
+            assertEquals(DeviceError("adb_failed", "Invalid Android debugging response."), decodeAdbReply(frame(text)).assertFailure())
         }
     }
 }
