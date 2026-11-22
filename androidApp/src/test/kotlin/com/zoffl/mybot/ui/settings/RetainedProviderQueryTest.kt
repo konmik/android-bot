@@ -184,6 +184,7 @@ class RetainedProviderQueryTest {
         try {
             val pending = CompletableDeferred<ProviderCatalog>()
             val session = ProviderScenario().apply {
+                state.value = providerFixtureState(ProviderCatalog())
                 queryAction = { query -> Result.Success(if (query.modelSearch == "second") pending.await() else ProviderCatalog()) }
             }
             val first = DefaultModelViewModel(session.mock)
@@ -307,6 +308,7 @@ class RetainedProviderQueryTest {
             val old = CompletableDeferred<ProviderCatalog>()
             val next = CompletableDeferred<ProviderCatalog>()
             val session = ProviderScenario().apply {
+                state.value = providerFixtureState(ProviderCatalog())
                 queryAction = { query ->
                     if (query.modelSearch == "old") withContext(NonCancellable) { Result.Success(old.await()) }
                     else Result.Success(next.await())
@@ -469,6 +471,7 @@ class RetainedProviderQueryTest {
         try {
             var fail = true
             val session = ProviderScenario().apply {
+                state.value = providerFixtureState(ProviderCatalog())
                 queryAction = { if (fail) Result.Failure("Query failed") else Result.Success(ProviderCatalog(scope = "all")) }
             }
             val models = DefaultModelViewModel(session.mock)

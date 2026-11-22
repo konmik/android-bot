@@ -1334,18 +1334,24 @@ class SettingsTest {
     }
 
     @Test
-    fun revisitingDefaultModelsUsesCachedModelsWithoutRefreshingTheNetwork() {
+    fun openingDefaultModelsShowsCachedModelsAndRefreshesEachTime() {
         val first = AvailableModel("native", "first", "First model")
         val second = AvailableModel("native", "second", "Second model")
-        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
-        var refreshes = 0
+        val third = AvailableModel("native", "third", "Third model")
+        var catalog = ProviderCatalog(models = listOf(first), defaultModel = first.ref)
+        val refreshes = List(2) { CompletableDeferred<AvailableModel>() }
+        var refreshCount = 0
         var selected = first.ref
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                refreshProviders = refreshProviders@{ refreshes++; Result.Success(catalog) },
+                refreshProviders = refreshProviders@{
+                    val added = refreshes[refreshCount++].await()
+                    catalog = catalog.copy(models = catalog.models + added, displayModels = catalog.displayModels + added)
+                    Result.Success(catalog)
+                },
                 setDefaultModel = setDefaultModel@{ model ->
                     selected = model
                     catalog = catalog.copy(defaultModel = model)
@@ -1356,15 +1362,20 @@ class SettingsTest {
         }
         openSettings()
         compose.onNodeWithText("Providers and models").performClick()
+        compose.runOnIdle { assertEquals(0, refreshCount) }
         openDefaultModel("First model")
         compose.onNodeWithText("First model").assertIsSelected()
+        compose.onNodeWithText("Second model").assertDoesNotExist()
+        compose.runOnIdle { refreshes[0].complete(second) }
         compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
         compose.runOnIdle { assertEquals(second.ref, selected) }
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         openDefaultModel("Second model")
         compose.onNodeWithText("Second model").assertIsSelected()
-        compose.runOnIdle { assertEquals(0, refreshes) }
+        compose.onNodeWithText("Third model").assertDoesNotExist()
+        compose.runOnIdle { refreshes[1].complete(third) }
+        compose.onNodeWithText("Third model").assertIsDisplayed()
     }
 
     @Test

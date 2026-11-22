@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class DefaultModelUiState(
@@ -84,6 +85,9 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         session.state.map(::providerCatalog).distinctUntilChanged().onEach {
             reloadQuery()
         }.launchIn(viewModelScope)
+        viewModelScope.launch {
+            session.refresh().handleFailure { error -> local.update { it.copy(error = error) } }
+        }
     }
 
     private fun canonical() = providerCatalog(session.state.value)?.copy(refreshing = false, refreshError = null, modelEffort = null)
