@@ -209,13 +209,18 @@ class MainScreenTest {
         compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("First project").performClick()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+        compose.onNode(hasSetTextAction()).assertTextEquals("First draft")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
-        compose.onNodeWithContentDescription("Back").performClick()
+            .performTextInput("General draft")
+        closeSoftKeyboard()
+        pressBack()
         compose.onNodeWithText("Second project").performClick()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+        compose.onNode(hasSetTextAction()).assertTextEquals("Second draft")
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Open chat").performClick()
+        compose.onNode(hasSetTextAction()).assertTextEquals("General draft")
     }
 
     @Test
