@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.adbsetup
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import org.koin.compose.viewmodel.koinViewModel
-import com.zoffl.mybot.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -105,9 +104,29 @@ fun AdbSetupScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     SettingsCategory("Pair this phone") {
-                        PairingStep(1, "Enable Wireless debugging", "Enable Developer options, then turn on Wireless debugging.")
-                        PairingStep(2, "Show the pairing code", "Choose Pair device with pairing code. Keep the code dialog open.")
-                        PairingStep(3, "Enter the code in ${BuildConfig.APP_NAME}", "Pull down notifications and enter the six digits in ${BuildConfig.APP_NAME}'s pairing notification.")
+                        PairingStep(
+                            1,
+                            "Enable Developer options",
+                            "If needed, find Build number in Settings > About phone (under Software information on Samsung phones). " +
+                                "Tap it seven times and confirm your screen lock if asked.",
+                        )
+                        PairingStep(
+                            2,
+                            "Start in the app",
+                            "Connect to Wi-Fi, then return here and tap Start pairing. The app opens Developer options and posts a notification.",
+                        )
+                        PairingStep(
+                            3,
+                            "Show the pairing code",
+                            "Turn on Wireless debugging and tap Allow if asked. Tap Wireless debugging to open its settings, " +
+                                "then tap Pair device with pairing code.",
+                        )
+                        PairingStep(
+                            4,
+                            "Send the code from the notification",
+                            "Note the six-digit code and leave the dialog open. Swipe down from the top of the screen and expand the " +
+                                "Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.",
+                        )
                     }
                     if (status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
                         Surface(
@@ -131,7 +150,7 @@ fun AdbSetupScreen(
                 }
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("The app finds the ports and connects automatically. Device control stays on this phone.",
+                    Text("The app connects automatically. Return here and check that the status says Connected.",
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
