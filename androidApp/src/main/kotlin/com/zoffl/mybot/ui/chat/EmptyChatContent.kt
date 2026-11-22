@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -19,21 +21,60 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
 
 @Composable
 fun EmptyChatContent(
     isGeneralChat: Boolean,
+    botDetails: BotChatDetails?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier, contentAlignment = Alignment.Center) {
-        if (isGeneralChat) {
-            GeneralChatInvitation()
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(modifier, contentAlignment = if (botDetails == null) Alignment.Center else Alignment.TopStart) {
+        when {
+            isGeneralChat -> GeneralChatInvitation()
+            botDetails != null -> BotChatIntroduction(botDetails)
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
                 Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotChatIntroduction(details: BotChatDetails) {
+    Column(
+        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Working folder", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            SelectionContainer {
+                Text(details.workingFolder, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
+            }
+        }
+        details.instructions?.let { instructions ->
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("AGENTS.md", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                val typography = MaterialTheme.typography
+                SelectionContainer {
+                    Markdown(
+                        content = instructions,
+                        typography = markdownTypography(
+                            h1 = typography.titleLarge,
+                            h2 = typography.titleMedium,
+                            h3 = typography.titleSmall,
+                            text = typography.bodyMedium,
+                            paragraph = typography.bodyMedium,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }

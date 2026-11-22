@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
@@ -14,6 +15,7 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -30,10 +32,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -63,7 +67,15 @@ private data class ChatViewModelState(
     override val requests: ChatRequestsState = ChatRequestsState(),
     val attachmentWork: AttachmentWork = AttachmentWork(),
     val draftRecovery: DraftRecovery = DraftRecovery.Available,
+    val emptyBotHistory: EmptyBotHistory? = null,
+    val emptyHistoryGeneration: Long = 0,
 ) : ChatUiState
+
+private data class EmptyBotHistory(
+    val project: Project,
+    val revision: Long,
+    val generation: Long,
+)
 
 private sealed interface DraftRecovery {
     data object Available : DraftRecovery
@@ -97,6 +109,7 @@ data class ChatHistoryState(
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
+    val botDetails: BotChatDetails? = null,
 )
 
 data class ChatComposerState(
@@ -117,6 +130,11 @@ data class ChatAttachmentMenuState(
     val isImporting: Boolean = false,
     val error: String? = null,
     val clearId: String? = null,
+)
+
+data class BotChatDetails(
+    val workingFolder: String,
+    val instructions: String?,
 )
 
 data class ChatContextState(
@@ -216,7 +234,13 @@ private data class ChatObservation(
 private fun ChatViewModelState.withObservation(observation: ChatObservation): ChatViewModelState {
     val (session, projects, route, setupReady, timeline) = observation
     val cwd = session.cwd
+    val project = projects.projects.projects.find { it.cwd == cwd }
     val conversation = session.chat
+    val confirmedEmptyBot = project?.takeIf { session.hasConfirmedEmptyHistory && it.sessionId == session.id }
+    val nextEmptyHistory = confirmedEmptyBot?.let { bot ->
+        emptyBotHistory?.takeIf { it.project == bot && it.revision == conversation.historyPageRevision }
+            ?: EmptyBotHistory(bot, conversation.historyPageRevision, emptyHistoryGeneration + 1)
+    }
     val routeAccess = when {
         route.isOpeningProject -> ChatRouteAccess.Opening
         projects.chat.cwd != cwd -> ChatRouteAccess.Unavailable
@@ -225,7 +249,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
     }
     return copy(
         topBar = topBar.copy(
-            title = projects.projects.projects.find { it.cwd == cwd }?.name ?: "Chat",
+            title = project?.name ?: "Chat",
             activity = conversation.activity,
             activityMessage = conversation.activityMessage,
             thinkingLevel = conversation.thinkingLevel,
@@ -240,6 +264,10 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             loadingHistory = conversation.loadingHistory,
             historyError = conversation.historyError,
             completedAssistantMessage = conversation.completedAssistantMessage,
+            botDetails = nextEmptyHistory?.let { emptyHistory ->
+                history.botDetails?.takeIf { emptyHistory == emptyBotHistory }
+                    ?: BotChatDetails(emptyHistory.project.cwd, null)
+            },
         ),
         composer = composer.copy(
             error = conversation.error,
@@ -255,6 +283,8 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             agentBusy = conversation.agentBusy,
             pendingControl = conversation.pendingControl,
         ),
+        emptyBotHistory = nextEmptyHistory,
+        emptyHistoryGeneration = nextEmptyHistory?.generation ?: emptyHistoryGeneration,
     )
 }
 
@@ -267,6 +297,7 @@ private fun ChatViewModelState.withContextError(error: String): ChatViewModelSta
         dictation = ChatDictationUiState(),
     ),
     context = ChatContextState(error = error),
+    emptyBotHistory = null,
 )
 
 private fun ChatViewModelState.withAttachmentMenu(
@@ -291,6 +322,7 @@ class ChatViewModel(
     dictationSessions: DictationSessions,
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
+    private val projectStore: ProjectStore,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd = savedStateHandle.get<String>("cwd")
@@ -309,6 +341,11 @@ class ChatViewModel(
                 ChatObservation(sessionState, projectsState, routeState, setup is SetupReady, timeline)
             }.collect { observation ->
                 mutableState.update { it.withObservation(observation) }
+            }
+        }
+        viewModelScope.launch {
+            mutableState.map { it.emptyBotHistory }.distinctUntilChanged().collectLatest { emptyHistory ->
+                if (emptyHistory != null) loadBotInstructions(emptyHistory)
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -375,6 +412,17 @@ class ChatViewModel(
         return chatContext().map { (session, route) ->
             val observation = ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReadiness.canProceed())
             session to current.withObservation(observation)
+        }
+    }
+
+    private suspend fun loadBotInstructions(emptyHistory: EmptyBotHistory) {
+        if (mutableState.value.emptyBotHistory != emptyHistory) return
+        val instructions = projectStore.readInstructions(emptyHistory.project)
+            .getOrElse { null }?.takeUnless { it.isBlank() }
+        currentCoroutineContext().ensureActive()
+        mutableState.update { current ->
+            if (current.emptyBotHistory != emptyHistory) current
+            else current.copy(history = current.history.copy(botDetails = BotChatDetails(emptyHistory.project.cwd, instructions)))
         }
     }
 

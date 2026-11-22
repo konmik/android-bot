@@ -23,7 +23,8 @@ class AgentStorage(context: Context) {
             return Result.Failure("Invalid conversation ID.")
         }
         return prepare {
-            if (directory != null && !directory.isDirectory && !directory.mkdirs()) {
+            val workingDirectory = directory?.let { projects.resolve(it) }
+            if (workingDirectory != null && !workingDirectory.isDirectory && !workingDirectory.mkdirs()) {
                 return@prepare Result.Failure("Could not create the workspace.")
             }
             val session = File(sessions, sessionId)

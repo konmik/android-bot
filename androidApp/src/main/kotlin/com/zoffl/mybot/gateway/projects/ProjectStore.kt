@@ -15,10 +15,14 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.FileVisitResult
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
 import java.nio.file.Path
 import java.nio.file.attribute.BasicFileAttributes
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class ProjectStore(context: Context, private val storage: AgentStorage) {
     private val preferences by lazy { context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE) }
@@ -76,6 +80,22 @@ class ProjectStore(context: Context, private val storage: AgentStorage) {
         }
         directory
     }
+    }
+
+    suspend fun readInstructions(project: Project): Result<String?, String> = withContext(Dispatchers.IO) {
+        val directory = checkedDirectory(project).getOrElse { return@withContext Result.Failure(it) }
+        val path = directory.toPath().resolve("AGENTS.md")
+        val error = "Could not read AGENTS.md."
+        captureResult(error) {
+            try {
+                if (!Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) {
+                    return@withContext Result.Failure(error)
+                }
+                Files.newInputStream(path, NOFOLLOW_LINKS).bufferedReader().use { it.readText() }
+            } catch (_: NoSuchFileException) {
+                null
+            }
+        }
     }
 
     fun deleteDirectory(project: Project): Result<Unit, String> {

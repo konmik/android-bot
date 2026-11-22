@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.stateful.chat.ConversationState
+import com.zoffl.mybot.stateful.chat.ConversationStatus
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -60,6 +61,7 @@ data class ProjectSessionState(
     val loaded: Boolean = false,
     val closing: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
+    val hasConfirmedEmptyHistory: Boolean = false,
 )
 
 private data class PendingPrompt(val id: String, val prompt: ChatPrompt, val requestId: String? = null)
@@ -119,8 +121,10 @@ private fun projectSessionState(location: SessionLocation, local: SessionLocalSt
         local.loaded -> current?.phase
         else -> null
     }
+    val hasConfirmedEmptyHistory = native?.status == ConversationStatus.Active && current != null && chat.phase == ChatPhase.Ready &&
+        chat.messages.isEmpty() && !chat.hasOlderMessages && !chat.loadingHistory
     return ProjectSessionState(location.id, location.cwd, chat, activity, local.scheduled, local.pending?.let { it.requestId == null } == true || local.historyRequests > 0,
-        local.loaded, local.closing, local.availability)
+        local.loaded, local.closing, local.availability, hasConfirmedEmptyHistory)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

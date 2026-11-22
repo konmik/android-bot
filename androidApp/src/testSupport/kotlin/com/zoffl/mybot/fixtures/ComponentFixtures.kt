@@ -14,6 +14,7 @@ import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
@@ -135,7 +136,8 @@ fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue
 
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
-    importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk())): ChatViewModel {
+    importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
+    projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) }): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val directory = cwd ?: "/workspace"
     val projectFolder = "fixture"
@@ -159,7 +161,8 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     }
     saved["cwd"] = directory
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures)
+    return ChatViewModel(saved, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
+        projectStore)
 }
 
 fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =

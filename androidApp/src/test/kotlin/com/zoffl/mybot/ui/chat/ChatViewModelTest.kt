@@ -1,6 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.mockk
 import io.mockk.every
 
@@ -8,6 +11,8 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import com.zoffl.mybot.util.Result
 
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -40,6 +45,8 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,6 +70,52 @@ class ChatViewModelTest {
         chat = ChatState(phase = ChatPhase.Responding, agentBusy = true, cwd = "/projects/first"),
         searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
+
+    @Test
+    fun replacesAnInstructionsReadWhenTheSameBotHasNewlyEmptyHistory() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val bot = Project("Bot", "first", "fixture")
+        val chat = ChatState(phase = ChatPhase.Ready, cwd = bot.cwd)
+        val components = TestComponents(TestComponentState(chat = chat, projects = ProjectsState(listOf(bot))))
+        val session = MutableStateFlow(ProjectSessionState("fixture", bot.cwd, chat))
+        val firstRead = CompletableDeferred<Result<String?, String>>()
+        val secondRead = CompletableDeferred<Result<String?, String>>()
+        var nextRead = firstRead
+        val projects = mockk<ProjectStore> {
+            coEvery { readInstructions(any()) } coAnswers {
+                val read = nextRead
+                nextRead = secondRead
+                withContext(NonCancellable) { read.await() }
+            }
+        }
+        val model = createChatViewModel(SavedStateHandle(), bot.cwd, components, actions = mockChatActions({}, null, {}),
+            chat = Result.Success(session), projectStore = projects)
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            runCurrent()
+            coVerify(exactly = 0) { assertNotNull(projects.readInstructions(bot)) }
+            session.value = session.value.copy(hasConfirmedEmptyHistory = true)
+            runCurrent()
+
+            session.value = session.value.copy(chat = chat.copy(historyPageRevision = 2))
+            runCurrent()
+            firstRead.complete(Result.Success("Old instructions"))
+            runCurrent()
+
+            assertNotNull(model.state.value.history.botDetails)
+            assertNull(model.state.value.history.botDetails?.instructions)
+            coVerify(exactly = 2) { assertNotNull(projects.readInstructions(bot)) }
+            secondRead.complete(Result.Failure("Could not read instructions"))
+            runCurrent()
+            assertNotNull(model.state.value.history.botDetails)
+            assertNull(model.state.value.history.botDetails?.instructions)
+        } finally {
+            firstRead.complete(Result.Success(null))
+            secondRead.complete(Result.Success(null))
+            store.clear()
+            runCurrent()
+        }
+    }
 
     @Test
     fun stopRemainsAvailableBeforeNativeAcceptanceAndAfterSetupBecomesUnavailable() = runTest {

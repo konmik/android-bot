@@ -533,6 +533,7 @@ private fun ChatUiState.ChatConversationLayout(
                 if (displayedTurns.isEmpty()) {
                     EmptyChatContent(
                         isGeneralChat = cwd == OPEN_CHAT_CWD,
+                        botDetails = history.botDetails,
                         modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
                     )
                 } else {
