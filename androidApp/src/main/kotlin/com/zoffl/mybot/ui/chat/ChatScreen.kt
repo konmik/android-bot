@@ -400,7 +400,8 @@ private fun ChatUiState.ChatConversationLayout(
         val canScrollToNewestRow = newestAssistantMessageMeasured && rowKeyAwaitingScroll != null && rowKeyAwaitingScroll == newestRowKey
         val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && previouslyAtTail.value && previousViewportHeight.value != 0 &&
             viewportHeight != previousViewportHeight.value
-        val tailSize = historyListState.layoutInfo.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
+        val layout = historyListState.layoutInfo
+        val tailSize = layout.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
         val turnKeyToPlace = newestUserTurnKey.takeIf { hasNewSubmittedTurn || submittedPlacement != null }
         submittedPlacement = turnKeyToPlace?.let { key ->
             val index = chronologicalTurns.indexOfFirst { it.key == key }
@@ -410,7 +411,10 @@ private fun ChatUiState.ChatConversationLayout(
         val scrollRequest = when {
             submittedPlacement != null || replyToReveal != null -> null
             canScrollToNewestRow -> lastTurnListIndex to tailSize
-            resizedAtBottom -> lastTurnListIndex to tailSize
+            resizedAtBottom -> {
+                val usableEndOffset = layout.viewportEndOffset - layout.afterContentPadding
+                lastTurnListIndex to (tailSize - usableEndOffset.coerceAtMost(0))
+            }
             else -> null
         }
         if (hasNewSubmittedTurn) {
@@ -423,7 +427,7 @@ private fun ChatUiState.ChatConversationLayout(
         previousNewestRowKey = newestRowKey
         previousUserTurnKey = newestUserTurnKey
         previousViewportHeight.value = viewportHeight
-        previouslyAtTail.value = stickToBottom || tailInView
+        previouslyAtTail.value = stickToBottom || tailInView || (resizedAtBottom && scrollRequest != null)
     }
     LaunchedEffect(historyListState, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, history.hasOlderMessages,
         history.loadingHistory, history.pageRevision, history.historyError, historyAnchor) {

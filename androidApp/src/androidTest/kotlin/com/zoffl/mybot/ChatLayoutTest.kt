@@ -3,6 +3,7 @@ package com.zoffl.mybot
 
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -524,7 +525,8 @@ class ChatLayoutTest {
         val height = mutableStateOf(650.dp)
         val messages = listOf(ChatMessage(ChatRole.User, "Name a fruit."), ChatMessage(ChatRole.Assistant, "Apricot."))
         compose.setContent {
-            Box(Modifier.fillMaxWidth().height(height.value)) {
+            val animatedHeight = animateDpAsState(height.value)
+            Box(Modifier.fillMaxWidth().height(animatedHeight.value)) {
                 ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {})
             }
         }

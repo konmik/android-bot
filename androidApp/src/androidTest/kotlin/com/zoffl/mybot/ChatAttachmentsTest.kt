@@ -130,7 +130,8 @@ class ChatAttachmentsTest {
         val sessionId = UUID.randomUUID().toString()
         val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         val sent = mutableListOf<ChatImage>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
+        val messages = listOf(ChatMessage(ChatRole.User, "Name a fruit."), ChatMessage(ChatRole.Assistant, "Apricot."))
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test", messages = messages))
         var requestCode: Int? = null
         var captureUri: Uri? = null
         var launchCount = 0
@@ -173,6 +174,8 @@ class ChatAttachmentsTest {
             compose.waitUntil(10_000) {
                 runCatching { compose.onNodeWithContentDescription("Attached image").fetchSemanticsNode() }.isSuccess
             }
+            val reply = compose.onNodeWithText("Apricot.").assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("The reply must remain fully visible after attaching a photo", reply.boundsInRoot.height >= reply.size.height - 1f)
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
                 val file = ChatAttachmentStore(context).file(sent.single()).assertSuccess()
