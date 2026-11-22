@@ -59,7 +59,7 @@ class NewProjectViewModel(
     }
 
     fun editProjectName(value: String) = update(state.value.copy(projectName = value))
-    fun editProjectFolder(value: String) = update(state.value.copy(projectFolder = value))
+    fun editProjectFolder(value: String) = update(state.value.copy(projectFolder = value, projectError = null))
 
     fun create() {
         val draft = state.value
