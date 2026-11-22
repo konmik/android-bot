@@ -27,6 +27,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -139,6 +140,38 @@ class ProjectSessionTest {
         } finally {
             clearing.cancelAndJoin()
             session.retire().assertSuccess()
+        }
+    }
+
+    @Test
+    fun anAcceptedPromptClearsOnlyItsOwnDraftAfterTheCallerLeaves() = runTest {
+        val empty = ChatPrompt("", emptyList())
+        val original = ChatPrompt("Send before Back", emptyList())
+        val newDraft = ChatPrompt("Newer draft", emptyList())
+        for (replacement in listOf(null, newDraft, original.copy())) {
+            val fixture = Fixture(testScheduler)
+            val session = fixture.session
+            try {
+                session.open().assertSuccess()
+                val draft = session.restoreDraft(original)
+                val sending = backgroundScope.async(start = CoroutineStart.LAZY) { session.send(draft) }
+                fixture.onPromptDispatched = {
+                    if (replacement != null) {
+                        session.retainDraft(ChatPrompt("Editing the next draft", emptyList()))
+                        session.retainDraft(replacement)
+                    }
+                    sending.cancel()
+                }
+
+                sending.start()
+                runCurrent()
+
+                assertTrue(sending.isCancelled)
+                assertEquals("Send before Back", fixture.requests.single { it.type == "prompt" }.message)
+                assertEquals(replacement ?: empty, session.restoreDraft(empty))
+            } finally {
+                session.retire().assertSuccess()
+            }
         }
     }
 
@@ -466,6 +499,7 @@ class ProjectSessionTest {
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         var failedCommand: String? = null
         var holdClearReply = false
+        var onPromptDispatched = {}
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val workers = linkedMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
         private val owners = mutableMapOf<AgentWorkerId, String>()
@@ -494,6 +528,7 @@ class ProjectSessionTest {
                 }
                 if (command.type == "prompt") {
                     event(SessionEvent(type = "snapshot", data = idle.copy(isBusy = true, activity = "working")), worker)
+                    onPromptDispatched()
                 }
                 Result.Success(Unit)
             }
