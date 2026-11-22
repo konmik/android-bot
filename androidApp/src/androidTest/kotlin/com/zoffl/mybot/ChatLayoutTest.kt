@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -17,6 +18,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.assert
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.stateful.chat.ChatMessage
@@ -62,6 +65,38 @@ class ChatLayoutTest {
         assertComposerActionGap()
         compose.onNode(hasSetTextAction()).performTextInput("First line\nSecond line\nThird line")
         assertComposerActionGap()
+    }
+
+    @Test
+    fun chatHeaderAndComposerStayUsableInAShortWideWindow() {
+        val state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.Assistant, "Existing reply.")))
+        var sent: String? = null
+        var wentBack = false
+        val interceptor = PlatformTextInputInterceptor { _, _ -> awaitCancellation() }
+        compose.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density / 1.6f, density.fontScale)) {
+                InterceptPlatformTextInput(interceptor) {
+                    Box(Modifier.fillMaxWidth().height(220.dp)) {
+                        ChatScreen(state, { sent = it }, onBack = { wentBack = true }, projectName = "Wide chat")
+                    }
+                }
+            }
+        }
+
+        val editor = compose.onNode(hasSetTextAction()).assertIsDisplayed()
+        editor.performClick().performTextInput("Landscape draft")
+        val (header, composer) = chatChromeBounds()
+        assertTrue("Header must not overlap the composer. Header=$header Composer=$composer",
+            header.bottom <= composer.top || header.right <= composer.left || composer.right <= header.left)
+        compose.onNodeWithText("Wide chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Clear").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals("Landscape draft", sent)
+            assertTrue(wentBack)
+        }
     }
 
     @Test
@@ -845,6 +880,11 @@ class ChatLayoutTest {
     }
 
     private fun chatAreaBounds(): Rect {
+        val (header, composer) = chatChromeBounds()
+        return Rect(header.left, header.bottom, header.right, composer.top)
+    }
+
+    private fun chatChromeBounds(): Pair<Rect, Rect> {
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().layoutInfo
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().layoutInfo
         val headerParents = generateSequence(header) { it.parentInfo }.toList()
@@ -852,7 +892,7 @@ class ChatLayoutTest {
         val shared = headerParents.first { parent -> editorParents.any { it === parent } }
         val headerBounds = layoutBounds(headerParents.first { it.parentInfo === shared })
         val composerBounds = layoutBounds(editorParents.first { it.parentInfo === shared })
-        return Rect(headerBounds.left, headerBounds.bottom, headerBounds.right, composerBounds.top)
+        return headerBounds to composerBounds
     }
 
     private fun layoutBounds(layout: LayoutInfo): Rect =

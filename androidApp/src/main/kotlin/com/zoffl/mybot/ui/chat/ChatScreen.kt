@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -174,7 +175,7 @@ fun ChatContent(
                 onClear = chatModel::clearChat,
             )
         },
-        composerContent = {
+        composerContent = { compact ->
             val text = composerState.draft.text
             var selectionStart by rememberSaveable(chatModel) { mutableStateOf(text.length) }
             var selectionEnd by rememberSaveable(chatModel) { mutableStateOf(text.length) }
@@ -203,6 +204,7 @@ fun ChatContent(
                 }
             }
             screenState.ChatPromptComposer(
+                compact = compact,
                 editorValue = editorValue,
                 onEditorValueChange = { value ->
                     selectionStart = value.selection.start
@@ -235,7 +237,7 @@ private fun ChatUiState.ChatConversationLayout(
     onSubmittedTurnShown: () -> Unit,
     onRequestOlderMessages: () -> Unit,
     topBar: @Composable () -> Unit,
-    composerContent: @Composable () -> Unit,
+    composerContent: @Composable (Boolean) -> Unit,
 ) {
     val cwd = history.cwd
     var previousComposerHeight by remember(cwd) { mutableStateOf(0.dp) }
@@ -679,12 +681,25 @@ private fun HistoryStatus(error: String?) {
 private fun ChatBody(
     modifier: Modifier,
     topBar: @Composable () -> Unit,
-    composerContent: @Composable () -> Unit,
+    composerContent: @Composable (Boolean) -> Unit,
     historyContent: @Composable (Dp, Dp) -> Unit,
 ) {
+    val statusBars = WindowInsets.statusBars
     SubcomposeLayout(modifier) { constraints ->
-        val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))
-        val input = subcompose("composer", composerContent).single().measure(constraints.copy(minHeight = 0))
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        val safeHeight = (height - statusBars.getTop(this)).coerceAtLeast(0)
+        val compact = width >= 480.dp.roundToPx() && safeHeight < 220.dp.roundToPx()
+        val headerWidth = if (compact) maxOf(width / 3, 200.dp.roundToPx()) else width
+        val header = subcompose("top-bar", topBar).single().measure(
+            constraints.copy(minWidth = headerWidth, maxWidth = headerWidth, minHeight = 0),
+        )
+        val composerStart = if (compact) headerWidth else 0
+        val composerWidth = width - composerStart
+        val composerMaxHeight = if (compact) safeHeight else height - header.height
+        val input = subcompose("composer") { composerContent(compact) }.single().measure(
+            constraints.copy(minWidth = composerWidth, maxWidth = composerWidth, minHeight = 0, maxHeight = composerMaxHeight),
+        )
         val composerTop = constraints.maxHeight - input.height
         val content = subcompose("history") {
             historyContent(header.height.toDp() + 16.dp, input.height.toDp())
@@ -692,7 +707,7 @@ private fun ChatBody(
         layout(constraints.maxWidth, constraints.maxHeight) {
             content.placeRelative(0, 0)
             header.placeRelative(0, 0)
-            input.placeRelative(0, composerTop)
+            input.placeRelative(composerStart, composerTop)
         }
     }
 }
