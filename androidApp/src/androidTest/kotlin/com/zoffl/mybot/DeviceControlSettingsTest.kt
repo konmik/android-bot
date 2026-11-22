@@ -1,5 +1,8 @@
 package com.zoffl.mybot
 
+import android.app.Activity
+import android.app.Instrumentation
+import android.provider.Settings
 import com.zoffl.mybot.fixtures.fixtureAdb
 
 import com.zoffl.mybot.stateful.device.AdbSetupState
@@ -17,6 +20,10 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.test.espresso.intent.Intents
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
+import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra
+import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
@@ -28,6 +35,7 @@ import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
+import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +43,33 @@ import org.junit.Test
 class DeviceControlSettingsTest {
     @get:Rule
     val compose = createComposeRule()
+
+    @Test
+    fun notificationPermissionBlockerIsVisibleAndOpensNotificationSettings() {
+        val service = TestComponents()
+        val model = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
+        var notificationsEnabled = false
+        var pairingStarts = 0
+        model.bind(AdbSetupActions({ notificationsEnabled }, { true }, { pairingStarts++ }))
+        val packageName = InstrumentationRegistry.getInstrumentation().targetContext.packageName
+        val notificationSettings = allOf(hasAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS), hasExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        Intents.init()
+        try {
+            Intents.intending(notificationSettings).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
+            compose.setContent { MaterialTheme { AdbSetupScreen(onDone = {}, model = model) } }
+            compose.onNodeWithText("Start pairing").performClick()
+            compose.onNodeWithText("Allow notifications to enter the pairing code while Settings is open.").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(0, pairingStarts) }
+            compose.onNodeWithText("Open notification settings").assertIsDisplayed().performClick()
+            Intents.intended(notificationSettings)
+            compose.runOnIdle { notificationsEnabled = true }
+            compose.onNodeWithText("Start pairing").performClick()
+            compose.onNodeWithText("Open notification settings").assertDoesNotExist()
+            compose.runOnIdle { assertEquals(1, pairingStarts) }
+        } finally {
+            Intents.release()
+        }
+    }
 
     @Test
     fun pairingProgressBecomesAnActionableError() {

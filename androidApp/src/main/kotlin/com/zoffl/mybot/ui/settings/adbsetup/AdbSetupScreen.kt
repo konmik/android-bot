@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import android.content.Intent
+import android.provider.Settings as AndroidSettings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import org.koin.compose.viewmodel.koinViewModel
@@ -31,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -38,6 +43,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +66,9 @@ fun AdbSetupScreen(
     val connection = state.connection
     val status = state.status
     val statusKind = state.kind
+    val missingPermission = state.missingPermission
+    val packageName = LocalContext.current.packageName
+    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
     val onStartPairing = model::requestPairing
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -76,7 +85,21 @@ fun AdbSetupScreen(
         },
         bottomBar = {
             if (connection != AdbSetupConnection.Connected) {
-                Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.End) {
+                Column(
+                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.End,
+                ) {
+                    if (missingPermission != null) {
+                        Text(status, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                            .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (missingPermission == AdbPairingPermission.Notifications) {
+                        TextButton(onClick = {
+                            settings.launch(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName))
+                        }) { Text("Open notification settings") }
+                    }
                     Button(onClick = onStartPairing) { Text("Start pairing") }
                 }
             }
@@ -128,7 +151,7 @@ fun AdbSetupScreen(
                                 "Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.",
                         )
                     }
-                    if (status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
+                    if (missingPermission == null && status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
                         Surface(
                             modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                             shape = RoundedCornerShape(20.dp),

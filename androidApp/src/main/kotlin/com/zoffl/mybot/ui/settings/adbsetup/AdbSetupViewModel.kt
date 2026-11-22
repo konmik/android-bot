@@ -16,11 +16,16 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.combine
 
+enum class AdbPairingPermission(val message: String) {
+    Notifications("Allow notifications to enter the pairing code while Settings is open."),
+    LocalNetwork("Allow local network access in Android Settings to pair this phone."),
+}
+
 data class AdbSetupUiState(
     val connection: AdbSetupConnection = AdbSetupConnection.Disconnected,
     val status: String = "",
     val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
-    val notice: String = "",
+    val missingPermission: AdbPairingPermission? = null,
 )
 
 class AdbSetupActions(
@@ -39,10 +44,10 @@ class AdbSetupViewModel(
     private val setup: AndroidAdbSetup,
     private val pairing: AdbPairing,
 ) : ViewModel() {
-    private val notice = savedState.getStateFlow("notice", "")
-    val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, notice, ::presentation)
+    private val missingPermission = savedState.getStateFlow<AdbPairingPermission?>("missing-pairing-permission", null)
+    val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, missingPermission, ::presentation)
         .stateIn(viewModelScope, SharingStarted.Eagerly,
-            presentation(device.state.value, setup.state.value, pairing.state.value, notice.value))
+            presentation(device.state.value, setup.state.value, pairing.state.value, missingPermission.value))
     private var actions: AdbSetupActions? = null
 
     fun bind(actions: AdbSetupActions) {
@@ -51,30 +56,23 @@ class AdbSetupViewModel(
 
     fun requestPairing() {
         val current = actions ?: return
-        if (!current.notificationsEnabled()) {
-            showNotice("Allow notifications to enter the pairing code while Settings is open.")
-            return
+        val blocker = when {
+            !current.notificationsEnabled() -> AdbPairingPermission.Notifications
+            !current.localNetworkGranted() -> AdbPairingPermission.LocalNetwork
+            else -> null
         }
-        if (!current.localNetworkGranted()) {
-            showNotice("Allow local network access in Android Settings to pair this phone.")
-            return
-        }
-        showNotice("")
-        current.startPairing()
+        savedState["missing-pairing-permission"] = blocker
+        if (blocker == null) current.startPairing()
     }
 
-    private fun showNotice(value: String) {
-        savedState["notice"] = value
-    }
-
-    private fun presentation(device: DeviceState, setup: AdbSetupState, pairing: PairingStatus, notice: String) = AdbSetupUiState(
+    private fun presentation(device: DeviceState, setup: AdbSetupState, pairing: PairingStatus, missingPermission: AdbPairingPermission?) = AdbSetupUiState(
         connection = when (device) {
             is Readiness.Ready -> if (device.state.connected) AdbSetupConnection.Connected else AdbSetupConnection.Waiting
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp ->
                 if (setup.enabled) AdbSetupConnection.Waiting else AdbSetupConnection.Disconnected
         },
-        status = notice.ifEmpty { if (pairing.showOnScreen) pairing.message else "" },
-        kind = if (notice.isNotEmpty()) AdbSetupStatusKind.Error else pairing.kind,
-        notice = notice,
+        status = missingPermission?.message ?: if (pairing.showOnScreen) pairing.message else "",
+        kind = if (missingPermission != null) AdbSetupStatusKind.Error else pairing.kind,
+        missingPermission = missingPermission,
     )
 }

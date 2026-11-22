@@ -25,6 +25,7 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
@@ -189,8 +190,12 @@ class SettingsMutationContractsTest {
         assertEquals(0, starts)
         val notice = "Allow notifications to enter the pairing code while Settings is open."
         assertEquals(notice, model.state.value.status)
-        assertEquals(notice, saved.get<String>("notice"))
+        assertEquals(AdbPairingPermission.Notifications, model.state.value.missingPermission)
         assertEquals(AdbSetupStatusKind.Error, model.state.value.kind)
+        val restored = fixtureAdb(saved, device, setup, pairing)
+        store.put("restored-adb", restored)
+        assertEquals(notice, restored.state.value.status)
+        assertEquals(AdbPairingPermission.Notifications, restored.state.value.missingPermission)
         pairing.value = PairingStatus("Ready for the pairing code", kind = AdbSetupStatusKind.Progress)
         runCurrent()
         assertEquals(notice, model.state.value.status)
@@ -198,7 +203,7 @@ class SettingsMutationContractsTest {
         model.requestPairing()
         runCurrent()
         assertEquals(1, starts)
-        assertEquals("", model.state.value.notice)
+        assertNull(model.state.value.missingPermission)
         assertEquals("Ready for the pairing code", model.state.value.status)
         assertEquals(AdbSetupStatusKind.Progress, model.state.value.kind)
     }
