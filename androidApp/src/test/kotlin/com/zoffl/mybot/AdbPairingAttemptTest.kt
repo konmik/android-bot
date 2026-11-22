@@ -92,32 +92,17 @@ class AdbPairingAttemptTest {
     }
 
     @Test
-    fun cancellingWaitsForDisconnectCleanupBeforeFinishing() = runTest {
+    fun cancellingFinishesWithoutDisconnectingDeviceControl() = runTest {
         val setupState = MutableStateFlow(AdbSetupState())
-        val connectionState = MutableStateFlow(AdbConnectionState())
-        val disconnecting = CompletableDeferred<Unit>()
-        val cleaned = CompletableDeferred<Unit>()
-        val setup = mockk<AndroidAdbSetup> {
-            every { state } returns setupState
-            coEvery { disconnect() } coAnswers {
-                setupState.value = setupState.value.copy(setupGeneration = 1)
-                disconnecting.complete(Unit)
-                cleaned.await()
-                Result.Success(Unit)
-            }
-        }
-        val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, StandardTestDispatcher(testScheduler))
-        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { pairing.observeSession() }
-        runCurrent()
+        val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
+        val pairing = AdbPairing(mockk(), setup, StandardTestDispatcher(testScheduler))
         pairing.start()
-        val operation = launch { pairing.cancel((pairing.state.value.lifecycle as PairingLifecycle.Waiting).replyToken) }
-        disconnecting.await()
-        runCurrent()
-        assertFalse(pairing.state.value.lifecycle is PairingLifecycle.Finished)
-        cleaned.complete(Unit)
-        operation.join()
-        assertTrue(pairing.state.value.lifecycle is PairingLifecycle.Finished)
+
+        pairing.cancel((pairing.state.value.lifecycle as PairingLifecycle.Waiting).replyToken)
+
+        assertEquals(PairingLifecycle.Finished, pairing.state.value.lifecycle)
+        assertEquals("Pairing cancelled.", pairing.state.value.message)
+        coVerify(exactly = 0) { setup.disconnect() }
     }
 
     @Test
