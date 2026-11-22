@@ -104,6 +104,21 @@ class NewProjectViewModelTest {
         assertEquals(2, attempts)
     }
 
+    @Test fun correctingARejectedFolderClearsItsErrorBeforeRetry() = runTest {
+        val error = "Enter a single folder name."
+        val model = draft(readyService(), mockk<CreateProject> {
+            coEvery { this@mockk.invoke("Project", "bug/bash") } returns Result.Failure(error)
+        })
+        model.editProjectFolder("bug/bash")
+        model.create()
+        assertEquals(error, model.state.value.projectError)
+
+        model.editProjectFolder("bug-bash")
+
+        assertEquals("bug-bash", model.state.value.projectFolder)
+        assertNull(model.state.value.projectError)
+    }
+
     @Test fun readinessLossRejectsALateCreationResult() = runTest {
         val service = readyService()
         val pending = CompletableDeferred<String>()
