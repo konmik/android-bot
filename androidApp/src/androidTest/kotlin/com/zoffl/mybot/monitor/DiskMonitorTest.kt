@@ -65,6 +65,7 @@ class DiskMonitorTest {
     @Test
     fun separatesBotsPiSandboxAndOtherFilesWithoutCountingPackagePathsTwice() = runBlocking {
         val root = directory()
+        val hostMount = File(root, "data/files/linux/environments/current/host")
         try {
             val data = File(root, "data").apply { mkdirs() }
             val sessions = File(data, "files/linux/data/sessions").apply { mkdirs() }
@@ -76,6 +77,8 @@ class DiskMonitorTest {
             val environments = File(data, "files/linux/environments").apply { mkdirs() }
             val environment = File(environments, "current").apply { mkdirs() }
             val runtime = File(environment, "runtime").apply { writeBytes(ByteArray(16384)) }
+            hostMount.mkdir()
+            Os.chmod(hostMount.absolutePath, 0)
             val opt = File(environment, "opt").apply { mkdirs() }
             val installedPi = File(opt, "pi").apply { mkdirs() }
             val piCode = File(installedPi, "agent.js").apply { writeBytes(ByteArray(8192)) }
@@ -83,6 +86,8 @@ class DiskMonitorTest {
             val host = File(integration, "host.mjs").apply { writeBytes(ByteArray(4096)) }
             val previous = File(environments, "previous").apply { mkdirs() }
             val previousRuntime = File(previous, "node").apply { writeBytes(ByteArray(4096)) }
+            val readableHost = File(previous, "host").apply { mkdirs() }
+            val hostFile = File(readableHost, "local").apply { writeBytes(ByteArray(4096)) }
             val previousOpt = File(previous, "opt").apply { mkdirs() }
             val previousPi = File(previousOpt, "pi").apply { mkdirs() }
             val previousAgent = File(previousPi, "agent.js").apply { writeBytes(ByteArray(4096)) }
@@ -99,14 +104,18 @@ class DiskMonitorTest {
 
             assertEquals(DiskReading.Used(allocated(sessions, projects, workspace, conversation, project, work)), snapshot.bots)
             val piBytes = allocated(installedPi, piCode, integration, host, previousPi, previousAgent, pi, configuration)
-            val sandboxBytes = allocated(environments, environment, runtime, opt, previous, previousRuntime, previousOpt)
+            val sandboxBytes = allocated(environments, environment, runtime, hostMount, opt,
+                previous, previousRuntime, readableHost, hostFile, previousOpt)
             assertEquals(DiskReading.Used(piBytes), snapshot.pi)
             assertEquals(DiskReading.Used(sandboxBytes), snapshot.sandbox)
-            assertEquals(allocated(environments, environment, runtime, opt, installedPi, piCode, integration,
-                host, previous, previousRuntime, previousOpt, previousPi, previousAgent, pi, configuration), piBytes + sandboxBytes)
+            assertEquals(allocated(environments, environment, runtime, hostMount, opt, installedPi, piCode, integration,
+                host, previous, previousRuntime, readableHost, hostFile, previousOpt, previousPi, previousAgent, pi, configuration), piBytes + sandboxBytes)
             assertEquals(DiskReading.Used(allocated(data, File(data, "files"), File(data, "files/linux"),
                 File(data, "files/linux/data"), cache, cached, installation, apk)), snapshot.other)
-        } finally { root.deleteRecursively() }
+        } finally {
+            if (hostMount.exists()) Os.chmod(hostMount.absolutePath, 448)
+            root.deleteRecursively()
+        }
     }
 
     @Test
