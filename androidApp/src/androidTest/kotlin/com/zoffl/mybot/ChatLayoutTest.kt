@@ -520,6 +520,22 @@ class ChatLayoutTest {
     }
 
     @Test
+    fun reopenedShortChatKeepsItsReplyVisibleWhenSpaceChanges() {
+        val height = mutableStateOf(650.dp)
+        val messages = listOf(ChatMessage(ChatRole.User, "Name a fruit."), ChatMessage(ChatRole.Assistant, "Apricot."))
+        compose.setContent {
+            Box(Modifier.fillMaxWidth().height(height.value)) {
+                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {})
+            }
+        }
+        val initialTail = tailAboveComposer("Apricot.")
+        compose.runOnIdle { height.value = 340.dp }
+        tailAboveComposer("Apricot.")
+        compose.runOnIdle { height.value = 650.dp }
+        assertEquals(initialTail, tailAboveComposer("Apricot."))
+    }
+
+    @Test
     fun composerResizePreservesHistoryWhileResponding() {
         val messages = List(60) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
