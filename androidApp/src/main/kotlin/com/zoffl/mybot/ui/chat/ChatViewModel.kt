@@ -326,6 +326,7 @@ class ChatViewModel(
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd = savedStateHandle.get<String>("cwd")
+    private val draftSession = projectSession().getOrElse { null }
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
     private val dictationSession = dictationSessions.create()
@@ -383,14 +384,16 @@ class ChatViewModel(
 
     private fun initialState(): ChatViewModelState {
         val setupReady = setupReadiness.state.value is SetupReady
+        val savedDraft = ChatPrompt(
+            text = savedStateHandle["prompt"] ?: "",
+            images = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
+                .chunked(2).map { ChatImage(it[0], it[1]) },
+        )
+        val restored = draftSession?.restoreDraft(savedDraft) ?: savedDraft
+        val draft = ChatDraftState(restored.text, restored.images)
+        if (restored != savedDraft) saveDraftSnapshot(draft)
         val initial = ChatViewModelState(
-            composer = ChatComposerState(
-                draft = ChatDraftState(
-                    text = savedStateHandle["prompt"] ?: "",
-                    attachments = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
-                        .chunked(2).map { ChatImage(it[0], it[1]) },
-                ),
-            ),
+            composer = ChatComposerState(draft = draft),
         )
         return chatContext().map { (session, route) ->
             val sessionState = session.state.value
@@ -575,6 +578,11 @@ class ChatViewModel(
     }
 
     private fun persistDraft(next: ChatDraftState) {
+        draftSession?.retainDraft(ChatPrompt(next.text, next.attachments))
+        saveDraftSnapshot(next)
+    }
+
+    private fun saveDraftSnapshot(next: ChatDraftState) {
         savedStateHandle["prompt"] = next.text
         savedStateHandle["attachments"] = ArrayList(next.attachments.flatMap { listOf(it.path, it.mimeType) })
     }

@@ -43,6 +43,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -74,6 +75,7 @@ private enum class SessionLoadPhase { Unloaded, Attached, Closing }
 
 private data class SessionLocalState(
     val retained: ChatState,
+    val draft: ChatPrompt? = null,
     val pending: PendingPrompt? = null,
     val rejected: ChatPrompt? = null,
     val scheduled: Int = 0,
@@ -165,6 +167,14 @@ class ProjectSession(
     }
 
     private fun snapshot() = projectSessionState(location, local.value, loaded.value?.session?.state?.value)
+
+    fun restoreDraft(savedDraft: ChatPrompt): ChatPrompt = local.updateAndGet {
+        if (it.draft != null || it.availability == SessionAvailability.Retired) it else it.copy(draft = savedDraft)
+    }.draft ?: savedDraft
+
+    fun retainDraft(draft: ChatPrompt) = local.update {
+        if (it.availability == SessionAvailability.Retired) it else it.copy(draft = draft)
+    }
 
     fun reserveBackup(): Boolean {
         if (!gate.tryLock(backupOwner)) return false
@@ -490,7 +500,7 @@ class ProjectSession(
     }
 
     suspend fun retire(): Result<Unit, String> {
-        gate.withLock { local.update { it.copy(availability = SessionAvailability.Retired) } }
+        gate.withLock { local.update { it.copy(availability = SessionAvailability.Retired, draft = null) } }
         val result = unload()
         state.first { it.availability == SessionAvailability.Retired && (result is Result.Failure || !it.loaded && !it.closing) }
         scope.cancel()

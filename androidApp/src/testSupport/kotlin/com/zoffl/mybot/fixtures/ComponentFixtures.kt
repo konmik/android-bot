@@ -19,6 +19,7 @@ import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
@@ -56,10 +57,12 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.sync.Mutex
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
@@ -141,12 +144,10 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val directory = cwd ?: "/workspace"
     val projectFolder = "fixture"
+    val conversation = chat.map { mockConversation(it, actions) }
     val projects = mockProjects(sessions) { requestedCwd ->
         check(requestedCwd == directory)
-        when (chat) {
-            is Result.Failure -> chat
-            is Result.Success -> Result.Success(mockConversation(chat.value, actions))
-        }
+        conversation
     }
     val draftCommands = Mutex()
     val routes = mockk<ChatRouteRegistry> {
@@ -169,6 +170,13 @@ fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: Pr
     ChatRouteViewModel(savedState.apply { set("project-folder", projectFolder) },
         routes ?: ChatRouteRegistry(readiness, sessions, mockSearch(MutableStateFlow(Readiness.Loading), loadSearch)))
 
-fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession = actions.apply {
-    every { this@apply.state } returns state
+fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {
+    val retainedDraft = MutableStateFlow<ChatPrompt?>(null)
+    every { actions.state } returns state
+    every { actions.restoreDraft(any()) } answers {
+        val savedDraft = firstArg<ChatPrompt>()
+        checkNotNull(retainedDraft.updateAndGet { it ?: savedDraft })
+    }
+    every { actions.retainDraft(any()) } answers { retainedDraft.value = firstArg() }
+    return actions
 }

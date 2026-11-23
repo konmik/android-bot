@@ -34,6 +34,7 @@ import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
@@ -134,6 +135,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val providers = providerScenario.mock
     private var selectedProjectFolder: String? = null
     private val chatState = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
+    private val conversations = mutableMapOf<String, ProjectSession>()
     private fun chatSnapshot(app: TestComponentState) = ProjectChatsState(
         chat = app.chat.copy(cwd = app.projects.projects.find { it.folder == selectedProjectFolder }?.cwd ?: app.chat.cwd ?: OPEN_CHAT_CWD),
         projects = app.projects,
@@ -141,7 +143,10 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     init { scope.launch { service.state.collect { chatState.value = chatSnapshot(it) } } }
     val chats = mockk<ProjectChats> {
         every { state } returns chatState
-        every { context(any()) } answers { Result.Success(mockConversation(service.chat(firstArg()), chatActions())) }
+        every { context(any()) } answers {
+            val cwd = firstArg<String>()
+            Result.Success(conversations.getOrPut(cwd) { mockConversation(service.chat(cwd), chatActions()) })
+        }
         coEvery { select(any()) } coAnswers {
             val projectFolder = firstArg<String?>()
             when (val result = actions.select(projectFolder)) {
