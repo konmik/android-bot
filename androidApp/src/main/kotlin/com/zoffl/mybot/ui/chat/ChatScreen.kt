@@ -4,8 +4,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.viewModelArguments
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,7 +22,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -52,7 +52,6 @@ import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onPlaced
@@ -76,6 +75,7 @@ import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
@@ -175,7 +175,7 @@ fun ChatContent(
                 onClear = chatModel::clearChat,
             )
         },
-        composerContent = { compact ->
+        composerContent = {
             val text = composerState.draft.text
             var selectionStart by rememberSaveable(chatModel) { mutableStateOf(text.length) }
             var selectionEnd by rememberSaveable(chatModel) { mutableStateOf(text.length) }
@@ -204,7 +204,6 @@ fun ChatContent(
                 }
             }
             screenState.ChatPromptComposer(
-                compact = compact,
                 editorValue = editorValue,
                 onEditorValueChange = { value ->
                     selectionStart = value.selection.start
@@ -237,10 +236,10 @@ private fun ChatUiState.ChatConversationLayout(
     onSubmittedTurnShown: () -> Unit,
     onRequestOlderMessages: () -> Unit,
     topBar: @Composable () -> Unit,
-    composerContent: @Composable (Boolean) -> Unit,
+    composerContent: @Composable () -> Unit,
 ) {
     val cwd = history.cwd
-    var previousComposerHeight by remember(cwd) { mutableStateOf(0.dp) }
+    var previousBottomClearance by remember(cwd) { mutableStateOf(0.dp) }
     val chronologicalRows = remember(history.timeline.turns) { history.timeline.turns.flatMap { it.rows } }
     val newestRowKey = chronologicalRows.lastOrNull()?.key
     var previousNewestRowKey by remember(cwd) { mutableStateOf(newestRowKey) }
@@ -347,23 +346,24 @@ private fun ChatUiState.ChatConversationLayout(
             layout.viewportSize.height - if (layout.reverseLayout) layout.beforeContentPadding else layout.afterContentPadding
         }
     }.value
-    val previousViewportHeight = remember(historyListState) { mutableStateOf(0) }
-    val previouslyAtTail = remember(historyListState) { mutableStateOf(false) }
+    val previousViewportHeight = remember(cwd) { mutableStateOf(0) }
+    val previouslyAtTail = remember(cwd) { mutableStateOf(false) }
     val tailInView = remember(historyListState, lastTurnListIndex) {
         derivedStateOf {
             val layout = historyListState.layoutInfo
             val lastTurn = layout.visibleItemsInfo.lastOrNull()
-            !layout.reverseLayout && lastTurn != null && lastTurn.index == lastTurnListIndex &&
-                lastTurn.offset + lastTurn.size <= layout.viewportEndOffset
+            !layout.reverseLayout && lastTurn?.index == lastTurnListIndex &&
+                lastTurn.offset + lastTurn.size <= layout.viewportEndOffset - layout.afterContentPadding
         }
     }.value
     val stickToBottom = !useReverseHistoryLayout && !historyListState.canScrollForward
     val atRestAtBottom = stickToBottom && !historyListState.isScrollInProgress
     val newestAssistantMessageMeasured = newestAssistant == null ||
         measuredMessages[newestRowKey]?.first == newestAssistant.text
+    val switchFromInitialLayout = initialLayoutSettled && initialTurnMeasurementsReady
     SideEffect {
         if (historyBoundaryRowKey == null) historyBoundaryRowKey = chronologicalRows.firstOrNull()?.key
-        if (initialLayoutSettled && initialTurnMeasurementsReady) {
+        if (switchFromInitialLayout && initialReverseLayout != null) {
             val topItem = initialReverseLayout.visibleItemsInfo.last()
             val offset = topItem.offset + topItem.size - initialReverseLayout.viewportEndOffset + initialReverseLayout.afterContentPadding
             extraTopPaddingPx = (-offset).coerceAtLeast(0)
@@ -387,7 +387,7 @@ private fun ChatUiState.ChatConversationLayout(
         if (replyToReveal != completedReply) replyToReveal = null
         if (completionId != observedCompletionId) {
             observedCompletionId = completionId
-            if (!useReverseHistoryLayout && followingReplies) {
+            if (!useReverseHistoryLayout) {
                 replyToReveal = completedReply
                 if (completedReply != null) rowKeyAwaitingScroll = null
             }
@@ -398,8 +398,8 @@ private fun ChatUiState.ChatConversationLayout(
             rowKeyAwaitingScroll = newestRowKey
         }
         val canScrollToNewestRow = newestAssistantMessageMeasured && rowKeyAwaitingScroll != null && rowKeyAwaitingScroll == newestRowKey
-        val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && previouslyAtTail.value && previousViewportHeight.value != 0 &&
-            viewportHeight != previousViewportHeight.value
+        val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && previouslyAtTail.value &&
+            viewportHeight > 0 && previousViewportHeight.value != 0 && viewportHeight != previousViewportHeight.value
         val layout = historyListState.layoutInfo
         val tailSize = layout.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
         val turnKeyToPlace = newestUserTurnKey.takeIf { hasNewSubmittedTurn || submittedPlacement != null }
@@ -426,8 +426,11 @@ private fun ChatUiState.ChatConversationLayout(
         if (canScrollToNewestRow || hasNewSubmittedTurn) rowKeyAwaitingScroll = null
         previousNewestRowKey = newestRowKey
         previousUserTurnKey = newestUserTurnKey
-        previousViewportHeight.value = viewportHeight
-        previouslyAtTail.value = stickToBottom || tailInView || (resizedAtBottom && scrollRequest != null)
+        if (viewportHeight > 0) {
+            previousViewportHeight.value = viewportHeight
+            previouslyAtTail.value = if (useReverseHistoryLayout) !historyListState.canScrollBackward
+                else stickToBottom || tailInView || (resizedAtBottom && scrollRequest != null)
+        }
     }
     LaunchedEffect(historyListState, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, history.hasOlderMessages,
         history.loadingHistory, history.pageRevision, history.historyError, historyAnchor) {
@@ -450,7 +453,6 @@ private fun ChatUiState.ChatConversationLayout(
             if (interaction is DragInteraction.Start) {
                 submittedPlacement = null
                 followingReplies = false
-                replyToReveal = null
             }
         }
     }
@@ -503,14 +505,13 @@ private fun ChatUiState.ChatConversationLayout(
             modifier = Modifier.fillMaxSize().padding(insets),
             topBar = topBar,
             composerContent = composerContent,
-        ) { topClearance, composerHeight ->
+        ) { topClearance, measuredBottomClearance ->
             val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && history.phase != ChatPhase.Failed &&
                 !composer.promptRejected && composer.error == null
-            val retainedClearance = if (preserveComposerClearance) (previousComposerHeight - composerHeight).coerceAtLeast(0.dp) else 0.dp
-            val bottomClearance = 16.dp + retainedClearance
-            SideEffect { if (!preserveComposerClearance) previousComposerHeight = composerHeight }
-            BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
-                LaunchedEffect(historyListState, pendingReply, topClearance, lastTurnListIndex, history.loadingHistory) {
+            val bottomClearance = if (preserveComposerClearance) previousBottomClearance else measuredBottomClearance
+            SideEffect { previousBottomClearance = bottomClearance }
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                LaunchedEffect(historyListState, pendingReply, topClearance, measuredBottomClearance, lastTurnListIndex, history.loadingHistory) {
                     val reply = pendingReply ?: return@LaunchedEffect
                     if (history.loadingHistory) return@LaunchedEffect
                     val scroll = snapshotFlow {
@@ -524,8 +525,9 @@ private fun ChatUiState.ChatConversationLayout(
                         val top = turn.offset + bounds.minOf { it.top }
                         val bottom = turn.offset + bounds.maxOf { it.bottom }
                         val visibleTop = layout.viewportStartOffset + with(density) { topClearance.roundToPx() }
-                        val visibleBottom = layout.viewportEndOffset - layout.afterContentPadding
+                        val visibleBottom = layout.viewportEndOffset - with(density) { measuredBottomClearance.roundToPx() }
                         when {
+                            !followingReplies && (bottom <= visibleTop || top >= visibleBottom) -> 0
                             bottom - top > visibleBottom - visibleTop -> (bottom - visibleBottom).coerceAtLeast(0)
                             top < visibleTop -> top - visibleTop
                             bottom > visibleBottom -> bottom - visibleBottom
@@ -535,7 +537,9 @@ private fun ChatUiState.ChatConversationLayout(
                     if (replyToReveal != reply) return@LaunchedEffect
                     if (scroll != 0) {
                         submittedPlacement = null
-                        historyListState.scrollBy(scroll.toFloat())
+                        coroutineScope {
+                            launch { historyListState.animateScrollBy(scroll.toFloat(), tween(durationMillis = 300)) }.join()
+                        }
                     }
                     if (replyToReveal == reply) replyToReveal = null
                 }
@@ -685,33 +689,19 @@ private fun HistoryStatus(error: String?) {
 private fun ChatBody(
     modifier: Modifier,
     topBar: @Composable () -> Unit,
-    composerContent: @Composable (Boolean) -> Unit,
+    composerContent: @Composable () -> Unit,
     historyContent: @Composable (Dp, Dp) -> Unit,
 ) {
-    val statusBars = WindowInsets.statusBars
     SubcomposeLayout(modifier) { constraints ->
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        val safeHeight = (height - statusBars.getTop(this)).coerceAtLeast(0)
-        val compact = width >= 480.dp.roundToPx() && safeHeight < 220.dp.roundToPx()
-        val headerWidth = if (compact) maxOf(width / 3, 200.dp.roundToPx()) else width
-        val header = subcompose("top-bar", topBar).single().measure(
-            constraints.copy(minWidth = headerWidth, maxWidth = headerWidth, minHeight = 0),
-        )
-        val composerStart = if (compact) headerWidth else 0
-        val composerWidth = width - composerStart
-        val composerMaxHeight = if (compact) safeHeight else height - header.height
-        val input = subcompose("composer") { composerContent(compact) }.single().measure(
-            constraints.copy(minWidth = composerWidth, maxWidth = composerWidth, minHeight = 0, maxHeight = composerMaxHeight),
-        )
-        val composerTop = constraints.maxHeight - input.height
+        val header = subcompose("top-bar", topBar).single().measure(constraints.copy(minHeight = 0))
+        val input = subcompose("composer", composerContent).single().measure(constraints.copy(minHeight = 0))
         val content = subcompose("history") {
-            historyContent(header.height.toDp() + 16.dp, input.height.toDp())
-        }.single().measure(constraints.copy(minHeight = composerTop, maxHeight = composerTop))
+            historyContent(header.height.toDp() + 16.dp, input.height.toDp() + 16.dp)
+        }.single().measure(constraints)
         layout(constraints.maxWidth, constraints.maxHeight) {
             content.placeRelative(0, 0)
             header.placeRelative(0, 0)
-            input.placeRelative(composerStart, composerTop)
+            input.placeRelative(0, constraints.maxHeight - input.height)
         }
     }
 }

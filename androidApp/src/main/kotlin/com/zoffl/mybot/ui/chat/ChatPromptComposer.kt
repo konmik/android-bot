@@ -13,12 +13,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Card
@@ -57,7 +55,6 @@ import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
 fun ChatUiState.ChatPromptComposer(
-    compact: Boolean,
     editorValue: TextFieldValue,
     onEditorValueChange: (TextFieldValue) -> Unit,
     onRemoveAttachment: (ChatImage) -> Unit,
@@ -72,10 +69,8 @@ fun ChatUiState.ChatPromptComposer(
     val dictation = composer.dictation
     val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
     val chatShape = RoundedCornerShape(8.dp)
-    val verticalPadding = if (compact) 0.dp else 16.dp
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true)
-            .padding(horizontal = 16.dp, vertical = verticalPadding),
+        Modifier.fillMaxWidth().padding(16.dp),
     ) {
         composer.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         dictation.recognition.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
@@ -85,8 +80,7 @@ fun ChatUiState.ChatPromptComposer(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
-            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = if (compact) 0.dp else 4.dp,
-                end = 8.dp, bottom = if (compact) 0.dp else 8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
                 if (attachments.isNotEmpty() || composer.attachmentMenu.isImporting) {
                     Box(Modifier.fillMaxWidth()) {
                         if (attachments.isNotEmpty()) {
@@ -102,7 +96,7 @@ fun ChatUiState.ChatPromptComposer(
                         ContentReloadProgress(composer.attachmentMenu.isImporting)
                     }
                 }
-                Box(Modifier.fillMaxWidth().padding(top = if (compact) 0.dp else 8.dp)) {
+                Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                     BasicTextField(
                         value = editorValue,
                         onValueChange = onEditorValueChange,
@@ -117,7 +111,7 @@ fun ChatUiState.ChatPromptComposer(
                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         enabled = context.routeAccess != ChatRouteAccess.Opening && history.phase != ChatPhase.Failed,
-                        maxLines = if (compact) 1 else 5,
+                        maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
                         decorationBox = { inner ->

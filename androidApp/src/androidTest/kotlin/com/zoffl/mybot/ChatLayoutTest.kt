@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
@@ -19,7 +18,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.LayoutInfo
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.InterceptPlatformTextInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.assert
@@ -37,7 +35,6 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.stateful.chat.ChatMessage
@@ -66,38 +63,6 @@ class ChatLayoutTest {
         assertComposerActionGap()
         compose.onNode(hasSetTextAction()).performTextInput("First line\nSecond line\nThird line")
         assertComposerActionGap()
-    }
-
-    @Test
-    fun chatHeaderAndComposerStayUsableInAShortWideWindow() {
-        val state = ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.Assistant, "Existing reply.")))
-        var sent: String? = null
-        var wentBack = false
-        val interceptor = PlatformTextInputInterceptor { _, _ -> awaitCancellation() }
-        compose.setContent {
-            val density = LocalDensity.current
-            CompositionLocalProvider(LocalDensity provides Density(density.density / 1.6f, density.fontScale)) {
-                InterceptPlatformTextInput(interceptor) {
-                    Box(Modifier.fillMaxWidth().height(220.dp)) {
-                        ChatScreen(state, { sent = it }, onBack = { wentBack = true }, projectName = "Wide chat")
-                    }
-                }
-            }
-        }
-
-        val editor = compose.onNode(hasSetTextAction()).assertIsDisplayed()
-        editor.performClick().performTextInput("Landscape draft")
-        val (header, composer) = chatChromeBounds()
-        assertTrue("Header must not overlap the composer. Header=$header Composer=$composer",
-            header.bottom <= composer.top || header.right <= composer.left || composer.right <= header.left)
-        compose.onNodeWithText("Wide chat").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Clear").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Send").assertIsDisplayed().performClick()
-        compose.onNodeWithContentDescription("Back").assertIsDisplayed().performClick()
-        compose.runOnIdle {
-            assertEquals("Landscape draft", sent)
-            assertTrue(wentBack)
-        }
     }
 
     @Test
@@ -457,11 +422,9 @@ class ChatLayoutTest {
         history.performScrollToNode(hasText("Message 29"))
         editor.performClick()
         editor.performTextInput("First\nSecond\nThird\nFourth\nFifth")
-        assertHistoryStopsAtComposer()
         val withKeyboard = compose.onNodeWithText("Message 29").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The final message must stay above the composer with the keyboard open", withKeyboard.bottom < editor.fetchSemanticsNode().boundsInRoot.top)
         closeSoftKeyboard()
-        assertHistoryStopsAtComposer()
         compose.onNodeWithText("Message 29").assertIsDisplayed()
         val lastMessage = compose.onNodeWithText("Message 29").fetchSemanticsNode().boundsInRoot
         val input = editor.fetchSemanticsNode().boundsInRoot
@@ -602,7 +565,8 @@ class ChatLayoutTest {
         compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + answer) }
         compose.onNodeWithText(head).assertIsDisplayed()
         val area = chatAreaBounds()
-        assertReplyTailClipped(partialTail, area)
+        val unfinishedTail = compose.onNodeWithText(partialTail).fetchSemanticsNode().boundsInRoot
+        assertTrue("The reply must start partly under the composer. Reply=$unfinishedTail Chat=$area", unfinishedTail.bottom > area.bottom)
 
         compose.runOnIdle {
             state.value = state.value.copy(messages = listOf(earlier, question, finished), completedAssistantMessage = completion)
@@ -621,7 +585,7 @@ class ChatLayoutTest {
 
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(1)
         val beforeRestart = compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot
-        assertReplyTailClipped(tail, area)
+        assertTrue(compose.onNodeWithText(tail).fetchSemanticsNode().boundsInRoot.bottom > area.bottom)
         compose.runOnIdle {
             val reloaded = completion.copy(messageId = completion.durableId)
             state.value = state.value.copy(messages = listOf(earlier, question, finished.copy(id = reloaded.messageId)),
@@ -648,6 +612,24 @@ class ChatLayoutTest {
         val before = earlier.fetchSemanticsNode().boundsInRoot
         compose.runOnIdle { state.value = state.value.copy(completedAssistantMessage = reply.completion()) }
         assertEquals(before, earlier.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test
+    fun completingTheReplyBeingReadRevealsItsTailAfterADrag() {
+        val tail = "Final reply line."
+        val text = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\n$tail"
+        val reply = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(text)), id = "generation:reply:0:1")
+        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(reply)))
+        compose.setContent { ChatScreen(state.value, {}) }
+        tailAboveComposer(tail)
+
+        compose.onNode(hasScrollToIndexAction()).performTouchInput { swipeDown() }
+        val area = chatAreaBounds()
+        assertTrue("Dragging within the reply must move its tail out of view",
+            compose.onAllNodesWithText(tail).fetchSemanticsNodes().none { it.boundsInRoot.bottom in area.top..area.bottom })
+
+        compose.runOnIdle { state.value = state.value.copy(completedAssistantMessage = reply.completion()) }
+        tailAboveComposer(tail)
     }
 
     @Test
@@ -682,10 +664,19 @@ class ChatLayoutTest {
                         reading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
                 }
             }
+            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
+            val intermediatePositions = buildSet {
+                repeat(40) {
+                    compose.mainClock.advanceTimeByFrame()
+                    val bounds = compose.onAllNodesWithText(marker, substring = true).fetchSemanticsNodes()
+                        .firstOrNull { it.boundsInRoot.height > 0f }?.boundsInRoot
+                    if (bounds != null && bounds.top < initialBounds.top - 1f) add(bounds.top)
+                }
+            }
+            assertTrue("Completion must move the reply over multiple frames", intermediatePositions.size > 1)
         } finally {
             compose.mainClock.autoAdvance = true
         }
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
         val tail = tailAboveComposer("Latest streamed paragraph 99.")
         compose.runOnIdle { state.value = state.value.copy(agentBusy = true) }
         assertEquals(tail, tailAboveComposer("Latest streamed paragraph 99."))
@@ -898,11 +889,6 @@ class ChatLayoutTest {
     }
 
     private fun chatAreaBounds(): Rect {
-        val (header, composer) = chatChromeBounds()
-        return Rect(header.left, header.bottom, header.right, composer.top)
-    }
-
-    private fun chatChromeBounds(): Pair<Rect, Rect> {
         val header = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().layoutInfo
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().layoutInfo
         val headerParents = generateSequence(header) { it.parentInfo }.toList()
@@ -910,7 +896,7 @@ class ChatLayoutTest {
         val shared = headerParents.first { parent -> editorParents.any { it === parent } }
         val headerBounds = layoutBounds(headerParents.first { it.parentInfo === shared })
         val composerBounds = layoutBounds(editorParents.first { it.parentInfo === shared })
-        return headerBounds to composerBounds
+        return Rect(headerBounds.left, headerBounds.bottom, headerBounds.right, composerBounds.top)
     }
 
     private fun layoutBounds(layout: LayoutInfo): Rect =
@@ -951,25 +937,15 @@ class ChatLayoutTest {
         return tail
     }
 
-    private fun assertReplyTailClipped(marker: String, area: Rect) {
-        assertTrue("The reply tail must be clipped above the composer",
-            compose.onAllNodesWithText(marker).fetchSemanticsNodes().all {
-                it.boundsInRoot.bottom <= area.bottom && it.boundsInRoot.height < it.size.height - 1f
-            })
-    }
-
-    private fun assertHistoryStopsAtComposer() {
-        val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
-        assertEquals("The history viewport must end at the top of the composer", chatAreaBounds().bottom, history.bottom, 1f)
-    }
-
     @Test
-    fun historyStopsAboveTheComposerAndItsTailRemainsReadable() {
+    fun historyExtendsBehindTheComposerAndItsTailRemainsReadable() {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
         compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}) }
-        assertHistoryStopsAtComposer()
+        val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
+        val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        assertTrue("The history viewport must extend behind the composer", history.bottom > editor.bottom)
         tailAboveComposer("Message 29")
     }
 
