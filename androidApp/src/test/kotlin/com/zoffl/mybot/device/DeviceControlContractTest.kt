@@ -248,7 +248,7 @@ class DeviceControlContractTest {
     }
 
     @Test
-    fun reconnectCancelsOldCommandsAndRetainsConversationOwnership() = runTest {
+    fun reconnectReturnsAConnectionErrorAndRetainsConversationOwnership() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         coEvery { fixture.backend.execute(any(), "type", any()) } coAnswers {
@@ -263,7 +263,7 @@ class DeviceControlContractTest {
         fixture.connectionState.value = AdbConnectionState(connected = true, generation = 2)
         runCurrent()
 
-        assertTrue(command.isCancelled)
+        assertEquals("adb_disconnected", command.await().assertFailure().code)
         val status = fixture.execute(owner, "status").assertSuccess().jsonObject
         assertTrue(status.getValue("active").jsonPrimitive.boolean)
         assertTrue(status.getValue("owned").jsonPrimitive.boolean)

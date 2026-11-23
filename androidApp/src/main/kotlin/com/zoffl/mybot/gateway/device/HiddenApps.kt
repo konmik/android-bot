@@ -15,7 +15,6 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.CancellationException
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.AdbTargetStatus
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
@@ -118,11 +117,10 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
         launchLock.withLock {
             clear(owner)
             boundOwners.remove(owner)
-            val connectionState = connection.state.value
-            if (connectionState.connected) {
+            if (connection.state.value.connected) {
                 when (rpc(owner, "clear")) {
-                        is Result.Success -> clearOwners.remove(owner)
-                        is Result.Failure -> connection.disconnectTransport(expectedGeneration = connectionState.generation)
+                    is Result.Success -> clearOwners.remove(owner)
+                    is Result.Failure -> Unit
                 }
             }
         }
@@ -132,7 +130,10 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
         val target = targets[owner]
         checkAvailable(owner).handleFailure { return Result.Failure(it) }
         requireConnected().handleFailure { return Result.Failure(it) }
-        if (clearOwners.remove(owner)) rpc(owner, "clear").handleFailure { return Result.Failure(it) }
+        if (owner in clearOwners) {
+            rpc(owner, "clear").handleFailure { return Result.Failure(it) }
+            clearOwners.remove(owner)
+        }
         val guardedArgs = if (target is Target.Hidden) JsonObject(args + ("targetGeneration" to JsonPrimitive(target.generation))) else args
         val result = rpc(owner, operation, guardedArgs).getOrElse { return Result.Failure(it) }
         if (operation != "press" || args.primitive("action")?.contentOrNull != "back") checkAvailable(owner).handleFailure { return Result.Failure(it) }
@@ -150,17 +151,11 @@ class HiddenApps(private val connection: AdbConnection, private val policies: De
     private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {
-        val generation = connection.state.value.generation
-        try {
-            val result = rpc(owner, "unlock-screen", buildJsonObject {
-                put("kind", kind.name)
-                put("secret", secret.concatToString())
-            }).getOrElse { return Result.Failure(it) }
-            return validateScreenUnlockReply(result)
-        } catch (cancelled: CancellationException) {
-            connection.disconnectTransport(expectedGeneration = generation)
-            throw cancelled
-        }
+        val result = rpc(owner, "unlock-screen", buildJsonObject {
+            put("kind", kind.name)
+            put("secret", secret.concatToString())
+        }).getOrElse { return Result.Failure(it) }
+        return validateScreenUnlockReply(result)
     }
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {

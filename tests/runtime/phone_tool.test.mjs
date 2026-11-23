@@ -130,14 +130,15 @@ test("phone projection removes echoed frame metadata and keeps application value
     result: { launched: true, extras: application, screen: { width: 1, height: 1 } } }] });
 });
 
-test("a failed backend batch does not attempt another command or read a screenshot", async () => {
+test("a connection failure reaches the model without retrying the batch or reading a screenshot", async () => {
   let requests = 0;
   let reads = 0;
   const { run } = setup({
-    request: async () => { requests++; return { ok: false, error: { code: "FAILED", message: "Action failed" } }; },
+    request: async () => { requests++; return { ok: false, error: { code: "adb_disconnected", message: "Android debugging disconnected." } }; },
     readScreenshot: async () => { reads++; return png; },
   });
-  await assert.rejects(run({ actions: [{ command: "press", action: "home" }, { command: "type", value: "hello" }] }), error => error.code === "FAILED");
+  await assert.rejects(run({ actions: [{ command: "press", action: "home" }, { command: "type", value: "hello" }] }),
+    { code: "adb_disconnected", message: "Android debugging disconnected." });
   assert.equal(requests, 1);
   assert.equal(reads, 0);
 });

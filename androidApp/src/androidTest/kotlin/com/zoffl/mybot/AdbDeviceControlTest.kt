@@ -179,6 +179,7 @@ class AdbDeviceControlTest {
             tap(owner, 0, "ADB editor", description = true)
             success(owner, "type", JSONObject().put("value", "before Stop"))
             await { node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "before Stop" }
+            val generation = testAdbConnection().state.value.generation
             val blocked = CountDownLatch(1)
             val release = CountDownLatch(1)
             val executor = Executors.newSingleThreadExecutor()
@@ -196,15 +197,16 @@ class AdbDeviceControlTest {
                 val cancelled = pending.get(10, TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
-                helperCoverage.reconnect(port).assertSuccess()
-                await { testDeviceControl().state.value is Readiness.Ready }
+                testDeviceControl().finish(owner).join()
+                assertTrue(success(owner, "status").getBoolean("connected"))
+                assertEquals(generation, testAdbConnection().state.value.generation)
                 testDeviceControl().resume(owner)
                 success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 await { shell("settings get secure default_input_method").trim() == previousIme }
                 assertEquals("before Stop", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
                 tap(owner, 0, "ADB editor", description = true)
-                success(owner, "type", JSONObject().put("value", "after reconnect"))
-                await { node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "after reconnect" }
+                success(owner, "type", JSONObject().put("value", "after Stop"))
+                await { node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "after Stop" }
                 assertEquals(previousIme, shell("settings get secure default_input_method").trim())
             } finally {
                 release.countDown()

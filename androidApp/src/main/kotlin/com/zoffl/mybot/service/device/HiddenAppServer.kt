@@ -23,6 +23,7 @@ import java.lang.reflect.InvocationTargetException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
@@ -67,7 +68,33 @@ class HiddenAppServer {
     private lateinit var context: Context
     private lateinit var processLockFile: RandomAccessFile
     private lateinit var processLock: FileLock
-    private val unlocks = ConcurrentHashMap<String, AtomicBoolean>()
+    private val pendingCommands = ConcurrentHashMap<String, PendingCommand>()
+
+    private inner class PendingCommand(
+        private val id: String,
+        private val operation: String,
+        private val request: JSONObject,
+    ) {
+        private val cancelled = AtomicBoolean()
+        private val unlocking = operation == "unlock-screen"
+        val task = FutureTask { respond() }
+
+        fun cancel() {
+            cancelled.set(true)
+            task.cancel(!unlocking && operation != "type" && operation != "editor-action" && operation != "clear")
+        }
+
+        private fun respond() {
+            try {
+                if (cancelled.get()) return
+                val reply = if (unlocking) unlockReply(request, cancelled) else commandReply(request, operation)
+                if (!cancelled.get()) send(reply.put("id", id))
+            } finally {
+                if (unlocking) request.remove("args")
+                pendingCommands.remove(id, this)
+            }
+        }
+    }
 
     private fun run(args: Array<String>) {
         val started = try {
@@ -161,45 +188,17 @@ class HiddenAppServer {
                     val request = JSONObject(source)
                     val id = request.getString("id")
                     val operation = request.optString("operation")
-                    if (operation == "cancel-unlock") {
-                        unlocks[request.optString("attempt")]?.set(true)
+                    if (operation == "cancel") {
+                        pendingCommands.remove(id)?.cancel()
                         continue
                     }
-                    val unlocking = operation == "unlock-screen"
-                    val cancelled = AtomicBoolean()
-                    if (unlocking) unlocks[id] = cancelled
-                    commands.submit {
-                        try {
-                            if (unlocking) {
-                                send(unlockReply(request, cancelled).put("id", id))
-                                return@submit
-                            }
-                            val result = try {
-                                this@HiddenAppServer.input.preservingFocus(request) { execute(request) }
-                            } catch (error: Exception) {
-                                Result.Failure(nativeFailure(error, if (operation == "launch") "hidden_launch_failed" else "adb_failed"))
-                            } catch (error: LinkageError) {
-                                Result.Failure(nativeFailure(error, if (operation == "launch") "hidden_launch_failed" else "adb_failed"))
-                            }
-                            when (result) {
-                                is Result.Success -> send(JSONObject().put("id", id).put("ok", true).put("result", result.value))
-                                is Result.Failure -> {
-                                    val failure = JSONObject().put("code", result.error.code).put("message", result.error.message)
-                                    send(JSONObject().put("id", id).put("ok", false).put("error", failure))
-                                }
-                            }
-                        } finally {
-                            if (unlocking) {
-                                unlocks.remove(id)
-                                request.remove("args")
-                            }
-                        }
-                    }
+                    val command = PendingCommand(id, operation, request)
+                    if (pendingCommands.putIfAbsent(id, command) == null) commands.execute(command.task)
                 }
             }
         } catch (ignored: Exception) {
         } finally {
-            for (cancelled in unlocks.values) cancelled.set(true)
+            pendingCommands.values.forEach { it.cancel() }
             commands.shutdownNow()
             try {
                 commands.awaitTermination(8, TimeUnit.SECONDS)
@@ -209,6 +208,24 @@ class HiddenAppServer {
             displays.close()
             callback?.close()
             exitProcess(0)
+        }
+    }
+
+    private fun commandReply(request: JSONObject, operation: String): JSONObject {
+        val errorCode = if (operation == "launch") "hidden_launch_failed" else "adb_failed"
+        val result = try {
+            input.preservingFocus(request) { execute(request) }
+        } catch (error: Exception) {
+            Result.Failure(nativeFailure(error, errorCode))
+        } catch (error: LinkageError) {
+            Result.Failure(nativeFailure(error, errorCode))
+        }
+        return when (result) {
+            is Result.Success -> JSONObject().put("ok", true).put("result", result.value)
+            is Result.Failure -> {
+                val failure = JSONObject().put("code", result.error.code).put("message", result.error.message)
+                JSONObject().put("ok", false).put("error", failure)
+            }
         }
     }
 

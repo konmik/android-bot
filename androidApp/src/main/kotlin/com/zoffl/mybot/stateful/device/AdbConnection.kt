@@ -32,10 +32,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -89,19 +92,14 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         val connecting = Attempt()
         val retired = lock.withLock {
             caller.ensureActive()
+            if (session != null) return Result.Success(Unit)
             val previous = mutableState.value
-            val oldSession = session
             val oldAttempt = attempt
-            session = null
             attempt = connecting
             mutableState.value = previous.copy(connected = false, generation = previous.generation + 1, connecting = true)
-            oldSession?.pending?.values?.forEach { it.response.complete(Result.Failure(disconnected())) }
-            oldSession?.pending?.clear()
-            leases.clear()
-            oldSession to oldAttempt
+            oldAttempt
         }
-        retired.first?.close()
-        retired.second?.close()
+        retired?.close()
         val worker = scope.async {
             val identity = AdbIdentityStore(context).load().getOrElse { return@async Result.Failure(it) }
             val manager = Manager(identity).apply { isThrowOnUnauthorised = !allowAuthorizationPrompt }
@@ -221,29 +219,50 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
         val active = lock.withLock {
             session?.also { it.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, response) }
         } ?: return@withContext Result.Failure(disconnected())
+        var sent = false
         val worker = scope.async {
             active.writes.withLock {
-                if (lock.withLock { session !== active }) return@async Result.Failure(disconnected())
-                active.write(encoded)
+                currentCoroutineContext().ensureActive()
+                if (lock.withLock { session !== active || id !in active.pending }) return@async Result.Failure(disconnected())
+                sent = write(active, encoded)
+                if (!sent) return@async Result.Failure(disconnected())
             }
             response.await()
         }
         try {
             withTimeout(30_000L) { worker.await() }
-        } catch (error: TimeoutCancellationException) {
-            retire(active)
+        } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Result.Failure(DeviceError("adb_timeout", "Android debugging command timed out."))
-        } catch (cancelled: CancellationException) {
-            retire(active)
-            throw cancelled
-        } catch (_: Exception) {
-            retire(active)
-            Result.Failure(disconnected())
         } finally {
             worker.cancel()
-            lock.withLock { active.pending.remove(id) }
+            val pending = lock.withLock { active.pending.remove(id) }
+            if (pending != null) withContext(NonCancellable) {
+                active.writes.withLock {
+                    if (sent && lock.withLock { session === active }) {
+                        val cancel = buildJsonObject {
+                            put("id", id)
+                            put("operation", "cancel")
+                        }
+                        write(active, cancel.toString().toByteArray(Charsets.UTF_8))
+                    }
+                }
+            }
         }
+    }
+
+    private fun write(active: Session, encoded: ByteArray): Boolean {
+        val deadline = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            delay(10_000L)
+            retire(active)
+        }
+        return try {
+            active.write(encoded)
+            true
+        } catch (_: IOException) {
+            retire(active)
+            false
+        } finally { deadline.cancel() }
     }
 
     fun disconnectTransport(expectedGeneration: Long? = null) {

@@ -199,18 +199,19 @@ class AdbSetupValidationTest {
     }
 
     @Test
-    fun pairingCanBeCancelledWhileWaitingForConnection() {
+    fun cancellingPairingPreservesPreviouslyEnabledDeviceControl() {
         compose.onNodeWithText("Start pairing").performClick()
         val oldPair = checkNotNull(awaitPairingNotification().pairingCodeAction())
         testAdbSetup().enableAutoConnect().assertSuccess()
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
-        compose.waitUntil(5_000) { pairingNotification() == null && !testAdbSetup().state.value.enabled }
+        compose.waitUntil(5_000) { pairingNotification() == null }
         reply(oldPair, "123456")
         instrumentation.waitForIdleSync()
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertFalse(testAdbConnection().state.value.connected)
-        assertFalse(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", true))
+        assertTrue(testAdbSetup().state.value.enabled)
+        assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false))
     }
 
     @Test

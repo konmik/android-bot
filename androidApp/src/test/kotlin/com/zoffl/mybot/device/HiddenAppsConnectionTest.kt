@@ -69,17 +69,20 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun failedReleaseDisconnectsTheTransportAndRequiresANewHiddenTarget() = runTest {
+    fun failedReleaseKeepsTheTransportAndRetriesCleanupBeforeRelaunch() = runTest {
         val policies = DeviceOwnerPolicies()
         val owner = policies.register(DisplayPolicy.VirtualOnly)
         val error = DeviceError("adb_failed", "The hidden helper rejected cleanup.")
-        val connection = Connection(listOf(success("{}"), success("""{"displayId":1,"taskId":2,"generation":1}"""), Result.Failure(error)))
+        val connection = Connection(listOf(success("{}"), success("""{"displayId":1,"taskId":2,"generation":1}"""),
+            Result.Failure(error), success("{}"), success("{}"), success("""{"displayId":1,"taskId":3,"generation":2}""")))
         val apps = HiddenApps(connection.mock, policies)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         apps.release(owner)
-        assertEquals(AdbConnectionState(connected = false, generation = 1), connection.state.value)
+        assertEquals(AdbConnectionState(connected = true), connection.state.value)
         assertEquals("hidden_target_required", apps.checkAvailable(owner).assertFailure().code)
-        assertEquals(listOf("bind-owner", "launch", "clear"), connection.operations)
+        apps.launch(owner, buildJsonObject {}).assertSuccess()
+        apps.checkAvailable(owner).assertSuccess()
+        assertEquals(listOf("bind-owner", "launch", "clear", "clear", "bind-owner", "launch"), connection.operations)
     }
 
     @Test
@@ -99,7 +102,7 @@ class HiddenAppsConnectionTest {
     }
 
     @Test
-    fun cancellingAnUnlockDuringOwnerBindingOnlyRetiresItsOwnConnection() = runTest {
+    fun cancellingAnUnlockDuringOwnerBindingKeepsTheConnection() = runTest {
         for (replaced in listOf(false, true)) {
             val policies = DeviceOwnerPolicies()
             val owner = policies.register(DisplayPolicy.PhysicalAllowed)
@@ -110,7 +113,7 @@ class HiddenAppsConnectionTest {
             if (replaced) connection.reconnect()
             val before = connection.state.value
             unlock.cancelAndJoin()
-            assertEquals(if (replaced) before else before.copy(connected = false, generation = before.generation + 1), connection.state.value)
+            assertEquals(before, connection.state.value)
             assertEquals(listOf("bind-owner"), connection.operations)
         }
     }

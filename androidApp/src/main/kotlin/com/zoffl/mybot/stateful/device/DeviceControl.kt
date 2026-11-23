@@ -11,6 +11,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -306,6 +307,13 @@ class AndroidDeviceControl(
             currentCoroutineContext().ensureActive()
             operation.start()
             return operation.await()
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            val transport = connection.state.value
+            if (!transport.connected || transport.generation != lease.generation) {
+                return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+            }
+            throw cancelled
         } finally {
             withContext(NonCancellable) {
                 operation.cancelAndJoin()

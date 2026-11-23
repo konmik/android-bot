@@ -7,6 +7,8 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -209,6 +211,22 @@ class HiddenServerProtocolTest {
         connection.disconnectTransport(expectedGeneration = current.generation - 1)
         assertEquals(current, connection.state.value)
         connection.rpc(owner, "ping").assertSuccess()
+    }
+
+    @Test
+    fun connectingAgainReusesTheActiveHelper(): Unit = runBlocking {
+        val owner = bind("PhysicalAllowed")
+        val connection = testAdbConnection()
+        val before = connection.state.value
+        val display = connection.rpc(owner, "display").assertSuccess()
+
+        Socket().use { unlisteningEndpoint ->
+            unlisteningEndpoint.bind(InetSocketAddress("127.0.0.1", 0))
+            connection.connect(unlisteningEndpoint.localPort).assertSuccess()
+        }
+
+        assertEquals(before, connection.state.value)
+        assertEquals(display, connection.rpc(owner, "display").assertSuccess())
     }
 
     private suspend fun bind(policy: String): String {

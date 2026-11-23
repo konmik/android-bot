@@ -71,10 +71,9 @@ class AdbPairingService(
                 }
             }
             CANCEL -> if (lifecycle is PairingLifecycle.Active && replyToken == lifecycle.replyToken) {
+                pairing.cancel(replyToken)
                 attempt?.cancel()
-                attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    pairing.cancel(replyToken)
-                }
+                attempt = null
             }
             REPLY -> {
                 if (lifecycle is PairingLifecycle.Waiting && replyToken == lifecycle.replyToken) {

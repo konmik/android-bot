@@ -39,7 +39,7 @@ class AdbPairing(
             .collect { (setup, connection) ->
                 update {
                     when {
-                        this.sessionId != sessionId || lifecycle is PairingLifecycle.Cancelling || lifecycle is PairingLifecycle.Finished -> this
+                        this.sessionId != sessionId || lifecycle is PairingLifecycle.Finished -> this
                         setup.setupGeneration > setupGeneration -> copy(lifecycle = PairingLifecycle.Finished)
                         connection.connected && lifecycle !is PairingLifecycle.Connecting -> copy(message = "Connected. Device control is ready.", showOnScreen = true, kind = AdbSetupStatusKind.Success, lifecycle = PairingLifecycle.Finished)
                         else -> this
@@ -54,16 +54,10 @@ class AdbPairing(
         update { copy(message = "Open Wireless debugging and choose Pair device with pairing code.", showOnScreen = false, kind = AdbSetupStatusKind.Info, lifecycle = waiting, setupGeneration = generation) }
     }
 
-    suspend fun cancel(replyToken: String?) {
+    fun cancel(replyToken: String?) {
         val current = state.value.lifecycle
         if (current !is PairingLifecycle.Active || current.replyToken != replyToken) return
-        val cancelling = PairingLifecycle.Cancelling(Uuid.random().toString())
-        if (!publish(current, cancelling, "Pairing cancelled.")) return
-        withContext(ioDispatcher) { setup.disconnect() }.getOrElse {
-            publish(cancelling, PairingLifecycle.Finished, it, AdbSetupStatusKind.Error)
-            return
-        }
-        publish(cancelling, PairingLifecycle.Finished, "Pairing cancelled.")
+        publish(current, PairingLifecycle.Finished, "Pairing cancelled.")
     }
 
     suspend fun pairAndConnect(replyToken: String?, code: String?) {
@@ -143,7 +137,6 @@ sealed interface PairingLifecycle {
     data class Waiting(override val replyToken: String) : Active
     data class Pairing(override val replyToken: String) : Active
     data class Connecting(override val replyToken: String) : Active
-    data class Cancelling(val operationId: String) : PairingLifecycle
     data object Finished : PairingLifecycle
 }
 
