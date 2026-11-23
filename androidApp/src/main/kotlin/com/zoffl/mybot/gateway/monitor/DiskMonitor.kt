@@ -5,6 +5,7 @@ import android.content.Context
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import com.zoffl.mybot.gateway.runtime.HOST_MOUNT_DIRECTORY
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
@@ -60,6 +61,9 @@ class DiskMonitor(private val context: Context, private val ioDispatcher: Corout
             }
             if (!visited.add(stat.st_dev to stat.st_ino)) continue
             bytes[category.ordinal] += stat.st_blocks * 512L
+            val isHostMountPlaceholder = stat.st_mode == OsConstants.S_IFDIR && file.name == HOST_MOUNT_DIRECTORY &&
+                file.parentFile?.parentFile == environments
+            if (isHostMountPlaceholder) continue
             if (OsConstants.S_ISDIR(stat.st_mode)) {
                 val children = try { file.listFiles() } catch (_: SecurityException) { null }
                 if (children == null) markUnavailable(file, category)

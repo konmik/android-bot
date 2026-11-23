@@ -149,9 +149,9 @@ class MonitorTest {
         compose.waitForIdle()
         compose.waitUntil { started.get() && diskStarted.get() }
         compose.onNodeWithContentDescription("Back").performClick()
-        compose.waitUntil { cancelled.get() && diskCancelled.get() }
         compose.onNodeWithText("App information").assertIsDisplayed()
         compose.onNodeWithText("Version").assertDoesNotExist()
+        compose.waitUntil { cancelled.get() && diskCancelled.get() }
     }
 
     @Test

@@ -13,6 +13,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
+const val HOST_MOUNT_DIRECTORY = "host"
+
 class LinuxProcesses(
     private val app: Application,
     private val storage: AgentStorage,
@@ -58,7 +60,7 @@ class LinuxProcesses(
                 if (File(native, "libproot_loader32.so").isFile) environment["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
                 val args = mutableListOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath,
                     "-b", "/dev", "-b", "/proc", "-b", "/sys")
-                args += listOf("-b", "/:/host", "-b", "${storage.workspace}:/workspace", "-b", "${storage.projects}:/projects",
+                args += listOf("-b", "/:/$HOST_MOUNT_DIRECTORY", "-b", "${storage.workspace}:/workspace", "-b", "${storage.projects}:/projects",
                     "-b", "${storage.home}:/root", "-b", "${storage.temporary}:/tmp", "-b", "${storage.sessions}:/sessions")
                 val bridge = socket.directory().getOrElse { return@withContext Result.Failure(it) }
                 args += listOf("-b", "${bridge.absolutePath}:/device-control")
