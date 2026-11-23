@@ -150,8 +150,9 @@ class SettingsHomeViewModelTest {
     @Test
     fun backupShowsAFriendlyMessageWhenStorageRejectsTheRequest() = test { models ->
         val failure = "Connection closed by remote host."
+        val store = ConnectionScenario { Result.Success(BackupConnection(host = "saved.example.com", username = "user", password = "fixture")) }
         val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp),
-            ConnectionScenario().mock, mockk<ProjectBackup> { coEvery { run() } coAnswers { Result.Failure(failure) } })
+            store.mock, mockk<ProjectBackup> { coEvery { run() } coAnswers { Result.Failure(failure) } })
         models.put("home", model)
         runCurrent()
         model.runBackup()

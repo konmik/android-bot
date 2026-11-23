@@ -42,8 +42,10 @@ private fun settingsHomeState(provider: ProviderState, device: DeviceState,
     notice = local.notice,
     error = when {
         settings.error != null -> "Could not load the backup settings."
-        local.failure != null && local.failure.connection == settings.connection ->
-            "Could not complete the backup. Check the saved connection and try again."
+        local.failure != null && local.failure.connection == settings.connection -> {
+            if (settings.connection?.host?.isBlank() == true) "Open Connection to set up backups."
+            else "Could not complete the backup. Check the saved connection and try again."
+        }
         else -> null
     },
     loading = settings.connection == null && settings.error == null,

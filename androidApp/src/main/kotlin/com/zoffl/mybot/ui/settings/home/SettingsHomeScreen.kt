@@ -10,7 +10,6 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -18,7 +17,6 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import androidx.activity.compose.BackHandler
-import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import com.zoffl.mybot.R
@@ -42,6 +40,7 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> false
         }
         val backupHost = state.connection?.host
+        val backupSummary = state.error ?: state.notice ?: "Conversations and projects"
         val enabled = !state.backingUp
         SettingsCategory("Connections", home = true) {
             SettingsRow("Providers and models", defaultModelSummary, enabled, ImageVector.vectorResource(R.drawable.ic_provider_ai), home = true) {
@@ -61,7 +60,7 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
             SettingsRow("Connection", backupHost?.ifBlank { "Not configured" }.orEmpty(), enabled, Icons.Outlined.Settings, home = true) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
-            SettingsRow("Back up now", "Conversations and projects", enabled && (!state.loading || state.connection != null), Icons.Outlined.Refresh,
+            SettingsRow("Back up now", backupSummary, enabled && (!state.loading || state.connection != null), Icons.Outlined.Refresh,
                 home = true, onClick = model::runBackup)
         }
         SettingsCategory("System", home = true) {
@@ -69,8 +68,5 @@ fun SettingsHomeScreen(onNavigate: (SettingsDestination) -> Unit,
                 onNavigate(SettingsDestination.AppInformation())
             }
         }
-        state.notice?.let { Text(it) }
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-
     }
 }

@@ -1521,7 +1521,7 @@ class SettingsTest {
                         "retried-backup.tar.gz"
                     })
                 },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection(host = "saved.example.com", username = "user", password = "fixture")) },
             )
         }
         openSettings()
@@ -1532,6 +1532,22 @@ class SettingsTest {
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled().performClick()
         compose.onNodeWithText("Backup saved as retried-backup.tar.gz.").performScrollTo().assertExists()
         compose.runOnIdle { assertEquals(2, backups) }
+    }
+
+    @Test
+    fun missingBackupConnectionShowsSetupFeedbackAtTheAction() {
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState()),
+                onSend = {},
+                onBackup = { Result.Failure("Enter a valid backup host.") },
+                loadBackup = { Result.Success(BackupConnection()) },
+            )
+        }
+        openSettings()
+        compose.onNodeWithText("Back up now").performScrollTo().performClick()
+        compose.onNodeWithText("Open Connection to set up backups.").assertIsDisplayed()
+        compose.onNodeWithText("Back up now").assertIsEnabled()
     }
 
     @Test
