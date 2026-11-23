@@ -36,6 +36,7 @@ import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
@@ -116,6 +117,7 @@ private class TestAppActions(
     val create: suspend (String, String) -> Result<String, String>,
     val send: (String) -> Unit,
     val sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
+    val control: suspend (ChatControl) -> Boolean,
     val loadOlder: () -> Unit,
     val loadBackup: suspend () -> Result<BackupConnection, String>,
     val saveBackup: suspend (BackupConnection) -> Result<Unit, String>,
@@ -204,7 +206,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
-    }, { actions.loadOlder() })
+    }, { actions.loadOlder() }, control = { actions.control(it) })
     private val initialSearch = service.state.value.searchSettings
     private val searchSettings = when (initialSearch) {
         is Readiness.Ready -> initialSearch.state.settings
@@ -418,12 +420,13 @@ fun TestApp(
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
+    onChatControl: suspend (ChatControl) -> Boolean = { false },
     initialDestination: Destination? = null,
     navigationRequests: Flow<Destination.Chat> = emptyFlow(),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
-        onSend, onSendImages, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
+        onSend, onSendImages, onChatControl, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }
