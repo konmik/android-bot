@@ -49,7 +49,6 @@ class LinuxProcesses(
                     "LD_LIBRARY_PATH" to native,
                     "PROOT_LOADER" to "$native/libproot_loader.so",
                     "PROOT_TMP_DIR" to app.cacheDir.absolutePath,
-                    "PROOT_NO_SECCOMP" to "1",
                     "HOME" to "/root",
                     "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
                     "TMPDIR" to "/tmp",
