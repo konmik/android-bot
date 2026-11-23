@@ -8,7 +8,7 @@ import com.zoffl.mybot.ui.components.SetupCard
 fun SearchSetupCard(onSettings: () -> Unit, modifier: Modifier = Modifier) {
     SetupCard(
         title = "Set up web search",
-        description = "Choose a default search engine in Settings so your bot can search the web.",
+        description = "Choose a default search engine to open chats and projects.",
         detail = "Web search becomes available when an engine is set up.",
         actionLabel = "Set up web search",
         onAction = onSettings,
