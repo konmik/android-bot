@@ -1,8 +1,10 @@
+import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { mock } from "node:test";
 import { createModels, fauxProvider, fauxAssistantMessage, fauxText, getCurrentSystemPrompt, getSupportedThinkingLevels, clampThinkingLevel } from "@earendil-works/pi-ai";
 import { SettingsManager } from "@earendil-works/pi-coding-agent";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
@@ -11,6 +13,7 @@ const runtimeDirectory = process.env.MYBOT_RUNTIME_DIR ?? fileURLToPath(new URL(
 const { openConversation } = await import(pathToFileURL(join(runtimeDirectory, "durable.mjs")));
 const { ConversationCommands } = await import(pathToFileURL(join(runtimeDirectory, "session.mjs")));
 const { SessionImages } = await import(pathToFileURL(join(runtimeDirectory, "images.mjs")));
+const { setDefaultModel } = await import(pathToFileURL(join(runtimeDirectory, "models.mjs")));
 
 const directory = await mkdtemp(join(tmpdir(), "mybot-project-context-"));
 const cwd = join(directory, "project");
@@ -27,18 +30,17 @@ const reports = [];
 const responses = [];
 const failures = [];
 const thinking = { getSupportedThinkingLevels, clampThinkingLevel };
-const faux = fauxProvider();
+const faux = fauxProvider({ models: [
+  { id: "old-default", name: "Old default" },
+  { id: "new-default", name: "New default", reasoning: true },
+] });
 const models = createModels();
 models.setProvider(faux.provider);
 models.getAvailableSnapshot = () => faux.models;
 models.getModelName = (provider, modelId) => models.getModel(provider, modelId)?.name;
-const model = faux.getModel();
-const settings = SettingsManager.inMemory({
-  defaultProvider: model.provider,
-  defaultModel: model.id,
-  retry: { enabled: false },
-  compaction: { enabled: false },
-}, { projectTrusted: true });
+models.refresh = mock.fn(async () => {});
+const [oldModel, newModel] = faux.models;
+let settings;
 const inspection = defineExtension({
   name: "verify-project-context",
   hooks: [hook(GenerationTask, {
@@ -86,12 +88,30 @@ async function check(name, present, absent) {
 try {
   await mkdir(cwd);
   await mkdir(process.env.PI_CODING_AGENT_DIR);
+  const savedSettings = SettingsManager.create(cwd, process.env.PI_CODING_AGENT_DIR, { projectTrusted: true });
+  savedSettings.setRetryEnabled(false);
+  savedSettings.setCompactionEnabled(false);
+  await savedSettings.flush();
+  const oldDefault = { provider: oldModel.provider, modelId: oldModel.id };
+  const newDefault = { provider: newModel.provider, modelId: newModel.id };
+  await setDefaultModel(savedSettings, models, oldDefault, thinking);
+  settings = SettingsManager.create(cwd, process.env.PI_CODING_AGENT_DIR, { projectTrusted: true });
   await writeFile(join(directory, "AGENTS.md"), markers.parent);
   await open();
   await check("initial-context-absent", [markers.parent], [markers.created, markers.edited, markers.reopened]);
   await writeFile(join(cwd, "AGENTS.md"), markers.created);
   await check("created-context-cached", [markers.parent], [markers.created, markers.edited]);
+  savedSettings.setModelThinkingLevel(newModel.provider, newModel.id, "high");
+  await savedSettings.flush();
+  await setDefaultModel(savedSettings, models, newDefault, thinking);
+  assert.deepEqual((await commands.publish()).data.model, oldDefault);
   await command("clear");
+  const cleared = responses.at(-2).data;
+  assert.deepEqual(cleared.messages, []);
+  assert.deepEqual(cleared.model, newDefault, "Clear must publish the newly selected default model");
+  assert.equal(cleared.modelName, "New default");
+  assert.equal(cleared.thinkingLevel, "high");
+  console.log("PASS clear-uses-current-default-model-and-effort");
   await check("clear-loads-created-context", [markers.parent, markers.created], [markers.edited]);
   await writeFile(join(cwd, "AGENTS.md"), markers.edited);
   await check("edited-context-cached", [markers.parent, markers.created], [markers.edited]);

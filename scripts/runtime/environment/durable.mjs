@@ -8,7 +8,7 @@ import { AssistantEntry, configure, createRegistry, defineExtension, defineTool,
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { modelThinkingLevel } from "./models.mjs";
+import { defaultModel, modelThinkingLevel } from "./models.mjs";
 
 function subagentExtension() {
   const extension = defineExtension({
@@ -57,6 +57,17 @@ function promptExtension(loader) {
 }
 
 export async function openConversation({ cwd, settings, modelRuntime, thinking, extensions, onReport }) {
+  function defaultAgentConfiguration(allowAvailableFallback = false) {
+    const available = modelRuntime.getAvailableSnapshot();
+    const preferred = defaultModel(settings);
+    const selected = available.find(model => model.provider === preferred?.provider && model.id === preferred?.modelId)
+      ?? (allowAvailableFallback ? available[0] : undefined);
+    return {
+      ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
+      thinkingLevel: selected ? modelThinkingLevel(settings, selected, thinking) : settings.getDefaultThinkingLevel() ?? "off",
+    };
+  }
+
   const context = BACKGROUND_CONTEXT;
   const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(cwd).digest("hex").slice(0, 24));
   await mkdir(root, { recursive: true });
@@ -90,23 +101,19 @@ export async function openConversation({ cwd, settings, modelRuntime, thinking, 
         get followUpMode() { return settings.getFollowUpMode(); },
       },
     }, context);
-    const available = modelRuntime.getAvailableSnapshot();
-    const provider = settings.getDefaultProvider();
-    const modelId = settings.getDefaultModel();
-    const selected = available.find(model => model.provider === provider && model.id === modelId) ?? available[0];
-    const conversation = await harness.root(context, { agent: {
-      cwd,
-      ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
-      thinkingLevel: selected ? modelThinkingLevel(settings, selected, thinking) : settings.getDefaultThinkingLevel() ?? "off",
-    } });
+    const conversation = await harness.root(context, { agent: { cwd, ...defaultAgentConfiguration(true) } });
     await conversation.configure({ extensions: installed }, context);
     view = await conversation.watch(context);
     return {
       conversation, view, context, settings, closed: harness.closed,
       resume: () => harness.resume(),
       reset: async () => {
+        await settings.reload();
+        await modelRuntime.refresh({ allowNetwork: false });
         await loader.reload();
+        const agent = defaultAgentConfiguration();
         await conversation.reset(undefined, context);
+        if (agent.model) await conversation.configure(agent, context);
       },
       close: async () => {
         try {
