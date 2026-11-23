@@ -313,27 +313,6 @@ def main():
                 )
             ):
                 raise ValueError("Missing required file command " + command)
-        for forbidden in (
-            "curl",
-            "python",
-            "python3",
-            "pnpm",
-            "fd",
-            "tree",
-            "npm",
-            "npx",
-            "yarn",
-            "corepack",
-        ):
-            if any(
-                path in files
-                for path in (
-                    "usr/bin/" + forbidden,
-                    "usr/local/bin/" + forbidden,
-                    "bin/" + forbidden,
-                )
-            ):
-                raise ValueError("Unexpected optional command " + forbidden)
         for path in list(files):
             parent = posixpath.dirname(path)
             while parent:

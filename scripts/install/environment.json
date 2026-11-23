@@ -75,6 +75,13 @@
           "path": "build/dependencies/debian/62b08a77d985d4253894b1f69aebda5925034ca4e294add364167fad8cb64a44.deb"
         },
         {
+          "name": "curl",
+          "version": "7.88.1-10+deb12u15",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/curl_7.88.1-10+deb12u15_arm64.deb",
+          "sha256": "880d20cb636d2c36b2f57c58ab284b442a1680365b488d3e696c147c4d84ef25",
+          "path": "build/dependencies/debian/880d20cb636d2c36b2f57c58ab284b442a1680365b488d3e696c147c4d84ef25.deb"
+        },
+        {
           "name": "debconf",
           "version": "1.5.82",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/d/debconf/debconf_1.5.82_all.deb",
@@ -171,6 +178,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/libcurl3-gnutls_7.88.1-10+deb12u15_arm64.deb",
           "sha256": "053f0518249c0be7f476b73b28d9c9922ea5597d744e86736f89ced17e4a1ec1",
           "path": "build/dependencies/debian/053f0518249c0be7f476b73b28d9c9922ea5597d744e86736f89ced17e4a1ec1.deb"
+        },
+        {
+          "name": "libcurl4",
+          "version": "7.88.1-10+deb12u15",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/libcurl4_7.88.1-10+deb12u15_arm64.deb",
+          "sha256": "e54bdd269c960b643ded903c3dbde36fe5d4d5f5b6389b47a0344d4a711cf70a",
+          "path": "build/dependencies/debian/e54bdd269c960b643ded903c3dbde36fe5d4d5f5b6389b47a0344d4a711cf70a.deb"
         },
         {
           "name": "libdb5.3",
@@ -327,6 +341,13 @@
           "path": "build/dependencies/debian/99a8c7dd591fae9fb37d8bf8dfdffa850e207fa405b3198c5b24711a5f972381.deb"
         },
         {
+          "name": "libncursesw6",
+          "version": "6.4-4",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/ncurses/libncursesw6_6.4-4_arm64.deb",
+          "sha256": "cf32cb6751718872c6def448b82211eec494f688e2f1a3e6c71bfdaf6b0722c5",
+          "path": "build/dependencies/debian/cf32cb6751718872c6def448b82211eec494f688e2f1a3e6c71bfdaf6b0722c5.deb"
+        },
+        {
           "name": "libnettle8",
           "version": "3.8.1-2",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/nettle/libnettle8_3.8.1-2_arm64.deb",
@@ -339,6 +360,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.52.0-1+deb12u3_arm64.deb",
           "sha256": "7767833033739adb2e2e374f2c4b36134d9f36fcdfe8e2aab7029bf850146da9",
           "path": "build/dependencies/debian/7767833033739adb2e2e374f2c4b36134d9f36fcdfe8e2aab7029bf850146da9.deb"
+        },
+        {
+          "name": "libnsl2",
+          "version": "1.3.0-2",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libn/libnsl/libnsl2_1.3.0-2_arm64.deb",
+          "sha256": "8f9ba58b219779b43c4ccc78c79b0a23f721fc96323c202abb31e02f942104b3",
+          "path": "build/dependencies/debian/8f9ba58b219779b43c4ccc78c79b0a23f721fc96323c202abb31e02f942104b3.deb"
         },
         {
           "name": "libonig5",
@@ -374,6 +402,27 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libp/libpsl/libpsl5_0.21.2-1_arm64.deb",
           "sha256": "90a68e4a6d9eb95abee32595762dbf67974f13c158e4ce4a05c7c2b54440db73",
           "path": "build/dependencies/debian/90a68e4a6d9eb95abee32595762dbf67974f13c158e4ce4a05c7c2b54440db73.deb"
+        },
+        {
+          "name": "libpython3-stdlib",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.11.2-1+b1_arm64.deb",
+          "sha256": "3ceea13a9d2eff6e850d47b4f03ebd0162acb2aa5646a84ccbe77783be104302",
+          "path": "build/dependencies/debian/3ceea13a9d2eff6e850d47b4f03ebd0162acb2aa5646a84ccbe77783be104302.deb"
+        },
+        {
+          "name": "libpython3.11-minimal",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/libpython3.11-minimal_3.11.2-6+deb12u9_arm64.deb",
+          "sha256": "dd9847d2f77c5a924b1d3dd953b81f161db9374c94d03b9216191925350928c3",
+          "path": "build/dependencies/debian/dd9847d2f77c5a924b1d3dd953b81f161db9374c94d03b9216191925350928c3.deb"
+        },
+        {
+          "name": "libpython3.11-stdlib",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/libpython3.11-stdlib_3.11.2-6+deb12u9_arm64.deb",
+          "sha256": "9937cbe3f647aa89a590fec647438ce02098c113d1c6f70e4cb1230c368d42a4",
+          "path": "build/dependencies/debian/9937cbe3f647aa89a590fec647438ce02098c113d1c6f70e4cb1230c368d42a4.deb"
         },
         {
           "name": "libreadline8",
@@ -446,6 +495,20 @@
           "path": "build/dependencies/debian/baef0f6776f84c7eed4f1146d6e5774689567dad43216894d41da02e6608e4b3.deb"
         },
         {
+          "name": "libtirpc-common",
+          "version": "1.3.3+ds-1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libt/libtirpc/libtirpc-common_1.3.3+ds-1_all.deb",
+          "sha256": "3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85",
+          "path": "build/dependencies/debian/3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85.deb"
+        },
+        {
+          "name": "libtirpc3",
+          "version": "1.3.3+ds-1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libt/libtirpc/libtirpc3_1.3.3+ds-1_arm64.deb",
+          "sha256": "deaf9ea54f74cab6690b4bc0b427f05cbe62cc073580d84f5f18a8d9e2ece401",
+          "path": "build/dependencies/debian/deaf9ea54f74cab6690b4bc0b427f05cbe62cc073580d84f5f18a8d9e2ece401.deb"
+        },
+        {
           "name": "libunistring2",
           "version": "1.0-2",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libu/libunistring/libunistring2_1.0-2_arm64.deb",
@@ -458,6 +521,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5_arm64.deb",
           "sha256": "95e173c9538f96ede4fc275ec7863f395a97dd0ea62454be9bc914efa1b9be93",
           "path": "build/dependencies/debian/95e173c9538f96ede4fc275ec7863f395a97dd0ea62454be9bc914efa1b9be93.deb"
+        },
+        {
+          "name": "media-types",
+          "version": "10.0.0",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/m/media-types/media-types_10.0.0_all.deb",
+          "sha256": "aaa46dcb3b39948ae2e0fdb72cfcb2f48c0b59f19785a3da8045c05eb19955dd",
+          "path": "build/dependencies/debian/aaa46dcb3b39948ae2e0fdb72cfcb2f48c0b59f19785a3da8045c05eb19955dd.deb"
         },
         {
           "name": "openssl",
@@ -493,6 +563,41 @@
           "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/perl/perl-modules-5.36_5.36.0-7+deb12u4_all.deb",
           "sha256": "3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166",
           "path": "build/dependencies/debian/3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166.deb"
+        },
+        {
+          "name": "python-is-python3",
+          "version": "3.11.2-1+deb12u1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/w/what-is-python/python-is-python3_3.11.2-1+deb12u1_all.deb",
+          "sha256": "59d30aef23b238b719dddaf38d53857fda2bbc29358ba83d1164b47ca967ada9",
+          "path": "build/dependencies/debian/59d30aef23b238b719dddaf38d53857fda2bbc29358ba83d1164b47ca967ada9.deb"
+        },
+        {
+          "name": "python3",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/python3_3.11.2-1+b1_arm64.deb",
+          "sha256": "d31a6f8bdea49711f221baee0e27197c314d0cbe748c020262d32650aca5f017",
+          "path": "build/dependencies/debian/d31a6f8bdea49711f221baee0e27197c314d0cbe748c020262d32650aca5f017.deb"
+        },
+        {
+          "name": "python3-minimal",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/python3-minimal_3.11.2-1+b1_arm64.deb",
+          "sha256": "f01c94963ace8a6fec59300427c95fc4ac204d752567dd2e4b36ee930755110f",
+          "path": "build/dependencies/debian/f01c94963ace8a6fec59300427c95fc4ac204d752567dd2e4b36ee930755110f.deb"
+        },
+        {
+          "name": "python3.11",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/python3.11_3.11.2-6+deb12u9_arm64.deb",
+          "sha256": "f8d1726c2f5c61b42dbf7652cd9c01da23e55029e3c384a9f1802334fd964091",
+          "path": "build/dependencies/debian/f8d1726c2f5c61b42dbf7652cd9c01da23e55029e3c384a9f1802334fd964091.deb"
+        },
+        {
+          "name": "python3.11-minimal",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/python3.11-minimal_3.11.2-6+deb12u9_arm64.deb",
+          "sha256": "617855dbf3299e03873926c75d61feaf3d36924586aecc1951a0b965a95bc694",
+          "path": "build/dependencies/debian/617855dbf3299e03873926c75d61feaf3d36924586aecc1951a0b965a95bc694.deb"
         },
         {
           "name": "readline-common",
@@ -602,6 +707,13 @@
           "path": "build/dependencies/debian/62b08a77d985d4253894b1f69aebda5925034ca4e294add364167fad8cb64a44.deb"
         },
         {
+          "name": "curl",
+          "version": "7.88.1-10+deb12u15",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/curl_7.88.1-10+deb12u15_amd64.deb",
+          "sha256": "0dd9b6bf7a0bd11af2d68a52ec44c2a223fa7c11f9104c36ce1047e1137d4a8f",
+          "path": "build/dependencies/debian/0dd9b6bf7a0bd11af2d68a52ec44c2a223fa7c11f9104c36ce1047e1137d4a8f.deb"
+        },
+        {
           "name": "debconf",
           "version": "1.5.82",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/d/debconf/debconf_1.5.82_all.deb",
@@ -698,6 +810,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/libcurl3-gnutls_7.88.1-10+deb12u15_amd64.deb",
           "sha256": "bf430ecf80f7808704e0187cddc582fd57fc98789ea356d4797651edad387ef3",
           "path": "build/dependencies/debian/bf430ecf80f7808704e0187cddc582fd57fc98789ea356d4797651edad387ef3.deb"
+        },
+        {
+          "name": "libcurl4",
+          "version": "7.88.1-10+deb12u15",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/c/curl/libcurl4_7.88.1-10+deb12u15_amd64.deb",
+          "sha256": "3042904de01f9c4fbdcf1452b8f81abedcf2b015f9b9deba109063322b5bd68b",
+          "path": "build/dependencies/debian/3042904de01f9c4fbdcf1452b8f81abedcf2b015f9b9deba109063322b5bd68b.deb"
         },
         {
           "name": "libdb5.3",
@@ -854,6 +973,13 @@
           "path": "build/dependencies/debian/03539fd30c509e27101d13a56e52eda9062bdf1aefe337c07ab56def25a13eab.deb"
         },
         {
+          "name": "libncursesw6",
+          "version": "6.4-4",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/ncurses/libncursesw6_6.4-4_amd64.deb",
+          "sha256": "98fa7a53dc565a38b65fb70422ad08001bf5361d8fbc74255280c329996a6bec",
+          "path": "build/dependencies/debian/98fa7a53dc565a38b65fb70422ad08001bf5361d8fbc74255280c329996a6bec.deb"
+        },
+        {
           "name": "libnettle8",
           "version": "3.8.1-2",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/nettle/libnettle8_3.8.1-2_amd64.deb",
@@ -866,6 +992,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/n/nghttp2/libnghttp2-14_1.52.0-1+deb12u3_amd64.deb",
           "sha256": "5a5736cee57e51c1baed869979e6ecdbc6495e939e33203d6cfe3b6e5a149e3f",
           "path": "build/dependencies/debian/5a5736cee57e51c1baed869979e6ecdbc6495e939e33203d6cfe3b6e5a149e3f.deb"
+        },
+        {
+          "name": "libnsl2",
+          "version": "1.3.0-2",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libn/libnsl/libnsl2_1.3.0-2_amd64.deb",
+          "sha256": "c0d83437fdb016cb289436f49f28a36be44b3e8f1f2498c7e3a095f709c0d6f8",
+          "path": "build/dependencies/debian/c0d83437fdb016cb289436f49f28a36be44b3e8f1f2498c7e3a095f709c0d6f8.deb"
         },
         {
           "name": "libonig5",
@@ -901,6 +1034,27 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libp/libpsl/libpsl5_0.21.2-1_amd64.deb",
           "sha256": "4f0d35610204e4e754b057748719744114621f2f6f4202d846c314860a981afb",
           "path": "build/dependencies/debian/4f0d35610204e4e754b057748719744114621f2f6f4202d846c314860a981afb.deb"
+        },
+        {
+          "name": "libpython3-stdlib",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/libpython3-stdlib_3.11.2-1+b1_amd64.deb",
+          "sha256": "4e58891d5c951a1e360ed9eaa814413cb5e84deadce3f08e801ac680434c786e",
+          "path": "build/dependencies/debian/4e58891d5c951a1e360ed9eaa814413cb5e84deadce3f08e801ac680434c786e.deb"
+        },
+        {
+          "name": "libpython3.11-minimal",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/libpython3.11-minimal_3.11.2-6+deb12u9_amd64.deb",
+          "sha256": "69f41cfa3f4ba17284e538f843069d7529c53c207d2ae17a5b02785944870e33",
+          "path": "build/dependencies/debian/69f41cfa3f4ba17284e538f843069d7529c53c207d2ae17a5b02785944870e33.deb"
+        },
+        {
+          "name": "libpython3.11-stdlib",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/libpython3.11-stdlib_3.11.2-6+deb12u9_amd64.deb",
+          "sha256": "10f13e000ee757f5f2d2d3569f9e30546214a0c850acd78695feae373bfa3e53",
+          "path": "build/dependencies/debian/10f13e000ee757f5f2d2d3569f9e30546214a0c850acd78695feae373bfa3e53.deb"
         },
         {
           "name": "libreadline8",
@@ -973,6 +1127,20 @@
           "path": "build/dependencies/debian/072d908f38f51090ca28ca5afa3b46b2957dc61fe35094c0b851426859a49a51.deb"
         },
         {
+          "name": "libtirpc-common",
+          "version": "1.3.3+ds-1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libt/libtirpc/libtirpc-common_1.3.3+ds-1_all.deb",
+          "sha256": "3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85",
+          "path": "build/dependencies/debian/3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85.deb"
+        },
+        {
+          "name": "libtirpc3",
+          "version": "1.3.3+ds-1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libt/libtirpc/libtirpc3_1.3.3+ds-1_amd64.deb",
+          "sha256": "2a46d5a5e9486da11ffeff5740931740d6deae4f92cd6098df060dc5dff1e1c7",
+          "path": "build/dependencies/debian/2a46d5a5e9486da11ffeff5740931740d6deae4f92cd6098df060dc5dff1e1c7.deb"
+        },
+        {
           "name": "libunistring2",
           "version": "1.0-2",
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libu/libunistring/libunistring2_1.0-2_amd64.deb",
@@ -985,6 +1153,13 @@
           "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/libz/libzstd/libzstd1_1.5.4+dfsg2-5_amd64.deb",
           "sha256": "6315b5ac38b724a710fb96bf1042019398cb656718b1522279a5185ed39318fa",
           "path": "build/dependencies/debian/6315b5ac38b724a710fb96bf1042019398cb656718b1522279a5185ed39318fa.deb"
+        },
+        {
+          "name": "media-types",
+          "version": "10.0.0",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/m/media-types/media-types_10.0.0_all.deb",
+          "sha256": "aaa46dcb3b39948ae2e0fdb72cfcb2f48c0b59f19785a3da8045c05eb19955dd",
+          "path": "build/dependencies/debian/aaa46dcb3b39948ae2e0fdb72cfcb2f48c0b59f19785a3da8045c05eb19955dd.deb"
         },
         {
           "name": "openssl",
@@ -1020,6 +1195,41 @@
           "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/perl/perl-modules-5.36_5.36.0-7+deb12u4_all.deb",
           "sha256": "3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166",
           "path": "build/dependencies/debian/3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166.deb"
+        },
+        {
+          "name": "python-is-python3",
+          "version": "3.11.2-1+deb12u1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/w/what-is-python/python-is-python3_3.11.2-1+deb12u1_all.deb",
+          "sha256": "59d30aef23b238b719dddaf38d53857fda2bbc29358ba83d1164b47ca967ada9",
+          "path": "build/dependencies/debian/59d30aef23b238b719dddaf38d53857fda2bbc29358ba83d1164b47ca967ada9.deb"
+        },
+        {
+          "name": "python3",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/python3_3.11.2-1+b1_amd64.deb",
+          "sha256": "33f6dafbd1a6902d9063172ec7dbd4b2225e12009e0d7ec5c933a72c2f5f3b74",
+          "path": "build/dependencies/debian/33f6dafbd1a6902d9063172ec7dbd4b2225e12009e0d7ec5c933a72c2f5f3b74.deb"
+        },
+        {
+          "name": "python3-minimal",
+          "version": "3.11.2-1+b1",
+          "url": "https://snapshot.debian.org/archive/debian/20261015T000000Z/pool/main/p/python3-defaults/python3-minimal_3.11.2-1+b1_amd64.deb",
+          "sha256": "30f9618670e686d781afbfc713eb0830c29d2819e9cb2a0488800dad6bb99faa",
+          "path": "build/dependencies/debian/30f9618670e686d781afbfc713eb0830c29d2819e9cb2a0488800dad6bb99faa.deb"
+        },
+        {
+          "name": "python3.11",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/python3.11_3.11.2-6+deb12u9_amd64.deb",
+          "sha256": "4facf334e0e0830a87013852f8c3a1cfee11ad702f72f240adf9ad5b9a334e7c",
+          "path": "build/dependencies/debian/4facf334e0e0830a87013852f8c3a1cfee11ad702f72f240adf9ad5b9a334e7c.deb"
+        },
+        {
+          "name": "python3.11-minimal",
+          "version": "3.11.2-6+deb12u9",
+          "url": "https://snapshot.debian.org/archive/debian-security/20261015T000000Z/pool/updates/main/p/python3.11/python3.11-minimal_3.11.2-6+deb12u9_amd64.deb",
+          "sha256": "b5f855ab922dfcd5d1a3223b2118c3dae13ffc7751b0cd5dc24740386323a33a",
+          "path": "build/dependencies/debian/b5f855ab922dfcd5d1a3223b2118c3dae13ffc7751b0cd5dc24740386323a33a.deb"
         },
         {
           "name": "readline-common",
@@ -1124,6 +1334,7 @@
     "jq",
     "sqlite3",
     "git",
+    "curl",
     "tar",
     "gzip",
     "gunzip",
@@ -1139,7 +1350,9 @@
     "test",
     "true",
     "false",
-    "node"
+    "node",
+    "python",
+    "python3"
   ],
   "guestPackageSnapshot": "20261015T000000Z"
 }
