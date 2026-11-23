@@ -10,6 +10,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +24,22 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 
 class AgentStorageIoFailureTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun aRelativeWorkspaceIsCreatedUnderProjectsAndCanBeRetried() {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
+        val workspace = File(storage.projects, "notes")
+        val sessionId = UUID.randomUUID().toString()
+        check(storage.projects.mkdirs())
+        workspace.writeText("workspace blocker")
+        storage.prepareWorker(sessionId, File("notes")).assertFailure()
+        assertFalse(File(storage.sessions, sessionId).exists())
+
+        check(workspace.delete())
+        storage.prepareWorker(sessionId, File("notes")).assertSuccess()
+        assertTrue(workspace.isDirectory)
+        assertTrue(File(storage.sessions, sessionId).isDirectory)
+    }
 
     @Test
     fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() {
