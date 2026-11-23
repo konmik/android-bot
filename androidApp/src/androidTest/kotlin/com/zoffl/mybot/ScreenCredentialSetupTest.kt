@@ -151,6 +151,7 @@ class ScreenCredentialSetupTest {
                 },
             )
         }
+        compose.onNodeWithText("Set up screen unlock for device control. Save your phone's PIN or password, or choose \"there is no PIN or password\".").assertIsDisplayed()
         compose.onNodeWithText("Set up screen unlock").performClick()
         compose.onNodeWithTag("screen-credential-input").performTextInput("528194")
         compose.onNodeWithText("there is no PIN or password").performScrollTo().performClick()
