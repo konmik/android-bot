@@ -69,8 +69,12 @@ fun ChatUiState.ChatPromptComposer(
     val dictation = composer.dictation
     val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
     val chatShape = RoundedCornerShape(8.dp)
+    val composerPadding = 16.dp
+    val background = MaterialTheme.colorScheme.background
     Column(
-        Modifier.fillMaxWidth().padding(16.dp),
+        Modifier.fillMaxWidth()
+            .chatEdgeFade(ChatFadeEdge.Bottom, background, contentPadding = composerPadding)
+            .padding(composerPadding),
     ) {
         composer.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         dictation.recognition.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }

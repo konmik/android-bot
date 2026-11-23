@@ -23,9 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,18 +42,10 @@ fun ChatUiState.ChatTopBar(
     val subtitleStyle = MaterialTheme.typography.bodySmall
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        Modifier.fillMaxWidth().drawBehind {
-            val fadeHeight = size.height + 44.dp.toPx()
-            drawRect(
-                Brush.verticalGradient(
-                    0f to background.copy(alpha = 0.9f),
-                    0.4f to background.copy(alpha = 0.75f),
-                    1f to background.copy(alpha = 0f),
-                    endY = fadeHeight,
-                ),
-                size = Size(size.width, fadeHeight),
-            )
-        }.statusBarsPadding().padding(10.dp),
+        Modifier.fillMaxWidth()
+            .chatEdgeFade(ChatFadeEdge.Top, background)
+            .statusBarsPadding()
+            .padding(10.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
