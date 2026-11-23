@@ -154,13 +154,15 @@ class ProjectSessionTest {
             try {
                 session.open().assertSuccess()
                 val draft = session.restoreDraft(original)
-                val sending = backgroundScope.async(start = CoroutineStart.LAZY) { session.send(draft) }
-                fixture.onPromptDispatched = {
-                    if (replacement != null) {
-                        session.retainDraft(ChatPrompt("Editing the next draft", emptyList()))
-                        session.retainDraft(replacement)
+                val sending = backgroundScope.async(start = CoroutineStart.LAZY) { session.sendDraft(draft) }
+                fixture.onCommandDispatched = { command ->
+                    if (command == "prompt") {
+                        if (replacement != null) {
+                            session.retainDraft(ChatPrompt("Editing the next draft", emptyList()))
+                            session.retainDraft(replacement)
+                        }
+                        sending.cancel()
                     }
-                    sending.cancel()
                 }
 
                 sending.start()
@@ -168,7 +170,40 @@ class ProjectSessionTest {
 
                 assertTrue(sending.isCancelled)
                 assertEquals("Send before Back", fixture.requests.single { it.type == "prompt" }.message)
-                assertEquals(replacement ?: empty, session.restoreDraft(empty))
+                assertEquals(replacement ?: empty, session.restoreDraft(empty).prompt)
+                assertEquals(replacement ?: empty, session.state.value.draft?.prompt)
+            } finally {
+                session.retire().assertSuccess()
+            }
+        }
+    }
+
+    @Test
+    fun aConfirmedClearClearsOnlyItsOwnDraftAfterTheCallerLeaves() = runTest {
+        val empty = ChatPrompt("", emptyList())
+        for (replacement in listOf(null, ChatPrompt("Newer draft", emptyList()))) {
+            val fixture = Fixture(testScheduler).apply { holdClearReply = true }
+            val session = fixture.session
+            try {
+                session.open().assertSuccess()
+                val draft = session.restoreDraft(ChatPrompt("Clear before Back", emptyList()))
+                val clearing = backgroundScope.async(start = CoroutineStart.LAZY) { session.clearChatDraft(draft) }
+                fixture.onCommandDispatched = { command ->
+                    if (command == "clear") {
+                        replacement?.let(session::retainDraft)
+                        clearing.cancel()
+                    }
+                }
+
+                clearing.start()
+                runCurrent()
+                assertTrue(clearing.isCancelled)
+                assertEquals(1, fixture.commands.count { it == "clear" })
+                fixture.reply("clear")
+                runCurrent()
+
+                assertEquals(replacement ?: empty, session.restoreDraft(empty).prompt)
+                assertEquals(replacement ?: empty, session.state.value.draft?.prompt)
             } finally {
                 session.retire().assertSuccess()
             }
@@ -499,7 +534,7 @@ class ProjectSessionTest {
         val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         var failedCommand: String? = null
         var holdClearReply = false
-        var onPromptDispatched = {}
+        var onCommandDispatched: (String) -> Unit = {}
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val workers = linkedMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
         private val owners = mutableMapOf<AgentWorkerId, String>()
@@ -528,8 +563,8 @@ class ProjectSessionTest {
                 }
                 if (command.type == "prompt") {
                     event(SessionEvent(type = "snapshot", data = idle.copy(isBusy = true, activity = "working")), worker)
-                    onPromptDispatched()
                 }
+                onCommandDispatched(command.type)
                 Result.Success(Unit)
             }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }

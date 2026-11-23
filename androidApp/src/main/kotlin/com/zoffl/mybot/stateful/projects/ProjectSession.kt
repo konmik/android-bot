@@ -18,6 +18,7 @@ import com.zoffl.mybot.stateful.chat.ConversationState
 import com.zoffl.mybot.stateful.chat.ConversationStatus
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import java.util.UUID
 import java.io.File
@@ -28,6 +29,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -52,6 +54,8 @@ import kotlinx.coroutines.withContext
 
 enum class SessionAvailability { Open, Suspended, Deleting, Retired }
 
+data class RetainedChatDraft(val prompt: ChatPrompt, val revision: Long)
+
 data class ProjectSessionState(
     val id: String,
     val cwd: String,
@@ -63,6 +67,7 @@ data class ProjectSessionState(
     val closing: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
     val hasConfirmedEmptyHistory: Boolean = false,
+    val draft: RetainedChatDraft? = null,
 )
 
 private data class PendingPrompt(val id: String, val prompt: ChatPrompt, val requestId: String? = null)
@@ -75,7 +80,7 @@ private enum class SessionLoadPhase { Unloaded, Attached, Closing }
 
 private data class SessionLocalState(
     val retained: ChatState,
-    val draft: ChatPrompt? = null,
+    val draft: RetainedChatDraft? = null,
     val pending: PendingPrompt? = null,
     val rejected: ChatPrompt? = null,
     val scheduled: Int = 0,
@@ -126,7 +131,7 @@ private fun projectSessionState(location: SessionLocation, local: SessionLocalSt
     val hasConfirmedEmptyHistory = native?.status == ConversationStatus.Active && current != null && chat.phase == ChatPhase.Ready &&
         chat.messages.isEmpty() && !chat.hasOlderMessages && !chat.loadingHistory
     return ProjectSessionState(location.id, location.cwd, chat, activity, local.scheduled, local.pending?.let { it.requestId == null } == true || local.historyRequests > 0,
-        local.loaded, local.closing, local.availability, hasConfirmedEmptyHistory)
+        local.loaded, local.closing, local.availability, hasConfirmedEmptyHistory, local.draft)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -168,12 +173,49 @@ class ProjectSession(
 
     private fun snapshot() = projectSessionState(location, local.value, loaded.value?.session?.state?.value)
 
-    fun restoreDraft(savedDraft: ChatPrompt): ChatPrompt = local.updateAndGet {
-        if (it.draft != null || it.availability == SessionAvailability.Retired) it else it.copy(draft = savedDraft)
-    }.draft ?: savedDraft
+    fun restoreDraft(savedDraft: ChatPrompt): RetainedChatDraft {
+        val restored = RetainedChatDraft(savedDraft, 0)
+        return local.updateAndGet {
+            if (it.draft != null || it.availability == SessionAvailability.Retired) it else it.copy(draft = restored)
+        }.draft ?: restored
+    }
 
-    fun retainDraft(draft: ChatPrompt) = local.update {
-        if (it.availability == SessionAvailability.Retired) it else it.copy(draft = draft)
+    fun retainDraft(prompt: ChatPrompt): RetainedChatDraft? = local.updateAndGet {
+        if (it.availability == SessionAvailability.Retired || it.draft?.prompt == prompt) it
+        else it.copy(draft = RetainedChatDraft(prompt, (it.draft?.revision ?: 0) + 1))
+    }.draft
+
+    suspend fun sendDraft(draft: RetainedChatDraft): Result<RetainedChatDraft, String> = runDraftAction {
+        sendPrompt(draft.prompt, draft)
+    }
+
+    suspend fun steerDraft(draft: RetainedChatDraft): Result<RetainedChatDraft, String> = runDraftAction {
+        steerPrompt(draft.prompt, draft)
+    }
+
+    suspend fun clearChatDraft(draft: RetainedChatDraft): Result<RetainedChatDraft, String> = runDraftAction {
+        controlAction(ChatControl.Clear, draft)
+    }
+
+    private suspend fun runDraftAction(action: suspend () -> Result<Unit, String>): Result<RetainedChatDraft, String> = scope.async {
+        action().flatMap {
+            val retained = local.value.draft ?: return@flatMap Result.Failure("The conversation is unavailable.")
+            Result.Success(retained)
+        }
+    }.await()
+
+    private fun clearAcceptedDraft(draft: RetainedChatDraft?, previousRejection: ChatPrompt?) {
+        if (draft == null) return
+        val rejected = snapshot().chat.rejectedPrompt
+        if (rejected !== previousRejection && rejected == draft.prompt) return
+        clearMatchingDraft(draft)
+    }
+
+    private fun clearMatchingDraft(draft: RetainedChatDraft) {
+        local.update {
+            if (it.draft !== draft) it
+            else it.copy(draft = RetainedChatDraft(ChatPrompt("", emptyList()), draft.revision + 1))
+        }
     }
 
     fun reserveBackup(): Boolean {
@@ -263,12 +305,16 @@ class ProjectSession(
         result
     }
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = withAdmission {
+    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = sendPrompt(prompt, null)
+
+    private suspend fun sendPrompt(prompt: ChatPrompt, draft: RetainedChatDraft?): Result<Unit, String> = withAdmission {
         val result = gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
+            if (draft != null && local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
             if (prompt.text.isBlank() && prompt.images.isEmpty()) return@withLock Result.Failure("Enter a message or attach an image.")
             if (local.value.control != null || local.value.scheduled > 0 || local.value.pending?.let { it.requestId == null } == true) return@withLock Result.Failure("The conversation has queued work.")
             val accepted = PendingPrompt("pending:${UUID.randomUUID()}", prompt.copy(images = prompt.images.toList()))
+            val previousRejection = draft?.let { snapshot().chat.rejectedPrompt }
             val session = ensureLoaded().getOrElse { return@withLock Result.Failure(it) }
             val result = if (session.state.value.chat.phase == ChatPhase.Starting) {
                 local.update { it.copy(pending = accepted, failure = null, rejected = null) }
@@ -279,6 +325,7 @@ class ProjectSession(
             }
             if (result is Result.Success) {
                 local.update { it.copy(failure = null, rejected = null) }
+                clearAcceptedDraft(draft, previousRejection)
                 touch()
             }
             result
@@ -287,16 +334,27 @@ class ProjectSession(
         result
     }
 
-    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = withAdmission {
+    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = steerPrompt(prompt, null)
+
+    private suspend fun steerPrompt(prompt: ChatPrompt, draft: RetainedChatDraft?): Result<Unit, String> = withAdmission {
         gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
+            if (draft != null && local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
             if (local.value.control != null) return@withLock Result.Failure("The chat control is in progress.")
             val session = loaded.value?.session ?: return@withLock Result.Failure("The conversation is not running.")
-            session.steer(prompt.text, prompt.images).also { if (it is Result.Success) touch() }
+            val previousRejection = draft?.let { snapshot().chat.rejectedPrompt }
+            session.steer(prompt.text, prompt.images).also {
+                if (it is Result.Success) {
+                    clearAcceptedDraft(draft, previousRejection)
+                    touch()
+                }
+            }
         }
     }
 
-    suspend fun control(action: ChatControl): Result<Unit, String> = withAdmission {
+    suspend fun control(action: ChatControl): Result<Unit, String> = controlAction(action, null)
+
+    private suspend fun controlAction(action: ChatControl, draft: RetainedChatDraft?): Result<Unit, String> = withAdmission {
         val session = gate.withLock {
             available().getOrElse { return@withAdmission Result.Failure(it) }
             if (action == ChatControl.Clear) ensureLoaded().getOrElse { return@withAdmission Result.Failure(it) }
@@ -321,7 +379,10 @@ class ProjectSession(
                 if (local.value.control?.id != request || loaded.value?.session !== session) return@withLock Result.Failure("The conversation changed.")
                 available().getOrElse { return@withLock Result.Failure(it) }
                 if (response is Result.Success) {
-                    if (action == ChatControl.Clear) local.update { it.copy(pending = null, failure = null, rejected = null) }
+                    if (action == ChatControl.Clear) {
+                        local.update { it.copy(pending = null, failure = null, rejected = null) }
+                        draft?.let(::clearMatchingDraft)
+                    }
                     touch()
                 }
                 response
