@@ -630,6 +630,7 @@ private fun ChatUiState.ChatConversationLayout(
                                                                 h6 = messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
                                                                 text = messageTextStyle,
                                                                 paragraph = messageTextStyle,
+                                                                ordered = messageTextStyle,
                                                                 inlineCode = messageTextStyle,
                                                                 code = messageTextStyle.copy(fontFamily = FontFamily.Monospace),
                                                             ),

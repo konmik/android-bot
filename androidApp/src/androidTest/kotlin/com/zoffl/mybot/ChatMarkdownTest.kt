@@ -23,6 +23,7 @@ import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.hamcrest.Matchers.allOf
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -52,6 +53,18 @@ class ChatMarkdownTest {
         compose.runOnIdle { answer.value = "# Updated\n\n**Completed**" }
         waitForText("Completed")
         compose.onNodeWithText("Updated").assertIsDisplayed()
+    }
+
+    @Test
+    fun orderedListNumbersShareTheItemBaseline() {
+        compose.setContent {
+            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+                ChatMessage(ChatRole.Assistant, "9. Apple\n10. Banana"),
+            )), {})
+        }
+        waitForText("Banana")
+        assertEquals("Apple and its number must share a baseline", textBaseline("Apple"), textBaseline("9."), 1f)
+        assertEquals("Banana and its number must share a baseline", textBaseline("Banana"), textBaseline("10."), 1f)
     }
 
     @Test
@@ -85,6 +98,13 @@ class ChatMarkdownTest {
         val node = compose.onNodeWithText(label)
         node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
         node.performTouchInput { click(layouts.single().getBoundingBox(0).center) }
+    }
+
+    private fun textBaseline(text: String): Float {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val node = compose.onNodeWithText(text, substring = true).assertIsDisplayed()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { assertTrue(it(layouts)) }
+        return node.fetchSemanticsNode().boundsInRoot.top + layouts.single().firstBaseline
     }
 
     private fun waitForText(text: String) {
