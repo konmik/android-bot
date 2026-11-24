@@ -1,18 +1,17 @@
 --------------------------- MODULE PiSessionStartup ---------------------------
-CONSTANTS WaitForInstall, WaitForGateway, RequireNonblankSessionId,
+CONSTANTS WaitForInstall, WaitForHostState, SkipNonRpcOutput,
           MatchRequestId, MatchResponseType, RequireSuccessfulReply,
-          PublishGatewayReady, PublishSession, RenderSession
+          PublishHostRunning, PublishSession, ObserveHostUnavailable, RenderSession
 VARIABLE state
 
 Init ==
     state = [installation |-> "Installing",
              startup |-> "WaitingForInstall",
-             hostReady |-> FALSE,
-             validSessionId |-> FALSE,
              replyConfirmed |-> FALSE,
              actualFailure |-> FALSE,
-             gateway |-> "Starting",
+             host |-> "Starting",
              sessionResult |-> "Waiting",
+             sessionView |-> "Loading",
              viewModel |-> "Loading",
              collectedHome |-> "Loading",
              screen |-> "Loading"]
@@ -43,21 +42,22 @@ RejectPendingInstall ==
 
 StartPiProcess ==
     /\ state.startup = "Launching"
-    /\ state' = [state EXCEPT !.startup = "WaitingForHost"]
+    /\ state' = [state EXCEPT !.startup = "Launched"]
 
-ReadHostReady ==
-    /\ state.startup = "WaitingForHost"
-    /\ state' = [state EXCEPT !.startup = "HostReady", !.hostReady = TRUE]
-
-StartupFailed ==
-    /\ state.startup \in {"Launching", "WaitingForHost"}
-    /\ state' = [state EXCEPT !.startup = "Finished", !.actualFailure = TRUE]
-
-PublishPiReady ==
-    /\ state.startup = "HostReady"
+PublishPiRunning ==
+    /\ state.startup = "Launched"
     /\ state' = [state EXCEPT
                     !.startup = "Running",
-                    !.gateway = IF PublishGatewayReady THEN "Ready" ELSE state.gateway]
+                    !.host = IF PublishHostRunning THEN "Running" ELSE state.host]
+
+ReadNonRpcOutput ==
+    /\ state.sessionResult = "WaitingForReply"
+    /\ IF SkipNonRpcOutput THEN UNCHANGED state
+       ELSE state' = [state EXCEPT !.sessionResult = "Unavailable"]
+
+StartupFailed ==
+    /\ state.startup = "Launching"
+    /\ state' = [state EXCEPT !.startup = "Finished", !.actualFailure = TRUE]
 
 PiProcessExited ==
     /\ state.startup = "Running"
@@ -65,70 +65,76 @@ PiProcessExited ==
 
 PublishPiUnavailable ==
     /\ state.startup = "Finished"
-    /\ state.gateway # "Unavailable"
-    /\ state' = [state EXCEPT !.gateway = "Unavailable"]
+    /\ state.host # "Unavailable"
+    /\ state' = [state EXCEPT !.host = "Unavailable"]
 
 RequestSession ==
     /\ state.sessionResult = "Waiting"
-    /\ state.gateway = "Ready"
+    /\ state.host = "Running"
+    /\ state' = [state EXCEPT !.sessionResult = "Sending"]
+
+WriteSessionRequest ==
+    /\ state.sessionResult = "Sending"
     /\ state.startup = "Running"
     /\ state' = [state EXCEPT !.sessionResult = "WaitingForReply"]
 
-ReadGatewayFailure ==
+ReadHostFailure ==
     /\ state.sessionResult = "Waiting"
-    /\ \/ state.gateway = "Unavailable"
-       \/ state.gateway = "Ready" /\ state.startup = "Finished"
+    /\ state.host = "Unavailable"
     /\ state' = [state EXCEPT !.sessionResult = "Unavailable"]
 
-RejectPendingGateway ==
+RejectPendingHost ==
     /\ state.sessionResult = "Waiting"
-    /\ state.gateway = "Starting"
-    /\ ~WaitForGateway
+    /\ state.host = "Starting"
+    /\ ~WaitForHostState
     /\ state' = [state EXCEPT !.sessionResult = "Unavailable"]
 
 FailSessionRequest ==
     state' = [state EXCEPT !.sessionResult = "Unavailable", !.actualFailure = TRUE]
 
-AcceptSession(confirmed, validId) ==
-    state' = [state EXCEPT
-                !.sessionResult = "Ready",
-                !.replyConfirmed = confirmed,
-                !.validSessionId = validId]
-
-ReadSessionData(confirmed) ==
-    \/ AcceptSession(confirmed, TRUE)
-    \/ /\ ~RequireNonblankSessionId
-       /\ AcceptSession(confirmed, FALSE)
-    \/ FailSessionRequest
+AcceptReplyEnvelope(confirmed) ==
+    state' = [state EXCEPT !.sessionResult = "Decoding", !.replyConfirmed = confirmed]
 
 ReadSuccessfulSessionReply ==
     /\ state.sessionResult = "WaitingForReply"
-    /\ ReadSessionData(TRUE)
+    /\ AcceptReplyEnvelope(TRUE)
 
 ReadRejectedSessionReply ==
     /\ state.sessionResult = "WaitingForReply"
-    /\ IF RequireSuccessfulReply THEN FailSessionRequest ELSE ReadSessionData(FALSE)
+    /\ IF RequireSuccessfulReply THEN FailSessionRequest ELSE AcceptReplyEnvelope(FALSE)
 
 ReadWrongIdReply ==
     /\ state.sessionResult = "WaitingForReply"
-    /\ IF MatchRequestId THEN UNCHANGED state ELSE ReadSessionData(FALSE)
+    /\ IF MatchRequestId THEN UNCHANGED state ELSE AcceptReplyEnvelope(FALSE)
 
 ReadWrongTypeReply ==
     /\ state.sessionResult = "WaitingForReply"
-    /\ IF MatchResponseType THEN UNCHANGED state ELSE ReadSessionData(FALSE)
+    /\ IF MatchResponseType THEN UNCHANGED state ELSE AcceptReplyEnvelope(FALSE)
 
 SessionRequestFailed ==
-    /\ state.sessionResult = "WaitingForReply"
+    /\ state.sessionResult \in {"Sending", "WaitingForReply", "Decoding"}
     /\ FailSessionRequest
 
-PublishHome ==
-    /\ state.viewModel = "Loading"
+DecodeSessionPayload ==
+    /\ state.sessionResult = "Decoding"
+    /\ state' = [state EXCEPT !.sessionResult = "Ready"]
+
+PublishSessionResult ==
     /\ state.sessionResult \in {"Ready", "Unavailable"}
     /\ state' = [state EXCEPT
                     !.sessionResult = "Read",
-                    !.viewModel = IF state.sessionResult = "Ready" /\ ~PublishSession
-                                  THEN "Loading"
-                                  ELSE state.sessionResult]
+                    !.sessionView = IF state.sessionResult = "Ready" /\ ~PublishSession
+                                    THEN "Loading"
+                                    ELSE state.sessionResult]
+
+HomeProjection ==
+    IF ObserveHostUnavailable /\ state.host = "Unavailable"
+    THEN "Unavailable"
+    ELSE state.sessionView
+
+PublishHome ==
+    /\ state.viewModel # HomeProjection
+    /\ state' = [state EXCEPT !.viewModel = HomeProjection]
 
 CollectHome ==
     /\ state.collectedHome # state.viewModel
@@ -144,8 +150,9 @@ ShowHome ==
     /\ state' = [state EXCEPT !.screen = HomeLabel]
 
 Done ==
-    /\ state.gateway = "Unavailable"
+    /\ state.host = "Unavailable"
     /\ state.sessionResult = "Read"
+    /\ state.viewModel = HomeProjection
     /\ state.collectedHome = state.viewModel
     /\ state.screen = HomeLabel
     /\ UNCHANGED state
@@ -157,28 +164,34 @@ Next ==
     \/ ReadInstallFailure
     \/ RejectPendingInstall
     \/ StartPiProcess
-    \/ ReadHostReady
+    \/ PublishPiRunning
+    \/ ReadNonRpcOutput
     \/ StartupFailed
-    \/ PublishPiReady
     \/ PiProcessExited
     \/ PublishPiUnavailable
     \/ RequestSession
-    \/ ReadGatewayFailure
-    \/ RejectPendingGateway
+    \/ WriteSessionRequest
+    \/ ReadHostFailure
+    \/ RejectPendingHost
     \/ ReadSuccessfulSessionReply
     \/ ReadRejectedSessionReply
     \/ ReadWrongIdReply
     \/ ReadWrongTypeReply
     \/ SessionRequestFailed
+    \/ DecodeSessionPayload
+    \/ PublishSessionResult
     \/ PublishHome
     \/ CollectHome
     \/ ShowHome
     \/ Done
 
 ScheduledSteps ==
-    /\ WF_state(PublishPiReady)
+    /\ WF_state(PublishPiRunning)
     /\ WF_state(RequestSession)
+    /\ WF_state(WriteSessionRequest)
     /\ WF_state(ReadSuccessfulSessionReply)
+    /\ WF_state(DecodeSessionPayload)
+    /\ WF_state(PublishSessionResult)
     /\ WF_state(PublishHome)
     /\ WF_state(CollectHome)
     /\ WF_state(ShowHome)
@@ -186,14 +199,16 @@ ScheduledSteps ==
 SessionWaitsForPi ==
     state.screen = "Ready" =>
         /\ state.installation = "Ready"
-        /\ state.hostReady
-        /\ state.validSessionId
         /\ state.replyConfirmed
 
 UnavailableFollowsFailure ==
     state.screen = "Unavailable" => state.actualFailure
 
 CompletedStartupLeadsToSession ==
-    (ScheduledSteps /\ <>state.hostReady /\ []~state.actualFailure)
+    (ScheduledSteps /\ <>(state.startup = "Launched") /\ []~state.actualFailure)
         => <> (state.screen = "Ready")
+
+HostUnavailableClearsHome ==
+    (WF_state(PublishHome) /\ WF_state(CollectHome) /\ WF_state(ShowHome))
+        => ((state.host = "Unavailable") ~> ([](state.screen = "Unavailable")))
 =============================================================================

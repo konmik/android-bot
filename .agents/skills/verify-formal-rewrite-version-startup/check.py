@@ -12,24 +12,36 @@ SKILL = Path(__file__).resolve().parent
 REPO = SKILL.parents[2]
 APP = REPO / "rewrite/src/main/kotlin/com/zoffl/mybot/app"
 GATEWAY = APP / "gateway/PiGateway.kt"
+PI_HOST = APP / "gateway/PiHost.kt"
+RPC_CONNECTION = APP / "gateway/PiRpcConnection.kt"
 HOME_VIEW_MODEL = APP / "ui/home/HomeViewModel.kt"
 HOME_SCREEN = APP / "ui/home/HomeScreen.kt"
 HOST = REPO / "rewrite/src/main/runtime/pi-host.mjs"
 MODEL = "PiSessionStartup"
 COMPLETION = "CompletedStartupLeadsToSession"
+HOST_EXIT = "HostUnavailableClearsHome"
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
-READY_CHECK = 'if (ready == """{"type":"ready"}""") Result.Success(Unit)'
-READY_SIGNAL = 'process.stdout.write(JSON.stringify({ type: "ready" }) + "\\n");'
-REPLY_MATCH = '.firstOrNull { it.type == "response" && it.id == requestId }'
-SESSION_DECODE = """val data = reply.data ?: return@withResponseTimeout Result.Failure("Pi did not return session state.")
-                val session = appJson.decodeFromJsonElement<PiSessionState>(data)"""
+REPLY_MATCH = 'if (reply.type != "response" || reply.id != requestId) continue'
+REPLY_DECODE = "appJson.decodeFromString(PiRpcPayload.serializer(responseSerializer), line).data"
 SESSION_DISPLAY = """is HomeState.Ready -> stringResource(
                         R.string.pi_session_details,
                         current.session.sessionId,
                         current.session.sessionName ?: stringResource(R.string.pi_session_unnamed),
                         current.session.sessionFile ?: stringResource(R.string.pi_session_in_memory),
                     )"""
+SOURCE_ANCHORS = (
+    (RPC_CONNECTION, "exchange(method)"),
+    (RPC_CONNECTION, "withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }"),
+    (RPC_CONNECTION, "host.writeLine(request).getOrElse { return Result.Failure(it) }"),
+    (RPC_CONNECTION, REPLY_DECODE),
+    (PI_HOST, "stdin.flush()"),
+    (PI_HOST, "mutableState.update { PiHostState.Unavailable(error) }"),
+    (GATEWAY, 'rpc.request<PiSessionState>("get_state")'),
+    (HOST, "await runRpcMode(runtime);"),
+    (HOME_VIEW_MODEL, "val session = pi.getSessionState()"),
+    (HOME_VIEW_MODEL, "combine(host.state, queryState, ::homeState)"),
+)
 
 
 @dataclass(frozen=True)
@@ -51,44 +63,52 @@ class SourceRule:
 
 RULES = (
     SourceRule(
-        "WaitForInstall", GATEWAY, "PiRuntimeState.Installing -> null",
+        "WaitForInstall", PI_HOST, "PiRuntimeState.Installing -> null",
         'PiRuntimeState.Installing -> Result.Failure("The Pi runtime is still installing.")',
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "WaitForGateway", GATEWAY, "val running = state.first { it != PiState.Starting }",
-        "val running = state.first()",
+        "WaitForHostState", RPC_CONNECTION, "val running = host.state.first { it != PiHostState.Starting }",
+        'val running = host.state.value.also {\n'
+        '            if (it == PiHostState.Starting) return Result.Failure("Pi is still starting.")\n'
+        '        }',
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "RequireNonblankSessionId", GATEWAY, "if (session.sessionId.isBlank())",
-        "if (session.sessionId.isEmpty())",
-        "SessionWaitsForPi",
+        "SkipNonRpcOutput", RPC_CONNECTION, "val reply = decodeReply(line) ?: continue",
+        'val reply = decodeReply(line) ?: return Result.Failure("Invalid Pi RPC output.")',
+        "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "MatchRequestId", GATEWAY, REPLY_MATCH,
-        '.firstOrNull { it.type == "response" }',
-        "SessionWaitsForPi", "it.id == requestId",
+        "MatchRequestId", RPC_CONNECTION, REPLY_MATCH,
+        'if (reply.type != "response") continue',
+        "SessionWaitsForPi", "reply.id != requestId",
     ),
     SourceRule(
-        "MatchResponseType", GATEWAY, REPLY_MATCH,
-        ".firstOrNull { it.id == requestId }",
-        "SessionWaitsForPi", 'it.type == "response"',
+        "MatchResponseType", RPC_CONNECTION, REPLY_MATCH,
+        "if (reply.id != requestId) continue",
+        "SessionWaitsForPi", 'reply.type != "response"',
     ),
     SourceRule(
-        "RequireSuccessfulReply", GATEWAY, "if (!reply.success)",
+        "RequireSuccessfulReply", RPC_CONNECTION, "if (!reply.success)",
         "if (false)",
         "SessionWaitsForPi",
     ),
     SourceRule(
-        "PublishGatewayReady", GATEWAY, "mutableState.update { PiState.Ready }",
-        "check(connection === active)",
+        "PublishHostRunning", PI_HOST, "mutableState.update { PiHostState.Running }",
+        "check(activeProcess != null)",
         COMPLETION,
     ),
     SourceRule(
         "PublishSession", HOME_VIEW_MODEL, "is Result.Success -> HomeState.Ready(session.value)",
         "is Result.Success -> HomeState.Loading",
         COMPLETION,
+    ),
+    SourceRule(
+        "ObserveHostUnavailable", HOME_VIEW_MODEL,
+        "): HomeState =\n    if (hostState is PiHostState.Unavailable) HomeState.Unavailable else queryState",
+        "): HomeState =\n    queryState",
+        HOST_EXIT,
     ),
     SourceRule(
         "RenderSession", HOME_SCREEN, SESSION_DISPLAY,
@@ -112,12 +132,7 @@ def tlc_jar():
 
 
 def source_flags(sources):
-    for file, expression in (
-        (GATEWAY, READY_CHECK),
-        (GATEWAY, SESSION_DECODE),
-        (HOST, READY_SIGNAL),
-        (HOME_VIEW_MODEL, "val session = pi.getSessionState()"),
-    ):
+    for file, expression in SOURCE_ANCHORS:
         if sources[file].count(expression) != 1:
             raise SystemExit(f"Review {file.relative_to(REPO)} and update the startup model.")
     return {rule.flag: rule.enabled(sources[rule.file]) for rule in RULES}
@@ -128,10 +143,13 @@ def run_model(sources, scratch, temporal_check=None):
     flags = source_flags(sources)
     config = (SKILL / f"{MODEL}.cfg").read_text(encoding="utf-8")
     if temporal_check:
-        directives = (line.split() for line in config.splitlines())
-        properties = [parts for parts in directives if parts and parts[0] in {"PROPERTY", "PROPERTIES"}]
-        if properties != [["PROPERTY", temporal_check]]:
-            raise SystemExit(f"The mutation run must check {temporal_check} as its sole temporal property.")
+        target = f"PROPERTY {temporal_check}"
+        lines = config.splitlines(keepends=True)
+        if sum(line.strip() == target for line in lines) != 1:
+            raise SystemExit(f"Set {target} exactly once in the checked-in model config.")
+        config = "".join(
+            line for line in lines if not line.lstrip().startswith("PROPERTY ") or line.strip() == target
+        )
     for flag, enabled in flags.items():
         assignment = f"{flag} = TRUE"
         if config.count(assignment) != 1:
@@ -155,7 +173,7 @@ def check_mutation(rule, sources, scratch):
         raise SystemExit(f"The {rule.flag} mutation needs exactly one matching source block.")
     mutated = scratch / rule.file.name
     mutated.write_text(sources[rule.file].replace(rule.original, rule.mutation), encoding="utf-8")
-    temporal = rule.property == COMPLETION
+    temporal = rule.property in {COMPLETION, HOST_EXIT}
     result = run_model(
         {**sources, rule.file: mutated.read_text(encoding="utf-8")},
         scratch,
@@ -175,7 +193,8 @@ def main():
     parser = argparse.ArgumentParser(description="Check when Home shows the Pi startup session.")
     parser.add_argument("--mutate", action="store_true", help="Check scratch mutations of Kotlin source.")
     options = parser.parse_args()
-    sources = {file: file.read_text(encoding="utf-8") for file in {HOST, *(rule.file for rule in RULES)}}
+    files = {file for file, _ in SOURCE_ANCHORS} | {rule.file for rule in RULES}
+    sources = {file: file.read_text(encoding="utf-8") for file in files}
     with tempfile.TemporaryDirectory(prefix="pi-session-startup-") as directory:
         scratch = Path(directory)
         if options.mutate:
