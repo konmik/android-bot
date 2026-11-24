@@ -61,10 +61,8 @@ class PiRpcConnection(private val host: PiHost) {
     private suspend fun exchange(method: String): Result<String, String> {
         val requestId = UUID.randomUUID().toString()
         val request = appJson.encodeToString(PiRpcCommand(requestId, method))
-        val result = withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }
-        if (result != null) return result
-        host.stop()
-        return Result.Failure("Pi did not reply in time.")
+        return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }
+            ?: Result.Failure("Pi did not reply in time.")
     }
 
     private suspend fun sendAndReadReply(requestId: String, request: String): Result<String, String> {

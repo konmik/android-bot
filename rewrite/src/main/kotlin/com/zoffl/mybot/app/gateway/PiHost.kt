@@ -32,8 +32,6 @@ class PiHost(
     private val scope = CoroutineScope(dispatchers.io)
     private val outgoing = Channel<String>()
     private val incoming = Channel<String>(Channel.BUFFERED)
-    @Volatile
-    private var activeProcess: Process? = null
     private val mutableState = MutableStateFlow<PiHostState>(PiHostState.Starting)
     val state = mutableState.asStateFlow()
 
@@ -55,10 +53,6 @@ class PiHost(
     suspend fun readLine(): Result<String, String> {
         val line = incoming.receiveCatching().getOrNull()
         return if (line == null) Result.Failure("Pi closed its output.") else Result.Success(line)
-    }
-
-    fun stop() {
-        activeProcess?.destroyForcibly()
     }
 
     private suspend fun runPiUntilExit(): Result<Unit, String> {
@@ -113,11 +107,9 @@ class PiHost(
             }
         }
         try {
-            activeProcess = process
             mutableState.update { PiHostState.Running }
             runInterruptible { process.waitFor() }
         } finally {
-            activeProcess = null
             try {
                 if (process.isAlive) process.destroyForcibly()
             } finally {
