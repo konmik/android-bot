@@ -82,8 +82,10 @@ def callback_type(items, matching, start, stop):
 
 def check(root, *, module=None):
     config = load(root, 'namespace', 'uiPackage', module=module)
-    ui = config['uiPackage']
-    namespace = config['namespace']
+    module_configs = {
+        name: load(root, 'namespace', 'uiPackage', module=name)
+        for name in config.get('modules', {})
+    } if module is None else {}
     paths = source_files(root, module, include_tests=False)
     models = {path: source_model(path) for path in paths}
     declarations = {}
@@ -141,6 +143,9 @@ def check(root, *, module=None):
 
     errors = []
     for path, (text, items, matching, package, imports, ignored) in models.items():
+        path_config = module_configs.get(path.relative_to(root).parts[0], config)
+        ui = path_config['uiPackage']
+        namespace = path_config['namespace']
         is_shared_state = package not in screen_packages and any(name.rsplit('.', 1)[-1].endswith('State') for name, _, _ in type_declarations(items, matching, package, imports))
         is_host = any((value == 'NavDisplay' or imports.get(value) == 'androidx.navigation3.ui.NavDisplay') and index + 1 < len(items) and items[index + 1][0] in ('(', '{') for index, (value, _) in enumerate(items))
         is_activity = any(parent in {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'} for name, parents, _ in type_declarations(items, matching, package, imports) for parent in parents)

@@ -6,7 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.MaterialTheme
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.zoffl.mybot.app.ui.home.HomeScreen
+import com.zoffl.mybot.app.ui.AppNavigation
 import com.zoffl.mybot.app.ui.theme.systemColorScheme
 
 class MainActivity : ComponentActivity() {
@@ -16,7 +16,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = systemColorScheme()) {
-                HomeScreen()
+                AppNavigation()
             }
         }
     }

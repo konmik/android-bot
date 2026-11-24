@@ -23,8 +23,8 @@ class ConfigurationTest(unittest.TestCase):
                   atomicWriter='org.example.app.persistence.persistAtomically',
                   componentFactory='org.example.app.wiring.EntryFactory')
 
-    def source(self, root, name, text):
-        path = root / 'app/src/main/kotlin' / name
+    def source(self, root, name, text, *, module='app'):
+        path = root / module / 'src/main/kotlin' / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8')
         return path
@@ -55,6 +55,21 @@ class ConfigurationTest(unittest.TestCase):
             self.source(root, 'GlobalData.kt', 'package org.example.app.presentation\nclass GlobalData')
             self.source(root, 'Host.kt', 'package org.example.app.presentation\n'
                         'fun App(service: GlobalData) { NavDisplay {} }')
+            self.assertTrue(any('domain dependency' in error for error in screens(root)))
+
+    def test_repository_screen_check_uses_module_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root, modules={'rewrite': {'namespace': 'org.example.rewrite', 'uiPackage': 'org.example.rewrite.ui'}})
+            self.source(root, 'HomeScreen.kt', 'package org.example.rewrite.ui.home\n'
+                        'import androidx.compose.runtime.Composable\n@Composable fun HomeScreen() {}', module='rewrite')
+            host = ('package org.example.rewrite.ui\nimport org.example.rewrite.ui.home.HomeScreen\n'
+                    'fun App() { NavDisplay { HomeScreen() } }')
+            path = self.source(root, 'App.kt', host, module='rewrite')
+            self.assertEqual([], screens(root))
+            self.source(root, 'Service.kt', 'package org.example.rewrite.work\nclass Service', module='rewrite')
+            path.write_text(host.replace('fun App()', 'import org.example.rewrite.work.Service\nfun App(service: Service)'),
+                            encoding='utf-8')
             self.assertTrue(any('domain dependency' in error for error in screens(root)))
 
     def test_result_and_atomic_owner_names_are_configurable(self):
