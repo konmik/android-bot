@@ -1,4 +1,4 @@
-package com.zoffl.mybot.rewrite.ui.theme
+package com.zoffl.mybot.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -7,7 +7,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.colorResource
-import com.zoffl.mybot.rewrite.R
+import com.zoffl.mybot.app.R
 
 @Composable
 fun systemColorScheme(): ColorScheme {

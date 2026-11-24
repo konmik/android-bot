@@ -1,0 +1,35 @@
+package com.zoffl.mybot.app.gateway
+
+import android.app.Application
+import java.io.File
+
+data class ProotInvocation(val arguments: List<String>, val environment: Map<String, String>)
+
+fun piHostInvocation(app: Application, root: File, temporaryDirectory: File): ProotInvocation {
+    val native = app.applicationInfo.nativeLibraryDir
+    val environment = mutableMapOf(
+        "LD_LIBRARY_PATH" to native,
+        "PROOT_LOADER" to "$native/libproot_loader.so",
+        "PROOT_TMP_DIR" to temporaryDirectory.absolutePath,
+        "HOME" to "/tmp",
+        "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+        "TMPDIR" to "/tmp",
+        "SHELL" to "/bin/bash",
+        "LANG" to "C.UTF-8",
+    )
+    if (File(native, "libproot_loader32.so").isFile) {
+        environment["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
+    }
+    val arguments = buildList {
+        addAll(listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath))
+        for (mount in listOf("/dev", "/proc", "/sys", "${temporaryDirectory.absolutePath}:/tmp")) {
+            addAll(listOf("-b", mount))
+        }
+        addAll(listOf("-w", "/workspace", "/usr/bin/env"))
+        for (key in environment.keys.filter { it.startsWith("PROOT_") || it == "LD_LIBRARY_PATH" }) {
+            addAll(listOf("-u", key))
+        }
+        addAll(listOf("/usr/local/bin/node", "/opt/mybot/pi-host.mjs"))
+    }
+    return ProotInvocation(arguments, environment)
+}

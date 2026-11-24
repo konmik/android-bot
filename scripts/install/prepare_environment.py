@@ -123,14 +123,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app-name", required=True)
     parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--runtime-entry", type=Path)
     args = parser.parse_args()
     if not args.app_name.strip():
         parser.error("--app-name must not be empty")
     variables = MappingProxyType({"APP_NAME": args.app_name})
     output = args.output.resolve()
-    build = (ROOT / "androidApp/build").resolve()
-    if output == build or not output.is_relative_to(build):
-        raise ValueError("Environment output must be inside androidApp/build")
+    builds = [(ROOT / path).resolve() for path in ("androidApp/build", "rewrite/build")]
+    if not any(output != build and output.is_relative_to(build) for build in builds):
+        raise ValueError("Environment output must be inside androidApp/build or rewrite/build")
     manifest_path = CACHE / "environment.json"
     if not manifest_path.exists():
         raise ValueError("Run ./install.ps1 before building the app")
@@ -183,6 +184,8 @@ def main():
         if path.suffix != ".mjs":
             continue
         common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+    if entry := args.runtime_entry:
+        common["opt/mybot/" + entry.name] = ("file", 0o644, entry.read_bytes())
     bundle_metadata = json.loads((bundles / "bundles.json").read_text())
     for package in bundle_metadata["packages"]:
         link = "opt/pi/node_modules/" + package["name"]

@@ -1,10 +1,89 @@
+import com.android.build.api.variant.HasUnitTestBuilder
+import groovy.json.JsonSlurper
+
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)
+}
+
+val runtimeDirectory = layout.buildDirectory.dir("generated/environment")
+val runtimeAssets = runtimeDirectory.map { it.dir("assets") }
+val runtimeLibraries = runtimeDirectory.map { it.dir("jniLibs") }
+val runtimeManifest = rootProject.layout.buildDirectory.file("dependencies/environment.json")
+val repository = rootProject.layout.projectDirectory
+val installScripts = repository.dir("scripts/install")
+val piHostScript = layout.projectDirectory.file("src/main/runtime/pi-host.mjs")
+val appName = rootProject.name
+val runtimeDependencies = providers.fileContents(runtimeManifest).asText
+    .map(RuntimeDependencyFiles(repository))
+    .orElse(emptyList())
+
+val prepareEnvironment = tasks.register<Exec>("prepareEnvironment") {
+    commandLine(
+        "python",
+        installScripts.file("prepare_environment.py").asFile,
+        "--app-name", appName,
+        "--output", runtimeDirectory.get().asFile,
+        "--runtime-entry", piHostScript.asFile,
+    )
+
+    inputs.property("appName", appName)
+    inputs.file(piHostScript)
+    inputs.files(installScripts.asFileTree.matching {
+        include(
+            "prepare_environment.py",
+            "environment_inputs.py",
+            "acquire_environment.py",
+            "bundle_runtime.mjs",
+            "environment.json",
+            "dependencies/*.json",
+            "dependencies/*.yaml",
+        )
+    })
+    inputs.file(runtimeManifest).optional()
+    inputs.files(runtimeDependencies)
+    inputs.dir(repository.dir("scripts/runtime/environment"))
+    inputs.dir(repository.dir("agent"))
+
+    outputs.dir(runtimeAssets)
+    outputs.dir(runtimeLibraries)
+}
+
+tasks.named("preBuild") {
+    dependsOn(prepareEnvironment)
+}
+
+val checkSourceNames = tasks.register<Exec>("checkSourceNames") {
+    group = "verification"
+    description = "Rejects the temporary module name in Android source."
+    val moduleRoot = layout.projectDirectory
+    commandLine("python", moduleRoot.file("check_source_names.py").asFile, "--root", moduleRoot.asFile)
+}
+
+val checkComponentArchitecture = tasks.register<Exec>("checkComponentArchitecture") {
+    group = "verification"
+    description = "Checks coroutine result types and JSON construction in Android source."
+    val moduleRoot = layout.projectDirectory
+    commandLine("python", moduleRoot.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
+}
+
+tasks.matching { it.name == "check" || it.name.startsWith("lint") }.configureEach {
+    dependsOn(checkSourceNames, checkComponentArchitecture)
 }
 
 android {
-    namespace = "com.zoffl.mybot.rewrite"
+    sourceSets.getByName("main") {
+        assets.directories.add(runtimeAssets.get().asFile.absolutePath)
+        jniLibs.directories.add(runtimeLibraries.get().asFile.absolutePath)
+    }
+
+    packaging.jniLibs {
+        useLegacyPackaging = true
+        keepDebugSymbols += "**/*.so"
+    }
+
+    namespace = "com.zoffl.mybot.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
@@ -20,6 +99,17 @@ android {
         compose = true
         resValues = true
     }
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+}
+
+androidComponents {
+    beforeVariants(selector().withBuildType("release")) { variant ->
+        val unitTests: HasUnitTestBuilder = variant
+        unitTests.enableUnitTest = true
+    }
 }
 
 dependencies {
@@ -27,4 +117,24 @@ dependencies {
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
+    implementation(libs.androidx.lifecycle.runtimeCompose)
+    implementation(libs.koin.android)
+    implementation(libs.koin.compose.viewmodel)
+    implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
+}
+
+private class RuntimeDependencyFiles(private val repository: Directory) : Transformer<List<File>, String> {
+    override fun transform(manifest: String): List<File> =
+        paths(JsonSlurper().parseText(manifest)).map { repository.file(it).asFile }.toList()
+
+    private fun paths(value: Any?): Sequence<String> = when (value) {
+        is Map<*, *> -> {
+            val path = value["path"]
+            if (path is String && value["sha256"] is String) sequenceOf(path)
+            else value.values.asSequence().flatMap(::paths)
+        }
+        is List<*> -> value.asSequence().flatMap(::paths)
+        else -> emptySequence()
+    }
 }

@@ -1,0 +1,5 @@
+<resources>
+    <string name="pi_version_loading">Loading Pi version</string>
+    <string name="pi_version">Pi %1$s</string>
+    <string name="pi_version_unavailable">Could not read the Pi version</string>
+</resources>

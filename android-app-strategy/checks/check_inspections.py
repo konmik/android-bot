@@ -217,7 +217,8 @@ def inspect(podman, image, root, output, cache_key):
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            "exec /opt/idea/bin/qodana --config android-app-strategy/inspections/qodana.yaml"
+            "exec /opt/idea/bin/qodana --config android-app-strategy/inspections/qodana.yaml "
+            "--baseline rewrite/qodana-baseline.sarif.json"
         )
         scan = subprocess.run([
             *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
@@ -243,6 +244,8 @@ def inspect(podman, image, root, output, cache_key):
             ):
                 raise RuntimeError("Qodana did not complete the inspections successfully.")
             for result in analysis.get("results", []):
+                if result.get("baselineState") == "unchanged":
+                    continue
                 level = result.get("level", "warning")
                 counts[level] += 1
                 if level == "error":

@@ -1,0 +1,173 @@
+{
+  "$schema": "https://raw.githubusercontent.com/schemastore/schemastore/master/src/schemas/json/sarif-2.1.0-rtm.5.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "QDJVM",
+          "version": "262.12091"
+        }
+      },
+      "originalUriBaseIds": {
+        "SRCROOT": {
+          "description": {
+            "text": "The subdirectory within the project that was analyzed (--project-dir qodana CLI parameter)"
+          }
+        }
+      },
+      "results": [
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"map\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 10,
+                  "startColumn": 35
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "c7222e7fc258fb1e",
+            "equalIndicator/v1": "7fbeb2740be0a1ea2f6e5019eb1bf358d1ebbf3255ea0db254cba1be0e1d1db8"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"flatMap\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 15,
+                  "startColumn": 35
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "2c92501803637f0d",
+            "equalIndicator/v1": "0579ee30f2d31eaf92d01d2a6836b464fd8d83d68a889c1bb8cc222943149be1"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"mapFailure\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 21,
+                  "startColumn": 35
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "ab837f97512ebe1b",
+            "equalIndicator/v1": "993251d5a85fd2c8d8c5f1f1d418572325194c9396651988b4b0d47f5dd045f4"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"fold\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 26,
+                  "startColumn": 35
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "b00c455b25de7551",
+            "equalIndicator/v1": "5cc13e365eebdff9f72e30dad4f0ab5459029b9833ce98b49ae007b9673a3889"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"handleFailure\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 36,
+                  "startColumn": 32
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "53cf05dc3c5ff888",
+            "equalIndicator/v1": "27677189d024b10aecd0bbc7590bb5cfcf395fbe19933ecac06d64e72ea3a76f"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
+            "text": "Function \"captureResult\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 48,
+                  "startColumn": 16
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "2ca8424150d2bb28",
+            "equalIndicator/v1": "e923233f374f5c888f69678ce36fa5cca0cca495a2b257c5e2ecf90ae79ad463"
+          }
+        }
+      ]
+    }
+  ]
+}
