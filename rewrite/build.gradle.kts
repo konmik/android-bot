@@ -63,7 +63,7 @@ val checkSourceNames = tasks.register<Exec>("checkSourceNames") {
 
 val checkComponentArchitecture = tasks.register<Exec>("checkComponentArchitecture") {
     group = "verification"
-    description = "Checks coroutine result types and JSON construction in Android source."
+    description = "Checks coroutine result types, IO dispatcher access, and JSON construction in Android source."
     val moduleRoot = layout.projectDirectory
     commandLine("python", moduleRoot.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
 }

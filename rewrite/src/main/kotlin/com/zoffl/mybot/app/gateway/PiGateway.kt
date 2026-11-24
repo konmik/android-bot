@@ -1,6 +1,7 @@
 package com.zoffl.mybot.app.gateway
 
 import android.app.Application
+import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.appJson
 import com.zoffl.mybot.app.util.captureResult
@@ -11,7 +12,6 @@ import java.io.Writer
 import java.nio.file.Files
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,8 +46,9 @@ sealed interface PiState {
 class PiGateway(
     private val app: Application,
     private val installer: PiRuntimeInstaller,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(Dispatchers.IO)
+    private val scope = CoroutineScope(dispatchers.io)
     private val mutableState = MutableStateFlow<PiState>(PiState.Starting)
     val state = mutableState.asStateFlow()
 

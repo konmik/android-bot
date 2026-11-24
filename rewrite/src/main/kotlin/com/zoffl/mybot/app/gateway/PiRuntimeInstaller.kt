@@ -3,6 +3,7 @@ package com.zoffl.mybot.app.gateway
 import android.app.Application
 import android.os.Build
 import android.system.Os
+import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.appJson
 import com.zoffl.mybot.app.util.captureResult
@@ -17,7 +18,6 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -70,8 +70,11 @@ sealed interface PiRuntimeState {
     data class Failed(val error: String) : PiRuntimeState
 }
 
-class PiRuntimeInstaller(private val app: Application) {
-    private val installationScope = CoroutineScope(Dispatchers.IO)
+class PiRuntimeInstaller(
+    private val app: Application,
+    dispatchers: AppDispatchers,
+) {
+    private val installationScope = CoroutineScope(dispatchers.io)
     private val mutableState = MutableStateFlow<PiRuntimeState>(PiRuntimeState.Installing)
     val state = mutableState.asStateFlow()
 

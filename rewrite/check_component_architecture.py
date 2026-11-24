@@ -11,9 +11,12 @@ from check_fqn import IDENTIFIER, headers
 SOURCE_SUFFIXES = {'.java', '.kt', '.kts'}
 DEFERRED_TYPES = {'CompletableDeferred', 'Deferred'}
 COROUTINE_ASYNC = {'kotlinx.coroutines.async', 'kotlinx.coroutines.BuildersKt.async'}
+DISPATCHERS = 'kotlinx.coroutines.Dispatchers'
 JSON_FACTORIES = {'kotlinx.serialization.json.Json', 'kotlinx.serialization.json.JsonKt.Json'}
+APP_DISPATCHERS = 'src/main/kotlin/com/zoffl/mybot/app/util/AppDispatchers.kt'
 SHARED_JSON = 'src/main/kotlin/com/zoffl/mybot/app/util/AppJson.kt'
 DEFERRED_MESSAGE = 'Use suspend operations and StateFlow instead of Deferred.'
+DISPATCHERS_MESSAGE = 'Inject AppDispatchers and use its io dispatcher.'
 JSON_MESSAGE = 'Use the shared appJson instance.'
 
 
@@ -37,7 +40,7 @@ def json_construction(values, start, end):
     return end < len(values) and values[end] in {'(', '{'}
 
 
-def violations(text, kotlin, shared_initializer):
+def violations(text, kotlin, shared_initializer, dispatcher_owner):
     items = list(tokens(text, templates=kotlin, nested_comments=kotlin))
     values = [value.strip('`') for value, _ in items]
     package, imports, headers_indices, _ = headers(items)
@@ -49,12 +52,25 @@ def violations(text, kotlin, shared_initializer):
     if (wildcard or package == 'kotlinx.coroutines') and 'async' not in imports:
         async_names.add('async')
 
+    dispatcher_names = {alias for alias, name in imports.items() if name == DISPATCHERS}
+    if (wildcard or package == 'kotlinx.coroutines') and 'Dispatchers' not in imports:
+        dispatcher_names.add('Dispatchers')
+
     json_names = {alias for alias, name in imports.items() if name in JSON_FACTORIES}
     if 'Json' not in imports:
         json_names.add('Json')
 
     for index, (token, offset) in enumerate(items):
         name = token.strip('`')
+        if not dispatcher_owner and name in {'IO', 'getIO'}:
+            separator = index - 1
+            if values[index - 2:index] in (['?', '.'], [':', ':']):
+                separator -= 1
+            if separator > 0 and values[separator:index] in (['.'], ['?', '.'], [':', ':']):
+                start = qualified_start(values, separator - 1)
+                receiver = ''.join(values[start:separator])
+                if receiver == DISPATCHERS or receiver in dispatcher_names:
+                    yield offset, DISPATCHERS_MESSAGE
         if name in DEFERRED_TYPES:
             yield offset, DEFERRED_MESSAGE
         elif name in {'async', 'Json'} or name in async_names or name in json_names:
@@ -78,7 +94,7 @@ def check(root):
         relative = path.relative_to(root).as_posix()
         text = path.read_text(encoding='utf-8')
         kotlin = path.suffix.lower() != '.java'
-        for offset, message in violations(text, kotlin, relative == SHARED_JSON):
+        for offset, message in violations(text, kotlin, relative == SHARED_JSON, relative == APP_DISPATCHERS):
             line = text.count('\n', 0, offset) + 1
             column = offset - text.rfind('\n', 0, offset)
             yield f'{relative}:{line}:{column}: {message}'
