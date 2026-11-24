@@ -17,12 +17,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.contentColorFor
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,8 +41,6 @@ fun ChatUiState.ChatTopBar(
     onClear: () -> Unit,
 ) {
     val state = topBar
-    val shape = RoundedCornerShape(8.dp)
-    val container = MaterialTheme.colorScheme.surfaceContainer
     val background = MaterialTheme.colorScheme.background
     val subtitleStyle = MaterialTheme.typography.bodySmall
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -50,12 +53,10 @@ fun ChatUiState.ChatTopBar(
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
+            ChatTopBarButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
             }
             Column(Modifier.weight(1f)) {
                 Text(
@@ -89,22 +90,47 @@ fun ChatUiState.ChatTopBar(
                 }
             }
             if (history.phase == ChatPhase.Responding) {
-                Surface(shape = shape, color = MaterialTheme.colorScheme.errorContainer, shadowElevation = 2.dp) {
-                    IconButton(onClick = onStop, enabled = canStopChat(), modifier = Modifier.size(48.dp),
-                        colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.onErrorContainer)) {
-                        Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
-                    }
+                ChatTopBarButton(
+                    onClick = onStop,
+                    enabled = canStopChat(),
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                ) {
+                    Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
                 }
             } else {
-                Surface(shape = shape, color = container, shadowElevation = 2.dp) {
-                    IconButton(onClick = onClear, enabled = canClearChat(), modifier = Modifier.size(48.dp)) {
-                        Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
-                    }
+                ChatTopBarButton(onClick = onClear, enabled = canClearChat()) {
+                    Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
                 }
             }
         }
         val banner = context.openingError ?: requests.error ?: context.scheduledRuns.takeIf { it > 0 }
             ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
         banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    }
+}
+
+@Composable
+private fun ChatTopBarButton(
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    content: @Composable () -> Unit,
+) {
+    val shape = RoundedCornerShape(8.dp)
+    CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .size(40.dp)
+                .shadow(2.dp, shape, clip = false),
+            enabled = enabled,
+            shape = shape,
+            colors = IconButtonDefaults.iconButtonColors(
+                containerColor = containerColor,
+                disabledContainerColor = containerColor,
+            ),
+            content = content,
+        )
     }
 }
