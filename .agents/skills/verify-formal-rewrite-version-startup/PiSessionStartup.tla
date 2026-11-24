@@ -1,7 +1,8 @@
 --------------------------- MODULE PiSessionStartup ---------------------------
 CONSTANTS WaitForInstall, WaitForHostState, SkipNonRpcOutput,
           MatchRequestId, MatchResponseType, RequireSuccessfulReply,
-          PublishHostRunning, PublishSession, ObserveHostUnavailable, RenderSession
+          KeepHostOnTimeout, PublishHostRunning, PublishSession,
+          ObserveHostUnavailable, RenderSession
 VARIABLE state
 
 Init ==
@@ -9,6 +10,10 @@ Init ==
              startup |-> "WaitingForInstall",
              replyConfirmed |-> FALSE,
              actualFailure |-> FALSE,
+             requestTimedOut |-> FALSE,
+             timeoutRequestedStop |-> FALSE,
+             lateReply |-> "None",
+             nextRequest |-> "Idle",
              host |-> "Starting",
              sessionResult |-> "Waiting",
              sessionView |-> "Loading",
@@ -115,6 +120,42 @@ SessionRequestFailed ==
     /\ state.sessionResult \in {"Sending", "WaitingForReply", "Decoding"}
     /\ FailSessionRequest
 
+SessionRequestTimedOut ==
+    /\ state.sessionResult \in {"Sending", "WaitingForReply"}
+    /\ state' = [state EXCEPT
+                    !.sessionResult = "Unavailable",
+                    !.actualFailure = TRUE,
+                    !.requestTimedOut = TRUE,
+                    !.timeoutRequestedStop = ~KeepHostOnTimeout,
+                    !.startup = IF ~KeepHostOnTimeout /\ state.startup = "Running"
+                                THEN "Finished" ELSE state.startup,
+                    !.lateReply = IF state.sessionResult = "WaitingForReply"
+                                  THEN "Pending" ELSE "None"]
+
+ArriveLateReply ==
+    /\ state.lateReply = "Pending"
+    /\ state' = [state EXCEPT !.lateReply = "Buffered"]
+
+StartNextRequest ==
+    /\ state.requestTimedOut
+    /\ state.startup = "Running"
+    /\ state.nextRequest = "Idle"
+    /\ state' = [state EXCEPT !.nextRequest = "WaitingForReply"]
+
+ReadLateReply ==
+    /\ state.nextRequest = "WaitingForReply"
+    /\ state.lateReply = "Buffered"
+    /\ IF MatchRequestId
+       THEN state' = [state EXCEPT !.lateReply = "Ignored"]
+       ELSE state' = [state EXCEPT !.lateReply = "Accepted", !.nextRequest = "Ready"]
+
+FinishNextRequest ==
+    /\ state.nextRequest = "WaitingForReply"
+    /\ \/ /\ state.startup = "Running"
+          /\ state.lateReply # "Buffered"
+          /\ state' = [state EXCEPT !.nextRequest = "Ready"]
+       \/ state' = [state EXCEPT !.nextRequest = "Unavailable"]
+
 DecodeSessionPayload ==
     /\ state.sessionResult = "Decoding"
     /\ state' = [state EXCEPT !.sessionResult = "Ready"]
@@ -178,6 +219,11 @@ Next ==
     \/ ReadWrongIdReply
     \/ ReadWrongTypeReply
     \/ SessionRequestFailed
+    \/ SessionRequestTimedOut
+    \/ ArriveLateReply
+    \/ StartNextRequest
+    \/ ReadLateReply
+    \/ FinishNextRequest
     \/ DecodeSessionPayload
     \/ PublishSessionResult
     \/ PublishHome
@@ -203,6 +249,15 @@ SessionWaitsForPi ==
 
 UnavailableFollowsFailure ==
     state.screen = "Unavailable" => state.actualFailure
+
+TimeoutKeepsPiAlive == ~state.timeoutRequestedStop
+
+LateRepliesAreIgnored ==
+    /\ state.lateReply # "Accepted"
+    /\ state.requestTimedOut =>
+        /\ state.sessionResult \in {"Unavailable", "Read"}
+        /\ state.sessionView # "Ready"
+        /\ state.screen # "Ready"
 
 CompletedStartupLeadsToSession ==
     (ScheduledSteps /\ <>(state.startup = "Launched") /\ []~state.actualFailure)

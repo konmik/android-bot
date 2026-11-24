@@ -21,12 +21,14 @@ Use `/statechart` with [the model](PiSessionStartup.tla) and [the config](PiSess
 
 - `SessionWaitsForPi`. Home shows session details only after installation succeeds and a successful `get_state` response with the matching ID decodes into session state.
 - `UnavailableFollowsFailure`. Home shows unavailable only after an installation, startup, or query failure, or after the Pi process exits.
+- `TimeoutKeepsPiAlive`. A `get_state` timeout fails the request without stopping Pi. Pi can still exit independently.
+- `LateRepliesAreIgnored`. A late reply cannot change the timed-out result or complete a later request with a different ID.
 - `CompletedStartupLeadsToSession`. Once the Pi process launches, Home eventually shows session details if the modeled host, RPC, and UI steps are scheduled and no failure occurs.
 - `HostUnavailableClearsHome`. When the host publishes `Unavailable`, Home eventually shows unavailable and stays there. A late successful reply cannot restore the session details.
 
-The model covers one installation, one Pi process launch, one session query, and one active Home screen. The host publishes `Running` after launching the process. The RPC connection can start `get_state` at that point. The model separates starting the request, writing it, accepting a matching reply, and decoding its payload.
+The model covers one installation, one Pi process launch, and one active Home screen. It explores the initial `get_state` query and up to one later request after a timeout. The host publishes `Running` after launch. The model separates starting the query, writing it, accepting a matching reply, and decoding its payload.
 
-The model abstracts pipe errors, timeouts, and payload decoding as outcomes. Mutation cases include malformed output and rejected or unrelated replies carrying decodable data. A blank session ID can decode successfully. Home combines the one query result with the host's current state. Review pipe cancellation, timeout enforcement, serialization, and Android scheduling in the source.
+The model treats a timeout as an event during the write or reply wait. A reply to a sent request can remain buffered until a later request reads it. The model assumes distinct request IDs and represents pipe errors and payload decoding as outcomes. The timeout mutation restores the old host stop call. The ID mutation lets the later request accept the expired reply. Home combines its initial query result with the host's current state. Review pipe cancellation, timeout timing, serialization, and Android scheduling in the source.
 
 ## Coverage
 

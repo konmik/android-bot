@@ -20,10 +20,15 @@ HOST = REPO / "rewrite/src/main/runtime/pi-host.mjs"
 MODEL = "PiSessionStartup"
 COMPLETION = "CompletedStartupLeadsToSession"
 HOST_EXIT = "HostUnavailableClearsHome"
+TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT}
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 REPLY_MATCH = 'if (reply.type != "response" || reply.id != requestId) continue'
 REPLY_DECODE = "appJson.decodeFromString(PiRpcPayload.serializer(responseSerializer), line).data"
+TIMEOUT_RESULT = (
+    'return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }\n'
+    '            ?: Result.Failure("Pi did not reply in time.")'
+)
 SESSION_DISPLAY = """is HomeState.Ready -> stringResource(
                         R.string.pi_session_details,
                         current.session.sessionId,
@@ -32,7 +37,7 @@ SESSION_DISPLAY = """is HomeState.Ready -> stringResource(
                     )"""
 SOURCE_ANCHORS = (
     (RPC_CONNECTION, "exchange(method)"),
-    (RPC_CONNECTION, "withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }"),
+    (RPC_CONNECTION, "val requestId = UUID.randomUUID().toString()"),
     (RPC_CONNECTION, "host.writeLine(request).getOrElse { return Result.Failure(it) }"),
     (RPC_CONNECTION, REPLY_DECODE),
     (PI_HOST, "stdin.flush()"),
@@ -82,7 +87,7 @@ RULES = (
     SourceRule(
         "MatchRequestId", RPC_CONNECTION, REPLY_MATCH,
         'if (reply.type != "response") continue',
-        "SessionWaitsForPi", "reply.id != requestId",
+        "LateRepliesAreIgnored", "reply.id != requestId",
     ),
     SourceRule(
         "MatchResponseType", RPC_CONNECTION, REPLY_MATCH,
@@ -95,8 +100,17 @@ RULES = (
         "SessionWaitsForPi",
     ),
     SourceRule(
+        "KeepHostOnTimeout", RPC_CONNECTION, TIMEOUT_RESULT,
+        'return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }\n'
+        '            ?: run {\n'
+        '                host.stop()\n'
+        '                Result.Failure("Pi did not reply in time.")\n'
+        '            }',
+        "TimeoutKeepsPiAlive",
+    ),
+    SourceRule(
         "PublishHostRunning", PI_HOST, "mutableState.update { PiHostState.Running }",
-        "check(activeProcess != null)",
+        "mutableState.update { PiHostState.Starting }",
         COMPLETION,
     ),
     SourceRule(
@@ -138,17 +152,19 @@ def source_flags(sources):
     return {rule.flag: rule.enabled(sources[rule.file]) for rule in RULES}
 
 
-def run_model(sources, scratch, temporal_check=None):
+def run_model(sources, scratch, property_name=None):
     scratch = Path(tempfile.mkdtemp(prefix="tlc-", dir=scratch))
     flags = source_flags(sources)
     config = (SKILL / f"{MODEL}.cfg").read_text(encoding="utf-8")
-    if temporal_check:
-        target = f"PROPERTY {temporal_check}"
+    if property_name:
+        directive = "PROPERTY" if property_name in TEMPORAL_PROPERTIES else "INVARIANT"
+        target = f"{directive} {property_name}"
         lines = config.splitlines(keepends=True)
         if sum(line.strip() == target for line in lines) != 1:
             raise SystemExit(f"Set {target} exactly once in the checked-in model config.")
         config = "".join(
-            line for line in lines if not line.lstrip().startswith("PROPERTY ") or line.strip() == target
+            line for line in lines
+            if not line.lstrip().startswith(("INVARIANT ", "PROPERTY ")) or line.strip() == target
         )
     for flag, enabled in flags.items():
         assignment = f"{flag} = TRUE"
@@ -173,13 +189,12 @@ def check_mutation(rule, sources, scratch):
         raise SystemExit(f"The {rule.flag} mutation needs exactly one matching source block.")
     mutated = scratch / rule.file.name
     mutated.write_text(sources[rule.file].replace(rule.original, rule.mutation), encoding="utf-8")
-    temporal = rule.property in {COMPLETION, HOST_EXIT}
     result = run_model(
         {**sources, rule.file: mutated.read_text(encoding="utf-8")},
         scratch,
-        temporal_check=rule.property if temporal else None,
+        property_name=rule.property,
     )
-    if temporal:
+    if rule.property in TEMPORAL_PROPERTIES:
         exit_code, diagnostic = 13, "Error: Temporal properties were violated."
     else:
         exit_code, diagnostic = 12, f"Error: Invariant {rule.property} is violated."
