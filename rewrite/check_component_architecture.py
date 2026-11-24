@@ -13,11 +13,18 @@ DEFERRED_TYPES = {'CompletableDeferred', 'Deferred'}
 COROUTINE_ASYNC = {'kotlinx.coroutines.async', 'kotlinx.coroutines.BuildersKt.async'}
 DISPATCHERS = 'kotlinx.coroutines.Dispatchers'
 JSON_FACTORIES = {'kotlinx.serialization.json.Json', 'kotlinx.serialization.json.JsonKt.Json'}
+JSON_TREE_NAMES = {
+    'JsonElement', 'JsonObject', 'JsonArray', 'JsonPrimitive', 'JsonNull', 'JsonUnquotedLiteral',
+    'JsonObjectBuilder', 'JsonArrayBuilder', 'JsonTransformingSerializer', 'JsonContentPolymorphicSerializer',
+    'buildJsonObject', 'buildJsonArray', 'jsonObject', 'jsonArray', 'jsonPrimitive',
+    'parseToJsonElement', 'decodeFromJsonElement', 'encodeToJsonElement', 'decodeJsonElement', 'encodeJsonElement',
+}
 APP_DISPATCHERS = 'src/main/kotlin/com/zoffl/mybot/app/util/AppDispatchers.kt'
 SHARED_JSON = 'src/main/kotlin/com/zoffl/mybot/app/util/AppJson.kt'
 DEFERRED_MESSAGE = 'Use suspend operations and StateFlow instead of Deferred.'
 DISPATCHERS_MESSAGE = 'Inject AppDispatchers and use its io dispatcher.'
 JSON_MESSAGE = 'Use the shared appJson instance.'
+JSON_TREE_MESSAGE = 'Serialize JSON with @Serializable data classes instead of raw JSON trees.'
 
 
 def qualified_start(values, index):
@@ -73,6 +80,8 @@ def violations(text, kotlin, shared_initializer, dispatcher_owner):
                     yield offset, DISPATCHERS_MESSAGE
         if name in DEFERRED_TYPES:
             yield offset, DEFERRED_MESSAGE
+        elif name in JSON_TREE_NAMES:
+            yield offset, JSON_TREE_MESSAGE
         elif name in {'async', 'Json'} or name in async_names or name in json_names:
             start = qualified_start(values, index)
             qualified = ''.join(values[start:index + 1])

@@ -29,5 +29,4 @@ const runtime = await createAgentSessionRuntime(async target => {
   sessionManager: SessionManager.inMemory(cwd),
 });
 
-process.stdout.write(JSON.stringify({ type: "ready" }) + "\n");
 await runRpcMode(runtime);

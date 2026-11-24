@@ -7,6 +7,11 @@ sealed class Result<out T, out E> private constructor() {
     data class Failure<E>(val error: E) : Result<Nothing, E>()
 }
 
+fun <T, E> Result<T, E>.getOrNull(): T? = when (this) {
+    is Result.Success -> value
+    is Result.Failure -> null
+}
+
 inline fun <T, E, R> Result<T, E>.map(transform: (T) -> R): Result<R, E> = when (this) {
     is Result.Success -> Result.Success(transform(value))
     is Result.Failure -> this

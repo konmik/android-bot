@@ -21,6 +21,31 @@
           "ruleId": "UnusedSymbol",
           "level": "warning",
           "message": {
+            "text": "Function \"getOrNull\" is never used"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "rewrite/src/main/kotlin/com/zoffl/mybot/app/util/Result.kt",
+                  "uriBaseId": "SRCROOT"
+                },
+                "region": {
+                  "startLine": 10,
+                  "startColumn": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "equalIndicator/v2": "563de7df806b6a51",
+            "equalIndicator/v1": "8df628679fb03e83f436d479a931646ff751d4e2fcb23d229bd3dc0778b36521"
+          }
+        },
+        {
+          "ruleId": "UnusedSymbol",
+          "level": "warning",
+          "message": {
             "text": "Function \"map\" is never used"
           },
           "locations": [
