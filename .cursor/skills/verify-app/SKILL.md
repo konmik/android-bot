@@ -23,6 +23,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Launch failed' }
 
 Launch compares the installed and built APK hashes. It installs only when needed and no app process is running. A running app with a different APK is an error. It opens Main, selects Open chat, and waits for an enabled composer and Send control with no app status indicator. Idle chat has no Ready label. It verifies the app UID owns PRoot and exactly one Linux Node host. Conversation workers share that host.
 
+Open chat requires a configured model, device control, screen unlock, a default web search engine, and the required app permissions. Launch reports the setup actions visible on Main and saves `ready.xml` when setup blocks chat.
+
 The first notification permission dialog is dismissed with Deny if present. Preserve existing app data and drafts. A populated composer is an error. Verification requests append to the selected real conversation. New starts another conversation; do not use it to hide or erase existing history. Replies require working provider credentials and network access.
 
 ## Doctor

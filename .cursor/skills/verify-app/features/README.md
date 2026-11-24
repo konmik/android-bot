@@ -1,6 +1,6 @@
 # App verification map
 
-Launch with the parent skill, retain `$verify` and `$run`, and pass doctor before driving. Pass the serial assigned by `pick-emulator` to launch with `--serial`. The selected name must contain `personal`. It reports an error when none is available. No emulator is started. The composer must be empty; existing conversation data is preserved. Live chat/search need valid bundled credentials and network access.
+Launch with the parent skill, retain `$verify` and `$run`, and pass doctor before driving. Pass the serial assigned by `pick-emulator` to launch with `--serial`. The selected name must contain `personal`. Open chat requires completed app setup, including permissions and web search. The composer must be empty. Live chat and search require working credentials and network access.
 
 - [Chat and input](chat.md): Send, keyboard entry points, two replies, and return to history.
 - [Background notification](notification.md): Home, notification tap, Back/reopen, rotation, permission denial, and activity recreation.

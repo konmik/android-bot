@@ -133,9 +133,7 @@ class Instance:
         return self.wait_for(idle, timeout=90)
 
     def open_chat(self):
-        tree = self.wait_for(
-            lambda current: editor(current) is not None or "Open chat" in texts(current)
-        )
+        tree = self.wait_for(chat_entry)
         if editor(tree) is None:
             self.tap(
                 next(
@@ -300,6 +298,28 @@ def launch(adb, selected=None):
 
 def texts(tree):
     return [node.get("text") for node in tree.iter("node") if node.get("text")]
+
+
+def chat_entry(tree):
+    visible = texts(tree)
+    if editor(tree) is not None or "Open chat" in visible:
+        return True
+    required = [
+        label
+        for label in (
+            "Grant Permissions",
+            "Choose a model to start chatting",
+            "Set up device control",
+            "Set up screen unlock",
+            "Set up web search",
+        )
+        if label in visible
+    ]
+    if required:
+        raise RuntimeError(
+            "Chat setup is incomplete. " + ", ".join(required) + ". See ready.xml."
+        )
+    return False
 
 
 def editor(tree):
