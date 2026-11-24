@@ -1,7 +1,5 @@
 <resources>
-    <string name="pi_session_loading">Loading Pi session</string>
-    <string name="pi_session_details">Session ID: %1$s\nName: %2$s\nFile path: %3$s</string>
-    <string name="pi_session_unnamed">Unnamed</string>
-    <string name="pi_session_in_memory">In memory</string>
-    <string name="pi_session_unavailable">Could not read the Pi session</string>
+    <string name="projects_title">Projects</string>
+    <string name="projects_empty">No projects yet</string>
+    <string name="projects_unavailable">Could not load projects</string>
 </resources>

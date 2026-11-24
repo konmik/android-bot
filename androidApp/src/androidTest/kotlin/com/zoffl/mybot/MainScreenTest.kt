@@ -74,7 +74,7 @@ class MainScreenTest {
     }
 
     @Test
-    fun newlyOpenedChatOwnsAnIndependentDraft() {
+    fun reopeningTheSameChatKeepsItsUnsentDraft() {
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
@@ -91,7 +91,7 @@ class MainScreenTest {
         compose.onNode(hasSetTextAction()).performTextInput("Unsent prompt")
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed().performClick()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("")))
+        compose.onNode(hasSetTextAction()).assertTextEquals("Unsent prompt")
         closeSoftKeyboard()
         pressBack()
         compose.onNodeWithText("Open chat").assertIsDisplayed()

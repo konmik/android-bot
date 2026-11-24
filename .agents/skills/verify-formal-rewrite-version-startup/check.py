@@ -14,12 +14,11 @@ APP = REPO / "rewrite/src/main/kotlin/com/zoffl/mybot/app"
 GATEWAY = APP / "gateway/PiGateway.kt"
 PI_HOST = APP / "gateway/PiHost.kt"
 RPC_CONNECTION = APP / "gateway/PiRpcConnection.kt"
-HOME_VIEW_MODEL = APP / "ui/home/HomeViewModel.kt"
-HOME_SCREEN = APP / "ui/home/HomeScreen.kt"
+SESSION = APP / "stateful/session/PiSession.kt"
 HOST = REPO / "rewrite/src/main/runtime/pi-host.mjs"
 MODEL = "PiSessionStartup"
 COMPLETION = "CompletedStartupLeadsToSession"
-HOST_EXIT = "HostUnavailableClearsHome"
+HOST_EXIT = "HostUnavailableClearsSession"
 TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT}
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
@@ -29,23 +28,17 @@ TIMEOUT_RESULT = (
     'return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }\n'
     '            ?: Result.Failure("Pi did not reply in time.")'
 )
-SESSION_DISPLAY = """is HomeState.Ready -> stringResource(
-                        R.string.pi_session_details,
-                        current.session.sessionId,
-                        current.session.sessionName ?: stringResource(R.string.pi_session_unnamed),
-                        current.session.sessionFile ?: stringResource(R.string.pi_session_in_memory),
-                    )"""
 SOURCE_ANCHORS = (
-    (RPC_CONNECTION, "exchange(method)"),
+    (RPC_CONNECTION, "exchange(method, cwd)"),
     (RPC_CONNECTION, "val requestId = UUID.randomUUID().toString()"),
     (RPC_CONNECTION, "host.writeLine(request).getOrElse { return Result.Failure(it) }"),
     (RPC_CONNECTION, REPLY_DECODE),
     (PI_HOST, "stdin.flush()"),
     (PI_HOST, "mutableState.update { PiHostState.Unavailable(error) }"),
-    (GATEWAY, 'rpc.request<PiSessionState>("get_state")'),
-    (HOST, "await runRpcMode(runtime);"),
-    (HOME_VIEW_MODEL, "val session = pi.getSessionState()"),
-    (HOME_VIEW_MODEL, "combine(host.state, queryState, ::homeState)"),
+    (GATEWAY, 'rpc.request<PiSessionState>("get_state", cwd)'),
+    (HOST, "const session = await getSession(cwd);"),
+    (SESSION, "val session = pi.getSessionState(cwd)"),
+    (SESSION, "combine(host.state, queryState, ::sessionState)"),
 )
 
 
@@ -114,20 +107,15 @@ RULES = (
         COMPLETION,
     ),
     SourceRule(
-        "PublishSession", HOME_VIEW_MODEL, "is Result.Success -> HomeState.Ready(session.value)",
-        "is Result.Success -> HomeState.Loading",
+        "PublishSession", SESSION, "is Result.Success -> SessionState.Ready(session.value)",
+        "is Result.Success -> SessionState.Loading",
         COMPLETION,
     ),
     SourceRule(
-        "ObserveHostUnavailable", HOME_VIEW_MODEL,
-        "): HomeState =\n    if (hostState is PiHostState.Unavailable) HomeState.Unavailable else queryState",
-        "): HomeState =\n    queryState",
+        "ObserveHostUnavailable", SESSION,
+        "): SessionState =\n    if (hostState is PiHostState.Unavailable) SessionState.Unavailable(hostState.error) else queryState",
+        "): SessionState =\n    queryState",
         HOST_EXIT,
-    ),
-    SourceRule(
-        "RenderSession", HOME_SCREEN, SESSION_DISPLAY,
-        "is HomeState.Ready -> stringResource(R.string.pi_session_loading)",
-        COMPLETION,
     ),
 )
 
@@ -205,7 +193,7 @@ def check_mutation(rule, sources, scratch):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Check when Home shows the Pi startup session.")
+    parser = argparse.ArgumentParser(description="Check the published Pi session state during startup.")
     parser.add_argument("--mutate", action="store_true", help="Check scratch mutations of Kotlin source.")
     options = parser.parse_args()
     files = {file for file, _ in SOURCE_ANCHORS} | {rule.file for rule in RULES}

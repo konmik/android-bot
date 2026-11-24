@@ -124,6 +124,9 @@ dependencies {
     implementation(libs.koin.compose.viewmodel)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockk.jvm)
 }
 
 private class RuntimeDependencyFiles(private val repository: Directory) : Transformer<List<File>, String> {

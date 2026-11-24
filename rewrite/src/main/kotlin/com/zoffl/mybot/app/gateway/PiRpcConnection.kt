@@ -20,7 +20,7 @@ import kotlinx.serialization.serializer
 private val RESPONSE_TIMEOUT = 15.seconds
 
 @Serializable
-private data class PiRpcCommand(val id: String, val type: String)
+private data class PiRpcCommand(val id: String, val type: String, val cwd: String)
 
 @Serializable
 private data class PiRpcReply(
@@ -36,17 +36,18 @@ private data class PiRpcPayload<R>(val data: R)
 class PiRpcConnection(private val host: PiHost) {
     private val requestLock = Mutex()
 
-    suspend inline fun <reified R> request(method: String): Result<R, String> =
-        request(method, serializer<R>())
+    suspend inline fun <reified R> request(method: String, cwd: String): Result<R, String> =
+        request(method, cwd, serializer<R>())
 
     suspend fun <R> request(
         method: String,
+        cwd: String,
         responseSerializer: KSerializer<R>,
     ): Result<R, String> = requestLock.withLock {
         val running = host.state.first { it != PiHostState.Starting }
         if (running is PiHostState.Unavailable) return Result.Failure(running.error)
 
-        val line = exchange(method).getOrElse { return Result.Failure(it) }
+        val line = exchange(method, cwd).getOrElse { return Result.Failure(it) }
         captureResult({ it.message ?: "Could not decode the Pi RPC reply." }) {
             appJson.decodeFromString(PiRpcPayload.serializer(responseSerializer), line).data
         }
@@ -58,9 +59,9 @@ class PiRpcConnection(private val host: PiHost) {
         null
     }
 
-    private suspend fun exchange(method: String): Result<String, String> {
+    private suspend fun exchange(method: String, cwd: String): Result<String, String> {
         val requestId = UUID.randomUUID().toString()
-        val request = appJson.encodeToString(PiRpcCommand(requestId, method))
+        val request = appJson.encodeToString(PiRpcCommand(requestId, method, cwd))
         return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }
             ?: Result.Failure("Pi did not reply in time.")
     }

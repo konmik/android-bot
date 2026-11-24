@@ -28,6 +28,7 @@ class PiHost(
     private val app: Application,
     private val installer: PiRuntimeInstaller,
     dispatchers: AppDispatchers,
+    private val projects: ProjectStorage,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
     private val outgoing = Channel<String>()
@@ -65,10 +66,12 @@ class PiHost(
         }.first().getOrElse { return Result.Failure(it) }
 
         return captureResult({ it.message ?: "Could not start Pi." }) {
+            val projectsRoot = Files.createDirectories(projects.projectsDirectory()).toFile()
+            val home = Files.createDirectories(app.filesDir.toPath().resolve("linux/data/home")).toFile()
             val directory = Files.createTempDirectory(app.cacheDir.toPath(), "pi-host-").toFile()
             try {
                 val errors = File(directory, "stderr")
-                val command = piHostInvocation(app, root, directory)
+                val command = piHostInvocation(app, root, directory, projectsRoot, home)
                 val process = ProcessBuilder(command.arguments)
                     .redirectError(errors)
                     .apply { environment().apply { clear(); putAll(command.environment) } }

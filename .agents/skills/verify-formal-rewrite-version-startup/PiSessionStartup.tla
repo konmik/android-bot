@@ -2,7 +2,7 @@
 CONSTANTS WaitForInstall, WaitForHostState, SkipNonRpcOutput,
           MatchRequestId, MatchResponseType, RequireSuccessfulReply,
           KeepHostOnTimeout, PublishHostRunning, PublishSession,
-          ObserveHostUnavailable, RenderSession
+          ObserveHostUnavailable
 VARIABLE state
 
 Init ==
@@ -17,9 +17,7 @@ Init ==
              host |-> "Starting",
              sessionResult |-> "Waiting",
              sessionView |-> "Loading",
-             viewModel |-> "Loading",
-             collectedHome |-> "Loading",
-             screen |-> "Loading"]
+             sessionState |-> "Loading"]
 
 InstallReady ==
     /\ state.installation = "Installing"
@@ -168,34 +166,19 @@ PublishSessionResult ==
                                     THEN "Loading"
                                     ELSE state.sessionResult]
 
-HomeProjection ==
+SessionProjection ==
     IF ObserveHostUnavailable /\ state.host = "Unavailable"
     THEN "Unavailable"
     ELSE state.sessionView
 
-PublishHome ==
-    /\ state.viewModel # HomeProjection
-    /\ state' = [state EXCEPT !.viewModel = HomeProjection]
-
-CollectHome ==
-    /\ state.collectedHome # state.viewModel
-    /\ state' = [state EXCEPT !.collectedHome = state.viewModel]
-
-HomeLabel ==
-    IF state.collectedHome = "Ready" /\ ~RenderSession
-    THEN "Loading"
-    ELSE state.collectedHome
-
-ShowHome ==
-    /\ state.screen # HomeLabel
-    /\ state' = [state EXCEPT !.screen = HomeLabel]
+PublishSessionState ==
+    /\ state.sessionState # SessionProjection
+    /\ state' = [state EXCEPT !.sessionState = SessionProjection]
 
 Done ==
     /\ state.host = "Unavailable"
     /\ state.sessionResult = "Read"
-    /\ state.viewModel = HomeProjection
-    /\ state.collectedHome = state.viewModel
-    /\ state.screen = HomeLabel
+    /\ state.sessionState = SessionProjection
     /\ UNCHANGED state
 
 Next ==
@@ -226,9 +209,7 @@ Next ==
     \/ FinishNextRequest
     \/ DecodeSessionPayload
     \/ PublishSessionResult
-    \/ PublishHome
-    \/ CollectHome
-    \/ ShowHome
+    \/ PublishSessionState
     \/ Done
 
 ScheduledSteps ==
@@ -238,17 +219,15 @@ ScheduledSteps ==
     /\ WF_state(ReadSuccessfulSessionReply)
     /\ WF_state(DecodeSessionPayload)
     /\ WF_state(PublishSessionResult)
-    /\ WF_state(PublishHome)
-    /\ WF_state(CollectHome)
-    /\ WF_state(ShowHome)
+    /\ WF_state(PublishSessionState)
 
 SessionWaitsForPi ==
-    state.screen = "Ready" =>
+    state.sessionState = "Ready" =>
         /\ state.installation = "Ready"
         /\ state.replyConfirmed
 
 UnavailableFollowsFailure ==
-    state.screen = "Unavailable" => state.actualFailure
+    state.sessionState = "Unavailable" => state.actualFailure
 
 TimeoutKeepsPiAlive == ~state.timeoutRequestedStop
 
@@ -257,13 +236,13 @@ LateRepliesAreIgnored ==
     /\ state.requestTimedOut =>
         /\ state.sessionResult \in {"Unavailable", "Read"}
         /\ state.sessionView # "Ready"
-        /\ state.screen # "Ready"
+        /\ state.sessionState # "Ready"
 
 CompletedStartupLeadsToSession ==
     (ScheduledSteps /\ <>(state.startup = "Launched") /\ []~state.actualFailure)
-        => <> (state.screen = "Ready")
+        => <> (state.sessionState = "Ready")
 
-HostUnavailableClearsHome ==
-    (WF_state(PublishHome) /\ WF_state(CollectHome) /\ WF_state(ShowHome))
-        => ((state.host = "Unavailable") ~> ([](state.screen = "Unavailable")))
+HostUnavailableClearsSession ==
+    WF_state(PublishSessionState)
+        => ((state.host = "Unavailable") ~> ([](state.sessionState = "Unavailable")))
 =============================================================================

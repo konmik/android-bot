@@ -11,5 +11,6 @@ data class PiSessionState(
 )
 
 class PiGateway(private val rpc: PiRpcConnection) {
-    suspend fun getSessionState(): Result<PiSessionState, String> = rpc.request<PiSessionState>("get_state")
+    suspend fun getSessionState(cwd: String): Result<PiSessionState, String> =
+        rpc.request<PiSessionState>("get_state", cwd)
 }
