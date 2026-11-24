@@ -6,6 +6,8 @@ The app is an Android automation bot built with Kotlin Multiplatform and Compose
 
 The agent calls remote AI models, works with local project files and shell tools, and can control the phone through an Android accessibility service. A foreground service keeps project chat sessions running when the UI is closed.
 
+The Android rewrite lives in `:rewrite`, a Compose app that builds and installs independently.
+
 `agent/.agents/skills/` contains the skills and their supporting scripts supplied to Pi. Skill paths are relative to `agent/`. Edit these files there; the runtime build packages them into the bundled Linux environment.
 
 ## Build and Tests
@@ -13,6 +15,7 @@ The agent calls remote AI models, works with local project files and shell tools
 Run from the repository root:
 
 - `.\gradlew.bat :androidApp:assembleDebug` builds the APK and prepares runtime assets; preparation requires Python and Node.js.
+- `.\gradlew.bat :rewrite:assembleDebug` builds the rewrite APK.
 - `.\gradlew.bat :shared:connectedAndroidDeviceTest` tests shared Android code.
 - `.\gradlew.bat :androidApp:connectedDebugAndroidTest` tests the app UI.
 - `node --test "tests/runtime/*.test.mjs"` tests runtime scripts.
