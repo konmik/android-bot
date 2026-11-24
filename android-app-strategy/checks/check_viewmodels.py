@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 from check_composition import tokens
 from check_dependency_injection import direct_in_span, pairs, functions
@@ -115,8 +116,8 @@ def target_name(name, index, package, imports, aliases, scopes):
     return resolved
 
 
-def check(root):
-    sources = [path for path in sorted(root.glob('*/src/**/*.kt')) if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
+def check(root, *, module=None):
+    sources = source_files(root, module, include_tests=False)
     models = {path: source_model(path) for path in sources}
     aliases = {}
     all_declarations = {}
@@ -242,8 +243,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

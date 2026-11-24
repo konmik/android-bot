@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 import sys
 
+from source_scope import parse_scope
+
 from check_composition import tokens
 
 
@@ -31,9 +33,10 @@ def source_paths(root):
                 yield path
 
 
-def check(root):
+def check(root, *, module=None):
     errors = []
-    for source in sorted(source_paths(root)):
+    directory = root if module is None else root / module
+    for source in sorted(source_paths(directory)):
         text = source.read_text(encoding='utf-8')
         for value, offset in tokens(text, templates=source.suffix != '.java',
                                     groovy=source.suffix in {'.gradle', '.groovy'},
@@ -46,8 +49,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 
 TOKENS = re.compile(r'//[^\n]*|/\*|\$*"""|\$*"|\'(?:\\.|[^\'\\])*\'|`[^`]*`|\w+|[^\s]')
@@ -97,9 +98,9 @@ def skip_annotation(items, index):
     return index
 
 
-def check(root):
+def check(root, *, module=None):
     errors = []
-    sources = sorted(root.glob('*/src/**/*.kt')) + sorted(root.glob('*/src/**/*.java'))
+    sources = source_files(root, module) + source_files(root, module, 'java')
     for source in sources:
         text = source.read_text(encoding='utf-8')
         items = list(tokens(text, templates=source.suffix == '.kt'))
@@ -130,8 +131,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

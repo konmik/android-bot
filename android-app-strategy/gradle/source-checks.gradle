@@ -1,0 +1,24 @@
+def sourceChecks = [
+    checkKoinRegistrations: ['check_koin.py', 'Requires constructor references for Koin registrations and direct component dependencies.'],
+    checkInspections: ['check_inspections.py', 'Runs Android Studio inspections in Qodana.'],
+    checkScreenBoundaries: ['check_screen_boundaries.py', 'Keeps screen state and operations in their owning screen.'],
+    checkComposition: ['check_composition.py', 'Requires final or sealed project classes and composition instead of open class inheritance.'],
+    checkDependencyInjection: ['check_dependency_injection.py', 'Requires constructor injection and Compose default parameter dependency access.'],
+    checkViewModels: ['check_viewmodels.py', 'Requires Koin ViewModel declarations and lifecycle resolution.'],
+    checkStateFlows: ['check_state_flows.py', 'Requires one read-only StateFlow of immutable component state.'],
+    checkStaticState: ['check_static_state.py', 'Rejects mutable state in static contexts.'],
+    checkAutoCloseable: ['check_auto_closeable.py', 'Rejects direct AutoCloseable references in sources and build scripts.'],
+    checkVisibility: ['check_visibility.py', 'Rejects internal Kotlin visibility in a single-module app.'],
+    checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
+    checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],
+]
+def moduleDirectory = ext.has('sourceCheckModule') ? ext.sourceCheckModule : null
+ext.sourceCheckTasks = sourceChecks.collect { name, definition ->
+    tasks.register(name, Exec) {
+        group = 'verification'
+        description = definition[1]
+        workingDir(rootDir)
+        commandLine('python', "android-app-strategy/checks/${definition[0]}", '--root', rootDir.absolutePath)
+        if (moduleDirectory != null) args('--module', moduleDirectory)
+    }
+}

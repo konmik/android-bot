@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 from check_composition import tokens
 from check_dependency_injection import pairs
@@ -190,8 +191,8 @@ def fix_source(text, roots=KNOWN_PACKAGE_ROOTS):
     return text
 
 
-def check(root, fix=False):
-    paths = sorted(root.glob('*/src/**/*.kt'))
+def check(root, fix=False, *, module=None):
+    paths = source_files(root, module)
     roots = set(KNOWN_PACKAGE_ROOTS)
     sources = []
     for path in paths:
@@ -216,10 +217,9 @@ def check(root, fix=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--fix', action='store_true')
-    arguments = parser.parse_args()
-    errors = check(arguments.root, fix=arguments.fix)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, fix=arguments.fix, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

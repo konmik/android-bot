@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 from configuration import load
 
@@ -112,10 +113,10 @@ def activity_bodies(items, matching, imports):
             yield cursor + 1, matching[cursor]
 
 
-def check(root):
-    config = load(root, 'componentFactory')
+def check(root, *, module=None):
+    config = load(root, 'componentFactory', module=module)
     factory_package, factory_name = config['componentFactory'].rsplit('.', 1)
-    sources = [source for source in sorted(root.glob('*/src/**/*.kt')) if not (source.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or source.relative_to(root).parts[2].lower().endswith('test'))]
+    sources = source_files(root, module, include_tests=False)
     classes = set()
     for source in sources:
         items = list(tokens(source.read_text(encoding='utf-8')))
@@ -209,8 +210,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

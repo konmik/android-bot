@@ -1,7 +1,8 @@
 import argparse
 from dataclasses import replace
-from pathlib import Path
 import sys
+
+from source_scope import parse_scope, source_files
 
 from check_composition import tokens
 from check_dependency_injection import pairs
@@ -99,9 +100,9 @@ def computed(owner, prop):
     return False
 
 
-def check(root):
+def check(root, *, module=None):
     sources = []
-    for path in sorted(root.glob('*/src/**/*.kt')):
+    for path in source_files(root, module):
         text = path.read_text(encoding='utf-8')
         items = list(tokens(text, templates=False, literal_tokens=True))
         package, imports, _, _ = headers(items)
@@ -138,8 +139,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

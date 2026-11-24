@@ -1,6 +1,7 @@
 import argparse
-from pathlib import Path
 import sys
+
+from source_scope import parse_scope, source_files
 
 from check_composition import MODIFIERS, skip_annotation, tokens
 
@@ -40,9 +41,9 @@ def internal_modifiers(text):
             yield offset
 
 
-def check(root, fix=False):
+def check(root, fix=False, *, module=None):
     errors = []
-    for source in sorted(root.glob('*/src/**/*.kt')):
+    for source in source_files(root, module):
         with source.open(encoding='utf-8', newline='') as stream:
             text = stream.read()
         offsets = list(internal_modifiers(text))
@@ -62,10 +63,9 @@ def check(root, fix=False):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--fix', action='store_true')
-    arguments = parser.parse_args()
-    errors = check(arguments.root, fix=arguments.fix)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, fix=arguments.fix, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

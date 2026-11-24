@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 from configuration import load
 
@@ -164,13 +165,13 @@ def annotations(items):
     return found
 
 
-def check(root):
-    config = load(root, 'resultType', 'atomicWriter')
+def check(root, *, module=None):
+    config = load(root, 'resultType', 'atomicWriter', module=module)
     result = config['resultType']
     writer_package, writer_name = config['atomicWriter'].rsplit('.', 1)
     symbols = SYMBOLS | {result}
     errors = []
-    sources = [path for path in sorted(root.glob('*/src/**/*.kt')) if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
+    sources = source_files(root, module, include_tests=False)
     for path in sources:
         text, items, matching, package, imports, ignored = source_model(path)
         for index, (value, _) in enumerate(items):
@@ -358,8 +359,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

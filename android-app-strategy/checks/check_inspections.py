@@ -9,6 +9,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ from types import MappingProxyType
 import urllib.request
 import uuid
 import zipfile
+
+from source_scope import parse_scope
 
 
 STUDIO_BUILD = "262.10968.63.2623.16689957"
@@ -201,7 +204,7 @@ def transfer_source(podman, image, volume, root, output):
             raise RuntimeError("Transferring the current checkout failed.")
 
 
-def inspect(podman, image, root, output, cache_key):
+def inspect(podman, image, root, output, cache_key, module):
     identifier = uuid.uuid4().hex
     container = f"android-quality-inspections-{identifier}"
     source = f"{container}-source"
@@ -220,6 +223,8 @@ def inspect(podman, image, root, output, cache_key):
             "exec /opt/idea/bin/qodana --config android-app-strategy/inspections/qodana.yaml "
             "--baseline rewrite/qodana-baseline.sarif.json"
         )
+        if module is not None:
+            command += f" --only-directory {shlex.quote(module)}"
         scan = subprocess.run([
             *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
             "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
@@ -263,11 +268,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--podman", help="Use an installed Podman 6 or newer executable instead of the pinned download.")
     parser.add_argument("--setup-host", action="store_true", help="Configure Hyper-V permissions once from an administrator terminal.")
-    parser.add_argument("--root", type=Path, default=Path.cwd())
     parser.add_argument("--studio", type=Path, default=Path(
         os.environ.get("ANDROID_STUDIO_HOME", "C:/Program Files/Android/Android Studio")
     ))
-    args = parser.parse_args()
+    args = parse_scope(parser)
     root = args.root.resolve()
     common = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir",
                       cwd=root, capture_output=True, text=True).stdout.strip()).resolve()
@@ -282,7 +286,7 @@ def main():
         setup_host(executable)
         return 0
     podman = prepare_podman(executable)
-    return inspect(podman, prepare_image(podman, args.studio, output), root, output, cache_key)
+    return inspect(podman, prepare_image(podman, args.studio, output), root, output, cache_key, args.module)
 
 
 if __name__ == "__main__":

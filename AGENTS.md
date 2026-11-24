@@ -16,6 +16,7 @@ Run from the repository root:
 
 - `.\gradlew.bat :androidApp:assembleDebug` builds the APK and prepares runtime assets; preparation requires Python and Node.js.
 - `.\gradlew.bat :rewrite:assembleDebug` builds the rewrite APK.
+- `.\gradlew.bat gateway:checkAll` runs source checks, `checkInspections`, lint, and tests for the rewrite only.
 - `.\gradlew.bat :shared:connectedAndroidDeviceTest` tests shared Android code.
 - `.\gradlew.bat :androidApp:connectedDebugAndroidTest` tests the app UI.
 - `node --test "tests/runtime/*.test.mjs"` tests runtime scripts.

@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import sys
 
+from source_scope import parse_scope, source_files
+
 from check_composition import MODIFIERS, skip_annotation, tokens
 from check_dependency_injection import pairs
 from check_fqn import headers
@@ -579,9 +581,9 @@ class Model:
                     yield from nested(Type(child.name), seen)
 
 
-def check(root):
+def check(root, *, module=None):
     sources = []
-    for path in sorted(root.glob('*/src/**/*.kt')):
+    for path in source_files(root, module):
         source_set = path.relative_to(root).parts[2].lower()
         if source_set.startswith(('test', 'androidtest')) or source_set.endswith('test'):
             continue
@@ -635,8 +637,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)

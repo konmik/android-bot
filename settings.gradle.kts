@@ -33,6 +33,7 @@ dependencyResolutionManagement {
 
 include(":androidApp")
 include(":rewrite")
+include(":gateway")
 include(":coverageCompatibility")
 project(":coverageCompatibility").projectDir = file("android-app-strategy/coverage-compatibility")
 

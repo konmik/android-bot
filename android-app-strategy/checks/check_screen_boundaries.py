@@ -1,7 +1,8 @@
 import argparse
-from pathlib import Path
 import re
 import sys
+
+from source_scope import parse_scope, source_files
 
 from configuration import load
 
@@ -79,12 +80,12 @@ def callback_type(items, matching, start, stop):
     return arguments, result
 
 
-def check(root):
-    config = load(root, 'namespace', 'uiPackage')
+def check(root, *, module=None):
+    config = load(root, 'namespace', 'uiPackage', module=module)
     ui = config['uiPackage']
     namespace = config['namespace']
-    paths = [path for path in root.glob('*/src/**/*.kt') if not (path.relative_to(root).parts[2].lower().startswith(('test', 'androidtest')) or path.relative_to(root).parts[2].lower().endswith('test'))]
-    models = {path: source_model(path) for path in sorted(paths)}
+    paths = source_files(root, module, include_tests=False)
+    models = {path: source_model(path) for path in paths}
     declarations = {}
     value_types = set()
     aliases = {}
@@ -213,8 +214,8 @@ def check(root):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--root', type=Path, default=Path.cwd())
-    errors = check(parser.parse_args().root)
+    arguments = parse_scope(parser)
+    errors = check(arguments.root, module=arguments.module)
     if errors:
         print('\n'.join(errors), file=sys.stderr)
         sys.exit(1)
