@@ -19,7 +19,7 @@ A PASS means every reachable state in the bounds below satisfies these propertie
 
 ## Coverage and synchronization
 
-Sync commit: `0b8c987297dcb6f28ead558ad345e6427635d1c2`.
+Sync commit: `c8cb5e7bacfc4a73c72a34d965d74b95835e0326`.
 
 Read these functions before interpreting a result or moving the sync commit:
 
