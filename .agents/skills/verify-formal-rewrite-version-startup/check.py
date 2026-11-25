@@ -22,21 +22,26 @@ HOST_EXIT = "HostUnavailableClearsSession"
 TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT}
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
-REPLY_MATCH = 'if (reply.type != "response" || reply.id != requestId) continue'
-REPLY_DECODE = "appJson.decodeFromString(PiRpcPayload.serializer(responseSerializer), line).data"
+REPLY_MATCH = (
+    'val id = frame.id ?: return\n'
+    '        val request = pending.value.requests[id]?.takeIf { it.reply == null } ?: return'
+)
+REPLY_TYPE = "when (frame.type)"
+REPLY_DECODE = "appJson.decodeFromString<PiRpcFrame>(line)"
 TIMEOUT_RESULT = (
-    'return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }\n'
-    '            ?: Result.Failure("Pi did not reply in time.")'
+    'return withTimeoutOrNull(RESPONSE_TIMEOUT) { awaitReply(command.id) }\n'
+    '                ?: Result.Failure("Pi did not reply in time.")'
 )
 SOURCE_ANCHORS = (
-    (RPC_CONNECTION, "exchange(method, cwd)"),
-    (RPC_CONNECTION, "val requestId = UUID.randomUUID().toString()"),
-    (RPC_CONNECTION, "host.writeLine(request).getOrElse { return Result.Failure(it) }"),
+    (RPC_CONNECTION, "host.awaitRunning().getOrElse { return Result.Failure(it) }"),
+    (RPC_CONNECTION, "val session = exchange(command).getOrElse { return Result.Failure(it) }"),
+    (RPC_CONNECTION, 'val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)'),
+    (RPC_CONNECTION, 'withTimeoutOrNull(RESPONSE_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }'),
     (RPC_CONNECTION, REPLY_DECODE),
     (PI_HOST, "stdin.flush()"),
     (PI_HOST, "mutableState.update { PiHostState.Unavailable(error) }"),
-    (GATEWAY, 'rpc.request<PiSessionState>("get_state", cwd)'),
-    (HOST, "const session = await getSession(cwd);"),
+    (GATEWAY, 'rpc.getSessionState(cwd)'),
+    (HOST, "const entry = await getSession(sessions, cwd);"),
     (SESSION, "val session = pi.getSessionState(cwd)"),
     (SESSION, "combine(host.state, queryState, ::sessionState)"),
 )
@@ -49,10 +54,9 @@ class SourceRule:
     original: str
     mutation: str
     property: str
-    retained: str | None = None
 
     def enabled(self, source):
-        baseline = source.count(self.retained or self.original)
+        baseline = source.count(self.original)
         mutated = source.count(self.mutation)
         if (baseline, mutated) in {(1, 0), (0, 1)}:
             return baseline == 1
@@ -66,39 +70,42 @@ RULES = (
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "WaitForHostState", RPC_CONNECTION, "val running = host.state.first { it != PiHostState.Starting }",
-        'val running = host.state.value.also {\n'
-        '            if (it == PiHostState.Starting) return Result.Failure("Pi is still starting.")\n'
-        '        }',
+        "WaitForHostState", PI_HOST, "val current = state.first { it != PiHostState.Starting }",
+        'val current = state.value.takeUnless { it == PiHostState.Starting }\n'
+        '            ?: return Result.Failure("Pi is still starting.")',
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "SkipNonRpcOutput", RPC_CONNECTION, "val reply = decodeReply(line) ?: continue",
-        'val reply = decodeReply(line) ?: return Result.Failure("Invalid Pi RPC output.")',
+        "SkipNonRpcOutput", RPC_CONNECTION,
+        "} catch (_: SerializationException) {\n                    continue\n                }",
+        '} catch (_: SerializationException) {\n'
+        '                    error = "Invalid Pi RPC output."\n'
+        '                    return\n'
+        '                }',
         "UnavailableFollowsFailure",
     ),
     SourceRule(
         "MatchRequestId", RPC_CONNECTION, REPLY_MATCH,
-        'if (reply.type != "response") continue',
-        "LateRepliesAreIgnored", "reply.id != requestId",
+        'val (id, request) = pending.value.requests.entries.firstOrNull { it.value.reply == null } ?: return',
+        "LateRepliesAreIgnored",
     ),
     SourceRule(
-        "MatchResponseType", RPC_CONNECTION, REPLY_MATCH,
-        "if (reply.id != requestId) continue",
-        "SessionWaitsForPi", 'reply.type != "response"',
+        "MatchResponseType", RPC_CONNECTION, REPLY_TYPE,
+        "when (if (frame.type == PiRpcMessageType.Session) PiRpcMessageType.Response else frame.type)",
+        "SessionWaitsForPi",
     ),
     SourceRule(
-        "RequireSuccessfulReply", RPC_CONNECTION, "if (!reply.success)",
-        "if (false)",
+        "RequireSuccessfulReply", RPC_CONNECTION, "if (frame.success)",
+        "if (true)",
         "SessionWaitsForPi",
     ),
     SourceRule(
         "KeepHostOnTimeout", RPC_CONNECTION, TIMEOUT_RESULT,
-        'return withTimeoutOrNull(RESPONSE_TIMEOUT) { sendAndReadReply(requestId, request) }\n'
-        '            ?: run {\n'
-        '                host.stop()\n'
-        '                Result.Failure("Pi did not reply in time.")\n'
-        '            }',
+        'return withTimeoutOrNull(RESPONSE_TIMEOUT) { awaitReply(command.id) }\n'
+        '                ?: run {\n'
+        '                    host.stop()\n'
+        '                    Result.Failure("Pi did not reply in time.")\n'
+        '                }',
         "TimeoutKeepsPiAlive",
     ),
     SourceRule(

@@ -7,9 +7,12 @@ import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.getOrElse
 import java.io.File
 import java.nio.file.Files
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -42,14 +45,23 @@ class PiHost(
                 is Result.Failure -> result.error
                 is Result.Success -> "The Pi process stopped."
             }
-            outgoing.close()
+            outgoing.cancel()
             incoming.close()
             mutableState.update { PiHostState.Unavailable(error) }
         }
     }
 
-    suspend fun writeLine(line: String): Result<Unit, String> =
+    suspend fun awaitRunning(): Result<Unit, String> {
+        val current = state.first { it != PiHostState.Starting }
+        return if (current is PiHostState.Unavailable) Result.Failure(current.error) else Result.Success(Unit)
+    }
+
+    suspend fun writeLine(line: String): Result<Unit, String> = try {
         captureResult("Could not write to Pi.") { outgoing.send(line) }
+    } catch (_: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure("Could not write to Pi.")
+    }
 
     suspend fun readLine(): Result<String, String> {
         val line = incoming.receiveCatching().getOrNull()
