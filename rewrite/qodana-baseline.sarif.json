@@ -56,15 +56,15 @@
                   "uriBaseId": "SRCROOT"
                 },
                 "region": {
-                  "startLine": 10,
+                  "startLine": 15,
                   "startColumn": 35
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "equalIndicator/v2": "c7222e7fc258fb1e",
-            "equalIndicator/v1": "7fbeb2740be0a1ea2f6e5019eb1bf358d1ebbf3255ea0db254cba1be0e1d1db8"
+            "equalIndicator/v2": "6f5b816039d0c611",
+            "equalIndicator/v1": "ff32f4413e1ddc018ebf91a2db8d3017e762bf7e36852e1cffd6a19771e047c4"
           }
         },
         {
@@ -81,15 +81,15 @@
                   "uriBaseId": "SRCROOT"
                 },
                 "region": {
-                  "startLine": 15,
+                  "startLine": 20,
                   "startColumn": 35
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "equalIndicator/v2": "2c92501803637f0d",
-            "equalIndicator/v1": "0579ee30f2d31eaf92d01d2a6836b464fd8d83d68a889c1bb8cc222943149be1"
+            "equalIndicator/v2": "fc09ba8fef04c9f7",
+            "equalIndicator/v1": "94040fbd45c7f768abd42cc3e0779e036ea7aace92b7bd9e7d8733def97d4bff"
           }
         },
         {
@@ -106,15 +106,15 @@
                   "uriBaseId": "SRCROOT"
                 },
                 "region": {
-                  "startLine": 21,
+                  "startLine": 26,
                   "startColumn": 35
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "equalIndicator/v2": "ab837f97512ebe1b",
-            "equalIndicator/v1": "993251d5a85fd2c8d8c5f1f1d418572325194c9396651988b4b0d47f5dd045f4"
+            "equalIndicator/v2": "d37b99d23738ae3c",
+            "equalIndicator/v1": "c455935f97445ef8983724250f484fdb7312dbc5c17b1d3ed0736708fc9c3eca"
           }
         },
         {
@@ -131,15 +131,15 @@
                   "uriBaseId": "SRCROOT"
                 },
                 "region": {
-                  "startLine": 26,
+                  "startLine": 31,
                   "startColumn": 35
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "equalIndicator/v2": "b00c455b25de7551",
-            "equalIndicator/v1": "5cc13e365eebdff9f72e30dad4f0ab5459029b9833ce98b49ae007b9673a3889"
+            "equalIndicator/v2": "5788aa06da012686",
+            "equalIndicator/v1": "8c1bbf6b696d2507718eb63c27f53b56b9e3d7a94fca5d405acc993ed2b34211"
           }
         },
         {
@@ -156,15 +156,15 @@
                   "uriBaseId": "SRCROOT"
                 },
                 "region": {
-                  "startLine": 36,
+                  "startLine": 41,
                   "startColumn": 32
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "equalIndicator/v2": "53cf05dc3c5ff888",
-            "equalIndicator/v1": "27677189d024b10aecd0bbc7590bb5cfcf395fbe19933ecac06d64e72ea3a76f"
+            "equalIndicator/v2": "300159d4a2285cfa",
+            "equalIndicator/v1": "c61ac7176f15bfdb2f467b46e0cb4d460d124e8ba60c23547f53c6f571a355aa"
           }
         },
         {

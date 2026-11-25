@@ -5,7 +5,6 @@ import com.zoffl.mybot.app.gateway.PiHost
 import com.zoffl.mybot.app.gateway.PiRpcConnection
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.gateway.ProjectStorage
-import com.zoffl.mybot.app.stateful.session.SessionRegistry
 import com.zoffl.mybot.app.ui.projects.ProjectsViewModel
 import com.zoffl.mybot.app.util.AppDispatchers
 import org.koin.core.module.dsl.singleOf
@@ -19,7 +18,6 @@ fun appModule() = module {
     singleOf(::PiHost)
     singleOf(::PiRpcConnection)
     singleOf(::PiGateway)
-    singleOf(::SessionRegistry)
     viewModelOf(::ProjectsViewModel)
 }
 
