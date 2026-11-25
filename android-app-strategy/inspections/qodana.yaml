@@ -3,3 +3,6 @@ linter: qodana-jvm-android
 projectJDK: "21"
 profile:
   name: qodana.recommended
+  inspections:
+    - inspection: UnusedSymbol
+      enabled: false

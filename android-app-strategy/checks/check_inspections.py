@@ -20,7 +20,7 @@ import urllib.request
 import uuid
 import zipfile
 
-from source_scope import parse_scope
+from source_scope import is_test_source, parse_scope
 
 
 STUDIO_BUILD = "262.10968.63.2623.16689957"
@@ -162,7 +162,7 @@ def prepare_image(podman, studio, output):
     return image
 
 
-def transfer_source(podman, image, volume, root, output):
+def transfer_source(podman, image, volume, root, output, *, include_tests):
     records = subprocess.check_output(["git", "ls-files", "-sz"], cwd=root).decode().split("\0")
     modes = {}
     for record in filter(None, records):
@@ -182,7 +182,10 @@ def transfer_source(podman, image, volume, root, output):
         try:
             with tarfile.open(fileobj=process.stdin, mode="w|") as archive:
                 for name in filter(None, names):
-                    path = root / name
+                    relative = Path(name)
+                    if not include_tests and is_test_source(relative):
+                        continue
+                    path = root / relative
                     if not path.is_file() and not path.is_symlink():
                         continue
                     info = archive.gettarinfo(str(path), arcname=name)
@@ -204,7 +207,8 @@ def transfer_source(podman, image, volume, root, output):
             raise RuntimeError("Transferring the current checkout failed.")
 
 
-def inspect(podman, image, root, output, cache_key, module):
+def inspect(podman, image, root, output, cache_key, module, *, include_tests):
+    config = "qodana.yaml" if include_tests else "qodana-unused.yaml"
     identifier = uuid.uuid4().hex
     container = f"android-quality-inspections-{identifier}"
     source = f"{container}-source"
@@ -213,18 +217,23 @@ def inspect(podman, image, root, output, cache_key, module):
     report = output / identifier
     run(*podman, "volume", "create", source, stdout=subprocess.DEVNULL)
     try:
-        transfer_source(podman, image, source, root, output)
+        transfer_source(podman, image, source, root, output, include_tests=include_tests)
         command = (
             "git -C /data/project init -q && "
             "git -C /data/project config core.autocrlf true && "
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            "exec /opt/idea/bin/qodana --config android-app-strategy/inspections/qodana.yaml "
+            f"exec /opt/idea/bin/qodana --config android-app-strategy/inspections/{config} "
             "--baseline rewrite/qodana-baseline.sarif.json"
         )
         if module is not None:
             command += f" --only-directory {shlex.quote(module)}"
+        if not include_tests:
+            command += (
+                " --property=ide.unused.symbol.calculation.maxFilesToSearchUsagesIn=1000"
+                " --property=ide.unused.symbol.calculation.maxFilesSizeToSearchUsagesIn=16777216"
+            )
         scan = subprocess.run([
             *podman, "run", "--name", container, "--memory", "7g", "--cpus", "4",
             "--entrypoint", "/bin/bash", "-v", f"{source}:/data/project",
@@ -235,7 +244,7 @@ def inspect(podman, image, root, output, cache_key, module):
         ])
         report.mkdir()
         run(*podman, "cp", f"{container}:/data/results/.", str(report))
-        print(f"Inspection report: {report}", flush=True)
+        print(f"Inspection report ({config}): {report}", flush=True)
         if scan.returncode:
             return scan.returncode
         sarif = json.loads((report / "qodana.sarif.json").read_text(encoding="utf-8"))
@@ -286,7 +295,10 @@ def main():
         setup_host(executable)
         return 0
     podman = prepare_podman(executable)
-    return inspect(podman, prepare_image(podman, args.studio, output), root, output, cache_key, args.module)
+    image = prepare_image(podman, args.studio, output)
+    status = inspect(podman, image, root, output, cache_key, args.module, include_tests=True)
+    unused_status = inspect(podman, image, root, output, cache_key, args.module, include_tests=False)
+    return status or unused_status
 
 
 if __name__ == "__main__":
