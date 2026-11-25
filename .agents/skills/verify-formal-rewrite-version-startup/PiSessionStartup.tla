@@ -2,7 +2,7 @@
 CONSTANTS WaitForInstall, WaitForHostState, SkipNonRpcOutput,
           MatchRequestId, MatchResponseType, RequireSuccessfulReply,
           KeepHostOnTimeout, PublishHostRunning, PublishSession,
-          ObserveHostUnavailable
+          ObserveHostUnavailable, EnforceStartupDeadline, IgnoreLateReady
 VARIABLE state
 
 Init ==
@@ -10,6 +10,7 @@ Init ==
              startup |-> "WaitingForInstall",
              replyConfirmed |-> FALSE,
              actualFailure |-> FALSE,
+             startupStopped |-> FALSE,
              requestTimedOut |-> FALSE,
              timeoutRequestedStop |-> FALSE,
              lateReply |-> "None",
@@ -61,6 +62,34 @@ ReadNonRpcOutput ==
 StartupFailed ==
     /\ state.startup = "Launching"
     /\ state' = [state EXCEPT !.startup = "Finished", !.actualFailure = TRUE]
+
+StopStartup ==
+    state' = [state EXCEPT
+                 !.startup = IF state.startup \in {"Launching", "Launched", "Running"}
+                             THEN "StoppingBeforeReady" ELSE "Finished",
+                 !.host = "Unavailable",
+                 !.actualFailure = TRUE,
+                 !.startupStopped = TRUE]
+
+StartupDeadlineExpires ==
+    /\ EnforceStartupDeadline
+    /\ state.host = "Starting"
+    /\ state.startup # "Finished"
+    /\ StopStartup
+
+OutputClosedBeforeReady ==
+    /\ state.host = "Starting"
+    /\ state.startup = "Launched"
+    /\ StopStartup
+
+ReadLateReady ==
+    /\ state.startup = "StoppingBeforeReady"
+    /\ IF IgnoreLateReady THEN UNCHANGED state
+       ELSE state' = [state EXCEPT !.startup = "Running", !.host = "Running"]
+
+FinishStoppedStartup ==
+    /\ state.startup = "StoppingBeforeReady"
+    /\ state' = [state EXCEPT !.startup = "Finished"]
 
 PiProcessExited ==
     /\ state.startup = "Running"
@@ -191,6 +220,10 @@ Next ==
     \/ PublishPiRunning
     \/ ReadNonRpcOutput
     \/ StartupFailed
+    \/ StartupDeadlineExpires
+    \/ OutputClosedBeforeReady
+    \/ ReadLateReady
+    \/ FinishStoppedStartup
     \/ PiProcessExited
     \/ PublishPiUnavailable
     \/ RequestSession
@@ -230,6 +263,12 @@ UnavailableFollowsFailure ==
     state.sessionState = "Unavailable" => state.actualFailure
 
 TimeoutKeepsPiAlive == ~state.timeoutRequestedStop
+
+FailedStartupStaysUnavailable == state.startupStopped => state.host = "Unavailable"
+
+StartupEnds ==
+    (WF_state(StartupDeadlineExpires) /\ WF_state(PublishPiUnavailable))
+        => <>(state.host # "Starting")
 
 LateRepliesAreIgnored ==
     /\ state.lateReply # "Accepted"

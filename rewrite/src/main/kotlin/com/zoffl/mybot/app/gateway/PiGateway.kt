@@ -6,8 +6,8 @@ import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.appJson
 import com.zoffl.mybot.app.util.flatMap
 import com.zoffl.mybot.app.util.getOrElse
+import com.zoffl.mybot.app.util.map
 import java.util.UUID
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +29,7 @@ private val RPC_TIMEOUT = BuildConfig.PI_RPC_TIMEOUT_SECONDS.seconds
 private enum class PiRpcCommandType {
     @SerialName("get_state") GetState,
     @SerialName("prompt") Prompt,
+    @SerialName("cancel_prompt") CancelPrompt,
 }
 
 @Serializable
@@ -37,6 +38,7 @@ private data class PiRpcCommand(
     val type: PiRpcCommandType,
     val cwd: String,
     val message: String? = null,
+    val promptId: String? = null,
 )
 
 @Serializable
@@ -86,30 +88,35 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
 
     suspend fun openSession(cwd: String): Result<PiSessionState, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)
-        val session = exchange(command, replyTimeout = RPC_TIMEOUT)
+        val session = exchange(command)
             .flatMap { decodeReply<PiSessionState>(it) }
             .getOrElse { return Result.Failure(it) }
         mutableState.update { current ->
             if (cwd in current.byDirectory) current
             else {
-                val initial = if (current.error == null) session else session.copy(busy = false)
+                val initial = if (current.error == null) session else session.withoutActivePrompt()
                 current.copy(byDirectory = current.byDirectory + (cwd to initial))
             }
         }
         return Result.Success(session)
     }
 
-    suspend fun prompt(cwd: String, message: String): Result<Unit, String> {
-        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.Prompt, cwd, message)
-        return exchange(command, replyTimeout = Duration.INFINITE).flatMap { decodeReply<Unit>(it) }
+    suspend fun prompt(cwd: String, message: String): Result<String, String> {
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.Prompt, cwd, message = message)
+        return exchange(command).flatMap { decodeReply<Unit>(it) }.map { command.id }
     }
 
-    private suspend fun exchange(command: PiRpcCommand, replyTimeout: Duration): Result<String, String> {
+    suspend fun cancelPrompt(cwd: String, promptId: String): Result<Unit, String> {
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, cwd, promptId = promptId)
+        return exchange(command).flatMap { decodeReply<Unit>(it) }
+    }
+
+    private suspend fun exchange(command: PiRpcCommand): Result<String, String> {
         host.awaitRunning().getOrElse { return Result.Failure(it) }
         registerRequest(command.id).getOrElse { return Result.Failure(it) }
         try {
             sendCommand(command).getOrElse { return Result.Failure(it) }
-            return awaitReply(command.id, replyTimeout)
+            return awaitReply(command.id)
         } finally {
             unregisterRequest(command.id)
         }
@@ -132,8 +139,8 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         withTimeoutOrNull(RPC_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }
             ?: Result.Failure("Could not send the request to Pi in time.")
 
-    private suspend fun awaitReply(id: String, timeout: Duration): Result<String, String> =
-        withTimeoutOrNull(timeout) {
+    private suspend fun awaitReply(id: String): Result<String, String> =
+        withTimeoutOrNull(RPC_TIMEOUT) {
             pending.mapNotNull { current ->
                 val reply = current.requests[id]
                 when {
@@ -161,7 +168,7 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         } finally {
             mutableState.update { current ->
                 current.copy(error = error, byDirectory = current.byDirectory.mapValues { (_, session) ->
-                    session.copy(busy = false)
+                    session.withoutActivePrompt()
                 })
             }
             pending.update { it.copy(closed = error) }
@@ -214,3 +221,6 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         }
     }
 }
+
+private fun PiSessionState.withoutActivePrompt(): PiSessionState =
+    copy(busy = false, prompt = prompt as? PiPromptState.Finished)

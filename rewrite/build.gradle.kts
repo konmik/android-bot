@@ -8,7 +8,8 @@ plugins {
 }
 
 apply(from = rootProject.file("constants.gradle"))
-val rewritePiRpcTimeoutSeconds: Int by extra
+val rewritePiRpcTimeoutSeconds = extra["rewritePiRpcTimeoutSeconds"] as Int
+val rewritePiStartupTimeoutSeconds = extra["rewritePiStartupTimeoutSeconds"] as Int
 
 val runtimeDirectory = layout.buildDirectory.dir("generated/environment")
 val runtimeAssets = runtimeDirectory.map { it.dir("assets") }
@@ -129,6 +130,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)
         buildConfigField("int", "PI_RPC_TIMEOUT_SECONDS", rewritePiRpcTimeoutSeconds.toString())
+        buildConfigField("int", "PI_STARTUP_TIMEOUT_SECONDS", rewritePiStartupTimeoutSeconds.toString())
         versionCode = 1
         versionName = "0.1.0"
     }

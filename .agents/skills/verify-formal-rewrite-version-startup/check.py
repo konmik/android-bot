@@ -18,7 +18,8 @@ HOST = REPO / "rewrite/src/main/runtime/pi-host.mjs"
 MODEL = "PiSessionStartup"
 COMPLETION = "CompletedStartupLeadsToSession"
 HOST_EXIT = "HostUnavailableClearsSession"
-TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT}
+STARTUP_END = "StartupEnds"
+TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT, STARTUP_END}
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 REPLY_MATCH = (
@@ -40,8 +41,8 @@ SOURCE_ANCHORS = (
     (GATEWAY, 'withTimeoutOrNull(RPC_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }'),
     (GATEWAY, REPLY_DECODE),
     (PI_HOST, "stdin.flush()"),
-    (PI_HOST, "if (state.value == PiHostState.Starting && isReady(line))"),
-    (PI_HOST, "mutableState.update { PiHostState.Unavailable(error) }"),
+    (PI_HOST, "if (current is PiHostState.Unavailable) current else PiHostState.Unavailable(error)"),
+    (PI_HOST, 'process.isAlive && failStartup("Pi closed its output before it was ready.")'),
     (HOST, "const entry = await getSession(sessions, cwd);"),
     (HOST, 'send({ type: "ready" });'),
     (CHAT, "pi.openSession(directory).map { directory }"),
@@ -114,14 +115,24 @@ RULES = (
         "TimeoutKeepsPiAlive",
     ),
     SourceRule(
-        "PublishHostRunning", PI_HOST, "mutableState.update { PiHostState.Running }",
-        "mutableState.update { PiHostState.Starting }",
+        "PublishHostRunning", PI_HOST, "if (state.value == PiHostState.Starting && isReady(line))",
+        "if (false && isReady(line))",
         COMPLETION,
+    ),
+    SourceRule(
+        "EnforceStartupDeadline", PI_HOST, "withTimeoutOrNull(STARTUP_TIMEOUT) { awaitRunning() } == null",
+        "withTimeoutOrNull(Duration.INFINITE) { awaitRunning() } == null",
+        STARTUP_END,
+    ),
+    SourceRule(
+        "IgnoreLateReady", PI_HOST, "mutableState.compareAndSet(PiHostState.Starting, PiHostState.Running)",
+        "mutableState.value = PiHostState.Running",
+        "FailedStartupStaysUnavailable",
     ),
     SourceRule(
         "PublishSession", CHAT,
         "mutableState.update { current ->\n"
-        "                    chatState(directory, sessions, (current as? ChatState.Ready)?.sendError)\n"
+        "                    chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)\n"
         "                }",
         "mutableState.update { ChatState.Loading }",
         COMPLETION,

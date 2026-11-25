@@ -15,4 +15,5 @@
     <string name="chat_image">Image</string>
     <string name="chat_message">Message</string>
     <string name="chat_send">Send</string>
+    <string name="chat_stop">Stop</string>
 </resources>

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.app.gateway.PiGateway
 import com.zoffl.mybot.app.gateway.PiMessage
+import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionsState
 import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.util.Result
@@ -17,6 +18,8 @@ import kotlinx.coroutines.launch
 
 const val CHAT_PROJECT = "project"
 
+data class ChatCommandError(val message: String, val promptId: String?)
+
 sealed interface ChatState {
     data object Loading : ChatState
     data class Unavailable(val error: String) : ChatState
@@ -25,8 +28,9 @@ sealed interface ChatState {
         val messages: List<PiMessage>,
         val partial: PiMessage?,
         val busy: Boolean,
+        val prompt: PiPromptState?,
         val connectionError: String?,
-        val sendError: String?,
+        val commandError: ChatCommandError?,
     ) : ChatState
 }
 
@@ -47,20 +51,28 @@ class ChatViewModel(
             }
             pi.state.collect { sessions ->
                 mutableState.update { current ->
-                    chatState(directory, sessions, (current as? ChatState.Ready)?.sendError)
+                    chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
                 }
             }
         }
     }
 
-    suspend fun send(directory: String, message: String): Result<Unit, String> {
+    suspend fun send(directory: String, message: String): Result<String, String> {
         if (message.isBlank()) return Result.Failure("Enter a message.")
-        updateSendError(directory, null)
+        updateCommandError(directory, null)
         val result = pi.prompt(directory, message)
         if (result is Result.Failure) {
-            updateSendError(directory, result.error)
+            updateCommandError(directory, result.error)
         }
         return result
+    }
+
+    suspend fun stopPrompt(directory: String, promptId: String) {
+        updateCommandError(directory, null, promptId)
+        val result = pi.cancelPrompt(directory, promptId)
+        if (result is Result.Failure) {
+            updateCommandError(directory, result.error, promptId)
+        }
     }
 
     private suspend fun openChat(project: String?): Result<String, String> {
@@ -69,18 +81,16 @@ class ChatViewModel(
         return pi.openSession(directory).map { directory }
     }
 
-    private fun updateSendError(directory: String, error: String?) {
+    private fun updateCommandError(directory: String, error: String?, promptId: String? = null) {
         mutableState.update { current ->
-            if (current is ChatState.Ready && current.directory == directory) {
-                current.copy(sendError = error)
-            } else {
-                current
-            }
+            if (current !is ChatState.Ready || current.directory != directory) return@update current
+            if (promptId != null && current.prompt.activeId() != promptId) return@update current
+            current.copy(commandError = error?.let { ChatCommandError(it, promptId) })
         }
     }
 }
 
-private fun chatState(directory: String, sessions: PiSessionsState, sendError: String?): ChatState {
+private fun chatState(directory: String, sessions: PiSessionsState, commandError: ChatCommandError?): ChatState {
     val session = sessions.byDirectory[directory]
     return when {
         session != null -> ChatState.Ready(
@@ -88,10 +98,17 @@ private fun chatState(directory: String, sessions: PiSessionsState, sendError: S
             messages = session.messages.filter { it.role != "system" },
             partial = session.partial,
             busy = session.busy,
+            prompt = session.prompt,
             connectionError = sessions.error,
-            sendError = sendError,
+            commandError = commandError?.takeIf { it.promptId == null || it.promptId == session.prompt.activeId() },
         )
         sessions.error != null -> ChatState.Unavailable(sessions.error)
         else -> ChatState.Loading
     }
+}
+
+private fun PiPromptState?.activeId(): String? = when (this) {
+    is PiPromptState.Running -> id
+    is PiPromptState.Stopping -> id
+    is PiPromptState.Finished, null -> null
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.app.gateway
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -10,7 +11,23 @@ data class PiSessionState(
     val messages: List<PiMessage> = emptyList(),
     val partial: PiMessage? = null,
     val busy: Boolean = false,
+    val prompt: PiPromptState? = null,
 )
+
+@Serializable
+sealed interface PiPromptState {
+    @Serializable
+    @SerialName("running")
+    data class Running(val id: String) : PiPromptState
+
+    @Serializable
+    @SerialName("stopping")
+    data class Stopping(val id: String) : PiPromptState
+
+    @Serializable
+    @SerialName("finished")
+    data class Finished(val id: String, val error: String? = null) : PiPromptState
+}
 
 @Serializable
 data class PiMessage(

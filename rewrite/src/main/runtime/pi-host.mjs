@@ -17,7 +17,7 @@ async function openSession(cwd) {
     services,
     sessionManager,
   });
-  const entry = { cwd, session, running: false, error: undefined };
+  const entry = { cwd, session, activePrompt: undefined, finishedPrompt: undefined };
   session.subscribe(event => updateSession(entry, event));
   return entry;
 }
@@ -55,15 +55,19 @@ function messageSnapshot(message) {
   };
 }
 
-function sessionSnapshot({ session, running }) {
+function sessionSnapshot({ session, activePrompt, finishedPrompt }) {
   const partial = session.agent.state.streamingMessage;
+  const prompt = activePrompt
+    ? { type: activePrompt.cancellation ? "stopping" : "running", id: activePrompt.id }
+    : finishedPrompt;
   return {
     sessionId: session.sessionId,
     sessionName: session.sessionManager.getSessionName(),
     sessionFile: session.sessionFile,
-    busy: running || !session.isIdle,
+    busy: activePrompt !== undefined || !session.isIdle,
     messages: session.messages.map(messageSnapshot),
     partial: partial?.role === "assistant" ? messageSnapshot(partial) : null,
+    prompt,
   };
 }
 
@@ -72,33 +76,71 @@ function publishSession(entry) {
 }
 
 function updateSession(entry, event) {
+  const active = entry.activePrompt;
   if (event.type === "message_update") {
     send({ type: "message", cwd: entry.cwd, sessionId: entry.session.sessionId, message: messageSnapshot(event.message) });
   } else if (event.type === "message_end") {
-    if (event.message.role === "assistant") {
+    if (active && event.message.role === "assistant") {
       const { stopReason, errorMessage } = event.message;
-      entry.error = stopReason === "error" ? errorMessage ?? "The Pi prompt failed." : undefined;
+      active.error = stopReason === "error" ? errorMessage ?? "The Pi prompt failed." : undefined;
     }
     publishSession(entry);
   } else if (event.type === "compaction_end") {
     publishSession(entry);
-  } else if (event.type === "agent_settled" && event.aborted) {
-    entry.error ??= "The Pi prompt was aborted.";
+  } else if (active && event.type === "agent_settled" && event.aborted) {
+    active.error ??= "The Pi prompt was aborted.";
   }
 }
 
-async function prompt(entry, message) {
-  if (entry.running || !entry.session.isIdle) throw new Error("A prompt is already running for this Pi session.");
-  entry.running = true;
-  entry.error = undefined;
+function startPrompt(entry, id, message) {
+  if (entry.activePrompt || !entry.session.isIdle) throw new Error("A prompt is already running for this Pi session.");
+  const active = { id, cancellation: undefined, completion: undefined, error: undefined, outcome: undefined };
+  entry.activePrompt = active;
   try {
     publishSession(entry);
+    respond({ id, success: true, data: {} });
+  } catch (error) {
+    entry.activePrompt = undefined;
+    throw error;
+  }
+  active.completion = finishPrompt(entry, active, message);
+}
+
+async function finishPrompt(entry, active, message) {
+  let error;
+  try {
     await entry.session.prompt(message);
-    if (entry.error !== undefined) throw new Error(entry.error);
-  } finally {
-    entry.running = false;
+    error = active.error;
+  } catch (failure) {
+    error = errorMessage(failure);
+  }
+  const outcome = { type: "finished", id: active.id, error };
+  active.outcome = outcome;
+  const cancellation = active.cancellation;
+  if (cancellation && await cancellation.then(() => true, () => false)) outcome.error = undefined;
+  entry.finishedPrompt = outcome;
+  entry.activePrompt = undefined;
+  publishSession(entry);
+}
+
+async function cancelPrompt(entry, promptId) {
+  const active = entry.activePrompt;
+  if (active?.id !== promptId) return;
+  if (!active.cancellation) {
+    active.cancellation = Promise.resolve().then(() => entry.session.abort());
     publishSession(entry);
   }
+  const cancellation = active.cancellation;
+  try {
+    await cancellation;
+  } catch (error) {
+    if (!active.outcome && active.cancellation === cancellation) {
+      active.cancellation = undefined;
+      publishSession(entry);
+    }
+    throw error;
+  }
+  await active.completion;
 }
 
 async function handleLine(sessions, line) {
@@ -107,19 +149,25 @@ async function handleLine(sessions, line) {
     const command = JSON.parse(line);
     id = command?.id;
     if (typeof id !== "string") return;
-    const { type, cwd, message } = command;
-    if (type !== "get_state" && type !== "prompt") throw new Error("Unknown Pi command.");
+    const { type, cwd, message, promptId } = command;
+    if (type !== "get_state" && type !== "prompt" && type !== "cancel_prompt") throw new Error("Unknown Pi command.");
     if (typeof cwd !== "string" || !cwd.startsWith("/projects/")) {
       throw new Error("Invalid chat working directory.");
     }
 
-    const entry = await getSession(sessions, cwd);
     if (type === "prompt") {
       if (typeof message !== "string" || !message.trim()) throw new Error("The Pi prompt is empty.");
-      await prompt(entry, message);
+      startPrompt(await getSession(sessions, cwd), id, message);
+      return;
+    }
+    if (type === "cancel_prompt") {
+      if (typeof promptId !== "string" || !promptId) throw new Error("Invalid Pi prompt ID.");
+      const entry = await sessions.get(cwd);
+      if (entry) await cancelPrompt(entry, promptId);
       respond({ id, success: true, data: {} });
       return;
     }
+    const entry = await getSession(sessions, cwd);
     respond({ id, success: true, data: sessionSnapshot(entry) });
   } catch (error) {
     if (typeof id === "string") {
