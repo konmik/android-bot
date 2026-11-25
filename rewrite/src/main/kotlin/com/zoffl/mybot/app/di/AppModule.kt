@@ -2,9 +2,9 @@ package com.zoffl.mybot.app.di
 
 import com.zoffl.mybot.app.gateway.PiGateway
 import com.zoffl.mybot.app.gateway.PiHost
-import com.zoffl.mybot.app.gateway.PiRpcConnection
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.gateway.ProjectStorage
+import com.zoffl.mybot.app.ui.chat.ChatViewModel
 import com.zoffl.mybot.app.ui.projects.ProjectsViewModel
 import com.zoffl.mybot.app.util.AppDispatchers
 import org.koin.core.module.dsl.singleOf
@@ -16,9 +16,9 @@ fun appModule() = module {
     singleOf(::AppDispatchers)
     singleOf(::ProjectStorage)
     singleOf(::PiHost)
-    singleOf(::PiRpcConnection)
     singleOf(::PiGateway)
     viewModelOf(::ProjectsViewModel)
+    viewModelOf(::ChatViewModel)
 }
 
 private fun piRuntimeModule() = module(createdAtStart = true) {

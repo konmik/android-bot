@@ -6,6 +6,8 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.zoffl.mybot.app.ui.chat.ChatDestination
+import com.zoffl.mybot.app.ui.chat.ChatScreen
 import com.zoffl.mybot.app.ui.projects.ProjectsDestination
 import com.zoffl.mybot.app.ui.projects.ProjectsScreen
 
@@ -19,7 +21,16 @@ fun AppNavigation() {
             rememberViewModelStoreNavEntryDecorator(),
         ),
         entryProvider = entryProvider {
-            entry<ProjectsDestination> { ProjectsScreen() }
+            entry<ProjectsDestination> {
+                ProjectsScreen(onOpenChat = { destination ->
+                    if (backStack.lastOrNull() == ProjectsDestination) backStack.add(destination)
+                })
+            }
+            entry<ChatDestination> { destination ->
+                ChatScreen(destination = destination, onBack = {
+                    if (backStack.lastOrNull() == destination) backStack.removeLastOrNull()
+                })
+            }
         },
     )
 }

@@ -54,6 +54,20 @@ tasks.named("preBuild") {
     dependsOn(prepareEnvironment)
 }
 
+val debugModelAssets = layout.buildDirectory.dir("generated/configuration/debug/assets")
+val debugModelConfiguration = debugModelAssets.map { it.file("runtime/model.json") }
+val prepareDebugModelConfiguration = tasks.register<Exec>("prepareDebugModelConfiguration") {
+    val script = installScripts.file("prepare_config.py")
+    commandLine("python", script.asFile, "debug", "--output", debugModelConfiguration.get().asFile)
+    inputs.file(script)
+    inputs.file(repository.file(".env"))
+    outputs.file(debugModelConfiguration)
+}
+
+tasks.matching { it.name == "preDebugBuild" }.configureEach {
+    dependsOn(prepareDebugModelConfiguration)
+}
+
 val checkSourceNames = tasks.register<Exec>("checkSourceNames") {
     group = "verification"
     description = "Rejects the temporary module name in Android source."
@@ -76,6 +90,9 @@ android {
     sourceSets.getByName("main") {
         assets.directories.add(runtimeAssets.get().asFile.absolutePath)
         jniLibs.directories.add(runtimeLibraries.get().asFile.absolutePath)
+    }
+    sourceSets.getByName("debug") {
+        assets.directories.add(debugModelAssets.get().asFile.absolutePath)
     }
 
     packaging.jniLibs {

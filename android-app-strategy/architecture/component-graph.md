@@ -57,7 +57,7 @@ The ViewModel is the final decision maker for its screen's dependencies, orchest
 
 ## State composition
 
-State contains only immutable data. Model state using data classes and sealed interfaces to represent its different stages. State never contains references to non-data objects, including `Deferred`, resource handles, or native objects.
+State types contain only plain immutable data and must not declare functions, custom getters, or overrides. Model state using data classes and sealed interfaces to represent its different stages. State never contains references to non-data objects, including `Deferred`, resource handles, or native objects.
 
 State must be modeled by data required by the view, hierarchy of data must reflect the view hierarchy.
 

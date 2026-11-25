@@ -3,6 +3,7 @@ package com.zoffl.mybot.app.gateway
 import android.app.Application
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
+import com.zoffl.mybot.app.util.appJson
 import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.getOrElse
 import java.io.File
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.serialization.SerializationException
 
 sealed interface PiHostState {
     data object Starting : PiHostState
@@ -114,7 +116,11 @@ class PiHost(
                 process.inputStream.bufferedReader().use { stdout ->
                     while (true) {
                         val line = runInterruptible { stdout.readLine() } ?: break
-                        incoming.send(line)
+                        if (state.value == PiHostState.Starting && isReady(line)) {
+                            mutableState.update { PiHostState.Running }
+                        } else {
+                            incoming.send(line)
+                        }
                     }
                 }
             } finally {
@@ -122,7 +128,6 @@ class PiHost(
             }
         }
         try {
-            mutableState.update { PiHostState.Running }
             runInterruptible { process.waitFor() }
         } finally {
             try {
@@ -133,4 +138,10 @@ class PiHost(
             }
         }
     }
+}
+
+private fun isReady(line: String): Boolean = try {
+    appJson.decodeFromString<PiRpcHeader>(line).type == PiRpcMessageType.Ready
+} catch (_: SerializationException) {
+    false
 }

@@ -1,9 +1,15 @@
 package com.zoffl.mybot.app.gateway
 
 import android.app.Application
+import android.content.pm.ApplicationInfo
+import com.zoffl.mybot.app.util.appJson
 import java.io.File
+import kotlinx.serialization.Serializable
 
 data class ProotInvocation(val arguments: List<String>, val environment: Map<String, String>)
+
+@Serializable
+private data class DebugDeepSeekCredential(val apiKey: String)
 
 fun piHostInvocation(
     app: Application,
@@ -25,6 +31,12 @@ fun piHostInvocation(
     )
     if (File(native, "libproot_loader32.so").isFile) {
         environment["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
+    }
+    if ((app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+        val credential = app.assets.open("runtime/model.json").bufferedReader().use {
+            appJson.decodeFromString<DebugDeepSeekCredential>(it.readText())
+        }
+        environment["DEEPSEEK_API_KEY"] = credential.apiKey
     }
     val arguments = buildList {
         addAll(listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath))

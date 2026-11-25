@@ -4,6 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.captureResult
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -21,10 +22,42 @@ class ProjectStorage(
             Files.newDirectoryStream(projects).use { directories ->
                 directories.filter { Files.isDirectory(it, NOFOLLOW_LINKS) }
                     .map { it.fileName.toString() }
-                    .sortedWith(String.CASE_INSENSITIVE_ORDER.then(naturalOrder()))
             }
+        }
+    }
+
+    suspend fun createProject(name: String): Result<String, String> = withContext(dispatchers.io) {
+        val folder = name.trim()
+        if (!isProjectFolderName(folder)) return@withContext Result.Failure("Invalid project folder name.")
+        captureResult({ it.message ?: "Could not create the project folder." }) {
+            val projects = Files.createDirectories(projectsDirectory())
+            try {
+                Files.createDirectory(projects.resolve(folder))
+            } catch (_: FileAlreadyExistsException) {
+                return@withContext Result.Failure("A folder with that name already exists.")
+            }
+            folder
+        }
+    }
+
+    suspend fun openChatDirectory(project: String): Result<String, String> = withContext(dispatchers.io) {
+        if (!isProjectFolderName(project)) {
+            return@withContext Result.Failure("Invalid project folder.")
+        }
+        captureResult({ it.message ?: "Could not open the project chat." }) {
+            val projects = projectsDirectory()
+            val directory = projects.resolve(project)
+            if (!Files.isDirectory(projects, NOFOLLOW_LINKS) || !Files.isDirectory(directory, NOFOLLOW_LINKS)) {
+                return@withContext Result.Failure("The project folder does not exist.")
+            }
+            val chat = Files.createDirectories(directory.resolve("chat"))
+            if (!Files.isDirectory(chat, NOFOLLOW_LINKS)) return@withContext Result.Failure("Invalid project chat folder.")
+            "/$PROJECTS/$project/chat"
         }
     }
 
     fun projectsDirectory(): Path = app.filesDir.toPath().resolve("linux/data/$PROJECTS")
 }
+
+private fun isProjectFolderName(name: String): Boolean =
+    name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name

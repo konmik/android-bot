@@ -117,7 +117,7 @@ async function handleLine(sessions, line) {
     if (type === "prompt") {
       if (typeof message !== "string" || !message.trim()) throw new Error("The Pi prompt is empty.");
       await prompt(entry, message);
-      respond({ id, success: true });
+      respond({ id, success: true, data: {} });
       return;
     }
     respond({ id, success: true, data: sessionSnapshot(entry) });
@@ -130,6 +130,7 @@ async function handleLine(sessions, line) {
 
 async function runHost() {
   const sessions = new Map();
+  send({ type: "ready" });
   let pendingInput = "";
   for await (const chunk of process.stdin.setEncoding("utf8")) {
     const lines = (pendingInput + chunk).split("\n");

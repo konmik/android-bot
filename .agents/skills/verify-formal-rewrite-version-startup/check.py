@@ -11,10 +11,9 @@ from urllib.request import urlretrieve
 SKILL = Path(__file__).resolve().parent
 REPO = SKILL.parents[2]
 APP = REPO / "rewrite/src/main/kotlin/com/zoffl/mybot/app"
-GATEWAY = APP / "gateway/PiGateway.kt"
 PI_HOST = APP / "gateway/PiHost.kt"
-RPC_CONNECTION = APP / "gateway/PiRpcConnection.kt"
-SESSION = APP / "stateful/session/PiSession.kt"
+GATEWAY = APP / "gateway/PiGateway.kt"
+CHAT = APP / "ui/chat/ChatViewModel.kt"
 HOST = REPO / "rewrite/src/main/runtime/pi-host.mjs"
 MODEL = "PiSessionStartup"
 COMPLETION = "CompletedStartupLeadsToSession"
@@ -23,27 +22,30 @@ TEMPORAL_PROPERTIES = {COMPLETION, HOST_EXIT}
 TLC_URL = "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar"
 TLC_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 REPLY_MATCH = (
-    'val id = frame.id ?: return\n'
-    '        val request = pending.value.requests[id]?.takeIf { it.reply == null } ?: return'
+    'private fun routeReply(id: String, line: String) {\n'
+    '        pending.update { current ->\n'
+    '            if (id !in current.requests || current.requests[id] != null) current'
 )
-REPLY_TYPE = "when (frame.type)"
-REPLY_DECODE = "appJson.decodeFromString<PiRpcFrame>(line)"
+REPLY_TYPE = "when (header.type)"
+REPLY_DECODE = "appJson.decodeFromString<PiRpcFrame<T>>(line)"
 TIMEOUT_RESULT = (
-    'return withTimeoutOrNull(RESPONSE_TIMEOUT) { awaitReply(command.id) }\n'
-    '                ?: Result.Failure("Pi did not reply in time.")'
+    '}.first()\n'
+    '        } ?: Result.Failure("Pi did not reply in time.")'
 )
 SOURCE_ANCHORS = (
-    (RPC_CONNECTION, "host.awaitRunning().getOrElse { return Result.Failure(it) }"),
-    (RPC_CONNECTION, "val session = exchange(command).getOrElse { return Result.Failure(it) }"),
-    (RPC_CONNECTION, 'val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)'),
-    (RPC_CONNECTION, 'withTimeoutOrNull(RESPONSE_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }'),
-    (RPC_CONNECTION, REPLY_DECODE),
+    (GATEWAY, "host.awaitRunning().getOrElse { return Result.Failure(it) }"),
+    (GATEWAY, ".flatMap { decodeReply<PiSessionState>(it) }"),
+    (GATEWAY, 'frame.data?.let { Result.Success(it) }'),
+    (GATEWAY, 'val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)'),
+    (GATEWAY, 'withTimeoutOrNull(RPC_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }'),
+    (GATEWAY, REPLY_DECODE),
     (PI_HOST, "stdin.flush()"),
+    (PI_HOST, "if (state.value == PiHostState.Starting && isReady(line))"),
     (PI_HOST, "mutableState.update { PiHostState.Unavailable(error) }"),
-    (GATEWAY, 'rpc.getSessionState(cwd)'),
     (HOST, "const entry = await getSession(sessions, cwd);"),
-    (SESSION, "val session = pi.getSessionState(cwd)"),
-    (SESSION, "combine(host.state, queryState, ::sessionState)"),
+    (HOST, 'send({ type: "ready" });'),
+    (CHAT, "pi.openSession(directory).map { directory }"),
+    (CHAT, "pi.state.collect { sessions ->"),
 )
 
 
@@ -76,7 +78,7 @@ RULES = (
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "SkipNonRpcOutput", RPC_CONNECTION,
+        "SkipNonRpcOutput", GATEWAY,
         "} catch (_: SerializationException) {\n                    continue\n                }",
         '} catch (_: SerializationException) {\n'
         '                    error = "Invalid Pi RPC output."\n'
@@ -85,27 +87,30 @@ RULES = (
         "UnavailableFollowsFailure",
     ),
     SourceRule(
-        "MatchRequestId", RPC_CONNECTION, REPLY_MATCH,
-        'val (id, request) = pending.value.requests.entries.firstOrNull { it.value.reply == null } ?: return',
+        "MatchRequestId", GATEWAY, REPLY_MATCH,
+        'private fun routeReply(receivedId: String, line: String) {\n'
+        '        pending.update { current ->\n'
+        '            val id = current.requests.entries.firstOrNull { it.value == null }?.key\n'
+        '            if (id == null) current',
         "LateRepliesAreIgnored",
     ),
     SourceRule(
-        "MatchResponseType", RPC_CONNECTION, REPLY_TYPE,
-        "when (if (frame.type == PiRpcMessageType.Session) PiRpcMessageType.Response else frame.type)",
+        "MatchResponseType", GATEWAY, REPLY_TYPE,
+        "when (if (header.type == PiRpcMessageType.Session) PiRpcMessageType.Response else header.type)",
         "SessionWaitsForPi",
     ),
     SourceRule(
-        "RequireSuccessfulReply", RPC_CONNECTION, "if (frame.success)",
+        "RequireSuccessfulReply", GATEWAY, "if (frame.success)",
         "if (true)",
         "SessionWaitsForPi",
     ),
     SourceRule(
-        "KeepHostOnTimeout", RPC_CONNECTION, TIMEOUT_RESULT,
-        'return withTimeoutOrNull(RESPONSE_TIMEOUT) { awaitReply(command.id) }\n'
-        '                ?: run {\n'
-        '                    host.stop()\n'
-        '                    Result.Failure("Pi did not reply in time.")\n'
-        '                }',
+        "KeepHostOnTimeout", GATEWAY, TIMEOUT_RESULT,
+        '}.first()\n'
+        '        } ?: run {\n'
+        '            host.stop()\n'
+        '            Result.Failure("Pi did not reply in time.")\n'
+        '        }',
         "TimeoutKeepsPiAlive",
     ),
     SourceRule(
@@ -114,14 +119,17 @@ RULES = (
         COMPLETION,
     ),
     SourceRule(
-        "PublishSession", SESSION, "is Result.Success -> SessionState.Ready(session.value)",
-        "is Result.Success -> SessionState.Loading",
+        "PublishSession", CHAT,
+        "mutableState.update { current ->\n"
+        "                    chatState(directory, sessions, (current as? ChatState.Ready)?.sendError)\n"
+        "                }",
+        "mutableState.update { ChatState.Loading }",
         COMPLETION,
     ),
     SourceRule(
-        "ObserveHostUnavailable", SESSION,
-        "): SessionState =\n    if (hostState is PiHostState.Unavailable) SessionState.Unavailable(hostState.error) else queryState",
-        "): SessionState =\n    queryState",
+        "ObserveHostUnavailable", CHAT,
+        "connectionError = sessions.error,",
+        "connectionError = null,",
         HOST_EXIT,
     ),
 )

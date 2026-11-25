@@ -27,12 +27,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PiRpcConnectionTest {
+class PiGatewayTest {
     @Test
     fun deliversOutOfOrderRepliesByRequestId() = withPipe { pipe ->
         val replies = mutableMapOf<String, Result<PiSessionState, String>>()
-        val first = launch { replies["a"] = pipe.gateway.getSessionState("/projects/a/chat") }
-        val second = launch { replies["b"] = pipe.gateway.getSessionState("/projects/b/chat") }
+        val first = launch { replies["a"] = pipe.gateway.openSession("/projects/a/chat") }
+        val second = launch { replies["b"] = pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
         val requestA = pipe.takeCommand()
         val requestB = pipe.takeCommand()
@@ -54,8 +54,8 @@ class PiRpcConnectionTest {
     @Test
     fun ignoresRepliesToCancelledAndTimedOutRequests() = withPipe { pipe ->
         val results = mutableListOf<Result<PiSessionState, String>>()
-        val cancelled = launch { results += pipe.gateway.getSessionState("/projects/a/chat") }
-        val timedOut = launch { results += pipe.gateway.getSessionState("/projects/b/chat") }
+        val cancelled = launch { results += pipe.gateway.openSession("/projects/a/chat") }
+        val timedOut = launch { results += pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
         val cancelledRequest = pipe.takeCommand()
         val timedOutRequest = pipe.takeCommand()
@@ -65,7 +65,7 @@ class PiRpcConnectionTest {
         assertTrue(timedOut.isCompleted)
         assertEquals(listOf(Result.Failure("Pi did not reply in time.")), results)
 
-        val next = launch { results += pipe.gateway.getSessionState("/projects/c/chat") }
+        val next = launch { results += pipe.gateway.openSession("/projects/c/chat") }
         runCurrent()
         val nextRequest = pipe.takeCommand()
         pipe.sessionReply(cancelledRequest, "cancelled")
@@ -76,6 +76,40 @@ class PiRpcConnectionTest {
         pipe.sessionReply(nextRequest, "c")
         runCurrent()
         assertEquals(Result.Success(PiSessionState("c")), results.last())
+    }
+
+    @Test
+    fun rejectsMalformedPayloadForOnlyTheMatchingRequest() = withPipe { pipe ->
+        var session: Result<PiSessionState, String>? = null
+        var prompt: Result<Unit, String>? = null
+        launch { session = pipe.gateway.openSession("/projects/a/chat") }
+        val prompting = launch { prompt = pipe.gateway.prompt("/projects/b/chat", "B") }
+        runCurrent()
+        val sessionCommand = pipe.takeCommand()
+        val promptCommand = pipe.takeCommand()
+
+        pipe.malformedReply(sessionCommand)
+        runCurrent()
+        assertEquals(Result.Failure("Invalid Pi RPC reply payload."), session)
+        assertTrue(pipe.gateway.state.value.byDirectory.isEmpty())
+        assertFalse(prompting.isCompleted)
+
+        pipe.complete(promptCommand)
+        runCurrent()
+        assertEquals(Result.Success(Unit), prompt)
+    }
+
+    @Test
+    fun rejectsMissingSessionPayload() = withPipe { pipe ->
+        var result: Result<PiSessionState, String>? = null
+        launch { result = pipe.gateway.openSession("/projects/a/chat") }
+        runCurrent()
+
+        pipe.replyWithoutPayload(pipe.takeCommand())
+        runCurrent()
+
+        assertEquals(Result.Failure("Pi RPC reply did not contain a payload."), result)
+        assertTrue(pipe.gateway.state.value.byDirectory.isEmpty())
     }
 
     @Test
@@ -154,7 +188,7 @@ class PiRpcConnectionTest {
         val later = text("assistant", "A replacement snapshot")
         pipe.partial(prompt, "a", later)
         var reply: Result<PiSessionState, String>? = null
-        val query = launch { reply = pipe.gateway.getSessionState("/projects/b/chat") }
+        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
         pipe.sessionReply(pipe.takeCommand(), "b")
         runCurrent()
@@ -188,7 +222,7 @@ class PiRpcConnectionTest {
         pipe.session(prompt, busy)
         pipe.partial(prompt, "a", partial)
         var reply: Result<PiSessionState, String>? = null
-        val query = launch { reply = pipe.gateway.getSessionState("/projects/b/chat") }
+        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
         pipe.takeCommand()
         pipe.incoming.close()
@@ -201,7 +235,7 @@ class PiRpcConnectionTest {
         assertEquals(failure, result)
         assertEquals(busy.copy(partial = partial, busy = false), pipe.gateway.state.value.byDirectory[directory])
         assertEquals(failure.error, pipe.gateway.state.value.error)
-        assertEquals(failure, pipe.gateway.getSessionState("/projects/c/chat"))
+        assertEquals(failure, pipe.gateway.openSession("/projects/c/chat"))
     }
 
     private fun withPipe(test: suspend TestScope.(Pipe) -> Unit) = runTest {
@@ -220,13 +254,13 @@ class PiRpcConnectionTest {
     private data class Command(val id: String, val cwd: String)
 
     @Serializable
-    private data class Frame(
+    private data class Frame<T>(
         val type: String,
         val id: String? = null,
         val cwd: String? = null,
         val sessionId: String? = null,
         val success: Boolean? = null,
-        val data: PiSessionState? = null,
+        val data: T? = null,
         val message: PiMessage? = null,
     )
 
@@ -248,7 +282,7 @@ class PiRpcConnectionTest {
                 Result.Success(Unit)
             }
         }
-        val gateway = PiGateway(PiRpcConnection(host, dispatchers))
+        val gateway = PiGateway(host, dispatchers)
 
         fun takeCommand(): Command = outgoing.tryReceive().getOrThrow()
 
@@ -260,11 +294,15 @@ class PiRpcConnectionTest {
         fun session(command: Command, state: PiSessionState) = send(Frame("session", cwd = command.cwd, data = state))
 
         fun partial(command: Command, sessionId: String, message: PiMessage) =
-            send(Frame("message", cwd = command.cwd, sessionId = sessionId, message = message))
+            send(Frame<Unit>("message", cwd = command.cwd, sessionId = sessionId, message = message))
 
-        fun complete(command: Command) = send(Frame("response", id = command.id, success = true))
+        fun complete(command: Command) = send(Frame("response", id = command.id, success = true, data = Unit))
 
-        private fun send(frame: Frame) {
+        fun replyWithoutPayload(command: Command) = send(Frame<Unit>("response", id = command.id, success = true))
+
+        fun malformedReply(command: Command) = send(Frame("response", id = command.id, success = true, data = "invalid"))
+
+        private inline fun <reified T> send(frame: Frame<T>) {
             incoming.trySend(appJson.encodeToString(frame)).getOrThrow()
         }
     }
