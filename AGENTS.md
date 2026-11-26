@@ -35,6 +35,7 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 - Mutable state in static context is forbidden.
 - Keep properties free of IO and heavy computations. Use explicit functions for that work.
+- Register every rewrite timeout in `constants.gradle`.
 - Never edit instructions unless the user explicitly asks you to.
 - Run formatters and add comments only when explicitly requested.
 - Never control UI visibility from non-Compose functions.

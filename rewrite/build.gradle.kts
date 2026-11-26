@@ -7,6 +7,9 @@ plugins {
     alias(libs.plugins.kotlinSerialization)
 }
 
+apply(from = rootProject.file("constants.gradle"))
+val rewritePiRpcTimeoutSeconds: Int by extra
+
 val runtimeDirectory = layout.buildDirectory.dir("generated/environment")
 val runtimeAssets = runtimeDirectory.map { it.dir("assets") }
 val runtimeLibraries = runtimeDirectory.map { it.dir("jniLibs") }
@@ -125,11 +128,13 @@ android {
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)
+        buildConfigField("int", "PI_RPC_TIMEOUT_SECONDS", rewritePiRpcTimeoutSeconds.toString())
         versionCode = 1
         versionName = "0.1.0"
     }
 
     buildFeatures {
+        buildConfig = true
         compose = true
         resValues = true
     }

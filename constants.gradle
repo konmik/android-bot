@@ -1,0 +1,2 @@
+// Add timeout constants only when the user explicitly asks.
+ext.rewritePiRpcTimeoutSeconds = 15

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.app.gateway
 
+import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.appJson
@@ -22,7 +23,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 
-private val RPC_TIMEOUT = 15.seconds
+private val RPC_TIMEOUT = BuildConfig.PI_RPC_TIMEOUT_SECONDS.seconds
 
 @Serializable
 private enum class PiRpcCommandType {
