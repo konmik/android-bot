@@ -57,15 +57,29 @@ function promptExtension(loader) {
 }
 
 export async function openConversation({ cwd, settings, modelRuntime, thinking, extensions, onReport }) {
-  function defaultAgentConfiguration(allowAvailableFallback = false) {
-    const available = modelRuntime.getAvailableSnapshot();
-    const preferred = defaultModel(settings);
-    const selected = available.find(model => model.provider === preferred?.provider && model.id === preferred?.modelId)
-      ?? (allowAvailableFallback ? available[0] : undefined);
+  function agentConfiguration(selected) {
     return {
       ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
       thinkingLevel: selected ? modelThinkingLevel(settings, selected, thinking) : settings.getDefaultThinkingLevel() ?? "off",
     };
+  }
+
+  async function resolveDefaultAgent(preferred) {
+    const findSelectedModel = () => modelRuntime.getAvailableSnapshot().find(model =>
+      model.provider === preferred.provider && model.id === preferred.modelId);
+    let selected = findSelectedModel();
+    if (!selected) {
+      const signal = AbortSignal.timeout(15_000);
+      const unavailable = `The saved default model ${preferred.provider}/${preferred.modelId} is unavailable.`;
+      try {
+        await modelRuntime.refresh({ providers: [preferred.provider], signal });
+      } catch (error) {
+        throw new Error(unavailable, { cause: error });
+      }
+      selected = findSelectedModel();
+      if (!selected) throw new Error(unavailable);
+    }
+    return agentConfiguration(selected);
   }
 
   const context = BACKGROUND_CONTEXT;
@@ -101,9 +115,21 @@ export async function openConversation({ cwd, settings, modelRuntime, thinking, 
         get followUpMode() { return settings.getFollowUpMode(); },
       },
     }, context);
-    const conversation = await harness.root(context, { agent: { cwd, ...defaultAgentConfiguration(true) } });
-    await conversation.configure({ extensions: installed }, context);
+    const preferred = defaultModel(settings);
+    const initialModel = preferred ? undefined : modelRuntime.getAvailableSnapshot()[0];
+    const conversation = await harness.root(context, { agent: { cwd, ...agentConfiguration(initialModel) } });
     view = await conversation.watch(context);
+    const { docs, entries } = view.value;
+    const live = docs["pi.live"];
+    let agent = { extensions: installed };
+    if (preferred && live?.run === undefined && !live?.compactions?.length && !docs["pi.inbox"]?.items?.length) {
+      const last = entries.at(-1);
+      const activeEntries = last ? (await conversation.context(context, { at: last.id })).entries : [];
+      if (!activeEntries.some(entry => entry.model?.length)) {
+        agent = { ...agent, ...await resolveDefaultAgent(preferred) };
+      }
+    }
+    await conversation.configure(agent, context);
     return {
       conversation, view, context, settings, closed: harness.closed,
       resume: () => harness.resume(),
@@ -111,9 +137,10 @@ export async function openConversation({ cwd, settings, modelRuntime, thinking, 
         await settings.reload();
         await modelRuntime.refresh({ allowNetwork: false });
         await loader.reload();
-        const agent = defaultAgentConfiguration();
+        const preferred = defaultModel(settings);
+        const agent = preferred && await resolveDefaultAgent(preferred);
         await conversation.reset(undefined, context);
-        if (agent.model) await conversation.configure(agent, context);
+        if (agent) await conversation.configure(agent, context);
       },
       close: async () => {
         try {
