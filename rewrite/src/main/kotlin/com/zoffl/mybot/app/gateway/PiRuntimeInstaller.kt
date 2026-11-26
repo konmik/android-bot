@@ -48,21 +48,32 @@ private data class RuntimeArchive(
 @OptIn(ExperimentalSerializationApi::class)
 @JsonClassDiscriminator("kind")
 private sealed interface RuntimeEntry {
-    val path: String
-    val mode: Int
-
     @Serializable
     @SerialName("directory")
-    data class Directory(override val path: String, override val mode: Int) : RuntimeEntry
+    data class Directory(val path: String, val mode: Int) : RuntimeEntry
 
     @Serializable
     @SerialName("file")
-    data class Payload(override val path: String, override val mode: Int, val size: Long) : RuntimeEntry
+    data class Payload(val path: String, val mode: Int, val size: Long) : RuntimeEntry
 
     @Serializable
     @SerialName("symlink")
-    data class Link(override val path: String, override val mode: Int, val target: String) : RuntimeEntry
+    data class Link(val path: String, val mode: Int, val target: String) : RuntimeEntry
 }
+
+private val RuntimeEntry.path: String
+    get() = when (this) {
+        is RuntimeEntry.Directory -> path
+        is RuntimeEntry.Payload -> path
+        is RuntimeEntry.Link -> path
+    }
+
+private val RuntimeEntry.mode: Int
+    get() = when (this) {
+        is RuntimeEntry.Directory -> mode
+        is RuntimeEntry.Payload -> mode
+        is RuntimeEntry.Link -> mode
+    }
 
 sealed interface PiRuntimeState {
     data object Installing : PiRuntimeState

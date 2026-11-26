@@ -75,9 +75,26 @@ val checkSourceNames = tasks.register<Exec>("checkSourceNames") {
     commandLine("python", moduleRoot.file("check_source_names.py").asFile, "--root", moduleRoot.asFile)
 }
 
+val sourceCheckCompiler = configurations.create("sourceCheckCompiler") {
+    isCanBeConsumed = false
+}
+
+val checkDataClassOverrides = tasks.register<JavaExec>("checkDataClassOverrides") {
+    group = "verification"
+    description = "Rejects override declarations in Kotlin data classes."
+    val moduleRoot = layout.projectDirectory
+    val checker = moduleRoot.file("checks/CheckDataClassOverrides.java")
+    inputs.file(checker)
+    inputs.dir(moduleRoot.dir("src"))
+    classpath = sourceCheckCompiler
+    mainClass.set(checker.asFile.absolutePath)
+    args(moduleRoot.asFile)
+}
+
 val checkComponentArchitecture = tasks.register<Exec>("checkComponentArchitecture") {
     group = "verification"
     description = "Checks coroutine result types, IO dispatcher access, and typed JSON serialization in Android source."
+    dependsOn(checkDataClassOverrides)
     val moduleRoot = layout.projectDirectory
     commandLine("python", moduleRoot.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
 }
@@ -130,6 +147,7 @@ androidComponents {
 }
 
 dependencies {
+    add(sourceCheckCompiler.name, "org.jetbrains.kotlin:kotlin-compiler-embeddable:${libs.versions.kotlin.get()}")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.compose.foundation)
