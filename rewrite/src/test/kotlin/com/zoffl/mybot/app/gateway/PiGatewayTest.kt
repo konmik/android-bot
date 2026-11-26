@@ -113,6 +113,21 @@ class PiGatewayTest {
     }
 
     @Test
+    fun anUnacknowledgedPromptTimesOutOnAnOpenConnection() = withPipe { pipe ->
+        var result: Result<Unit, String>? = null
+        val prompting = launch { result = pipe.gateway.prompt("/projects/a/chat", "A") }
+        runCurrent()
+        pipe.takeCommand()
+
+        advanceTimeBy(15_000)
+        runCurrent()
+
+        assertTrue("The prompt request should stop waiting for acceptance", prompting.isCompleted)
+        assertEquals(Result.Failure("Pi did not reply in time."), result)
+        assertNull(pipe.gateway.state.value.error)
+    }
+
+    @Test
     fun routesMessagesBySessionAndRepliesByRequestAfterCallerCancels() = withPipe { pipe ->
         val directoryA = "/projects/a/chat"
         val directoryB = "/projects/b/chat"
