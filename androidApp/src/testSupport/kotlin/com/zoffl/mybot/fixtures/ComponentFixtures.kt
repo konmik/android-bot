@@ -18,7 +18,6 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -174,18 +173,6 @@ fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: Pr
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {
     val retainedDraft = MutableStateFlow<RetainedChatDraft?>(null)
-    suspend fun submit(draft: RetainedChatDraft, checkRejection: Boolean = true,
-        send: suspend (ChatPrompt) -> Result<Unit, String>): Result<RetainedChatDraft, String> {
-        val previous = state.value.chat.rejectedPrompt
-        return send(draft.prompt).map {
-            checkNotNull(retainedDraft.updateAndGet { current ->
-                val rejected = state.value.chat.rejectedPrompt
-                if (current === draft && (!checkRejection || rejected === previous || rejected != draft.prompt)) {
-                    RetainedChatDraft(ChatPrompt("", emptyList()), draft.revision + 1)
-                } else current
-            })
-        }
-    }
     every { actions.state } returns state
     every { actions.restoreDraft(any()) } answers {
         val savedDraft = firstArg<ChatPrompt>()
@@ -197,8 +184,5 @@ fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSess
             if (it?.prompt == prompt) it else RetainedChatDraft(prompt, (it?.revision ?: 0) + 1)
         }
     }
-    coEvery { actions.sendDraft(any()) } coAnswers { submit(firstArg(), send = actions::send) }
-    coEvery { actions.steerDraft(any()) } coAnswers { submit(firstArg(), send = actions::steer) }
-    coEvery { actions.clearChatDraft(any()) } coAnswers { submit(firstArg(), checkRejection = false) { actions.control(ChatControl.Clear) } }
     return actions
 }

@@ -62,12 +62,12 @@ class RestartableLoadOperationTest {
     fun loadingExceptionsBecomeFailuresAndCancellationRemainsCancellation() = runTest {
         val error = IllegalArgumentException("failed")
         val published = mutableListOf<Result<Int, Exception>>()
-        val failure = restartableLoadOperation<Int>(load = { throw error }, onResult = published::add)
+        val failure = restartableLoadOperation<Int, Exception>(load = { throw error }, exceptionToFailure = { it }, onResult = published::add)
         failure()
         runCurrent()
         assertSame(error, published.single().assertFailure())
         published.clear()
-        val cancelled = restartableLoadOperation<Int>(load = { throw CancellationException("cancelled") }, onResult = published::add)
+        val cancelled = restartableLoadOperation<Int, Exception>(load = { throw CancellationException("cancelled") }, exceptionToFailure = { it }, onResult = published::add)
         cancelled()
         runCurrent()
         assertTrue(published.isEmpty())
@@ -97,8 +97,9 @@ class RestartableLoadOperationTest {
         var cancelled = false
         val published = mutableListOf<Result<Int, Exception>>()
         val scope = CoroutineScope(SupervisorJob() + StandardTestDispatcher(testScheduler))
-        val restart = scope.restartableLoadOperation<Int>(
+        val restart = scope.restartableLoadOperation<Int, Exception>(
             load = { try { awaitCancellation() } finally { cancelled = true } },
+            exceptionToFailure = { it },
             onResult = published::add,
         )
         restart()

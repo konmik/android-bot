@@ -325,7 +325,7 @@ class ProjectSessionTest {
 
         assertEquals(SessionAvailability.Retired, session.state.value.availability)
         session.open().assertFailure()
-        session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
+        assertNull(session.retainDraft(ChatPrompt("Cannot send", emptyList())))
         session.loadOlder().assertFailure()
         session.runScheduled("retired", "Cannot schedule").assertFailure()
     }

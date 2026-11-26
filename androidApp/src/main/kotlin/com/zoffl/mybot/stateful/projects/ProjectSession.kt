@@ -204,8 +204,7 @@ class ProjectSession(
         }
     }.await()
 
-    private fun clearAcceptedDraft(draft: RetainedChatDraft?, previousRejection: ChatPrompt?) {
-        if (draft == null) return
+    private fun clearAcceptedDraft(draft: RetainedChatDraft, previousRejection: ChatPrompt?) {
         val rejected = snapshot().chat.rejectedPrompt
         if (rejected !== previousRejection && rejected == draft.prompt) return
         clearMatchingDraft(draft)
@@ -305,16 +304,14 @@ class ProjectSession(
         result
     }
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, String> = sendPrompt(prompt, null)
-
-    private suspend fun sendPrompt(prompt: ChatPrompt, draft: RetainedChatDraft?): Result<Unit, String> = withAdmission {
+    private suspend fun sendPrompt(prompt: ChatPrompt, draft: RetainedChatDraft): Result<Unit, String> = withAdmission {
         val result = gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
-            if (draft != null && local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
+            if (local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
             if (prompt.text.isBlank() && prompt.images.isEmpty()) return@withLock Result.Failure("Enter a message or attach an image.")
             if (local.value.control != null || local.value.scheduled > 0 || local.value.pending?.let { it.requestId == null } == true) return@withLock Result.Failure("The conversation has queued work.")
             val accepted = PendingPrompt("pending:${UUID.randomUUID()}", prompt.copy(images = prompt.images.toList()))
-            val previousRejection = draft?.let { snapshot().chat.rejectedPrompt }
+            val previousRejection = snapshot().chat.rejectedPrompt
             val session = ensureLoaded().getOrElse { return@withLock Result.Failure(it) }
             val result = if (session.state.value.chat.phase == ChatPhase.Starting) {
                 local.update { it.copy(pending = accepted, failure = null, rejected = null) }
@@ -334,15 +331,13 @@ class ProjectSession(
         result
     }
 
-    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> = steerPrompt(prompt, null)
-
-    private suspend fun steerPrompt(prompt: ChatPrompt, draft: RetainedChatDraft?): Result<Unit, String> = withAdmission {
+    private suspend fun steerPrompt(prompt: ChatPrompt, draft: RetainedChatDraft): Result<Unit, String> = withAdmission {
         gate.withLock {
             available().getOrElse { return@withLock Result.Failure(it) }
-            if (draft != null && local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
+            if (local.value.draft !== draft) return@withLock Result.Failure("The draft has changed.")
             if (local.value.control != null) return@withLock Result.Failure("The chat control is in progress.")
             val session = loaded.value?.session ?: return@withLock Result.Failure("The conversation is not running.")
-            val previousRejection = draft?.let { snapshot().chat.rejectedPrompt }
+            val previousRejection = snapshot().chat.rejectedPrompt
             session.steer(prompt.text, prompt.images).also {
                 if (it is Result.Success) {
                     clearAcceptedDraft(draft, previousRejection)

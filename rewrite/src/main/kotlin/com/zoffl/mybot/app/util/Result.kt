@@ -38,10 +38,6 @@ inline fun <T, E> Result<T, E>.getOrElse(onFailure: (E) -> T): T = when (this) {
     is Result.Failure -> onFailure(error)
 }
 
-inline fun <T, E> Result<T, E>.handleFailure(onFailure: (E) -> Unit) {
-    if (this is Result.Failure) onFailure(error)
-}
-
 inline fun <T, E> captureResult(mapError: (Exception) -> E, block: () -> T): Result<T, E> = try {
     Result.Success(block())
 } catch (cancelled: CancellationException) {

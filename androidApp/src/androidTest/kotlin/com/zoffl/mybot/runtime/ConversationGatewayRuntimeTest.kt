@@ -42,7 +42,7 @@ class ConversationGatewayRuntimeTest {
                 val loaded = session.state.first { it.chat.phase == ChatPhase.Ready || it.terminal }
                 assertEquals(ChatPhase.Ready, loaded.chat.phase)
                 assertTrue(loaded.chat.messages.isEmpty())
-                session.control(ChatControl.Clear).assertSuccess()
+                session.awaitControl(session.requestControl(ChatControl.Clear).assertSuccess()).assertSuccess()
                 val cleared = session.state.first { it.chat.pendingControl == null }
                 assertEquals(ChatPhase.Ready, cleared.chat.phase)
                 assertNull(cleared.controlId)

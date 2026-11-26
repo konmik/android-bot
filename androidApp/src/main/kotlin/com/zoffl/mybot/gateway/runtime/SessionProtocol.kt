@@ -18,11 +18,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
 
-fun decodeSessionEvent(line: String): Result<SessionEvent, String> {
-    val element = captureResult({ it.message ?: "Could not read the session event." }) { appJson.parseToJsonElement(line).jsonObject }.getOrElse { return Result.Failure(it) }
-    return decodeSessionEvent(element)
-}
-
 fun decodeSessionEvent(element: JsonObject): Result<SessionEvent, String> {
     val event = captureResult({ it.message ?: "Could not read the session event." }) { appJson.decodeFromJsonElement<SessionEvent>(element) }.getOrElse { return Result.Failure(it) }
     if (event.type == "response") {

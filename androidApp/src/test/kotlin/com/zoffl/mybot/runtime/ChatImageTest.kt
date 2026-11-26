@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.toChatItems
 import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
@@ -41,10 +42,10 @@ class ChatImageTest {
         val message = """{"id":"photo","role":"user","content":[{"type":"image","path":"${image.path}","mimeType":"${image.mimeType}"}]}"""
         val state = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[$message]}}""").assertSuccess())
         assertEquals(listOf(ChatContent.Image(image)), state.messages.single().content)
-        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.rows())
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), state.messages.toChatItems().map { it.row })
         val expanded = state.receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"earlier","role":"user","content":"Earlier"},$message]}}""").assertSuccess())
-        assertEquals(state.items().single(), expanded.items().last())
-        assertEquals(image, (expanded.rows().last() as ChatRow.Image).image)
+        assertEquals(state.messages.toChatItems().single(), expanded.messages.toChatItems().last())
+        assertEquals(image, (expanded.messages.toChatItems().map { it.row }.last() as ChatRow.Image).image)
     }
 
     @Test
@@ -53,9 +54,9 @@ class ChatImageTest {
         val initial = ChatState(phase = ChatPhase.Ready)
         var turn = conversationSubmission("image-1", initial, prompt)
         val pending = turn.showIn(initial)
-        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.rows())
+        assertEquals(listOf(ChatRow.Image(ChatRole.User, image)), pending.messages.toChatItems().map { it.row })
         val state = turn.observe(pending, decodeSessionEvent("""{"id":"image-1","type":"response","command":"prompt","success":false,"error":"Image file missing"}""").assertSuccess()).also { turn = it.submission }.chat
-        assertEquals(emptyList<ChatRow>(), state.rows())
+        assertEquals(emptyList<ChatRow>(), state.messages.toChatItems().map { it.row })
         assertEquals(ChatPhase.Ready, state.phase)
         assertEquals("Image file missing", state.error)
         assertEquals(prompt, state.rejectedPrompt)

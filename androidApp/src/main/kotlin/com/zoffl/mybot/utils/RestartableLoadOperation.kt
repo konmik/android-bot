@@ -32,12 +32,3 @@ fun <T, E> CoroutineScope.restartableLoadOperation(
         next.start()
     }
 }
-
-fun <T> CoroutineScope.restartableLoadOperation(
-    load: suspend () -> Result<T, Exception>,
-    onResult: (Result<T, Exception>) -> Unit,
-): () -> Unit = restartableLoadOperation(
-    load = load,
-    exceptionToFailure = { it },
-    onResult = onResult,
-)

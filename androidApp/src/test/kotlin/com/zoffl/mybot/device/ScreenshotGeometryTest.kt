@@ -9,15 +9,6 @@ import com.zoffl.mybot.gateway.device.ScreenshotGeometry
 
 class ScreenshotGeometryTest {
     @Test
-    fun imageSizePreservesOrientationAndNeverUpscales() {
-        assertEquals(720 to 1600, ScreenshotGeometry.imageSize(1080, 2400))
-        assertEquals(1600 to 720, ScreenshotGeometry.imageSize(2400, 1080))
-        assertEquals(480 to 1001, ScreenshotGeometry.imageSize(480, 1001))
-        assertEquals(720 to 1600, ScreenshotGeometry.imageSize(720, 1600))
-        assertEquals(720 to 1599, ScreenshotGeometry.imageSize(1081, 2401))
-    }
-
-    @Test
     fun mappingUsesActualRoundedImageDimensionsAndRejectsEdges() {
         val frame = ScreenshotGeometry("a", 0, 0, 1081, 2401, 720, 1599)
         val point = frame.point(360f, 799.5f).assertSuccess()

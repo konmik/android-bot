@@ -22,7 +22,6 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.mapFailure
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.util.appJson

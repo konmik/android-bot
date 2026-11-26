@@ -640,10 +640,6 @@ class ChatViewModel(
         return allowed
     }
 
-    fun canSubmitNow(): Boolean = !isDictating() && commandContext().map { (_, current) ->
-        current.requests.sendsInFlight == 0 && current.canSubmitPrompt()
-    }.getOrElse { false }
-
     suspend fun submit(): Boolean {
         val route = chatRouteRegistry[projectFolder].getOrElse { return false }
         val submitted = mutableState.value.retainedDraft ?: return false

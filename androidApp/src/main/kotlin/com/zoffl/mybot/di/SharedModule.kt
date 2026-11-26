@@ -10,7 +10,6 @@ import com.jcraft.jsch.JSch
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
@@ -28,7 +27,6 @@ import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.gateway.settings.BackupSettings
-import com.zoffl.mybot.gateway.settings.ProviderSettings
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import kotlinx.coroutines.CoroutineDispatcher
 import org.koin.core.module.dsl.singleOf
@@ -47,7 +45,6 @@ import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 fun sharedModule() = module {
     includes(coroutineModule())
     singleOf(::AgentStorage)
-    singleOf<ProviderSettings, Application>(::ProviderSettings)
     singleOf(::AgentInstaller)
     singleOf(::AndroidProcessGroups)
     singleOf(::LinuxProcesses)

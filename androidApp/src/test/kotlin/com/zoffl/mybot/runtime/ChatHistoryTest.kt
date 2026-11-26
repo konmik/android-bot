@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.toChatItems
 import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
@@ -73,8 +74,8 @@ class ChatHistoryTest {
     fun prependingHistoryPreservesVisibleRowKeys() {
         val recent = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}""").assertSuccess())
         val expanded = recent.receive(decodeSessionEvent("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"older","role":"user","content":"Earlier"},{"id":"recent","role":"assistant","content":[{"type":"text","text":"Before"},{"type":"toolCall","id":"call"},{"type":"text","text":"After"}]}]}}""").assertSuccess())
-        assertEquals(recent.items(), expanded.items().drop(1))
-        assertEquals(recent.items().size, recent.items().map { it.key }.toSet().size)
+        assertEquals(recent.messages.toChatItems(), expanded.messages.toChatItems().drop(1))
+        assertEquals(recent.messages.toChatItems().size, recent.messages.toChatItems().map { it.key }.toSet().size)
     }
 
     @Test
@@ -128,7 +129,7 @@ class ChatHistoryTest {
                 ChatTool("b", "read", "{}", "secret failure", status = ChatToolStatus.Failed),
             )),
             ChatRow.Message(ChatRole.Assistant, "Finished."),
-        ), state.rows())
+        ), state.messages.toChatItems().map { it.row })
         assertEquals("secret result", state.messages[2].text)
         assertEquals("secret failure", state.messages[3].text)
     }
@@ -138,11 +139,11 @@ class ChatHistoryTest {
         val calls = """{"role":"assistant","content":[{"type":"toolCall","id":"a","name":"bash","arguments":{}},{"type":"toolCall","id":"b","name":"read","arguments":{}}]}"""
         val results = """{"role":"toolResult","toolCallId":"a","content":"hidden"},{"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}"""
         val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
-        assertEquals(2, (live.rows().single() as ChatRow.Tools).count)
+        assertEquals(2, (live.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.size)
         val complete = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
-        assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), (complete.rows().single() as ChatRow.Tools).tools.map { it.status })
+        assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), (complete.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.map { it.status })
         val restored = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[$calls,$results],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
-        assertEquals(restored.rows(), complete.rows())
+        assertEquals(restored.messages.toChatItems().map { it.row }, complete.messages.toChatItems().map { it.row })
         assertEquals(3, complete.messages.size)
     }
 
@@ -161,7 +162,7 @@ class ChatHistoryTest {
             ChatRow.Tools(listOf(ChatTool("b", "", "", "hidden", status = ChatToolStatus.Complete))),
             ChatRow.Message(ChatRole.User, "Continue"),
             ChatRow.Tools(listOf(ChatTool("c", "", ""))),
-        ), state.rows())
+        ), state.messages.toChatItems().map { it.row })
     }
 
     @Test
@@ -171,8 +172,8 @@ class ChatHistoryTest {
             {"role":"toolResult","toolCallId":"a","content":"replayed"},
             {"role":"toolResult","toolCallId":"b","isError":true,"content":"failed"}
         ]}}""").assertSuccess())
-        assertEquals(2, (state.rows().single() as ChatRow.Tools).count)
-        val tools = (state.rows().single() as ChatRow.Tools).tools
+        assertEquals(2, (state.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.size)
+        val tools = (state.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools
         assertEquals(listOf("replayed", "failed"), tools.map { it.output })
         assertEquals(listOf(ChatToolStatus.Complete, ChatToolStatus.Failed), tools.map { it.status })
     }
@@ -186,22 +187,22 @@ class ChatHistoryTest {
             {"id":"answer","role":"assistant","content":"Done"}
         ]}}""").assertSuccess())
 
-        assertEquals(3, state.rows().size)
-        assertEquals(ChatRow.Message(ChatRole.User, "Continue"), state.rows().first())
-        val tool = (state.rows()[1] as ChatRow.Tools).tools.single()
+        assertEquals(3, state.messages.toChatItems().map { it.row }.size)
+        assertEquals(ChatRow.Message(ChatRole.User, "Continue"), state.messages.toChatItems().map { it.row }.first())
+        val tool = (state.messages.toChatItems().map { it.row }[1] as ChatRow.Tools).tools.single()
         assertEquals("phone", tool.name)
         assertEquals("{\"actions\":[{\"command\":\"tap\",\"x\":12,\"y\":34}]}", tool.arguments)
         assertEquals("Captured", tool.output)
         assertEquals(listOf(ChatImage("/screenshots/phone.png", "image/png")), tool.images)
         assertEquals(ChatToolStatus.Complete, tool.status)
-        assertEquals("message:call:tool:0", state.items()[1].key)
+        assertEquals("message:call:tool:0", state.messages.toChatItems()[1].key)
     }
 
     @Test
     fun partialAndFinalToolSnapshotsKeepTheirRowKey() {
         val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
         val done = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"screenshot":true}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
-        assertEquals(live.items().single().key, done.items().single().key)
-        assertEquals(ChatTool("phone-call", "phone", "{\"screenshot\":true}"), (done.rows().single() as ChatRow.Tools).tools.single())
+        assertEquals(live.messages.toChatItems().single().key, done.messages.toChatItems().single().key)
+        assertEquals(ChatTool("phone-call", "phone", "{\"screenshot\":true}"), (done.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.single())
     }
 }

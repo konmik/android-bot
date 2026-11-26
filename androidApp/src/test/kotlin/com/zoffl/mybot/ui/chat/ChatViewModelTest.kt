@@ -260,7 +260,7 @@ class ChatViewModelTest {
         assertFalse(model.state.value.canSteerDraft())
         model.editPrompt("Use a smaller change")
         assertTrue(model.state.value.canSteerDraft())
-        assertFalse(model.canSubmitNow())
+        assertFalse(model.state.value.canSendDraft())
         for (phase in listOf(ChatPhase.Starting, ChatPhase.Ready, ChatPhase.Failed)) {
             service.update { it.copy(chat = it.chat.copy(phase = phase)) }
             assertFalse(model.state.value.canSteerDraft())
@@ -414,7 +414,7 @@ class ChatViewModelTest {
         assertTrue(first.await())
         assertEquals(listOf("First draft"), prompts)
         assertEquals("Later draft", model.state.value.composer.draft.text)
-        assertTrue(model.canSubmitNow())
+        assertTrue(model.state.value.canSendDraft())
     }
 
     @Test
@@ -462,9 +462,9 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, { _, _ -> accepted.await(); true }, {}))
         model.editPrompt("Keep draft")
         val first = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { model.submit() }
-        assertFalse(model.canSubmitNow())
+        assertFalse(model.state.value.canSendDraft())
         first.cancelAndJoin()
-        assertTrue(model.canSubmitNow())
+        assertTrue(model.state.value.canSendDraft())
         accepted.complete(Unit)
         assertTrue(model.submit())
         assertEquals("", model.state.value.composer.draft.text)
@@ -777,9 +777,9 @@ class ChatViewModelTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep this draft")
-            assertTrue(model.canSubmitNow())
+            assertTrue(model.state.value.canSendDraft())
             service.device.value = Readiness.NotSetUp
-            assertFalse(model.canSubmitNow())
+            assertTrue(model.state.value.canSendDraft())
             assertFalse(model.submit())
             model.loadOlder()
             assertEquals(0, sent)

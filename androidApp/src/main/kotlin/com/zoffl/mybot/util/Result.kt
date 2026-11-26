@@ -18,11 +18,6 @@ inline fun <T, E, R> Result<T, E>.flatMap(transform: (T) -> Result<R, E>): Resul
         is Result.Failure -> this
     }
 
-inline fun <T, E, F> Result<T, E>.mapFailure(transform: (E) -> F): Result<T, F> = when (this) {
-    is Result.Success -> this
-    is Result.Failure -> Result.Failure(transform(error))
-}
-
 inline fun <T, E, R> Result<T, E>.fold(onSuccess: (T) -> R, onFailure: (E) -> R): R = when (this) {
     is Result.Success -> onSuccess(value)
     is Result.Failure -> onFailure(error)

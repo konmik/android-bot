@@ -298,52 +298,5 @@ class ScreenCredentialViewModelTest {
         assertEquals(null, model.state.value.message)
     }
 
-    @Test
-    fun resetRestoresTheSavedKindAndFollowsLaterSavedChanges() = runTest {
-        val credentials = CredentialScenario().apply {
-            state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.Password))
-            saveAction = { Result.Failure("Storage unavailable") }
-        }
-        val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
-        assertEquals(CredentialKind.Password, model.state.value.kind)
-        model.selectKind(CredentialKind.None)
-        model.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf()))
-        runCurrent()
-        assertTrue(model.state.value.message != null)
 
-        model.reset()
-        runCurrent()
-
-        assertEquals(CredentialKind.Password, model.state.value.kind)
-        assertEquals(credentials.state.value, model.state.value.credentialStatus)
-        assertEquals(null, model.state.value.message)
-
-        credentials.state.value = Readiness.Ready(ScreenCredentialState(CredentialKind.None))
-        runCurrent()
-        assertEquals(CredentialKind.None, model.state.value.kind)
-    }
-
-    @Test
-    fun resetUsesTheReportedKindOrThePinDefaultWhenTheCredentialIsNotReady() = runTest {
-        val statuses: List<CredentialStatus> = listOf(Readiness.Loading, Readiness.NotSetUp, Readiness.Partial(CredentialAttention(CredentialKind.Password)))
-        for (status in statuses) {
-            val credentials = CredentialScenario()
-            val model = ScreenCredentialViewModel(credentials.mock, backgroundScope)
-            model.selectKind(CredentialKind.Password)
-            credentials.state.value = status
-            runCurrent()
-            assertEquals(CredentialKind.Password, model.state.value.kind)
-            assertEquals(status, model.state.value.credentialStatus)
-
-            model.reset()
-            runCurrent()
-
-            val expected = when (status) {
-                is Readiness.Partial -> status.state.kind ?: CredentialKind.Pin
-                else -> CredentialKind.Pin
-            }
-            assertEquals(expected, model.state.value.kind)
-            assertEquals(status, model.state.value.credentialStatus)
-        }
-    }
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.stateful.chat.toChatItems
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
@@ -90,7 +91,7 @@ class SessionCompatibilityTest {
         ]}}"""))
 
         assertEquals(listOf(ChatRow.Message(ChatRole.User, "What changed?"),
-            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.rows())
+            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.messages.toChatItems().map { it.row })
         assertEquals(ChatPhase.Ready, state.phase)
     }
 
@@ -101,7 +102,7 @@ class SessionCompatibilityTest {
 
         val updated = state.receive(event("""{"type":"future_agent_event","extra":"new protocol information"}"""))
 
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Keep working")), updated.rows())
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Keep working")), updated.messages.toChatItems().map { it.row })
         assertEquals(ChatPhase.Responding, updated.phase)
         assertEquals(PiActivity.Working, updated.activity)
     }
@@ -115,7 +116,7 @@ class SessionCompatibilityTest {
 
         assertFalse(failed.loadingHistory)
         assertEquals("Could not load older messages.", failed.historyError)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.rows())
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.messages.toChatItems().map { it.row })
         assertEquals("recent", failed.historyCursor)
         assertTrue(failed.hasOlderMessages)
         assertEquals(ChatPhase.Responding, failed.phase)
@@ -143,7 +144,7 @@ class SessionCompatibilityTest {
         assertEquals(PiActivity.Compacting(CompactionReason.Manual), state.activity)
         assertEquals(ChatPhase.Responding, state.phase)
         assertTrue(state.agentBusy)
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.rows())
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.messages.toChatItems().map { it.row })
     }
 
     @Test
@@ -169,7 +170,7 @@ class SessionCompatibilityTest {
         assertEquals(ThinkingLevel.Max, acknowledged.thinkingLevel)
         assertTrue(acknowledged.agentBusy)
         assertFalse(acknowledged.loadingHistory)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), acknowledged.rows())
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), acknowledged.messages.toChatItems().map { it.row })
     }
 
     private fun event(json: String) = decodeSessionEvent(json).assertSuccess()

@@ -1,6 +1,5 @@
 package com.zoffl.mybot.gateway.device
 
-import kotlin.math.roundToInt
 import com.zoffl.mybot.util.Result
 
 data class ScreenshotGeometry(
@@ -17,14 +16,6 @@ data class ScreenshotGeometry(
             return Result.Failure(DeviceError("invalid_arguments", "Coordinates are outside the screenshot"))
         }
         return Result.Success(x * screenWidth / imageWidth to y * screenHeight / imageHeight)
-    }
-
-    companion object {
-        fun imageSize(width: Int, height: Int): Pair<Int, Int> {
-            val scale = minOf(1.0, 720.0 / minOf(width, height))
-            return (width * scale).roundToInt().coerceAtLeast(1) to
-                (height * scale).roundToInt().coerceAtLeast(1)
-        }
     }
 }
 

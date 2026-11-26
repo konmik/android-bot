@@ -82,5 +82,4 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentials, oper
             finally { ui = ui.copy(busy = false) }
         }
     }
-    fun reset() { ui = ScreenCredentialEditState() }
 }

@@ -101,13 +101,13 @@ class ChatRouteViewModelTest {
             route = routes["first"].assertSuccess().state)
         composer.editPrompt("Draft")
         assertTrue(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
-        assertFalse(composer.canSubmitNow())
+        assertFalse(composer.state.value.canSendDraft())
         projects.pending!!.complete(Unit)
         runCurrent()
         assertFalse(composer.state.value.context.routeAccess == ChatRouteAccess.Opening)
-        assertTrue(composer.canSubmitNow())
+        assertTrue(composer.state.value.canSendDraft())
         assertEquals("Draft", composer.state.value.composer.draft.text)
-        assertTrue(composer.canSubmitNow())
+        assertTrue(composer.state.value.canSendDraft())
     }
 
     @Test fun routeRegistryRetiresTheComponentWithItsOwningViewModel() {

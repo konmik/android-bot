@@ -149,11 +149,6 @@ class ConversationSession(
         result
     }
 
-    suspend fun control(action: ChatControl): Result<Unit, String> {
-        val request = requestControl(action).getOrElse { return Result.Failure(it) }
-        return awaitControl(request)
-    }
-
     suspend fun requestControl(action: ChatControl): Result<String, String> = withContext(dispatcher) {
         gate.withLock {
             val current = local.value

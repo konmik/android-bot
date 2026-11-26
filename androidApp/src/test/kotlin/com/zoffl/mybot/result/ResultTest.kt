@@ -7,7 +7,6 @@ import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.util.mapFailure
 
 import kotlin.coroutines.cancellation.CancellationException
 import org.junit.Assert.assertEquals
@@ -27,7 +26,7 @@ class ResultTest {
     }
 
     @Test
-    fun chainingAndFailureMappingKeepTheCorrectBranch() {
+    fun chainingKeepsTheCorrectBranch() {
         val success: Result<Int, String> = Result.Success(3)
         assertEquals(Result.Success(6), success.flatMap { Result.Success(it * 2) })
         assertEquals(Result.Failure("bad input"), success.flatMap { Result.Failure("bad input") })
@@ -35,8 +34,6 @@ class ResultTest {
         var chained = false
         assertSame(failure, failure.flatMap { chained = true; Result.Success(it) })
         assertFalse(chained)
-        assertSame(success, success.mapFailure { error("Success cannot map a failure") })
-        assertEquals(Result.Failure(11), failure.mapFailure { it.length })
         assertEquals(3, success.fold({ it }, { -1 }))
         assertEquals(-1, failure.fold({ it }, { -1 }))
         assertEquals(4, failure.getOrElse { 4 })
