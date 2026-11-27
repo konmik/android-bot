@@ -93,6 +93,7 @@ import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
@@ -263,7 +264,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         coEvery { selectProviderDefault(any()) } coAnswers {
             val provider = firstArg<String>()
             val current = catalog()
-            if (current?.authenticatedDefaultModel?.provider == provider) Result.Success(Unit)
+            if (current?.availableDefaultModel()?.provider == provider) Result.Success(Unit)
             else {
                 val model = current?.models?.firstOrNull { it.provider == provider }
                 if (model == null) Result.Failure("This provider has no available models supporting images.")

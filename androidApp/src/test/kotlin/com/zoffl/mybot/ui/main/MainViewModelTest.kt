@@ -31,6 +31,9 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.readiness.SetupPartial
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderState
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +41,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -68,13 +72,47 @@ class MainViewModelTest {
         is SetupPartial -> setup.search
     }
 
-    @Test fun loadingWaitsForEverySetupDependencyButNotForMissingConfiguration() {
+    @Test fun loadingWaitsForEverySetupDependencyButNotForMissingConfiguration() = runTest(dispatcher) {
         val setup = SetupPartial(Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, AppPermissionState(emptyList()))
-        assertFalse(MainUiState(ProjectsState(), setup).loading)
-        for (pending in listOf(setup.copy(provider = Readiness.Loading), setup.copy(device = Readiness.Loading),
-            setup.copy(credential = Readiness.Loading), setup.copy(search = Readiness.Loading))) {
-            assertTrue(MainUiState(ProjectsState(), pending).loading)
+        val provider = MutableStateFlow(setup.provider)
+        val device = MutableStateFlow(setup.device)
+        val credential = MutableStateFlow(setup.credential)
+        val search = MutableStateFlow(setup.search)
+        val readiness = fixtureReadiness(provider, device, credential, search, dispatcher)
+        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness, settings).also { store.put("main", it) }
+        assertFalse(model.state.value.loading)
+        fun <R, P> verifyLoading(dependency: MutableStateFlow<Readiness<R, P>>) {
+            dependency.value = Readiness.Loading
+            runCurrent()
+            assertTrue(model.state.value.loading)
+            dependency.value = Readiness.NotSetUp
+            runCurrent()
         }
+        verifyLoading(provider)
+        verifyLoading(device)
+        verifyLoading(credential)
+        verifyLoading(search)
+    }
+
+    @Test fun checkingTheSavedModelUsesTheExistingLoadingState() = runTest(dispatcher) {
+        val ready = assertIs<Readiness.Ready<ProviderSessionState>>(readyProvider()).state.catalog
+        val unavailable = ready.copy(models = emptyList(), displayModels = emptyList())
+        val providerState = MutableStateFlow<ProviderState>(Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true))))
+        val readiness = fixtureReadiness(providerState, MutableStateFlow(Readiness.NotSetUp),
+            MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.NotSetUp), dispatcher)
+        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness, settings).also { store.put("main", it) }
+
+        assertTrue(model.state.value.loading)
+        assertFalse(model.state.value.showModelSetup)
+
+        providerState.value = Readiness.Partial(ProviderSetupState(unavailable))
+        runCurrent()
+        assertFalse(model.state.value.loading)
+        assertTrue(model.state.value.showModelSetup)
+
+        providerState.value = readyProvider()
+        runCurrent()
+        assertFalse(model.state.value.showModelSetup)
     }
 
     @Test fun savedDefaultLoadsFromBundledCatalogue() = runTest(dispatcher) {

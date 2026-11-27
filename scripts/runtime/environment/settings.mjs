@@ -212,9 +212,18 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
       } else if (command.type === "get_catalog") {
         context = selectedContext;
         settings = selectedSettings;
-        response(command, await snapshot(selectedSettings, selectedContext));
-        if (snapshotServed) revalidate(selectedSettings, selectedContext);
+        const data = await snapshot(selectedSettings, selectedContext);
+        const firstSnapshot = !snapshotServed;
         snapshotServed = true;
+        const saved = data.defaultModel;
+        if (firstSnapshot && saved && data.providers.some(provider => provider.id === saved.provider && provider.configured) &&
+            !data.displayModels.some(model => model.provider === saved.provider && model.modelId === saved.modelId)) {
+          refresh(saved.provider, selectedSettings, selectedContext);
+          response(command, { ...data, ...refreshState });
+        } else {
+          response(command, data);
+          if (!firstSnapshot && !refreshing) revalidate(selectedSettings, selectedContext);
+        }
       } else if (command.type === "query_catalog") {
         response(command, await snapshot(selectedSettings, selectedContext, command.query ?? {}));
       } else if (command.type === "refresh_catalog") {

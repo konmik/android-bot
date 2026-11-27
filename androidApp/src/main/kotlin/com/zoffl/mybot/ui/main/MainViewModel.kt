@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.settings.configuredDefaultModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
@@ -25,14 +26,29 @@ sealed interface PermissionGrant {
     data class AwaitingResult(val permission: AppPermission, val remaining: List<AppPermission>) : PermissionGrant
 }
 
-data class MainUiState(val projects: ProjectsState, val setup: SetupStatus, val grant: PermissionGrant = PermissionGrant.Idle) {
-    val permissions: AppPermissionState get() = (setup as? SetupPartial)?.permissions ?: AppPermissionState(emptyList())
-    val loading: Boolean get() = permissions.missing.isEmpty() && setup is SetupPartial && with(setup) {
-        listOf(provider, device, credential, search).any { it == Readiness.Loading }
-    }
-}
+data class MainUiState(
+    val projects: ProjectsState,
+    val setup: SetupStatus,
+    val grant: PermissionGrant,
+    val permissions: AppPermissionState,
+    val loading: Boolean,
+    val showModelSetup: Boolean,
+    val modelSetupError: String?,
+)
 
-private fun mainState(projects: ProjectsState, setup: SetupStatus, grant: PermissionGrant): MainUiState = MainUiState(projects, setup, grant)
+private fun mainState(projects: ProjectsState, setup: SetupStatus, grant: PermissionGrant): MainUiState {
+    val partial = setup as? SetupPartial
+    val provider = partial?.provider
+    val providerSetup = (provider as? Readiness.Partial)?.state
+    val catalog = providerSetup?.catalog
+    val checkingModel = catalog?.refreshing == true && catalog.configuredDefaultModel() != null
+    val permissions = partial?.permissions ?: AppPermissionState(emptyList())
+    val loading = permissions.missing.isEmpty() && partial != null && with(partial) {
+        checkingModel || listOf(provider, device, credential, search).any { it == Readiness.Loading }
+    }
+    val showModelSetup = !checkingModel && (providerSetup != null || provider == Readiness.NotSetUp)
+    return MainUiState(projects, setup, grant, permissions, loading, showModelSetup, providerSetup?.error)
+}
 
 class MainViewModel(
     projects: StoredProjectRepository,

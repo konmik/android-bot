@@ -44,11 +44,7 @@ data class ProviderCatalog(
     val selectionError: String? = null,
     val modelEffort: ModelEffort? = null,
     val connectedDraftId: String? = null,
-) {
-    @Transient val authenticatedDefaultModel: ModelRef? = defaultModel?.takeIf { model ->
-        providers.any { it.id == model.provider && it.configured } && displayModels.any { it.ref == model }
-    }
-}
+)
 
 @Serializable
 data class AuthOption(val id: String, val label: String)

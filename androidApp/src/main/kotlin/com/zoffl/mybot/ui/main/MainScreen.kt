@@ -101,11 +101,8 @@ fun MainScreen(
                     }
                     is SetupPartial -> {
                         val setup = current
-                        when (val provider = setup.provider) {
-                            is Readiness.Partial -> provider.state.error?.let { error ->
-                                item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
-                            }
-                            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
+                        state.modelSetupError?.let { error ->
+                            item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
                         }
                         when (val search = setup.search) {
                             is Readiness.Partial -> search.state.error?.let { error ->
@@ -113,9 +110,8 @@ fun MainScreen(
                             }
                             is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
                         }
-                        when (setup.provider) {
-                            is Readiness.Ready, Readiness.Loading -> Unit
-                            is Readiness.Partial, Readiness.NotSetUp -> item { ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true) }
+                        if (state.showModelSetup) {
+                            item { ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true) }
                         }
                         when (setup.device) {
                             is Readiness.Ready, Readiness.Loading -> Unit

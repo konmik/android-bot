@@ -17,6 +17,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
@@ -33,9 +34,9 @@ import kotlinx.coroutines.flow.update
 
 fun fixtureProvider(catalog: ProviderCatalog?): ProviderState {
     if (catalog == null) return Readiness.Loading
-    val selected = catalog.authenticatedDefaultModel
+    val selected = catalog.availableDefaultModel()
     return if (selected == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
-        else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == selected }))
+        else Readiness.Ready(ProviderSessionState(catalog, selected))
 }
 
 fun fixtureDevice(connected: Boolean): DeviceState =

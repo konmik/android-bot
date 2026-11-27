@@ -22,11 +22,12 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.availableDefaultModel
 
 fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
-    val model = catalog.authenticatedDefaultModel
+    val model = catalog.availableDefaultModel()
     return if (model == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
-        else Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == model }))
+        else Readiness.Ready(ProviderSessionState(catalog, model))
 }
 
 class ProviderScenario {

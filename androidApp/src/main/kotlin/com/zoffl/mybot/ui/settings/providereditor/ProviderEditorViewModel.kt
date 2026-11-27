@@ -9,6 +9,7 @@ import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -103,7 +104,7 @@ class ProviderEditorViewModel(private val session: ProviderModelsClient, private
         val method = selectedMethod ?: if (connected) null else {
             methods.firstOrNull { it.configured } ?: methods.firstOrNull { it.id == "oauth" } ?: methods.firstOrNull()
         }
-        val defaultProvider = catalog?.authenticatedDefaultModel?.provider
+        val defaultProvider = catalog?.availableDefaultModel()?.provider
         val first = defaultProvider == null && catalog?.providers?.none { it.configured && it.id != providerId } == true
         val currentDefault = defaultProvider == providerId
         val required = first || currentDefault

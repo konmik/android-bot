@@ -50,9 +50,9 @@ class ProviderModelsClient(
         val failure = (load as? CatalogLoad.Failed)?.error
         val error = failure?.takeIf { it.isNotBlank() } ?: failure?.let { "Could not load provider settings." }
         val busy = worker.working || catalog?.refreshing == true
-        val defaultModel = catalog?.authenticatedDefaultModel
+        val defaultModel = catalog?.availableDefaultModel()
         return when {
-            catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, catalog.displayModels.first { it.ref == defaultModel }, busy))
+            catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
             catalog != null || error != null -> Readiness.Partial(ProviderSetupState(catalog, error.takeIf { catalog == null }, busy))
             else -> Readiness.Loading
         }
@@ -122,7 +122,7 @@ class ProviderModelsClient(
             is Readiness.Partial -> source.state.catalog
             Readiness.Loading, Readiness.NotSetUp -> null
         } ?: return Result.Failure("Could not load provider settings.")
-        if (catalog.authenticatedDefaultModel?.provider == provider) return Result.Success(Unit)
+        if (catalog.availableDefaultModel()?.provider == provider) return Result.Success(Unit)
         val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
         val model = choices.models.firstOrNull { it.provider == provider }
             ?: return Result.Failure(choices.refreshError ?: "This provider has no available models supporting images.")

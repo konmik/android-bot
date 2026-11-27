@@ -176,6 +176,47 @@ test("the first catalog uses exactly one local Pi hydration", async () => {
   } finally { await worker.close(); }
 });
 
+test("startup refreshes the configured provider when its saved default is missing", async () => {
+  const worker = await fixture();
+  const release = deferred();
+  try {
+    const model = worker.state.models.shift();
+    worker.state.refresh = async options => {
+      assert.deepEqual(options.providers, [model.provider]);
+      await release.promise;
+      worker.state.models.push(model);
+    };
+
+    const first = await worker.command("get_catalog");
+    assert.equal(first.data.refreshing, true);
+    assert.deepEqual(first.data.defaultModel, { provider: "native", modelId: "first" });
+    assert.ok(!first.data.displayModels.some(item => item.modelId === model.id));
+
+    const second = await worker.command("get_catalog");
+    assert.equal(second.data.refreshing, true);
+    release.resolve();
+    const completed = await worker.waitFor(() => worker.events.find(event => event.type === "catalog" && !event.data.refreshing));
+    assert.equal(completed.data.refreshError, null);
+    assert.ok(completed.data.displayModels.some(item => item.modelId === model.id));
+    assert.equal(worker.state.calls.filter(options => options.allowNetwork !== false).length, 1);
+  } finally {
+    release.resolve();
+    await worker.close();
+  }
+});
+
+test("startup waits for sign-in before refreshing a missing saved model", async () => {
+  const worker = await fixture();
+  try {
+    worker.state.configured = false;
+    worker.state.models.shift();
+
+    const response = await worker.command("get_catalog");
+    assert.equal(response.data.refreshing, undefined);
+    assert.equal(worker.state.calls.filter(options => options.allowNetwork !== false).length, 0);
+  } finally { await worker.close(); }
+});
+
 test("model effort exposes only Pi-supported choices and persists a supported selection", async () => {
   const worker = await fixture();
   try {

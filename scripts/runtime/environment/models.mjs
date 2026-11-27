@@ -63,7 +63,7 @@ export async function setModelEffort(settings, runtime, ref, level, thinking) {
 
 export async function createModelRuntime({ ModelRuntime, readStoredCredential }) {
   const authPath = "/credentials/auth.json";
-  const runtime = await ModelRuntime.create({ authPath, modelsPath: null, modelsStorePath: "/credentials/models-store.json" });
+  const runtime = await ModelRuntime.create({ authPath, modelsPath: "/credentials/models.json", modelsStorePath: "/credentials/models-store.json" });
   const supportsImages = model => model.input.includes("image");
   const getModels = runtime.getModels.bind(runtime);
   const getModel = runtime.getModel.bind(runtime);
