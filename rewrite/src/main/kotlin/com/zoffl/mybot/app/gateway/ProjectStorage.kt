@@ -52,12 +52,14 @@ class ProjectStorage(
             }
             val chat = Files.createDirectories(directory.resolve("chat"))
             if (!Files.isDirectory(chat, NOFOLLOW_LINKS)) return@withContext Result.Failure("Invalid project chat folder.")
-            "/$PROJECTS/$project/chat"
+            projectChatDirectory(project)
         }
     }
 
     fun projectsDirectory(): Path = app.filesDir.toPath().resolve("linux/data/$PROJECTS")
 }
+
+fun projectChatDirectory(project: String): String = "/$PROJECTS/$project/chat"
 
 private fun isProjectFolderName(name: String): Boolean =
     name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name

@@ -132,7 +132,8 @@ RULES = (
     SourceRule(
         "PublishSession", CHAT,
         "mutableState.update { current ->\n"
-        "                    chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)\n"
+        "                    if (current is ChatState.Unavailable) current\n"
+        "                    else chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)\n"
         "                }",
         "mutableState.update { ChatState.Loading }",
         COMPLETION,

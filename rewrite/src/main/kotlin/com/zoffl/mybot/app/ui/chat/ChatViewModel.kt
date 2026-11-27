@@ -8,6 +8,7 @@ import com.zoffl.mybot.app.gateway.PiMessage
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionsState
 import com.zoffl.mybot.app.gateway.ProjectStorage
+import com.zoffl.mybot.app.gateway.projectChatDirectory
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.getOrElse
 import com.zoffl.mybot.app.util.map
@@ -39,20 +40,27 @@ class ChatViewModel(
     private val pi: PiGateway,
     savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow<ChatState>(ChatState.Loading)
+    private val project = requireNotNull(savedState.get<String>(CHAT_PROJECT))
+    private val mutableState = MutableStateFlow<ChatState>(
+        chatState(projectChatDirectory(project), pi.state.value, null),
+    )
     val state = mutableState.asStateFlow()
 
     init {
-        val project = savedState.get<String>(CHAT_PROJECT)
+        val directory = projectChatDirectory(project)
         viewModelScope.launch {
-            val directory = openChat(project).getOrElse { error ->
-                mutableState.update { ChatState.Unavailable(error) }
-                return@launch
-            }
             pi.state.collect { sessions ->
                 mutableState.update { current ->
-                    chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
+                    if (current is ChatState.Unavailable) current
+                    else chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
                 }
+            }
+        }
+        viewModelScope.launch {
+            if (directory in pi.state.value.byDirectory) return@launch
+            openChat(project).getOrElse { error ->
+                mutableState.update { ChatState.Unavailable(error) }
+                return@launch
             }
         }
     }
@@ -75,8 +83,7 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun openChat(project: String?): Result<String, String> {
-        if (project == null) return Result.Failure("No project was selected.")
+    private suspend fun openChat(project: String): Result<String, String> {
         val directory = storage.openChatDirectory(project).getOrElse { return Result.Failure(it) }
         return pi.openSession(directory).map { directory }
     }
