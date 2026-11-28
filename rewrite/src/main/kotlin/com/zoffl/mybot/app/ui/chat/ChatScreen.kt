@@ -47,8 +47,6 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.zoffl.mybot.app.R
-import com.zoffl.mybot.app.gateway.PiMessage
-import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.util.Result
 import java.io.Serializable
 import kotlinx.coroutines.launch
@@ -67,6 +65,7 @@ fun ChatScreen(
     var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
     var draftRevision by remember { mutableIntStateOf(0) }
     var sending by remember { mutableStateOf(false) }
+    var stoppingPromptId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -83,34 +82,31 @@ fun ChatScreen(
                     Text(current.error, color = MaterialTheme.colorScheme.error)
                 }
                 is ChatState.Ready -> {
-                    LaunchedEffect(submittedDraft, current.prompt, current.connectionError) {
+                    LaunchedEffect(submittedDraft, current.draftOutcome) {
                         val submitted = submittedDraft ?: return@LaunchedEffect
-                        val finished = (current.prompt as? PiPromptState.Finished)
-                            ?.takeIf { it.id == submitted.promptId }
-                        if (finished != null || current.connectionError != null) {
-                            submittedDraft = null
-                            if (finished == null || finished.error != null) draft = submitted.text
+                        when (val outcome = current.draftOutcome) {
+                            is ChatDraftOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
+                                submittedDraft = null
+                                if (outcome.failed) draft = submitted.text
+                            }
+                            ChatDraftOutcome.Disconnected -> {
+                                submittedDraft = null
+                                draft = submitted.text
+                            }
+                            ChatDraftOutcome.Active -> Unit
                         }
                     }
-                    ChatTranscript(current, Modifier.weight(1f).fillMaxWidth())
-                    val promptError = (current.prompt as? PiPromptState.Finished)?.error
-                    val error = current.connectionError
-                        ?: (current.commandError?.message ?: promptError)
-                            ?.takeUnless { it == current.messages.lastOrNull()?.errorMessage }
-                    if (error != null) {
+                    ChatTranscript(current.transcript, Modifier.weight(1f).fillMaxWidth())
+                    if (current.errorBanner != null) {
                         Text(
-                            text = error,
+                            text = current.errorBanner,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite },
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    val onStop: (() -> Unit)? = if (
-                        current.connectionError == null && current.prompt is PiPromptState.Running
-                    ) {
-                        { scope.launch { viewModel.stopPrompt(current.directory, current.prompt.id) } }
-                    } else null
+                    val runningPromptId = current.composer.runningPromptId
                     ChatComposer(
                         draft = draft,
                         onDraftChange = {
@@ -120,7 +116,7 @@ fun ChatScreen(
                                 submittedDraft = null
                             }
                         },
-                        canSend = current.connectionError == null && !current.busy && !sending && draft.isNotBlank(),
+                        canSend = current.composer.canSend && !sending && draft.isNotBlank(),
                         onSend = {
                             scope.launch {
                                 if (sending) return@launch
@@ -128,7 +124,7 @@ fun ChatScreen(
                                 val revision = draftRevision
                                 sending = true
                                 try {
-                                    val result = viewModel.send(current.directory, message)
+                                    val result = viewModel.submitPrompt(current.project, message)
                                     if (result is Result.Success && draftRevision == revision) {
                                         submittedDraft = SubmittedDraft(result.value, message)
                                         draft = ""
@@ -138,7 +134,19 @@ fun ChatScreen(
                                 }
                             }
                         },
-                        onStop = onStop,
+                        runningPromptId = runningPromptId,
+                        canStop = runningPromptId != null && stoppingPromptId != runningPromptId,
+                        onStop = { promptId ->
+                            scope.launch {
+                                if (stoppingPromptId == promptId) return@launch
+                                stoppingPromptId = promptId
+                                try {
+                                    viewModel.requestStopPrompt(current.project, promptId)
+                                } finally {
+                                    if (stoppingPromptId == promptId) stoppingPromptId = null
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -173,46 +181,42 @@ private fun ChatHeader(project: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ChatTranscript(state: ChatState.Ready, modifier: Modifier) {
-    if (state.messages.isEmpty() && state.partial == null) {
-        Box(modifier, contentAlignment = Alignment.Center) {
-            if (!state.busy) {
-                Text(stringResource(R.string.chat_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+private fun ChatTranscript(state: ChatTranscriptState, modifier: Modifier) {
+    when (state) {
+        ChatTranscriptState.Empty -> Box(modifier, contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.chat_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        return
-    }
-    LazyColumn(
-        modifier = modifier,
-        reverseLayout = true,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        contentPadding = PaddingValues(16.dp),
-    ) {
-        item(key = "latest") { state.partial?.let { ChatMessage(it) } ?: Spacer(Modifier) }
-        items(state.messages.size, key = { index -> state.messages.lastIndex - index }) { index ->
-            ChatMessage(state.messages[state.messages.lastIndex - index])
+        ChatTranscriptState.LoadingFirstMessage -> Box(modifier)
+        is ChatTranscriptState.Messages -> LazyColumn(
+            modifier = modifier,
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(16.dp),
+        ) {
+            item(key = "latest") { state.partial?.let { ChatMessage(it) } ?: Spacer(Modifier) }
+            items(state.items.size, key = { index -> state.items.lastIndex - index }) { index ->
+                ChatMessage(state.items[state.items.lastIndex - index])
+            }
         }
     }
 }
 
 @Composable
-private fun ChatMessage(message: PiMessage) {
-    val fromUser = message.role == "user"
-    val title = when (message.role) {
-        "user" -> stringResource(R.string.chat_you)
-        "assistant" -> stringResource(R.string.chat_pi)
-        "toolResult" -> message.toolName ?: stringResource(R.string.chat_tool)
-        else -> null
+private fun ChatMessage(message: ChatMessageItem) {
+    val fromUser = message.author == ChatMessageAuthor.User
+    val title = when (val author = message.author) {
+        ChatMessageAuthor.User -> stringResource(R.string.chat_you)
+        ChatMessageAuthor.Assistant -> stringResource(R.string.chat_pi)
+        is ChatMessageAuthor.Tool -> author.name ?: stringResource(R.string.chat_tool)
+        ChatMessageAuthor.Other -> null
     }
-    val lines = message.content.mapNotNull { part ->
-        when (part.type) {
-            "text" -> part.text?.takeUnless { it.isBlank() }
-            "toolCall" -> part.name?.let { stringResource(R.string.chat_tool_call, it) }
-            "image" -> stringResource(R.string.chat_image)
-            else -> null
+    val lines = message.parts.map { part ->
+        when (part) {
+            is ChatMessagePart.Text -> part.text
+            is ChatMessagePart.ToolCall -> stringResource(R.string.chat_tool_call, part.name)
+            ChatMessagePart.Image -> stringResource(R.string.chat_image)
         }
     }
-    if (lines.isEmpty() && message.errorMessage.isNullOrBlank()) return
     Box(Modifier.fillMaxWidth(), contentAlignment = if (fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = 520.dp),
@@ -226,7 +230,7 @@ private fun ChatMessage(message: PiMessage) {
                         Text(lines.joinToString("\n"), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-                message.errorMessage?.takeUnless { it.isBlank() }?.let {
+                message.errorMessage?.let {
                     Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -240,7 +244,9 @@ private fun ChatComposer(
     onDraftChange: (String) -> Unit,
     canSend: Boolean,
     onSend: () -> Unit,
-    onStop: (() -> Unit)?,
+    runningPromptId: String?,
+    canStop: Boolean,
+    onStop: (String) -> Unit,
 ) {
     HorizontalDivider()
     Row(
@@ -255,12 +261,20 @@ private fun ChatComposer(
             label = { Text(stringResource(R.string.chat_message)) },
             maxLines = 4,
         )
-        if (onStop != null) {
-            TextButton(onClick = onStop, modifier = Modifier.padding(bottom = 4.dp)) {
+        if (runningPromptId != null) {
+            TextButton(
+                onClick = { onStop(runningPromptId) },
+                enabled = canStop,
+                modifier = Modifier.padding(bottom = 4.dp),
+            ) {
                 Text(stringResource(R.string.chat_stop))
             }
         }
-        Button(onClick = onSend, enabled = canSend, modifier = Modifier.padding(bottom = 4.dp)) {
+        Button(
+            onClick = onSend,
+            enabled = canSend,
+            modifier = Modifier.padding(bottom = 4.dp),
+        ) {
             Text(stringResource(R.string.chat_send))
         }
     }

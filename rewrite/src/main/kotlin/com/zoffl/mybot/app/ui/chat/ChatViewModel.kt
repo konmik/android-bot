@@ -3,15 +3,16 @@ package com.zoffl.mybot.app.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.app.gateway.PiGateway
+import com.zoffl.mybot.app.gateway.ChatSessionActivity
+import com.zoffl.mybot.app.gateway.ChatSessionRegistry
+import com.zoffl.mybot.app.gateway.ChatSessionState
 import com.zoffl.mybot.app.gateway.PiMessage
+import com.zoffl.mybot.app.gateway.PiMessagePart
+import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
-import com.zoffl.mybot.app.gateway.PiSessionsState
-import com.zoffl.mybot.app.gateway.ProjectStorage
-import com.zoffl.mybot.app.gateway.projectChatDirectory
+import com.zoffl.mybot.app.gateway.PiSessionState
 import com.zoffl.mybot.app.util.Result
-import com.zoffl.mybot.app.util.getOrElse
-import com.zoffl.mybot.app.util.map
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
@@ -19,106 +20,190 @@ import kotlinx.coroutines.launch
 
 const val CHAT_PROJECT = "project"
 
-data class ChatCommandError(val message: String, val promptId: String?)
+private const val MISSING_PROJECT_ERROR = "Project is missing."
+
+sealed interface ChatMessageAuthor {
+    data object User : ChatMessageAuthor
+    data object Assistant : ChatMessageAuthor
+    data class Tool(val name: String?) : ChatMessageAuthor
+    data object Other : ChatMessageAuthor
+}
+
+sealed interface ChatMessagePart {
+    data class Text(val text: String) : ChatMessagePart
+    data class ToolCall(val name: String) : ChatMessagePart
+    data object Image : ChatMessagePart
+}
+
+data class ChatMessageItem(
+    val author: ChatMessageAuthor,
+    val parts: List<ChatMessagePart>,
+    val errorMessage: String?,
+)
+
+sealed interface ChatTranscriptState {
+    data object Empty : ChatTranscriptState
+    data object LoadingFirstMessage : ChatTranscriptState
+    data class Messages(
+        val items: List<ChatMessageItem>,
+        val partial: ChatMessageItem?,
+    ) : ChatTranscriptState
+}
+
+sealed interface ChatDraftOutcome {
+    data object Active : ChatDraftOutcome
+    data class Finished(val promptId: String, val failed: Boolean) : ChatDraftOutcome
+    data object Disconnected : ChatDraftOutcome
+}
+
+data class ChatComposerState(
+    val canSend: Boolean,
+    val runningPromptId: String?,
+)
 
 sealed interface ChatState {
     data object Loading : ChatState
     data class Unavailable(val error: String) : ChatState
     data class Ready(
-        val directory: String,
-        val messages: List<PiMessage>,
-        val partial: PiMessage?,
-        val busy: Boolean,
-        val prompt: PiPromptState?,
-        val connectionError: String?,
-        val commandError: ChatCommandError?,
+        val project: String,
+        val transcript: ChatTranscriptState,
+        val errorBanner: String?,
+        val composer: ChatComposerState,
+        val draftOutcome: ChatDraftOutcome,
     ) : ChatState
 }
 
 class ChatViewModel(
-    private val storage: ProjectStorage,
-    private val pi: PiGateway,
-    savedState: SavedStateHandle,
+    private val registry: ChatSessionRegistry,
+    private val savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow<ChatState>(ChatState.Loading)
+    private val mutableState = MutableStateFlow<ChatState>(
+        savedState.get<String>(CHAT_PROJECT)?.let { project ->
+            chatState(project, registry.session(project).state.value)
+        } ?: ChatState.Unavailable(MISSING_PROJECT_ERROR),
+    )
     val state = mutableState.asStateFlow()
 
     init {
         val project = savedState.get<String>(CHAT_PROJECT)
-        if (project == null) {
-            mutableState.value = ChatState.Unavailable("Project is missing.")
-        } else {
-            val directory = projectChatDirectory(project)
-            mutableState.value = chatState(directory, pi.state.value, null)
+        if (project != null) {
+            val session = registry.session(project)
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                session.state.collect { sessionState ->
+                    mutableState.update { chatState(project, sessionState) }
+                }
+            }
             viewModelScope.launch {
-                pi.state.collect { sessions ->
+                val result = session.open()
+                if (result is Result.Failure) {
                     mutableState.update { current ->
-                        if (current is ChatState.Unavailable) current
-                        else chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
+                        if (current is ChatState.Loading) ChatState.Unavailable(result.error) else current
                     }
                 }
             }
-            viewModelScope.launch {
-                if (directory in pi.state.value.byDirectory) return@launch
-                openChat(project).getOrElse { error ->
-                    mutableState.update { ChatState.Unavailable(error) }
-                    return@launch
-                }
-            }
         }
     }
 
-    suspend fun send(directory: String, message: String): Result<String, String> {
-        if (message.isBlank()) return Result.Failure("Enter a message.")
-        updateCommandError(directory, null)
-        val result = pi.prompt(directory, message)
-        if (result is Result.Failure) {
-            updateCommandError(directory, result.error)
-        }
-        return result
+    suspend fun submitPrompt(project: String, message: String): Result<String, String> {
+        val boundProject = savedState.get<String>(CHAT_PROJECT)
+            ?: return Result.Failure(MISSING_PROJECT_ERROR)
+        if (boundProject != project) return Result.Failure(MISSING_PROJECT_ERROR)
+        return registry.session(boundProject).submitPrompt(message)
     }
 
-    suspend fun stopPrompt(directory: String, promptId: String) {
-        updateCommandError(directory, null, promptId)
-        val result = pi.cancelPrompt(directory, promptId)
-        if (result is Result.Failure) {
-            updateCommandError(directory, result.error, promptId)
-        }
-    }
-
-    private suspend fun openChat(project: String): Result<String, String> {
-        val directory = storage.openChatDirectory(project).getOrElse { return Result.Failure(it) }
-        return pi.openSession(directory).map { directory }
-    }
-
-    private fun updateCommandError(directory: String, error: String?, promptId: String? = null) {
-        mutableState.update { current ->
-            if (current !is ChatState.Ready || current.directory != directory) return@update current
-            if (promptId != null && current.prompt.activeId() != promptId) return@update current
-            current.copy(commandError = error?.let { ChatCommandError(it, promptId) })
-        }
+    suspend fun requestStopPrompt(project: String, promptId: String): Result<Unit, String> {
+        val boundProject = savedState.get<String>(CHAT_PROJECT)
+            ?: return Result.Failure(MISSING_PROJECT_ERROR)
+        if (boundProject != project) return Result.Failure(MISSING_PROJECT_ERROR)
+        return registry.session(boundProject).requestStopPrompt(promptId)
     }
 }
 
-private fun chatState(directory: String, sessions: PiSessionsState, commandError: ChatCommandError?): ChatState {
-    val session = sessions.byDirectory[directory]
+private fun chatState(project: String, sessionState: ChatSessionState): ChatState = when (sessionState) {
+    ChatSessionState.Loading, ChatSessionState.Opening -> ChatState.Loading
+    is ChatSessionState.OpenFailed -> ChatState.Unavailable(sessionState.error)
+    is ChatSessionState.Disconnected -> disconnectedState(project, sessionState)
+    is ChatSessionState.Ready -> connectedState(project, sessionState)
+}
+
+private fun disconnectedState(project: String, disconnected: ChatSessionState.Disconnected): ChatState {
+    val session = disconnected.session ?: return ChatState.Unavailable(disconnected.error)
+    return ChatState.Ready(
+        project = project,
+        transcript = transcriptState(session),
+        errorBanner = disconnected.error,
+        composer = ChatComposerState(canSend = false, runningPromptId = null),
+        draftOutcome = ChatDraftOutcome.Disconnected,
+    )
+}
+
+private fun connectedState(project: String, ready: ChatSessionState.Ready): ChatState.Ready {
+    val session = ready.session
+    return ChatState.Ready(
+        project = project,
+        transcript = transcriptState(session),
+        errorBanner = connectedErrorBanner(session, ready.activity),
+        composer = ChatComposerState(
+            canSend = !session.busy && ready.activity.allowsSend(),
+            runningPromptId = (session.prompt as? PiPromptState.Running)?.id,
+        ),
+        draftOutcome = draftOutcome(session.prompt),
+    )
+}
+
+private fun transcriptState(session: PiSessionState): ChatTranscriptState {
+    val items = session.messages
+        .filter { it.role != PiMessageRole.System }
+        .mapNotNull { it.toChatMessageItem() }
+    val partial = session.partial?.toChatMessageItem()
     return when {
-        session != null -> ChatState.Ready(
-            directory = directory,
-            messages = session.messages.filter { it.role != "system" },
-            partial = session.partial,
-            busy = session.busy,
-            prompt = session.prompt,
-            connectionError = sessions.error,
-            commandError = commandError?.takeIf { it.promptId == null || it.promptId == session.prompt.activeId() },
-        )
-        sessions.error != null -> ChatState.Unavailable(sessions.error)
-        else -> ChatState.Loading
+        items.isNotEmpty() || partial != null -> ChatTranscriptState.Messages(items, partial)
+        session.busy -> ChatTranscriptState.LoadingFirstMessage
+        else -> ChatTranscriptState.Empty
     }
 }
 
-private fun PiPromptState?.activeId(): String? = when (this) {
-    is PiPromptState.Running -> id
-    is PiPromptState.Stopping -> id
-    is PiPromptState.Finished, null -> null
+private fun connectedErrorBanner(session: PiSessionState, activity: ChatSessionActivity): String? {
+    val error = when (activity) {
+        is ChatSessionActivity.SendError -> activity.message
+        is ChatSessionActivity.CancelError -> activity.message
+        ChatSessionActivity.Idle,
+        ChatSessionActivity.Sending,
+        is ChatSessionActivity.PendingPrompt,
+        is ChatSessionActivity.Cancelling -> (session.prompt as? PiPromptState.Finished)?.error
+    }
+    val lastMessageError = session.messages.lastOrNull { it.role != PiMessageRole.System }?.errorMessage
+    return error?.takeUnless { it == lastMessageError }
+}
+
+private fun draftOutcome(prompt: PiPromptState?): ChatDraftOutcome = when (prompt) {
+    is PiPromptState.Finished -> ChatDraftOutcome.Finished(prompt.id, failed = prompt.error != null)
+    is PiPromptState.Running, is PiPromptState.Stopping, null -> ChatDraftOutcome.Active
+}
+
+private fun ChatSessionActivity.allowsSend(): Boolean = when (this) {
+    ChatSessionActivity.Idle,
+    is ChatSessionActivity.SendError,
+    is ChatSessionActivity.CancelError -> true
+    ChatSessionActivity.Sending,
+    is ChatSessionActivity.PendingPrompt,
+    is ChatSessionActivity.Cancelling -> false
+}
+
+private fun PiMessage.toChatMessageItem(): ChatMessageItem? {
+    val mappedParts = parts.map { part ->
+        when (part) {
+            is PiMessagePart.Text -> ChatMessagePart.Text(part.text)
+            is PiMessagePart.ToolCall -> ChatMessagePart.ToolCall(part.name)
+            PiMessagePart.Image -> ChatMessagePart.Image
+        }
+    }
+    if (mappedParts.isEmpty() && errorMessage == null) return null
+    val author = when (val messageRole = role) {
+        PiMessageRole.User -> ChatMessageAuthor.User
+        PiMessageRole.Assistant -> ChatMessageAuthor.Assistant
+        is PiMessageRole.ToolResult -> ChatMessageAuthor.Tool(messageRole.toolName)
+        PiMessageRole.System, PiMessageRole.Other -> ChatMessageAuthor.Other
+    }
+    return ChatMessageItem(author = author, parts = mappedParts, errorMessage = errorMessage)
 }

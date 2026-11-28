@@ -63,13 +63,37 @@ private data class PiRpcFrame<out T>(
 )
 
 @Serializable
-private data class PiSessionUpdate(val cwd: String, val data: PiSessionState)
+private data class PiWireMessageContent(
+    val type: String,
+    val text: String? = null,
+    val name: String? = null,
+)
+
+@Serializable
+private data class PiWireMessage(
+    val role: String,
+    val content: List<PiWireMessageContent>,
+    val errorMessage: String? = null,
+    val toolName: String? = null,
+)
+
+@Serializable
+private data class PiWireSessionState(
+    val sessionId: String,
+    val messages: List<PiWireMessage> = emptyList(),
+    val partial: PiWireMessage? = null,
+    val busy: Boolean = false,
+    val prompt: PiPromptState? = null,
+)
+
+@Serializable
+private data class PiSessionUpdate(val cwd: String, val data: PiWireSessionState)
 
 @Serializable
 private data class PiMessageUpdate(
     val cwd: String,
     val sessionId: String,
-    val message: PiMessage,
+    val message: PiWireMessage,
 )
 
 private data class PiRpcPending(
@@ -89,7 +113,8 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
     suspend fun openSession(cwd: String): Result<PiSessionState, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)
         val session = exchange(command)
-            .flatMap { decodeReply<PiSessionState>(it) }
+            .flatMap { decodeReply<PiWireSessionState>(it) }
+            .map { it.toDomain() }
             .getOrElse { return Result.Failure(it) }
         mutableState.update { current ->
             if (cwd in current.byDirectory) current
@@ -182,7 +207,7 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
             PiRpcMessageType.Response -> header.id?.let { routeReply(it, line) }
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
-                publishSession(update.cwd, update.data)
+                publishSession(update.cwd, update.data.toDomain())
             }
             PiRpcMessageType.Message -> routeMessage(appJson.decodeFromString<PiMessageUpdate>(line))
         }
@@ -214,13 +239,41 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
     }
 
     private fun routeMessage(update: PiMessageUpdate) {
+        val message = update.message.toDomain()
         mutableState.update { current ->
             val session = current.byDirectory[update.cwd] ?: return@update current
             if (update.sessionId != session.sessionId || !session.busy) return@update current
-            current.copy(byDirectory = current.byDirectory + (update.cwd to session.copy(partial = update.message)))
+            current.copy(byDirectory = current.byDirectory + (update.cwd to session.copy(partial = message)))
         }
     }
 }
 
 private fun PiSessionState.withoutActivePrompt(): PiSessionState =
     copy(busy = false, prompt = prompt as? PiPromptState.Finished)
+
+private fun PiWireSessionState.toDomain(): PiSessionState = PiSessionState(
+    sessionId = sessionId,
+    messages = messages.map { it.toDomain() },
+    partial = partial?.toDomain(),
+    busy = busy,
+    prompt = prompt,
+)
+
+private fun PiWireMessage.toDomain(): PiMessage = PiMessage(
+    role = when (role) {
+        "user" -> PiMessageRole.User
+        "assistant" -> PiMessageRole.Assistant
+        "system" -> PiMessageRole.System
+        "toolResult" -> PiMessageRole.ToolResult(toolName)
+        else -> PiMessageRole.Other
+    },
+    parts = content.mapNotNull { part ->
+        when (part.type) {
+            "text" -> part.text?.takeUnless { it.isBlank() }?.let(PiMessagePart::Text)
+            "toolCall" -> part.name?.let(PiMessagePart::ToolCall)
+            "image" -> PiMessagePart.Image
+            else -> null
+        }
+    },
+    errorMessage = errorMessage?.takeUnless { it.isBlank() },
+)

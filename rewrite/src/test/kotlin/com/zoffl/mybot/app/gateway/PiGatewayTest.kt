@@ -420,10 +420,39 @@ class PiGatewayTest {
         }
     }
 
-    private fun text(role: String, text: String): PiMessage = PiMessage(role, listOf(PiMessageContent("text", text)))
+    private fun text(role: String, text: String): PiMessage = PiMessage(
+        role = when (role) {
+            "user" -> PiMessageRole.User
+            "assistant" -> PiMessageRole.Assistant
+            "system" -> PiMessageRole.System
+            "toolResult" -> PiMessageRole.ToolResult(null)
+            else -> PiMessageRole.Other
+        },
+        parts = listOf(PiMessagePart.Text(text)),
+    )
 
     @Serializable
     private data class Command(val id: String, val cwd: String, val type: String, val promptId: String? = null)
+
+    @Serializable
+    private data class WireContent(val type: String, val text: String? = null, val name: String? = null)
+
+    @Serializable
+    private data class WireMessage(
+        val role: String,
+        val content: List<WireContent>,
+        val errorMessage: String? = null,
+        val toolName: String? = null,
+    )
+
+    @Serializable
+    private data class WireSessionState(
+        val sessionId: String,
+        val messages: List<WireMessage> = emptyList(),
+        val partial: WireMessage? = null,
+        val busy: Boolean = false,
+        val prompt: PiPromptState? = null,
+    )
 
     @Serializable
     private data class Frame<T>(
@@ -433,7 +462,7 @@ class PiGatewayTest {
         val sessionId: String? = null,
         val success: Boolean? = null,
         val data: T? = null,
-        val message: PiMessage? = null,
+        val message: WireMessage? = null,
     )
 
     private class Pipe(scope: TestScope) {
@@ -470,12 +499,40 @@ class PiGatewayTest {
         fun sessionReply(command: Command, sessionId: String) = sessionReply(command, PiSessionState(sessionId))
 
         fun sessionReply(command: Command, state: PiSessionState) =
-            send(Frame("response", id = command.id, success = true, data = state))
+            send(Frame("response", id = command.id, success = true, data = wireSession(state)))
 
-        fun session(command: Command, state: PiSessionState) = send(Frame("session", cwd = command.cwd, data = state))
+        fun session(command: Command, state: PiSessionState) =
+            send(Frame("session", cwd = command.cwd, data = wireSession(state)))
 
         fun partial(command: Command, sessionId: String, message: PiMessage) =
-            send(Frame<Unit>("message", cwd = command.cwd, sessionId = sessionId, message = message))
+            send(Frame<Unit>("message", cwd = command.cwd, sessionId = sessionId, message = wireMessage(message)))
+
+        private fun wireSession(state: PiSessionState): WireSessionState = WireSessionState(
+            sessionId = state.sessionId,
+            messages = state.messages.map(::wireMessage),
+            partial = state.partial?.let(::wireMessage),
+            busy = state.busy,
+            prompt = state.prompt,
+        )
+
+        private fun wireMessage(message: PiMessage): WireMessage = WireMessage(
+            role = when (message.role) {
+                PiMessageRole.User -> "user"
+                PiMessageRole.Assistant -> "assistant"
+                PiMessageRole.System -> "system"
+                is PiMessageRole.ToolResult -> "toolResult"
+                PiMessageRole.Other -> "other"
+            },
+            content = message.parts.map { part ->
+                when (part) {
+                    is PiMessagePart.Text -> WireContent("text", text = part.text)
+                    is PiMessagePart.ToolCall -> WireContent("toolCall", name = part.name)
+                    PiMessagePart.Image -> WireContent("image")
+                }
+            },
+            errorMessage = message.errorMessage,
+            toolName = (message.role as? PiMessageRole.ToolResult)?.toolName,
+        )
 
         fun acknowledge(command: Command) = send(Frame("response", id = command.id, success = true, data = Unit))
 
