@@ -230,7 +230,19 @@ class ChatViewModelTest {
         assertEquals(ChatTranscriptState.Messages(items = listOf(message), partial = null), current.transcript)
         assertEquals("Send failed", current.errorBanner)
 
-        coEvery { pi.prompt(directory, "Hello") } returns Result.Success("prompt")
+        coEvery { pi.prompt(directory, "Hello") } coAnswers {
+            sessions.value = PiSessionsState(
+                byDirectory = mapOf(
+                    directory to PiSessionState(
+                        "session",
+                        messages = listOf(message),
+                        busy = true,
+                        prompt = PiPromptState.Running("prompt"),
+                    ),
+                ),
+            )
+            Result.Success("prompt")
+        }
         assertEquals(Result.Success("prompt"), model.submitPrompt("Hello"))
         runCurrent()
         val accepted = model.state.value as ChatState.Ready
@@ -285,7 +297,6 @@ class ChatViewModelTest {
         runCurrent()
         launch { model.requestStopPrompt("old") }
         runCurrent()
-        assertFalse((model.state.value as ChatState.Ready).composer.canStop)
 
         val replacement = running.copy(prompt = PiPromptState.Running("new"))
         sessions.value = PiSessionsState(byDirectory = mapOf(directory to replacement))
@@ -310,7 +321,6 @@ class ChatViewModelTest {
 
         val caller = launch { model.submitPrompt("Hello") }
         runCurrent()
-        assertFalse((model.state.value as ChatState.Ready).composer.canSend)
         caller.cancelAndJoin()
 
         release.value = true

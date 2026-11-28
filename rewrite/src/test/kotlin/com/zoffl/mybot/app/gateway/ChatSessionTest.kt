@@ -17,6 +17,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
 
@@ -36,52 +37,26 @@ class ChatSessionTest {
     }
 
     @Test
-    fun openIsIdempotentWhenAlreadyReadyOrDisconnected() = runTest {
+    fun skipsOpeningWhenAlreadyReadyOrDisconnected() = runTest {
         val env = environment(this)
         val loaded = PiSessionState("session")
         env.sessions.value = PiSessionsState(byDirectory = mapOf(directory to loaded))
         val readySession = env.registry.session("example")
-        assertEquals(ChatSessionState.Ready(loaded, ChatSessionActivity.Idle), readySession.state.value)
-        assertEquals(Result.Success(Unit), readySession.open())
+        runCurrent()
+        assertEquals(ChatSessionState.Ready(loaded), readySession.state.value)
         coVerify(exactly = 0) { env.storage.openChatDirectory(any()) }
         coVerify(exactly = 0) { env.pi.openSession(any()) }
 
         env.sessions.value = PiSessionsState(error = "Host crashed")
         val disconnectedSession = env.registry.session("other")
+        runCurrent()
         assertEquals(ChatSessionState.Disconnected("Host crashed"), disconnectedSession.state.value)
-        assertEquals(Result.Failure("Host crashed"), disconnectedSession.open())
         coVerify(exactly = 0) { env.storage.openChatDirectory(any()) }
+        coVerify(exactly = 0) { env.pi.openSession(any()) }
     }
 
     @Test
-    fun openStartsOnInitExcludesConcurrentCallsAndRetriesAfterFailure() = runTest {
-        val env = environment(this)
-        val release = MutableStateFlow(false)
-        coEvery { env.pi.openSession(directory) } coAnswers {
-            release.first { it }
-            Result.Failure("Opening failed")
-        }
-        val session = env.registry.session("example")
-
-        runCurrent()
-        assertEquals(ChatSessionState.Opening, session.state.value)
-        assertEquals(Result.Failure("A request is already in progress."), session.open())
-
-        release.value = true
-        runCurrent()
-        assertEquals(ChatSessionState.OpenFailed("Opening failed"), session.state.value)
-
-        val opened = PiSessionState("opened")
-        coEvery { env.pi.openSession(directory) } coAnswers {
-            env.sessions.value = PiSessionsState(byDirectory = mapOf(directory to opened))
-            Result.Success(opened)
-        }
-        assertEquals(Result.Success(Unit), session.open())
-        assertEquals(ChatSessionState.Ready(opened, ChatSessionActivity.Idle), session.state.value)
-    }
-
-    @Test
-    fun openRunsAndTimesOutInOwnerScope() = runTest {
+    fun opensOnInitPublishesReadyOrFailureAndTimesOutInOwnerScope() = runTest {
         val env = environment(this)
         val release = MutableStateFlow(false)
         val opened = PiSessionState("opened")
@@ -96,11 +71,17 @@ class ChatSessionTest {
         val session = env.registry.session("example")
 
         runCurrent()
-        assertEquals(ChatSessionState.Opening, session.state.value)
+        assertEquals(ChatSessionState.Loading, session.state.value)
 
         release.value = true
         runCurrent()
-        assertEquals(ChatSessionState.Ready(opened, ChatSessionActivity.Idle), session.state.value)
+        assertEquals(ChatSessionState.Ready(opened), session.state.value)
+
+        val failedEnv = environment(this)
+        coEvery { failedEnv.pi.openSession(directory) } returns Result.Failure("Opening failed")
+        val failed = failedEnv.registry.session("example")
+        runCurrent()
+        assertEquals(ChatSessionState.OpenFailed("Opening failed"), failed.state.value)
 
         val timedOutEnv = environment(this)
         val never = MutableStateFlow(false)
@@ -116,59 +97,80 @@ class ChatSessionTest {
     }
 
     @Test
-    fun submitPromptRequiresReadyAndDoesNotOverwriteOpenFailed() = runTest {
+    fun lateOpenResultDoesNotReviveDisconnectedState() = runTest {
+        val env = environment(this)
+        val release = MutableStateFlow(false)
+        coEvery { env.pi.openSession(directory) } coAnswers {
+            release.first { it }
+            Result.Success(PiSessionState("late"))
+        }
+        val session = env.registry.session("example")
+        runCurrent()
+
+        env.sessions.value = PiSessionsState(error = "Host crashed")
+        runCurrent()
+        assertEquals(ChatSessionState.Disconnected("Host crashed"), session.state.value)
+
+        release.value = true
+        runCurrent()
+        assertEquals(ChatSessionState.Disconnected("Host crashed"), session.state.value)
+    }
+
+    @Test
+    fun submitPromptDoesNotOverwriteOpenFailed() = runTest {
         val env = environment(this)
         coEvery { env.pi.openSession(directory) } returns Result.Failure("Opening failed")
         val session = env.registry.session("example")
         runCurrent()
 
-        assertEquals(Result.Failure("Chat is not ready."), session.submitPrompt("   "))
+        assertEquals(Result.Failure("Enter a message."), session.submitPrompt("   "))
         assertEquals(ChatSessionState.OpenFailed("Opening failed"), session.state.value)
     }
 
     @Test
-    fun submitPromptPublishesBlankAndRpcFailuresBeforeReturningAndClearsPendingPromptOnPiUpdate() = runTest {
+    fun submitPromptPublishesBlankAndRpcFailuresAndClearsOnRunningPrompt() = runTest {
         val env = environment(this)
         val initial = PiSessionState("session")
         env.sessions.value = PiSessionsState(byDirectory = mapOf(directory to initial))
         val session = env.registry.session("example")
 
         assertEquals(Result.Failure("Enter a message."), session.submitPrompt("   "))
-        assertEquals(
-            ChatSessionActivity.SendError("Enter a message."),
-            (session.state.value as ChatSessionState.Ready).activity,
-        )
+        assertEquals("Enter a message.", (session.state.value as ChatSessionState.Ready).error)
 
         coEvery { env.pi.prompt(directory, "Hello") } returns Result.Failure("Send failed")
         assertEquals(Result.Failure("Send failed"), session.submitPrompt("Hello"))
-        assertEquals(
-            ChatSessionActivity.SendError("Send failed"),
-            (session.state.value as ChatSessionState.Ready).activity,
-        )
+        assertEquals("Send failed", (session.state.value as ChatSessionState.Ready).error)
 
-        coEvery { env.pi.prompt(directory, "Hello") } returns Result.Success("p1")
-        assertEquals(Result.Success("p1"), session.submitPrompt("Hello"))
-        assertEquals(
-            ChatSessionActivity.PendingPrompt("p1"),
-            (session.state.value as ChatSessionState.Ready).activity,
-        )
-        assertEquals(Result.Failure("A request is already in progress."), session.submitPrompt("Duplicate"))
-
+        val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Earlier")))
         env.sessions.value = PiSessionsState(
-            byDirectory = mapOf(directory to initial.copy(busy = true, prompt = PiPromptState.Running("p1"))),
+            byDirectory = mapOf(directory to initial.copy(messages = listOf(message))),
         )
         runCurrent()
-        assertEquals(ChatSessionActivity.Idle, (session.state.value as ChatSessionState.Ready).activity)
+        assertEquals("Send failed", (session.state.value as ChatSessionState.Ready).error)
+
+        coEvery { env.pi.prompt(directory, "Hello") } coAnswers {
+            env.sessions.value = PiSessionsState(
+                byDirectory = mapOf(directory to initial.copy(busy = true, prompt = PiPromptState.Running("p1"))),
+            )
+            Result.Success("p1")
+        }
+        assertEquals(Result.Success("p1"), session.submitPrompt("Hello"))
+        runCurrent()
+        assertNull((session.state.value as ChatSessionState.Ready).error)
 
         env.sessions.value = PiSessionsState(
             byDirectory = mapOf(directory to initial.copy(busy = false, prompt = PiPromptState.Finished("p1"))),
         )
         runCurrent()
+        coEvery { env.pi.prompt(directory, "Again") } returns Result.Failure("Send failed")
+        assertEquals(Result.Failure("Send failed"), session.submitPrompt("Again"))
+        assertEquals("Send failed", (session.state.value as ChatSessionState.Ready).error)
+
         env.sessions.value = PiSessionsState(
             byDirectory = mapOf(directory to initial.copy(busy = false, prompt = PiPromptState.Finished("p2"))),
         )
         runCurrent()
-        assertEquals(ChatSessionActivity.Idle, (session.state.value as ChatSessionState.Ready).activity)
+        assertNull((session.state.value as ChatSessionState.Ready).error)
     }
 
     @Test
@@ -184,15 +186,11 @@ class ChatSessionTest {
 
         val caller = launch { session.submitPrompt("Hello") }
         runCurrent()
-        assertEquals(ChatSessionActivity.Sending, (session.state.value as ChatSessionState.Ready).activity)
         caller.cancelAndJoin()
 
         release.value = true
         runCurrent()
-        assertEquals(
-            ChatSessionActivity.SendError("Send failed"),
-            (session.state.value as ChatSessionState.Ready).activity,
-        )
+        assertEquals("Send failed", (session.state.value as ChatSessionState.Ready).error)
 
         val never = MutableStateFlow(false)
         coEvery { env.pi.prompt(directory, "Stall") } coAnswers {
@@ -205,36 +203,35 @@ class ChatSessionTest {
         advanceTimeBy(16_000)
         stalled.join()
         assertEquals(Result.Failure("Pi did not reply in time."), timeoutResult)
-        assertEquals(
-            ChatSessionActivity.SendError("Pi did not reply in time."),
-            (session.state.value as ChatSessionState.Ready).activity,
-        )
+        assertEquals("Pi did not reply in time.", (session.state.value as ChatSessionState.Ready).error)
     }
 
     @Test
-    fun requestStopPromptExcludesDuplicatesRejectsLateFailureWhenStoppingAndSurvivesCancellation() = runTest {
+    fun requestStopPromptPublishesErrorRejectsLateFailureWhenStoppingAndSurvivesCancellation() = runTest {
         val env = environment(this)
         val release = MutableStateFlow(false)
         val running = PiSessionState("session", busy = true, prompt = PiPromptState.Running("p1"))
         env.sessions.value = PiSessionsState(byDirectory = mapOf(directory to running))
-        coEvery { env.pi.cancelPrompt(directory, "p1") } coAnswers {
-            release.first { it }
-            Result.Failure("Stop failed")
-        }
+        coEvery { env.pi.cancelPrompt(directory, "p1") } returns Result.Failure("Stop failed")
         val session = env.registry.session("example")
 
+        assertEquals(Result.Failure("Stop failed"), session.requestStopPrompt("p1"))
+        assertEquals("Stop failed", (session.state.value as ChatSessionState.Ready).error)
+
+        coEvery { env.pi.cancelPrompt(directory, "p1") } coAnswers {
+            release.first { it }
+            Result.Failure("Late stop failed")
+        }
         val caller = launch { session.requestStopPrompt("p1") }
         runCurrent()
-        assertEquals(Result.Failure("A request is already in progress."), session.requestStopPrompt("p1"))
-        coVerify(exactly = 1) { env.pi.cancelPrompt(directory, "p1") }
-
         caller.cancelAndJoin()
         env.sessions.value = PiSessionsState(
             byDirectory = mapOf(directory to running.copy(prompt = PiPromptState.Stopping("p1"))),
         )
+        runCurrent()
         release.value = true
         runCurrent()
-        assertEquals(ChatSessionActivity.Idle, (session.state.value as ChatSessionState.Ready).activity)
+        assertNull((session.state.value as ChatSessionState.Ready).error)
     }
 
     private fun environment(scope: TestScope): Environment {

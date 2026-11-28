@@ -21,12 +21,13 @@ interface Stateful<T> {
     val update: Update<T>
 }
 
-// C = CombinedDependenciesState, S = State
+// C = Combined state of dependencies
+// S = State of the stateful component
 fun <C, S> stateful(
-    scope: CoroutineScope,
-    initial: S,
-    reduce: S.(C) -> S,
-    combined: Flow<C>,
+    scope: CoroutineScope, // viewModelScope or a scope with Main.immediate
+    initial: S, // createInitialState(depencency1.state.value, dependency2.state.value)
+    reduce: S.(C) -> S, // must be pure
+    combined: Flow<C>, // combine(depencency1.state, dependency2.state, ::createCombinedState)
 ): Stateful<S> {
     return object : Stateful<S> {
 

@@ -3,15 +3,12 @@ package com.zoffl.mybot.app.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.app.gateway.ChatSessionActivity
 import com.zoffl.mybot.app.gateway.ChatSessionRegistry
 import com.zoffl.mybot.app.gateway.ChatSessionState
 import com.zoffl.mybot.app.gateway.PiMessage
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.canSendPrompt
-import com.zoffl.mybot.app.gateway.canStopPrompt
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.stateful
@@ -72,7 +69,7 @@ class ChatViewModel(
 }
 
 private fun toChatState(sessionState: ChatSessionState): ChatState = when (sessionState) {
-    ChatSessionState.Loading, ChatSessionState.Opening -> ChatState.Loading
+    ChatSessionState.Loading -> ChatState.Loading
     is ChatSessionState.OpenFailed -> ChatState.Unavailable(sessionState.error)
     is ChatSessionState.Disconnected -> toDisconnectedState(sessionState)
     is ChatSessionState.Ready -> toConnectedState(sessionState)
@@ -96,11 +93,11 @@ private fun toConnectedState(ready: ChatSessionState.Ready): ChatState.Ready {
     val session = ready.session
     return ChatState.Ready(
         transcript = toTranscriptState(session),
-        errorBanner = connectedErrorBanner(session, ready.activity),
+        errorBanner = connectedErrorBanner(session, ready.error),
         composer = ChatComposerState(
-            canSend = ready.canSendPrompt(),
+            canSend = !session.busy,
             runningPromptId = (session.prompt as? PiPromptState.Running)?.id,
-            canStop = ready.canStopPrompt(),
+            canStop = session.prompt is PiPromptState.Running,
             draftOutcome = toDraftOutcome(session.prompt),
         ),
     )
@@ -116,15 +113,8 @@ private fun toTranscriptState(session: PiSessionState): ChatTranscriptState {
     }
 }
 
-private fun connectedErrorBanner(session: PiSessionState, activity: ChatSessionActivity): String? {
-    val error = when (activity) {
-        is ChatSessionActivity.SendError -> activity.message
-        is ChatSessionActivity.CancelError -> activity.message
-        ChatSessionActivity.Idle,
-        ChatSessionActivity.Sending,
-        is ChatSessionActivity.PendingPrompt,
-        is ChatSessionActivity.Cancelling -> (session.prompt as? PiPromptState.Finished)?.error
-    }
+private fun connectedErrorBanner(session: PiSessionState, commandError: String?): String? {
+    val error = commandError ?: (session.prompt as? PiPromptState.Finished)?.error
     val lastMessageError = session.messages.lastOrNull { it.role != PiMessageRole.System }?.errorMessage
     return error?.takeUnless { it == lastMessageError }
 }

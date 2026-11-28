@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,7 +51,6 @@ import com.zoffl.mybot.app.gateway.PiMessagePart
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.util.Result
 import java.io.Serializable
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -191,6 +191,8 @@ private fun ChatComposer(
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
+    var sending by remember { mutableStateOf(false) }
+    var stoppingPromptId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(submittedDraft, state.draftOutcome) {
         val submitted = submittedDraft ?: return@LaunchedEffect
@@ -225,14 +227,19 @@ private fun ChatComposer(
             maxLines = 4,
         )
         if (state.runningPromptId != null) {
+            val promptId = state.runningPromptId
             TextButton(
                 onClick = {
-                    val promptId = state.runningPromptId
-                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                        onRequestStopPrompt(promptId)
+                    stoppingPromptId = promptId
+                    scope.launch {
+                        try {
+                            onRequestStopPrompt(promptId)
+                        } finally {
+                            if (stoppingPromptId == promptId) stoppingPromptId = null
+                        }
                     }
                 },
-                enabled = state.canStop,
+                enabled = state.canStop && stoppingPromptId != promptId,
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
                 Text(stringResource(R.string.chat_stop))
@@ -241,15 +248,20 @@ private fun ChatComposer(
         Button(
             onClick = {
                 val message = draft
-                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    val result = onSubmitPrompt(message)
-                    if (result is Result.Success && draft == message) {
-                        submittedDraft = SubmittedDraft(result.value, message)
-                        draft = ""
+                sending = true
+                scope.launch {
+                    try {
+                        val result = onSubmitPrompt(message)
+                        if (result is Result.Success && draft == message) {
+                            submittedDraft = SubmittedDraft(result.value, message)
+                            draft = ""
+                        }
+                    } finally {
+                        sending = false
                     }
                 }
             },
-            enabled = state.canSend && draft.isNotBlank(),
+            enabled = state.canSend && !sending && draft.isNotBlank(),
             modifier = Modifier.padding(bottom = 4.dp),
         ) {
             Text(stringResource(R.string.chat_send))
