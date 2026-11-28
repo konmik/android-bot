@@ -131,9 +131,6 @@ def prepare_podman(executable):
 
 
 def prepare_image(podman, studio, output):
-    product = json.loads((studio / "product-info.json").read_text(encoding="utf-8"))
-    if product["buildNumber"] != STUDIO_BUILD:
-        raise RuntimeError(f"These Qodana plugin adaptations require Android Studio build {STUDIO_BUILD}.")
     digest = hashlib.sha256(CONTAINERFILE.read_bytes() + STUDIO_BUILD.encode()).hexdigest()[:16]
     image = f"localhost/android-quality-qodana-studio:{digest}"
     exists = subprocess.run([*podman, "image", "exists", image])
@@ -141,6 +138,9 @@ def prepare_image(podman, studio, output):
         return image
     if exists.returncode != 1:
         raise RuntimeError("Cannot query the Podman image store.")
+    product = json.loads((studio / "product-info.json").read_text(encoding="utf-8"))
+    if product["buildNumber"] != STUDIO_BUILD:
+        raise RuntimeError(f"These Qodana plugin adaptations require Android Studio build {STUDIO_BUILD}.")
     with tempfile.TemporaryDirectory(dir=output) as directory:
         context = Path(directory)
         shutil.copyfile(CONTAINERFILE, context / "Containerfile")

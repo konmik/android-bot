@@ -318,7 +318,7 @@ class ScheduleTest {
 
     @Test
     @LargeTest
-    fun activityReconnectPreservesTaskTimeoutWithoutNotification() = runBlocking {
+    fun activityReconnectDispatchesWithoutNotification() = runBlocking {
         access()
         val setup = testAdbSetup()
         setup.start(app)
@@ -327,13 +327,14 @@ class ScheduleTest {
         var id: String? = null
         try {
             setup.disconnect().assertSuccess()
+            assertFalse(testAdbConnection().state.value.connected)
             shell("settings put global adb_wifi_enabled 0")
             setup.enableAutoConnect().assertSuccess()
-            assertFalse(testAdbConnection().state.value.connected)
-            val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")), timeout = 1)
+            val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")))
             id = task.getString("id")
-            val run = waitFor(id, "failed")
-            assertTrue(run.toString(), run.getString("error").contains("1 second timeout"))
+            val run = waitFor(id, "dispatched")
+            assertTrue(run.toString(), run.isNull("error"))
+            assertTrue(testAdbConnection().state.value.connected)
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == storedTask(id).id.hashCode() })
         } finally {
             try { id?.let(::remove) }

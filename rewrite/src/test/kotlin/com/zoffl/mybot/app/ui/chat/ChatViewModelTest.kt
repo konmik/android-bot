@@ -28,7 +28,6 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Before
 import org.junit.Test
 
@@ -130,9 +129,11 @@ class ChatViewModelTest {
 
     @Test
     fun missingProjectDoesNotOpenStorageOrPi() = runTest {
-        assertThrows(IllegalArgumentException::class.java) {
-            ChatViewModel(storage, pi, SavedStateHandle())
-        }
+        model = ChatViewModel(storage, pi, SavedStateHandle())
+        assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
+        sessions.value = PiSessionsState(byDirectory = mapOf(directory to PiSessionState("session")))
+        runCurrent()
+        assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
         coVerify(exactly = 0) { storage.openChatDirectory(any()) }
         coVerify(exactly = 0) { pi.openSession(any()) }
     }

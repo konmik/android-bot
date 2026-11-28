@@ -19,6 +19,7 @@ suspend fun connectTestAdb(port: Int, automation: UiAutomation) = supervisorScop
         testAdbConnection().connect(port, allowAuthorizationPrompt = true).flatMap { testAdbSetup().enableAutoConnect() }
     }
     while (!connection.isCompleted) {
+        automation.clearCache()
         val root = automation.windows.asSequence().mapNotNull { it.root }
             .firstOrNull { it.packageName?.toString() == "com.android.systemui" &&
                 it.findAccessibilityNodeInfosByText("Allow USB debugging?").isNotEmpty() }

@@ -40,27 +40,30 @@ class ChatViewModel(
     private val pi: PiGateway,
     savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val project = requireNotNull(savedState.get<String>(CHAT_PROJECT))
-    private val mutableState = MutableStateFlow<ChatState>(
-        chatState(projectChatDirectory(project), pi.state.value, null),
-    )
+    private val mutableState = MutableStateFlow<ChatState>(ChatState.Loading)
     val state = mutableState.asStateFlow()
 
     init {
-        val directory = projectChatDirectory(project)
-        viewModelScope.launch {
-            pi.state.collect { sessions ->
-                mutableState.update { current ->
-                    if (current is ChatState.Unavailable) current
-                    else chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
+        val project = savedState.get<String>(CHAT_PROJECT)
+        if (project == null) {
+            mutableState.value = ChatState.Unavailable("Project is missing.")
+        } else {
+            val directory = projectChatDirectory(project)
+            mutableState.value = chatState(directory, pi.state.value, null)
+            viewModelScope.launch {
+                pi.state.collect { sessions ->
+                    mutableState.update { current ->
+                        if (current is ChatState.Unavailable) current
+                        else chatState(directory, sessions, (current as? ChatState.Ready)?.commandError)
+                    }
                 }
             }
-        }
-        viewModelScope.launch {
-            if (directory in pi.state.value.byDirectory) return@launch
-            openChat(project).getOrElse { error ->
-                mutableState.update { ChatState.Unavailable(error) }
-                return@launch
+            viewModelScope.launch {
+                if (directory in pi.state.value.byDirectory) return@launch
+                openChat(project).getOrElse { error ->
+                    mutableState.update { ChatState.Unavailable(error) }
+                    return@launch
+                }
             }
         }
     }
