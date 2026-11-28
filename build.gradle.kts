@@ -12,7 +12,7 @@ jacoco {
     toolVersion = libs.versions.jacoco.get()
 }
 
-apply(from = rootProject.file("android-app-strategy/gradle/quality.gradle"))
+apply(from = rootProject.file("android-tooling/gradle/quality.gradle"))
 
 val checkRuntimeTests = tasks.register<Exec>("checkRuntimeTests") {
     group = "verification"

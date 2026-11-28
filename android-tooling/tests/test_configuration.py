@@ -102,7 +102,7 @@ class ConfigurationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             self.configuration(root)
-            copied = root / 'android-app-strategy/checks'
+            copied = root / 'android-tooling/checks'
             shutil.copytree(CHECKS, copied, ignore=shutil.ignore_patterns('__pycache__'))
             self.source(root, 'Example.kt', 'package org.example.app\nclass Example')
             for script in copied.glob('check_*.py'):

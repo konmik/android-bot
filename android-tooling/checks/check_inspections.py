@@ -224,7 +224,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            f"exec /opt/idea/bin/qodana --config android-app-strategy/inspections/{config} "
+            f"exec /opt/idea/bin/qodana --config android-tooling/inspections/{config} "
             "--baseline rewrite/qodana-baseline.sarif.json"
         )
         if module is not None:
@@ -288,7 +288,7 @@ def main():
     output = root / ".qodana/inspections"
     output.mkdir(parents=True, exist_ok=True)
     if args.setup_host and not ctypes.windll.shell32.IsUserAnAdmin():
-        raise RuntimeError("Run python android-app-strategy/checks/check_inspections.py --setup-host "
+        raise RuntimeError("Run python android-tooling/checks/check_inspections.py --setup-host "
                            "once from an administrator PowerShell, then sign out and sign back in.")
     executable = acquire_podman(args.podman, root / ".qodana/tools")
     if args.setup_host:

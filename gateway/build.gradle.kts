@@ -1,7 +1,7 @@
 val application = project(":rewrite")
 
 extra["sourceCheckModule"] = rootProject.relativePath(application.projectDir)
-apply(from = rootProject.file("android-app-strategy/gradle/source-checks.gradle"))
+apply(from = rootProject.file("android-tooling/gradle/source-checks.gradle"))
 
 val sourceCheckTasks = extra["sourceCheckTasks"] as List<*>
 

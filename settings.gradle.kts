@@ -35,6 +35,6 @@ include(":androidApp")
 include(":rewrite")
 include(":gateway")
 include(":coverageCompatibility")
-project(":coverageCompatibility").projectDir = file("android-app-strategy/coverage-compatibility")
+project(":coverageCompatibility").projectDir = file("android-tooling/coverage-compatibility")
 
-apply(from = file("android-app-strategy/gradle/settings.gradle"))
+apply(from = file("android-tooling/gradle/settings.gradle"))

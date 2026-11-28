@@ -18,7 +18,7 @@ ext.sourceCheckTasks = sourceChecks.collect { name, definition ->
         group = 'verification'
         description = definition[1]
         workingDir(rootDir)
-        commandLine('python', "android-app-strategy/checks/${definition[0]}", '--root', rootDir.absolutePath)
+        commandLine('python', "android-tooling/checks/${definition[0]}", '--root', rootDir.absolutePath)
         if (moduleDirectory != null) args('--module', moduleDirectory)
     }
 }

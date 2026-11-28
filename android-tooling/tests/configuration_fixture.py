@@ -10,4 +10,4 @@ def configure(root, **overrides):
         'componentFactory': 'com.zoffl.mybot.di.AndroidComponentFactory',
     }
     values.update(overrides)
-    (root / 'android-app-strategy.json').write_text(json.dumps(values), encoding='utf-8')
+    (root / 'android-tooling.json').write_text(json.dumps(values), encoding='utf-8')

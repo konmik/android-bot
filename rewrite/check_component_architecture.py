@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'android-app-strategy' / 'checks'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'android-tooling' / 'checks'))
 
 from check_composition import tokens
 from check_fqn import IDENTIFIER, headers

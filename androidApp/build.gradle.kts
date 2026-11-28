@@ -10,7 +10,7 @@ plugins {
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
-apply(from = rootProject.file("android-app-strategy/gradle/android.gradle"))
+apply(from = rootProject.file("android-tooling/gradle/android.gradle"))
 
 kotlin {
     compilerOptions {

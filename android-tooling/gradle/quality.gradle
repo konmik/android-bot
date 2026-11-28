@@ -66,18 +66,18 @@ abstract class CheckEventRegistration {
     @Inject abstract BuildEventsListenerRegistry getRegistry()
 }
 
-def configuration = new JsonSlurper().parse(rootProject.file('android-app-strategy.json'))
+def configuration = new JsonSlurper().parse(rootProject.file('android-tooling.json'))
 def appModule = configuration.module.toString()
 def appDirectory = appModule.substring(1).replace(':', '/')
 def coveragePackage = configuration.coveragePackage.toString()
 def additionalCoverage = configuration.additionalCoverage.collect { it.toString() }
-apply from: rootProject.file('android-app-strategy/gradle/source-checks.gradle')
+apply from: rootProject.file('android-tooling/gradle/source-checks.gradle')
 
 def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     group = 'verification'
     description = 'Runs the reusable source checker tests.'
     workingDir(rootDir)
-    commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-app-strategy/tests', '-q')
+    commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-tooling/tests', '-q')
 }
 def normalChecks = sourceCheckTasks*.name
 gradle.projectsEvaluated {
@@ -220,7 +220,7 @@ def results = gradle.sharedServices.registerIfAbsent('requiredCheckResults', Req
     parameters.requiredTasks.set(requiredChecks)
     parameters.testSuitesThatMayBeEmpty.set(["${appModule}:testSlowUnitTest"])
     parameters.testResults.set([
-        (':coverageCompatibility:test'): file('android-app-strategy/coverage-compatibility/build/test-results/test').absolutePath,
+        (':coverageCompatibility:test'): file('android-tooling/coverage-compatibility/build/test-results/test').absolutePath,
         ("${appModule}:testDebugUnitTest"): file("$appDirectory/build/test-results/testDebugUnitTest").absolutePath,
         ("${appModule}:testSlowUnitTest"): file("$appDirectory/build/test-results/testSlowUnitTest").absolutePath,
         ("${appModule}:testReleaseUnitTest"): file("$appDirectory/build/test-results/testReleaseUnitTest").absolutePath,
