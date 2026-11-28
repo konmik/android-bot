@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createPhoneExtension, prunePhoneScreenshots } from "../../scripts/runtime/environment/phone.mjs";
+import { createPhoneExtension } from "../../scripts/runtime/environment/phone.mjs";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==", "base64");
 const Type = new Proxy({}, { get: (_target, type) => (...values) => ({ type, values }) });
@@ -188,7 +188,7 @@ test("an invalid PNG does not establish a coordinate frame", async () => {
   assert.equal(requests.length, 1);
 });
 
-test("request pruning removes only older phone images and leaves history untouched", () => {
+test("model requests retain earlier phone screenshots without changing other images or history", () => {
   const image = { type: "image", data: "image", mimeType: "image/png" };
   const text = { type: "text", text: "result" };
   const messages = [
@@ -201,11 +201,31 @@ test("request pruning removes only older phone images and leaves history untouch
   const original = structuredClone(messages);
   const { extension } = setup();
   const result = extension.hooks[0].handlers.beforeRequest({ messages }, api).messages;
-  assert.deepEqual(result[1], { ...messages[1], content: [text] });
-  for (const index of [0, 2, 3, 4]) assert.deepEqual(result[index], messages[index]);
+  assert.deepEqual(result, messages);
   assert.deepEqual(messages, original);
   assert.equal(result.length, messages.length);
-  assert.deepEqual(prunePhoneScreenshots([]), []);
+});
+
+test("model requests keep previous observations while coordinate input uses the latest screenshot", async () => {
+  const nextPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  let reads = 0;
+  const captured = setup({ readScreenshot: async () => ++reads === 1 ? png : nextPng });
+  const first = await captured.run();
+  const second = await captured.run();
+  const messages = [
+    { role: "toolResult", toolName: "phone", content: first.output },
+    { role: "toolResult", toolName: "phone", content: second.output },
+  ];
+  const original = structuredClone(messages);
+  const resumed = setup();
+  const projected = resumed.extension.hooks[0].handlers.beforeRequest({ messages }, api).messages;
+  assert.deepEqual(projected.flatMap(message => message.content.filter(block => block.type === "image")), [
+    { type: "image", data: png.toString("base64"), mimeType: "image/png" },
+    { type: "image", data: nextPng.toString("base64"), mimeType: "image/png" },
+  ]);
+  assert.deepEqual(messages, original);
+  await resumed.run({ actions: [{ command: "tap", x: 0, y: 0 }], screenshot: false });
+  assert.equal(resumed.requests[0].args.actions[0].args.screenshotId, "frame-2");
 });
 
 

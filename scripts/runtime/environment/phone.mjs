@@ -33,21 +33,6 @@ function projectPhoneMessages(messages) {
   });
 }
 
-export function prunePhoneScreenshots(messages) {
-  let newest;
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index];
-    if (message.role === "toolResult" && message.toolName === "phone" && message.content?.some(block => block.type === "image")) {
-      newest = index;
-      break;
-    }
-  }
-  return messages.map((message, index) => {
-    if (index === newest || message.role !== "toolResult" || message.toolName !== "phone" || !Array.isArray(message.content)) return message;
-    return { ...message, content: message.content.filter(block => block.type !== "image") };
-  });
-}
-
 export function createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask, request, displayPolicy, readScreenshot = readFile }) {
   if (!["PhysicalAllowed", "VirtualOnly"].includes(displayPolicy)) throw new Error("Invalid display policy.");
   const virtualOnly = displayPolicy === "VirtualOnly";
@@ -164,7 +149,7 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
             screenshots.set(api.conversationId, image.screenshotId);
           }
         }
-        return { messages: projectPhoneMessages(prunePhoneScreenshots(messages)) };
+        return { messages: projectPhoneMessages(messages) };
       },
     })],
   });
