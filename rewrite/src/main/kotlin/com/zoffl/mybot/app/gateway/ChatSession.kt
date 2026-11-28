@@ -63,9 +63,7 @@ class ChatSession(
     val state: StateFlow<ChatSessionState> = stateful.state
 
     init {
-        if (state.value is ChatSessionState.Loading) {
-            scope.launch { openChat() }
-        }
+        scope.launch { openChat() }
     }
 
     suspend fun submitPrompt(message: String): Result<String, String> {

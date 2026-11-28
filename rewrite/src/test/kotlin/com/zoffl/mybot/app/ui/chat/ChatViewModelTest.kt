@@ -56,8 +56,11 @@ class ChatViewModelTest {
         every { pi.state } returns sessions
         coEvery { storage.openChatDirectory("example") } returns Result.Success(directory)
         coEvery { pi.openSession(directory) } coAnswers {
-            val session = PiSessionState("session")
-            sessions.value = PiSessionsState(byDirectory = mapOf(directory to session))
+            val current = sessions.value
+            current.error?.let { return@coAnswers Result.Failure(it) }
+            val session = current.byDirectory[directory] ?: PiSessionState("session").also {
+                sessions.value = current.copy(byDirectory = current.byDirectory + (directory to it))
+            }
             Result.Success(session)
         }
         registry = ChatSessionRegistry(storage, pi, dispatchers)
@@ -70,10 +73,16 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun loadedChatIsImmediatelyReadyWithoutOpening() = runViewModelTest {
+    fun reopenedChatIsImmediatelyReadyWithoutOpeningAgain() = runViewModelTest {
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Existing reply")))
         val session = PiSessionState("session", messages = listOf(message))
-        sessions.value = PiSessionsState(byDirectory = mapOf(directory to session))
+        coEvery { pi.openSession(directory) } coAnswers {
+            sessions.value = PiSessionsState(byDirectory = mapOf(directory to session))
+            Result.Success(session)
+        }
+        val first = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
+        runCurrent()
+        first.viewModelScope.cancel()
 
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
 
@@ -91,8 +100,8 @@ class ChatViewModelTest {
             model.state.value,
         )
         runCurrent()
-        coVerify(exactly = 0) { storage.openChatDirectory(any()) }
-        coVerify(exactly = 0) { pi.openSession(any()) }
+        coVerify(exactly = 1) { storage.openChatDirectory("example") }
+        coVerify(exactly = 1) { pi.openSession(directory) }
     }
 
     @Test
@@ -200,8 +209,7 @@ class ChatViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         assertEquals(ChatState.Unavailable("Transient host error"), model.state.value)
         runCurrent()
-        coVerify(exactly = 0) { storage.openChatDirectory(any()) }
-        coVerify(exactly = 0) { pi.openSession(any()) }
+        assertEquals(ChatState.Unavailable("Transient host error"), model.state.value)
 
         sessions.value = PiSessionsState(byDirectory = mapOf(directory to PiSessionState("session")))
         runCurrent()

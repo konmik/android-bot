@@ -26,33 +26,18 @@ class ChatSessionTest {
     private val directory = "/projects/example/chat"
 
     @Test
-    fun registryReusesSessionInstancePerProject() = runTest {
+    fun registryReusesSessionInstancePerProjectAndOpensOnce() = runTest {
         val env = environment(this)
 
         val first = env.registry.session("example")
+        runCurrent()
         val second = env.registry.session("example")
+        runCurrent()
 
         assertSame(first, second)
-        assertEquals(ChatSessionState.Loading, first.state.value)
-    }
-
-    @Test
-    fun skipsOpeningWhenAlreadyReadyOrDisconnected() = runTest {
-        val env = environment(this)
-        val loaded = PiSessionState("session")
-        env.sessions.value = PiSessionsState(byDirectory = mapOf(directory to loaded))
-        val readySession = env.registry.session("example")
-        runCurrent()
-        assertEquals(ChatSessionState.Ready(loaded), readySession.state.value)
-        coVerify(exactly = 0) { env.storage.openChatDirectory(any()) }
-        coVerify(exactly = 0) { env.pi.openSession(any()) }
-
-        env.sessions.value = PiSessionsState(error = "Host crashed")
-        val disconnectedSession = env.registry.session("other")
-        runCurrent()
-        assertEquals(ChatSessionState.Disconnected("Host crashed"), disconnectedSession.state.value)
-        coVerify(exactly = 0) { env.storage.openChatDirectory(any()) }
-        coVerify(exactly = 0) { env.pi.openSession(any()) }
+        assertEquals(ChatSessionState.Ready(PiSessionState("session")), first.state.value)
+        coVerify(exactly = 1) { env.storage.openChatDirectory("example") }
+        coVerify(exactly = 1) { env.pi.openSession(directory) }
     }
 
     @Test
@@ -244,8 +229,11 @@ class ChatSessionTest {
         every { pi.state } returns sessions
         coEvery { storage.openChatDirectory("example") } returns Result.Success(directory)
         coEvery { pi.openSession(directory) } coAnswers {
-            val session = PiSessionState("session")
-            sessions.value = PiSessionsState(byDirectory = mapOf(directory to session))
+            val current = sessions.value
+            current.error?.let { return@coAnswers Result.Failure(it) }
+            val session = current.byDirectory[directory] ?: PiSessionState("session").also {
+                sessions.value = current.copy(byDirectory = current.byDirectory + (directory to it))
+            }
             Result.Success(session)
         }
         return Environment(
