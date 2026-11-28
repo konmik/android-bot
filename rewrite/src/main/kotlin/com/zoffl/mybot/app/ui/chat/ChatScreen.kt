@@ -25,9 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -47,8 +45,12 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.zoffl.mybot.app.R
+import com.zoffl.mybot.app.gateway.PiMessage
+import com.zoffl.mybot.app.gateway.PiMessagePart
+import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.util.Result
 import java.io.Serializable
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -61,12 +63,6 @@ fun ChatScreen(
     viewModel: ChatViewModel = koinViewModel(extras = chatArguments(destination)),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var draft by rememberSaveable { mutableStateOf("") }
-    var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
-    var draftRevision by remember { mutableIntStateOf(0) }
-    var sending by remember { mutableStateOf(false) }
-    var stoppingPromptId by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
             ChatHeader(destination.project, onBack)
@@ -82,20 +78,6 @@ fun ChatScreen(
                     Text(current.error, color = MaterialTheme.colorScheme.error)
                 }
                 is ChatState.Ready -> {
-                    LaunchedEffect(submittedDraft, current.draftOutcome) {
-                        val submitted = submittedDraft ?: return@LaunchedEffect
-                        when (val outcome = current.draftOutcome) {
-                            is ChatDraftOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
-                                submittedDraft = null
-                                if (outcome.failed) draft = submitted.text
-                            }
-                            ChatDraftOutcome.Disconnected -> {
-                                submittedDraft = null
-                                draft = submitted.text
-                            }
-                            ChatDraftOutcome.Active -> Unit
-                        }
-                    }
                     ChatTranscript(current.transcript, Modifier.weight(1f).fillMaxWidth())
                     if (current.errorBanner != null) {
                         Text(
@@ -106,47 +88,10 @@ fun ChatScreen(
                             style = MaterialTheme.typography.bodySmall,
                         )
                     }
-                    val runningPromptId = current.composer.runningPromptId
                     ChatComposer(
-                        draft = draft,
-                        onDraftChange = {
-                            if (draft != it) {
-                                draft = it
-                                draftRevision++
-                                submittedDraft = null
-                            }
-                        },
-                        canSend = current.composer.canSend && !sending && draft.isNotBlank(),
-                        onSend = {
-                            scope.launch {
-                                if (sending) return@launch
-                                val message = draft
-                                val revision = draftRevision
-                                sending = true
-                                try {
-                                    val result = viewModel.submitPrompt(current.project, message)
-                                    if (result is Result.Success && draftRevision == revision) {
-                                        submittedDraft = SubmittedDraft(result.value, message)
-                                        draft = ""
-                                    }
-                                } finally {
-                                    sending = false
-                                }
-                            }
-                        },
-                        runningPromptId = runningPromptId,
-                        canStop = runningPromptId != null && stoppingPromptId != runningPromptId,
-                        onStop = { promptId ->
-                            scope.launch {
-                                if (stoppingPromptId == promptId) return@launch
-                                stoppingPromptId = promptId
-                                try {
-                                    viewModel.requestStopPrompt(current.project, promptId)
-                                } finally {
-                                    if (stoppingPromptId == promptId) stoppingPromptId = null
-                                }
-                            }
-                        },
+                        state = current.composer,
+                        onSubmitPrompt = viewModel::submitPrompt,
+                        onRequestStopPrompt = viewModel::requestStopPrompt,
                     )
                 }
             }
@@ -202,19 +147,19 @@ private fun ChatTranscript(state: ChatTranscriptState, modifier: Modifier) {
 }
 
 @Composable
-private fun ChatMessage(message: ChatMessageItem) {
-    val fromUser = message.author == ChatMessageAuthor.User
-    val title = when (val author = message.author) {
-        ChatMessageAuthor.User -> stringResource(R.string.chat_you)
-        ChatMessageAuthor.Assistant -> stringResource(R.string.chat_pi)
-        is ChatMessageAuthor.Tool -> author.name ?: stringResource(R.string.chat_tool)
-        ChatMessageAuthor.Other -> null
+private fun ChatMessage(message: PiMessage) {
+    val fromUser = message.role == PiMessageRole.User
+    val title = when (val role = message.role) {
+        PiMessageRole.User -> stringResource(R.string.chat_you)
+        PiMessageRole.Assistant -> stringResource(R.string.chat_pi)
+        is PiMessageRole.ToolResult -> role.toolName ?: stringResource(R.string.chat_tool)
+        PiMessageRole.System, PiMessageRole.Other -> null
     }
     val lines = message.parts.map { part ->
         when (part) {
-            is ChatMessagePart.Text -> part.text
-            is ChatMessagePart.ToolCall -> stringResource(R.string.chat_tool_call, part.name)
-            ChatMessagePart.Image -> stringResource(R.string.chat_image)
+            is PiMessagePart.Text -> part.text
+            is PiMessagePart.ToolCall -> stringResource(R.string.chat_tool_call, part.name)
+            PiMessagePart.Image -> stringResource(R.string.chat_image)
         }
     }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -240,14 +185,27 @@ private fun ChatMessage(message: ChatMessageItem) {
 
 @Composable
 private fun ChatComposer(
-    draft: String,
-    onDraftChange: (String) -> Unit,
-    canSend: Boolean,
-    onSend: () -> Unit,
-    runningPromptId: String?,
-    canStop: Boolean,
-    onStop: (String) -> Unit,
+    state: ChatComposerState,
+    onSubmitPrompt: suspend (String) -> Result<String, String>,
+    onRequestStopPrompt: suspend (String) -> Result<Unit, String>,
 ) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(submittedDraft, state.draftOutcome) {
+        val submitted = submittedDraft ?: return@LaunchedEffect
+        when (val outcome = state.draftOutcome) {
+            is ChatDraftOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
+                submittedDraft = null
+                if (outcome.failed) draft = submitted.text
+            }
+            ChatDraftOutcome.Disconnected -> {
+                submittedDraft = null
+                draft = submitted.text
+            }
+            ChatDraftOutcome.Active -> Unit
+        }
+    }
     HorizontalDivider()
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -256,23 +214,42 @@ private fun ChatComposer(
     ) {
         OutlinedTextField(
             value = draft,
-            onValueChange = onDraftChange,
+            onValueChange = {
+                if (draft != it) {
+                    draft = it
+                    submittedDraft = null
+                }
+            },
             modifier = Modifier.weight(1f),
             label = { Text(stringResource(R.string.chat_message)) },
             maxLines = 4,
         )
-        if (runningPromptId != null) {
+        if (state.runningPromptId != null) {
             TextButton(
-                onClick = { onStop(runningPromptId) },
-                enabled = canStop,
+                onClick = {
+                    val promptId = state.runningPromptId
+                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        onRequestStopPrompt(promptId)
+                    }
+                },
+                enabled = state.canStop,
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
                 Text(stringResource(R.string.chat_stop))
             }
         }
         Button(
-            onClick = onSend,
-            enabled = canSend,
+            onClick = {
+                val message = draft
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    val result = onSubmitPrompt(message)
+                    if (result is Result.Success && draft == message) {
+                        submittedDraft = SubmittedDraft(result.value, message)
+                        draft = ""
+                    }
+                }
+            },
+            enabled = state.canSend && draft.isNotBlank(),
             modifier = Modifier.padding(bottom = 4.dp),
         ) {
             Text(stringResource(R.string.chat_send))

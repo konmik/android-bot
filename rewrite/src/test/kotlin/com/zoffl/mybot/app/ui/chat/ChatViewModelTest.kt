@@ -79,20 +79,14 @@ class ChatViewModelTest {
 
         assertEquals(
             ChatState.Ready(
-                project = "example",
-                transcript = ChatTranscriptState.Messages(
-                    items = listOf(
-                        ChatMessageItem(
-                            author = ChatMessageAuthor.Assistant,
-                            parts = listOf(ChatMessagePart.Text("Existing reply")),
-                            errorMessage = null,
-                        ),
-                    ),
-                    partial = null,
-                ),
+                transcript = ChatTranscriptState.Messages(items = listOf(message), partial = null),
                 errorBanner = null,
-                composer = ChatComposerState(canSend = true, runningPromptId = null),
-                draftOutcome = ChatDraftOutcome.Active,
+                composer = ChatComposerState(
+                    canSend = true,
+                    runningPromptId = null,
+                    canStop = false,
+                    draftOutcome = ChatDraftOutcome.Active,
+                ),
             ),
             model.state.value,
         )
@@ -126,20 +120,14 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(
             ChatState.Ready(
-                project = "example",
-                transcript = ChatTranscriptState.Messages(
-                    items = listOf(
-                        ChatMessageItem(
-                            author = ChatMessageAuthor.User,
-                            parts = listOf(ChatMessagePart.Text("Hello")),
-                            errorMessage = null,
-                        ),
-                    ),
-                    partial = null,
-                ),
+                transcript = ChatTranscriptState.Messages(items = listOf(userMessage), partial = null),
                 errorBanner = null,
-                composer = ChatComposerState(canSend = false, runningPromptId = "prompt"),
-                draftOutcome = ChatDraftOutcome.Active,
+                composer = ChatComposerState(
+                    canSend = false,
+                    runningPromptId = "prompt",
+                    canStop = true,
+                    draftOutcome = ChatDraftOutcome.Active,
+                ),
             ),
             model.state.value,
         )
@@ -152,24 +140,14 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(
             ChatState.Ready(
-                project = "example",
-                transcript = ChatTranscriptState.Messages(
-                    items = listOf(
-                        ChatMessageItem(
-                            author = ChatMessageAuthor.User,
-                            parts = listOf(ChatMessagePart.Text("Hello")),
-                            errorMessage = null,
-                        ),
-                    ),
-                    partial = ChatMessageItem(
-                        author = ChatMessageAuthor.Assistant,
-                        parts = listOf(ChatMessagePart.Text("Reply")),
-                        errorMessage = null,
-                    ),
-                ),
+                transcript = ChatTranscriptState.Messages(items = listOf(userMessage), partial = partial),
                 errorBanner = "Connection closed",
-                composer = ChatComposerState(canSend = false, runningPromptId = null),
-                draftOutcome = ChatDraftOutcome.Disconnected,
+                composer = ChatComposerState(
+                    canSend = false,
+                    runningPromptId = null,
+                    canStop = false,
+                    draftOutcome = ChatDraftOutcome.Disconnected,
+                ),
             ),
             model.state.value,
         )
@@ -196,6 +174,27 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun secondViewModelStaysLoadingWhileSessionIsAlreadyOpening() = runViewModelTest {
+        val opened = MutableStateFlow(false)
+        coEvery { pi.openSession(directory) } coAnswers {
+            opened.first { it }
+            val session = PiSessionState("session")
+            sessions.value = PiSessionsState(byDirectory = mapOf(directory to session))
+            Result.Success(session)
+        }
+        val first = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
+        runCurrent()
+        model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
+        runCurrent()
+        assertEquals(ChatState.Loading, model.state.value)
+
+        opened.value = true
+        runCurrent()
+        assertEquals(ChatTranscriptState.Empty, (model.state.value as ChatState.Ready).transcript)
+        first.viewModelScope.cancel()
+    }
+
+    @Test
     fun gatewayErrorBeforeLoadIsNotLatchedWhenSessionLaterLoads() = runViewModelTest {
         sessions.value = PiSessionsState(error = "Transient host error")
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
@@ -213,11 +212,11 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun missingOrMismatchedProjectRejectsCommandsAndDoesNotOpen() = runViewModelTest {
+    fun missingProjectRejectsCommandsAndDoesNotOpen() = runViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle())
         assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
-        assertEquals(Result.Failure("Project is missing."), model.submitPrompt("example", "Hello"))
-        assertEquals(Result.Failure("Project is missing."), model.requestStopPrompt("example", "p1"))
+        assertEquals(Result.Failure("Project is missing."), model.submitPrompt("Hello"))
+        assertEquals(Result.Failure("Project is missing."), model.requestStopPrompt("p1"))
         sessions.value = PiSessionsState(byDirectory = mapOf(directory to PiSessionState("session")))
         runCurrent()
         assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
@@ -231,7 +230,7 @@ class ChatViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
 
-        assertEquals(Result.Failure("Send failed"), model.submitPrompt("example", "Hello"))
+        assertEquals(Result.Failure("Send failed"), model.submitPrompt("Hello"))
         assertEquals("Send failed", (model.state.value as ChatState.Ready).errorBanner)
 
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Earlier reply")))
@@ -240,19 +239,11 @@ class ChatViewModelTest {
         )
         runCurrent()
         val current = model.state.value as ChatState.Ready
-        assertEquals(
-            ChatTranscriptState.Messages(
-                items = listOf(
-                    ChatMessageItem(ChatMessageAuthor.Assistant, listOf(ChatMessagePart.Text("Earlier reply")), null),
-                ),
-                partial = null,
-            ),
-            current.transcript,
-        )
+        assertEquals(ChatTranscriptState.Messages(items = listOf(message), partial = null), current.transcript)
         assertEquals("Send failed", current.errorBanner)
 
         coEvery { pi.prompt(directory, "Hello") } returns Result.Success("prompt")
-        assertEquals(Result.Success("prompt"), model.submitPrompt("example", "Hello"))
+        assertEquals(Result.Success("prompt"), model.submitPrompt("Hello"))
         val accepted = model.state.value as ChatState.Ready
         assertNull(accepted.errorBanner)
         assertFalse(accepted.composer.canSend)
@@ -263,7 +254,7 @@ class ChatViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
 
-        assertEquals(Result.Failure("Enter a message."), model.submitPrompt("example", "   "))
+        assertEquals(Result.Failure("Enter a message."), model.submitPrompt("   "))
         runCurrent()
         assertEquals("Enter a message.", (model.state.value as ChatState.Ready).errorBanner)
     }
@@ -276,7 +267,7 @@ class ChatViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
 
-        assertEquals(Result.Failure("Stop failed"), model.requestStopPrompt("example", "prompt"))
+        assertEquals(Result.Failure("Stop failed"), model.requestStopPrompt("prompt"))
         assertEquals("Stop failed", (model.state.value as ChatState.Ready).errorBanner)
 
         sessions.value = PiSessionsState(
@@ -302,8 +293,9 @@ class ChatViewModelTest {
         }
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
-        launch { model.requestStopPrompt("example", "old") }
+        launch { model.requestStopPrompt("old") }
         runCurrent()
+        assertFalse((model.state.value as ChatState.Ready).composer.canStop)
 
         val replacement = running.copy(prompt = PiPromptState.Running("new"))
         sessions.value = PiSessionsState(byDirectory = mapOf(directory to replacement))
@@ -312,6 +304,7 @@ class ChatViewModelTest {
 
         val current = model.state.value as ChatState.Ready
         assertEquals("new", current.composer.runningPromptId)
+        assertTrue(current.composer.canStop)
         assertNull(current.errorBanner)
     }
 
@@ -325,7 +318,7 @@ class ChatViewModelTest {
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
 
-        val caller = launch { model.submitPrompt("example", "Hello") }
+        val caller = launch { model.submitPrompt("Hello") }
         runCurrent()
         assertFalse((model.state.value as ChatState.Ready).composer.canSend)
         caller.cancelAndJoin()
@@ -351,7 +344,7 @@ class ChatViewModelTest {
 
         val ready = model.state.value as ChatState.Ready
         assertNull(ready.errorBanner)
-        assertEquals(ChatDraftOutcome.Finished("prompt", failed = true), ready.draftOutcome)
+        assertEquals(ChatDraftOutcome.Finished("prompt", failed = true), ready.composer.draftOutcome)
     }
 
     private fun runViewModelTest(block: suspend TestScope.() -> Unit) = runTest(dispatcher) { block() }

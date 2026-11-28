@@ -5,6 +5,7 @@ import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.flatMap
+import com.zoffl.mybot.app.util.getOrElse
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
@@ -66,17 +67,17 @@ class ChatSession(
     private val pi: PiGateway,
     dispatchers: AppDispatchers,
 ) {
+    private val directory = projectChatDirectory(project)
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val mutableState = MutableStateFlow<ChatSessionState>(
-        applyPiSessions(ChatSessionState.Loading, pi.state.value, projectChatDirectory(project)),
+        reconcileWithPi(ChatSessionState.Loading, pi.state.value, directory),
     )
     val state = mutableState.asStateFlow()
 
     init {
-        val directory = projectChatDirectory(project)
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pi.state.collect { sessions ->
-                mutableState.update { current -> applyPiSessions(current, sessions, directory) }
+                mutableState.update { current -> reconcileWithPi(current, sessions, directory) }
             }
         }
     }
@@ -94,100 +95,76 @@ class ChatSession(
             ChatSessionState.Opening -> return Result.Failure(COMMAND_IN_PROGRESS_ERROR)
             ChatSessionState.Loading, is ChatSessionState.OpenFailed -> Unit
         }
-        val reply = Channel<Result<Unit, String>>(1)
-        scope.launch {
-            var finished = false
-            try {
-                val opened = captureResult({ it.message ?: OPEN_TIMED_OUT_ERROR }) {
-                    withTimeoutOrNull(COMMAND_TIMEOUT) {
-                        storage.openChatDirectory(project).flatMap { directory ->
-                            pi.openSession(directory)
-                        }
-                    } ?: Result.Failure(OPEN_TIMED_OUT_ERROR)
-                }.flatMap { it }
-                val outcome = finalizeOpening(opened)
-                finished = true
-                reply.trySend(outcome)
-            } finally {
-                if (!finished) {
-                    mutableState.update { current ->
-                        if (current == ChatSessionState.Opening) ChatSessionState.Loading else current
-                    }
+        return runInSessionScope(
+            timeoutError = OPEN_TIMED_OUT_ERROR,
+            onAbort = { current -> if (current == ChatSessionState.Opening) ChatSessionState.Loading else current },
+            execute = {
+                storage.openChatDirectory(project).flatMap { openedDirectory ->
+                    pi.openSession(openedDirectory)
                 }
-                reply.close()
-            }
-        }
-        return reply.receiveCatching().getOrNull() ?: throw CancellationException("Chat session closed.")
+            },
+            finalize = ::finalizeOpening,
+        )
     }
 
     suspend fun submitPrompt(message: String): Result<String, String> {
         if (message.isBlank()) {
-            val previous = mutableState.getAndUpdate { current ->
-                if (current is ChatSessionState.Ready && current.canAcceptPrompt()) {
-                    current.copy(activity = ChatSessionActivity.SendError(BLANK_MESSAGE_ERROR))
-                } else {
-                    current
+            return tryStartActivity(ChatSessionActivity.SendError(BLANK_MESSAGE_ERROR), ChatSessionState.Ready::canSendPrompt)
+                .flatMap { Result.Failure(BLANK_MESSAGE_ERROR) }
+        }
+        tryStartActivity(ChatSessionActivity.Sending, ChatSessionState.Ready::canSendPrompt)
+            .getOrElse { return Result.Failure(it) }
+        return runInSessionScope(
+            timeoutError = COMMAND_TIMED_OUT_ERROR,
+            onAbort = { current -> clearActivityIf(current, ChatSessionActivity.Sending) },
+            execute = { pi.prompt(directory, message) },
+            finalize = { result ->
+                val next = when (result) {
+                    is Result.Success -> ChatSessionActivity.PendingPrompt(result.value)
+                    is Result.Failure -> ChatSessionActivity.SendError(result.error)
                 }
-            }
-            return rejectionReason(previous) ?: Result.Failure(BLANK_MESSAGE_ERROR)
-        }
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ChatSessionState.Ready && current.canAcceptPrompt()) {
-                current.copy(activity = ChatSessionActivity.Sending)
-            } else {
-                current
-            }
-        }
-        rejectionReason(previous)?.let { return it }
-        val directory = projectChatDirectory(project)
-        val reply = Channel<Result<String, String>>(1)
-        scope.launch {
-            var finished = false
-            try {
-                val result = captureResult({ it.message ?: COMMAND_TIMED_OUT_ERROR }) {
-                    withTimeoutOrNull(COMMAND_TIMEOUT) {
-                        pi.prompt(directory, message)
-                    } ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
-                }.flatMap { it }
-                val outcome = finalizePromptOutcome(result)
-                finished = true
-                reply.trySend(outcome)
-            } finally {
-                if (!finished) {
-                    mutableState.update { current -> releaseActivity(current, ChatSessionActivity.Sending) }
-                }
-                reply.close()
-            }
-        }
-        return reply.receiveCatching().getOrNull() ?: throw CancellationException("Chat session closed.")
+                finishActivity(ChatSessionActivity.Sending, next, result)
+            },
+        )
     }
 
     suspend fun requestStopPrompt(promptId: String): Result<Unit, String> {
-        val target = ChatSessionActivity.Cancelling(promptId)
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ChatSessionState.Ready && current.activity.isIdleOrError()) {
-                current.copy(activity = target)
-            } else {
-                current
-            }
-        }
-        stopRejectionReason(previous)?.let { return it }
-        val directory = projectChatDirectory(project)
-        val reply = Channel<Result<Unit, String>>(1)
+        val cancelling = ChatSessionActivity.Cancelling(promptId)
+        tryStartActivity(cancelling) { it.activity.canStartCommand() }
+            .getOrElse { return Result.Failure(it) }
+        return runInSessionScope(
+            timeoutError = COMMAND_TIMED_OUT_ERROR,
+            onAbort = { current -> clearActivityIf(current, cancelling) },
+            execute = { pi.cancelPrompt(directory, promptId) },
+            finalize = { result ->
+                val next = when (result) {
+                    is Result.Success -> ChatSessionActivity.Idle
+                    is Result.Failure -> ChatSessionActivity.CancelError(promptId, result.error)
+                }
+                finishActivity(cancelling, next, result)
+            },
+        )
+    }
+
+    private suspend fun <T, R> runInSessionScope(
+        timeoutError: String,
+        onAbort: (ChatSessionState) -> ChatSessionState,
+        execute: suspend () -> Result<T, String>,
+        finalize: (Result<T, String>) -> Result<R, String>,
+    ): Result<R, String> {
+        val reply = Channel<Result<R, String>>(1)
         scope.launch {
             var finished = false
             try {
-                val result = captureResult({ it.message ?: COMMAND_TIMED_OUT_ERROR }) {
-                    withTimeoutOrNull(COMMAND_TIMEOUT) {
-                        pi.cancelPrompt(directory, promptId)
-                    } ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
+                val result = captureResult({ it.message ?: timeoutError }) {
+                    withTimeoutOrNull(COMMAND_TIMEOUT) { execute() } ?: Result.Failure(timeoutError)
                 }.flatMap { it }
-                val outcome = finalizeStopOutcome(promptId, result)
+                val outcome = finalize(result)
                 finished = true
                 reply.trySend(outcome)
             } finally {
                 if (!finished) {
-                    mutableState.update { current -> releaseActivity(current, target) }
+                    mutableState.update(onAbort)
                 }
                 reply.close()
             }
@@ -195,13 +172,32 @@ class ChatSession(
         return reply.receiveCatching().getOrNull() ?: throw CancellationException("Chat session closed.")
     }
 
+    private fun tryStartActivity(
+        next: ChatSessionActivity,
+        canStart: (ChatSessionState.Ready) -> Boolean,
+    ): Result<Unit, String> {
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is ChatSessionState.Ready && canStart(current)) {
+                current.copy(activity = next)
+            } else {
+                current
+            }
+        }
+        return when (previous) {
+            is ChatSessionState.Disconnected -> Result.Failure(previous.error)
+            is ChatSessionState.Ready ->
+                if (canStart(previous)) Result.Success(Unit) else Result.Failure(COMMAND_IN_PROGRESS_ERROR)
+            ChatSessionState.Loading, ChatSessionState.Opening, is ChatSessionState.OpenFailed ->
+                Result.Failure(CHAT_NOT_READY_ERROR)
+        }
+    }
+
     private fun finalizeOpening(result: Result<PiSessionState, String>): Result<Unit, String> {
-        val directory = projectChatDirectory(project)
         val latestSessions = pi.state.value
         val previous = mutableState.getAndUpdate { current ->
             if (current != ChatSessionState.Opening) current
             else when (result) {
-                is Result.Success -> applyPiSessions(ChatSessionState.Loading, latestSessions, directory)
+                is Result.Success -> reconcileWithPi(ChatSessionState.Loading, latestSessions, directory)
                 is Result.Failure -> ChatSessionState.OpenFailed(result.error)
             }
         }
@@ -216,28 +212,42 @@ class ChatSession(
         }
     }
 
-    private fun finalizePromptOutcome(result: Result<String, String>): Result<String, String> {
-        val previous = mutableState.getAndUpdate { current -> finalizePrompt(current, result) }
-        return when {
-            previous is ChatSessionState.Disconnected -> Result.Failure(previous.error)
-            previous !is ChatSessionState.Ready -> Result.Failure(CHAT_NOT_READY_ERROR)
-            previous.activity != ChatSessionActivity.Sending -> Result.Failure(CHAT_NOT_READY_ERROR)
-            else -> result
+    private fun <T> finishActivity(
+        expected: ChatSessionActivity,
+        next: ChatSessionActivity,
+        result: Result<T, String>,
+    ): Result<T, String> {
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is ChatSessionState.Ready && current.activity == expected) {
+                current.copy(activity = reconcileActivity(next, current.session))
+            } else {
+                current
+            }
         }
-    }
-
-    private fun finalizeStopOutcome(promptId: String, result: Result<Unit, String>): Result<Unit, String> {
-        val previous = mutableState.getAndUpdate { current -> finalizeStop(current, promptId, result) }
         return when {
             previous is ChatSessionState.Disconnected -> Result.Failure(previous.error)
-            previous !is ChatSessionState.Ready -> Result.Failure(CHAT_NOT_READY_ERROR)
-            previous.activity != ChatSessionActivity.Cancelling(promptId) -> Result.Failure(CHAT_NOT_READY_ERROR)
-            else -> result
+            previous is ChatSessionState.Ready && previous.activity == expected -> result
+            else -> Result.Failure(CHAT_NOT_READY_ERROR)
         }
     }
 }
 
-private fun applyPiSessions(
+fun ChatSessionState.Ready.canSendPrompt(): Boolean =
+    !session.busy && activity.canStartCommand()
+
+fun ChatSessionState.Ready.canStopPrompt(): Boolean =
+    session.prompt is PiPromptState.Running && activity.canStartCommand()
+
+private fun ChatSessionActivity.canStartCommand(): Boolean = when (this) {
+    ChatSessionActivity.Idle,
+    is ChatSessionActivity.SendError,
+    is ChatSessionActivity.CancelError -> true
+    ChatSessionActivity.Sending,
+    is ChatSessionActivity.PendingPrompt,
+    is ChatSessionActivity.Cancelling -> false
+}
+
+private fun reconcileWithPi(
     current: ChatSessionState,
     sessions: PiSessionsState,
     directory: String,
@@ -253,8 +263,7 @@ private fun applyPiSessions(
                 activity = reconcileActivity(previousActivity, piSession),
             )
         }
-        current is ChatSessionState.Opening -> current
-        current is ChatSessionState.OpenFailed -> current
+        current is ChatSessionState.Opening || current is ChatSessionState.OpenFailed -> current
         else -> ChatSessionState.Loading
     }
 }
@@ -263,11 +272,12 @@ private fun reconcileActivity(
     activity: ChatSessionActivity,
     session: PiSessionState,
 ): ChatSessionActivity = when (activity) {
-    ChatSessionActivity.Idle -> ChatSessionActivity.Idle
-    ChatSessionActivity.Sending -> ChatSessionActivity.Sending
+    ChatSessionActivity.Idle,
+    ChatSessionActivity.Sending,
     is ChatSessionActivity.Cancelling -> activity
-    is ChatSessionActivity.PendingPrompt -> when (session.prompt) {
-        is PiPromptState.Running, is PiPromptState.Stopping, is PiPromptState.Finished -> ChatSessionActivity.Idle
+    is ChatSessionActivity.PendingPrompt -> when (val prompt = session.prompt) {
+        is PiPromptState.Running, is PiPromptState.Stopping -> ChatSessionActivity.Idle
+        is PiPromptState.Finished -> if (prompt.id == activity.promptId) ChatSessionActivity.Idle else activity
         null -> activity
     }
     is ChatSessionActivity.SendError -> when (session.prompt) {
@@ -278,75 +288,11 @@ private fun reconcileActivity(
         if (session.prompt == PiPromptState.Running(activity.promptId)) activity else ChatSessionActivity.Idle
 }
 
-private fun finalizePrompt(
-    current: ChatSessionState,
-    result: Result<String, String>,
-): ChatSessionState {
-    if (current !is ChatSessionState.Ready || current.activity != ChatSessionActivity.Sending) return current
-    val nextActivity = when (result) {
-        is Result.Success -> when (val prompt = current.session.prompt) {
-            is PiPromptState.Running, is PiPromptState.Stopping -> ChatSessionActivity.Idle
-            is PiPromptState.Finished ->
-                if (prompt.id == result.value) ChatSessionActivity.Idle else ChatSessionActivity.PendingPrompt(result.value)
-            null -> ChatSessionActivity.PendingPrompt(result.value)
-        }
-        is Result.Failure -> ChatSessionActivity.SendError(result.error)
-    }
-    return current.copy(activity = nextActivity)
-}
-
-private fun finalizeStop(
-    current: ChatSessionState,
-    promptId: String,
-    result: Result<Unit, String>,
-): ChatSessionState {
-    if (current !is ChatSessionState.Ready || current.activity != ChatSessionActivity.Cancelling(promptId)) {
-        return current
-    }
-    val nextActivity = when (result) {
-        is Result.Success -> ChatSessionActivity.Idle
-        is Result.Failure -> if (current.session.prompt == PiPromptState.Running(promptId)) {
-            ChatSessionActivity.CancelError(promptId, result.error)
-        } else {
-            ChatSessionActivity.Idle
-        }
-    }
-    return current.copy(activity = nextActivity)
-}
-
-private fun releaseActivity(
+private fun clearActivityIf(
     current: ChatSessionState,
     expected: ChatSessionActivity,
 ): ChatSessionState = if (current is ChatSessionState.Ready && current.activity == expected) {
     current.copy(activity = ChatSessionActivity.Idle)
 } else {
     current
-}
-
-private fun ChatSessionState.Ready.canAcceptPrompt(): Boolean =
-    !session.busy && activity.isIdleOrError()
-
-private fun ChatSessionActivity.isIdleOrError(): Boolean = when (this) {
-    ChatSessionActivity.Idle,
-    is ChatSessionActivity.SendError,
-    is ChatSessionActivity.CancelError -> true
-    ChatSessionActivity.Sending,
-    is ChatSessionActivity.PendingPrompt,
-    is ChatSessionActivity.Cancelling -> false
-}
-
-private fun rejectionReason(previous: ChatSessionState): Result.Failure<String>? = when (previous) {
-    is ChatSessionState.Disconnected -> Result.Failure(previous.error)
-    is ChatSessionState.Ready ->
-        if (previous.canAcceptPrompt()) null else Result.Failure(COMMAND_IN_PROGRESS_ERROR)
-    ChatSessionState.Loading, ChatSessionState.Opening, is ChatSessionState.OpenFailed ->
-        Result.Failure(CHAT_NOT_READY_ERROR)
-}
-
-private fun stopRejectionReason(previous: ChatSessionState): Result.Failure<String>? = when (previous) {
-    is ChatSessionState.Disconnected -> Result.Failure(previous.error)
-    is ChatSessionState.Ready ->
-        if (previous.activity.isIdleOrError()) null else Result.Failure(COMMAND_IN_PROGRESS_ERROR)
-    ChatSessionState.Loading, ChatSessionState.Opening, is ChatSessionState.OpenFailed ->
-        Result.Failure(CHAT_NOT_READY_ERROR)
 }
