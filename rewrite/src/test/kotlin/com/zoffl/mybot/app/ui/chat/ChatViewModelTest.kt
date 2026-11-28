@@ -212,25 +212,13 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun missingProjectRejectsCommandsAndDoesNotOpen() = runViewModelTest {
-        model = ChatViewModel(registry, SavedStateHandle())
-        assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
-        assertEquals(Result.Failure("Project is missing."), model.submitPrompt("Hello"))
-        assertEquals(Result.Failure("Project is missing."), model.requestStopPrompt("p1"))
-        sessions.value = PiSessionsState(byDirectory = mapOf(directory to PiSessionState("session")))
-        runCurrent()
-        assertEquals(ChatState.Unavailable("Project is missing."), model.state.value)
-        coVerify(exactly = 0) { storage.openChatDirectory(any()) }
-        coVerify(exactly = 0) { pi.openSession(any()) }
-    }
-
-    @Test
     fun sendErrorSurvivesSessionUpdatesAndClearsOnTheNextSend() = runViewModelTest {
         coEvery { pi.prompt(directory, "Hello") } returns Result.Failure("Send failed")
         model = ChatViewModel(registry, SavedStateHandle(mapOf(CHAT_PROJECT to "example")))
         runCurrent()
 
         assertEquals(Result.Failure("Send failed"), model.submitPrompt("Hello"))
+        runCurrent()
         assertEquals("Send failed", (model.state.value as ChatState.Ready).errorBanner)
 
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Earlier reply")))
@@ -244,6 +232,7 @@ class ChatViewModelTest {
 
         coEvery { pi.prompt(directory, "Hello") } returns Result.Success("prompt")
         assertEquals(Result.Success("prompt"), model.submitPrompt("Hello"))
+        runCurrent()
         val accepted = model.state.value as ChatState.Ready
         assertNull(accepted.errorBanner)
         assertFalse(accepted.composer.canSend)
@@ -260,7 +249,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun stopPublishesErrorBeforeReturningAndClearsWhenStoppingOrFinished() = runViewModelTest {
+    fun stopPublishesErrorAndClearsWhenStoppingOrFinished() = runViewModelTest {
         val running = PiSessionState("session", busy = true, prompt = PiPromptState.Running("prompt"))
         sessions.value = PiSessionsState(byDirectory = mapOf(directory to running))
         coEvery { pi.cancelPrompt(directory, "prompt") } returns Result.Failure("Stop failed")
@@ -268,6 +257,7 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(Result.Failure("Stop failed"), model.requestStopPrompt("prompt"))
+        runCurrent()
         assertEquals("Stop failed", (model.state.value as ChatState.Ready).errorBanner)
 
         sessions.value = PiSessionsState(

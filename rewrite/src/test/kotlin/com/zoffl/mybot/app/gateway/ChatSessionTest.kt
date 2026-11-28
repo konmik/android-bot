@@ -54,7 +54,7 @@ class ChatSessionTest {
     }
 
     @Test
-    fun openExcludesConcurrentCallsPublishesReadyBeforeReturningAndRetriesAfterFailure() = runTest {
+    fun openStartsOnInitExcludesConcurrentCallsAndRetriesAfterFailure() = runTest {
         val env = environment(this)
         val release = MutableStateFlow(false)
         coEvery { env.pi.openSession(directory) } coAnswers {
@@ -63,15 +63,12 @@ class ChatSessionTest {
         }
         val session = env.registry.session("example")
 
-        var firstResult: Result<Unit, String>? = null
-        val first = launch { firstResult = session.open() }
         runCurrent()
         assertEquals(ChatSessionState.Opening, session.state.value)
         assertEquals(Result.Failure("A request is already in progress."), session.open())
 
         release.value = true
-        first.join()
-        assertEquals(Result.Failure("Opening failed"), firstResult)
+        runCurrent()
         assertEquals(ChatSessionState.OpenFailed("Opening failed"), session.state.value)
 
         val opened = PiSessionState("opened")
@@ -84,7 +81,7 @@ class ChatSessionTest {
     }
 
     @Test
-    fun openTimesOutInOwnerScopeAndSurvivesCallerCancellation() = runTest {
+    fun openRunsAndTimesOutInOwnerScope() = runTest {
         val env = environment(this)
         val release = MutableStateFlow(false)
         val opened = PiSessionState("opened")
@@ -98,9 +95,7 @@ class ChatSessionTest {
         }
         val session = env.registry.session("example")
 
-        val caller = launch { session.open() }
         runCurrent()
-        caller.cancelAndJoin()
         assertEquals(ChatSessionState.Opening, session.state.value)
 
         release.value = true
@@ -114,12 +109,9 @@ class ChatSessionTest {
             Result.Success(directory)
         }
         val slow = timedOutEnv.registry.session("example")
-        var timeoutResult: Result<Unit, String>? = null
-        val opening = launch { timeoutResult = slow.open() }
         runCurrent()
         advanceTimeBy(16_000)
-        opening.join()
-        assertEquals(Result.Failure("Opening the chat timed out."), timeoutResult)
+        runCurrent()
         assertEquals(ChatSessionState.OpenFailed("Opening the chat timed out."), slow.state.value)
     }
 
@@ -128,7 +120,7 @@ class ChatSessionTest {
         val env = environment(this)
         coEvery { env.pi.openSession(directory) } returns Result.Failure("Opening failed")
         val session = env.registry.session("example")
-        session.open()
+        runCurrent()
 
         assertEquals(Result.Failure("Chat is not ready."), session.submitPrompt("   "))
         assertEquals(ChatSessionState.OpenFailed("Opening failed"), session.state.value)

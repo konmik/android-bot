@@ -80,6 +80,7 @@ class ChatSession(
                 mutableState.update { current -> reconcileWithPi(current, sessions, directory) }
             }
         }
+        scope.launch { open() }
     }
 
     suspend fun open(): Result<Unit, String> {

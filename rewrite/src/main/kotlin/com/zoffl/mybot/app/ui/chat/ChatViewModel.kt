@@ -13,15 +13,11 @@ import com.zoffl.mybot.app.gateway.PiSessionState
 import com.zoffl.mybot.app.gateway.canSendPrompt
 import com.zoffl.mybot.app.gateway.canStopPrompt
 import com.zoffl.mybot.app.util.Result
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import com.zoffl.mybot.app.util.Stateful
+import com.zoffl.mybot.app.util.stateful
+import kotlinx.coroutines.flow.StateFlow
 
 const val CHAT_PROJECT = "project"
-
-private const val MISSING_PROJECT_ERROR = "Project is missing."
 
 sealed interface ChatTranscriptState {
     data object Empty : ChatTranscriptState
@@ -59,28 +55,20 @@ class ChatViewModel(
     registry: ChatSessionRegistry,
     savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val session = savedState.get<String>(CHAT_PROJECT)?.let(registry::session)
-    private val mutableState = MutableStateFlow<ChatState>(
-        session?.let { toChatState(it.state.value) } ?: ChatState.Unavailable(MISSING_PROJECT_ERROR),
+    private val session = registry.session(savedState.get<String>(CHAT_PROJECT)!!)
+    private val stateful: Stateful<ChatState> = stateful(
+        scope = viewModelScope,
+        initial = toChatState(session.state.value),
+        reduce = { toChatState(it) },
+        combined = session.state,
     )
-    val state = mutableState.asStateFlow()
-
-    init {
-        if (session != null) {
-            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                session.state.collect { sessionState ->
-                    mutableState.update { toChatState(sessionState) }
-                }
-            }
-            viewModelScope.launch { session.open() }
-        }
-    }
+    val state: StateFlow<ChatState> = stateful.state
 
     suspend fun submitPrompt(message: String): Result<String, String> =
-        session?.submitPrompt(message) ?: Result.Failure(MISSING_PROJECT_ERROR)
+        session.submitPrompt(message)
 
     suspend fun requestStopPrompt(promptId: String): Result<Unit, String> =
-        session?.requestStopPrompt(promptId) ?: Result.Failure(MISSING_PROJECT_ERROR)
+        session.requestStopPrompt(promptId)
 }
 
 private fun toChatState(sessionState: ChatSessionState): ChatState = when (sessionState) {
