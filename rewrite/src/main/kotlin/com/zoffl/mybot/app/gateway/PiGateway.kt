@@ -10,8 +10,8 @@ import com.zoffl.mybot.app.util.map
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.mapNotNull
@@ -103,8 +103,7 @@ private data class PiRpcPending(
 
 class PiGateway(private val host: PiHost, private val dispatchers: AppDispatchers) {
     private val pending = MutableStateFlow(PiRpcPending())
-    private val mutableState = MutableStateFlow(PiSessionsState())
-    val state = mutableState.asStateFlow()
+    private val events = Channel<PiEvent>(Channel.UNLIMITED)
 
     init {
         CoroutineScope(dispatchers.io).launch { readMessages() }
@@ -112,18 +111,9 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
 
     suspend fun openSession(cwd: String): Result<PiSessionState, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)
-        val session = exchange(command)
+        return exchange(command)
             .flatMap { decodeReply<PiWireSessionState>(it) }
             .map { it.toDomain() }
-            .getOrElse { return Result.Failure(it) }
-        mutableState.update { current ->
-            if (cwd in current.byDirectory) current
-            else {
-                val initial = if (current.error == null) session else session.withoutActivePrompt()
-                current.copy(byDirectory = current.byDirectory + (cwd to initial))
-            }
-        }
-        return Result.Success(session)
     }
 
     suspend fun prompt(cwd: String, message: String): Result<String, String> {
@@ -134,6 +124,15 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
     suspend fun cancelPrompt(cwd: String, promptId: String): Result<Unit, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, cwd, promptId = promptId)
         return exchange(command).flatMap { decodeReply<Unit>(it) }
+    }
+
+    suspend fun nextEvent(): Result<PiEvent, String> {
+        val event = events.receiveCatching().getOrNull()
+        return if (event != null) {
+            Result.Success(event)
+        } else {
+            Result.Failure(pending.value.closed ?: "The Pi RPC connection closed.")
+        }
     }
 
     private suspend fun exchange(command: PiRpcCommand): Result<String, String> {
@@ -191,12 +190,8 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
                 }
             }
         } finally {
-            mutableState.update { current ->
-                current.copy(error = error, byDirectory = current.byDirectory.mapValues { (_, session) ->
-                    session.withoutActivePrompt()
-                })
-            }
             pending.update { it.copy(closed = error) }
+            events.close()
         }
     }
 
@@ -207,9 +202,12 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
             PiRpcMessageType.Response -> header.id?.let { routeReply(it, line) }
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
-                publishSession(update.cwd, update.data.toDomain())
+                events.trySend(PiEvent.SessionUpdated(update.cwd, update.data.toDomain()))
             }
-            PiRpcMessageType.Message -> routeMessage(appJson.decodeFromString<PiMessageUpdate>(line))
+            PiRpcMessageType.Message -> {
+                val update = appJson.decodeFromString<PiMessageUpdate>(line)
+                events.trySend(PiEvent.MessageUpdated(update.cwd, update.sessionId, update.message.toDomain()))
+            }
         }
     }
 
@@ -233,23 +231,7 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
             Result.Failure("Invalid Pi RPC reply payload.")
         }
     }
-
-    private fun publishSession(cwd: String, session: PiSessionState) {
-        mutableState.update { it.copy(byDirectory = it.byDirectory + (cwd to session)) }
-    }
-
-    private fun routeMessage(update: PiMessageUpdate) {
-        val message = update.message.toDomain()
-        mutableState.update { current ->
-            val session = current.byDirectory[update.cwd] ?: return@update current
-            if (update.sessionId != session.sessionId || !session.busy) return@update current
-            current.copy(byDirectory = current.byDirectory + (update.cwd to session.copy(partial = message)))
-        }
-    }
 }
-
-private fun PiSessionState.withoutActivePrompt(): PiSessionState =
-    copy(busy = false, prompt = prompt as? PiPromptState.Finished)
 
 private fun PiWireSessionState.toDomain(): PiSessionState = PiSessionState(
     sessionId = sessionId,

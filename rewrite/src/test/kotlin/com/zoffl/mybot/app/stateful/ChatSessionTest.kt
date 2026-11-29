@@ -1,12 +1,10 @@
 package com.zoffl.mybot.app.stateful
 
-import com.zoffl.mybot.app.gateway.PiGateway
 import com.zoffl.mybot.app.gateway.PiMessage
 import com.zoffl.mybot.app.gateway.PiMessagePart
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.PiSessionsState
 import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
@@ -230,7 +228,7 @@ class ChatSessionTest {
     private fun environment(scope: TestScope): Environment {
         val sessions = MutableStateFlow(PiSessionsState())
         val storage = mockk<ProjectStorage>()
-        val pi = mockk<PiGateway>()
+        val pi = mockk<PiSessions>()
         val io = StandardTestDispatcher(scope.testScheduler)
         val dispatchers = mockk<AppDispatchers>()
         every { dispatchers.io } returns io
@@ -255,7 +253,7 @@ class ChatSessionTest {
     private class Environment(
         val sessions: MutableStateFlow<PiSessionsState>,
         val storage: ProjectStorage,
-        val pi: PiGateway,
+        val pi: PiSessions,
         val registry: ChatSessionRegistry,
     )
 }

@@ -5,6 +5,7 @@ import com.zoffl.mybot.app.gateway.PiHost
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.stateful.ChatSessionRegistry
+import com.zoffl.mybot.app.stateful.PiSessions
 import com.zoffl.mybot.app.ui.chat.ChatViewModel
 import com.zoffl.mybot.app.ui.projects.ProjectsViewModel
 import com.zoffl.mybot.app.util.AppDispatchers
@@ -18,6 +19,7 @@ fun appModule() = module {
     singleOf(::ProjectStorage)
     singleOf(::PiHost)
     singleOf(::PiGateway)
+    singleOf(::PiSessions)
     singleOf(::ChatSessionRegistry)
     viewModelOf(::ProjectsViewModel)
     viewModelOf(::ChatViewModel)

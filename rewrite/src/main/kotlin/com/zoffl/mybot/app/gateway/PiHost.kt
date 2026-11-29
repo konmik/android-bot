@@ -18,9 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
@@ -29,7 +27,7 @@ import kotlinx.serialization.SerializationException
 
 private val STARTUP_TIMEOUT = BuildConfig.PI_STARTUP_TIMEOUT_SECONDS.seconds
 
-sealed interface PiHostState {
+private sealed interface PiHostState {
     data object Starting : PiHostState
     data object Running : PiHostState
     data class Unavailable(val error: String) : PiHostState
@@ -44,8 +42,7 @@ class PiHost(
     private val scope = CoroutineScope(dispatchers.io)
     private val outgoing = Channel<String>()
     private val incoming = Channel<String>(Channel.BUFFERED)
-    private val mutableState = MutableStateFlow<PiHostState>(PiHostState.Starting)
-    val state = mutableState.asStateFlow()
+    private val status = MutableStateFlow<PiHostState>(PiHostState.Starting)
 
     init {
         scope.launch {
@@ -55,7 +52,7 @@ class PiHost(
                     is Result.Success -> "The Pi process stopped."
                 }
                 closeConnection()
-                mutableState.update { current ->
+                status.update { current ->
                     if (current is PiHostState.Unavailable) current else PiHostState.Unavailable(error)
                 }
             }
@@ -68,7 +65,7 @@ class PiHost(
     }
 
     private fun failStartup(error: String): Boolean {
-        val failed = mutableState.compareAndSet(PiHostState.Starting, PiHostState.Unavailable(error))
+        val failed = status.compareAndSet(PiHostState.Starting, PiHostState.Unavailable(error))
         if (failed) closeConnection()
         return failed
     }
@@ -79,7 +76,7 @@ class PiHost(
     }
 
     suspend fun awaitRunning(): Result<Unit, String> {
-        val current = state.first { it != PiHostState.Starting }
+        val current = status.first { it != PiHostState.Starting }
         return if (current is PiHostState.Unavailable) Result.Failure(current.error) else Result.Success(Unit)
     }
 
@@ -96,13 +93,7 @@ class PiHost(
     }
 
     private suspend fun runPiUntilExit(): Result<Unit, String> {
-        val root = installer.state.mapNotNull { runtime ->
-            when (runtime) {
-                PiRuntimeState.Installing -> null
-                is PiRuntimeState.Failed -> Result.Failure(runtime.error)
-                is PiRuntimeState.Ready -> Result.Success(runtime.root)
-            }
-        }.first().getOrElse { return Result.Failure(it) }
+        val root = installer.awaitInstalled().getOrElse { return Result.Failure(it) }
 
         return captureResult({ it.message ?: "Could not start Pi." }) {
             val projectsRoot = Files.createDirectories(projects.projectsDirectory()).toFile()
@@ -142,8 +133,8 @@ class PiHost(
                 process.inputStream.bufferedReader().use { stdout ->
                     while (true) {
                         val line = runInterruptible { stdout.readLine() } ?: break
-                        if (state.value == PiHostState.Starting && isReady(line)) {
-                            mutableState.compareAndSet(PiHostState.Starting, PiHostState.Running)
+                        if (status.value == PiHostState.Starting && isReady(line)) {
+                            status.compareAndSet(PiHostState.Starting, PiHostState.Running)
                         } else {
                             incoming.send(line)
                         }

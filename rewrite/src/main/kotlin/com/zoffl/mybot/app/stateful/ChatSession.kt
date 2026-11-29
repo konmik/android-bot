@@ -1,10 +1,8 @@
 package com.zoffl.mybot.app.stateful
 
 import com.zoffl.mybot.app.BuildConfig
-import com.zoffl.mybot.app.gateway.PiGateway
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.PiSessionsState
 import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.gateway.projectChatDirectory
 import com.zoffl.mybot.app.util.AppDispatchers
@@ -44,7 +42,7 @@ sealed interface ChatSessionState {
 
 class ChatSessionRegistry(
     private val storage: ProjectStorage,
-    private val pi: PiGateway,
+    private val pi: PiSessions,
     private val dispatchers: AppDispatchers,
 ) {
     private val sessions = ConcurrentHashMap<String, ChatSession>()
@@ -56,7 +54,7 @@ class ChatSessionRegistry(
 class ChatSession(
     private val project: String,
     private val storage: ProjectStorage,
-    private val pi: PiGateway,
+    private val pi: PiSessions,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(dispatchers.io)

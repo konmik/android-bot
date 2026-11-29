@@ -9,10 +9,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -23,7 +19,6 @@ import kotlinx.serialization.Serializable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,7 +44,6 @@ class PiGatewayTest {
         pipe.sessionReply(requestA, history)
         runCurrent()
         assertEquals(Result.Success(history), replies["a"])
-        assertEquals(history, pipe.gateway.state.value.byDirectory[requestA.cwd])
     }
 
     @Test
@@ -92,7 +86,6 @@ class PiGatewayTest {
         pipe.malformedReply(sessionCommand)
         runCurrent()
         assertEquals(Result.Failure("Invalid Pi RPC reply payload."), session)
-        assertTrue(pipe.gateway.state.value.byDirectory.isEmpty())
         assertFalse(prompting.isCompleted)
 
         pipe.acknowledge(promptCommand)
@@ -110,267 +103,32 @@ class PiGatewayTest {
         runCurrent()
 
         assertEquals(Result.Failure("Pi RPC reply did not contain a payload."), result)
-        assertTrue(pipe.gateway.state.value.byDirectory.isEmpty())
     }
 
     @Test
-    fun anUnacknowledgedPromptTimesOutOnAnOpenConnection() = withPipe { pipe ->
+    fun anUnacknowledgedPromptTimesOutWithoutClosingEvents() = withPipe { pipe ->
         var result: Result<String, String>? = null
         val prompting = launch { result = pipe.gateway.prompt("/projects/a/chat", "A") }
         runCurrent()
-        pipe.takeCommand()
+        val command = pipe.takeCommand()
 
         advanceTimeBy(15_000)
         runCurrent()
 
         assertTrue("The prompt request should stop waiting for acceptance", prompting.isCompleted)
         assertEquals(Result.Failure("Pi did not reply in time."), result)
-        assertNull(pipe.gateway.state.value.error)
+
+        val session = PiSessionState("a")
+        pipe.session(command, session)
+        runCurrent()
+        assertEquals(Result.Success(PiEvent.SessionUpdated("/projects/a/chat", session)), pipe.gateway.nextEvent())
     }
 
     @Test
-    fun acknowledgesThePromptEvenWhenExecutionFailsBeforeTheCallerResumes() = withPipe { pipe ->
+    fun nextEventDeliversSessionAndMessageUpdatesInOrderAndFailsAfterDrainingOnHostExit() = withPipe { pipe ->
         val directory = "/projects/a/chat"
-        var result: Result<String, String>? = null
-        launch { result = pipe.gateway.prompt(directory, "A") }
-        runCurrent()
-        val prompt = pipe.takeCommand()
-        val finished = PiSessionState("a", prompt = PiPromptState.Finished(prompt.id, "Provider failed."))
-
-        pipe.session(prompt, PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id)))
-        pipe.acknowledge(prompt)
-        pipe.session(prompt, finished)
-        runCurrent()
-
-        assertEquals(Result.Success(prompt.id), result)
-        assertEquals(finished, pipe.gateway.state.value.byDirectory[directory])
-    }
-
-    @Test
-    fun routesMessagesAfterAcceptanceAndCallerCancellation() = withPipe { pipe ->
-        val directoryA = "/projects/a/chat"
-        val directoryB = "/projects/b/chat"
-        var resultA: Result<String, String>? = null
-        var resultB: Result<String, String>? = null
-        val first = launch { resultA = pipe.gateway.prompt(directoryA, "A") }
-        val second = launch { resultB = pipe.gateway.prompt(directoryB, "B") }
-        runCurrent()
-        val promptA = pipe.takeCommand()
-        val promptB = pipe.takeCommand()
-        val sessionA = PiSessionState(
-            "a", messages = listOf(text("user", "A")), busy = true, prompt = PiPromptState.Running(promptA.id),
-        )
-        val sessionB = PiSessionState(
-            "b", messages = listOf(text("user", "B")), busy = true, prompt = PiPromptState.Running(promptB.id),
-        )
-        pipe.session(promptA, sessionA)
-        pipe.session(promptB, sessionB)
-        val partialA = text("assistant", "A1")
-        val partialB = text("assistant", "B1")
-        pipe.partial(promptB, "b", partialB)
-        pipe.partial(promptA, "a", partialA)
-        pipe.partial(promptB, "a", text("assistant", "Wrong session"))
-        runCurrent()
-        assertEquals(sessionA.copy(partial = partialA), pipe.gateway.state.value.byDirectory[directoryA])
-        assertEquals(sessionB.copy(partial = partialB), pipe.gateway.state.value.byDirectory[directoryB])
-        assertFalse(first.isCompleted)
-        assertFalse(second.isCompleted)
-
-        first.cancelAndJoin()
-        pipe.acknowledge(promptA)
-        pipe.acknowledge(promptB)
-        runCurrent()
-        assertTrue(second.isCompleted)
-        assertEquals(Result.Success(promptB.id), resultB)
-
-        advanceTimeBy(16_000)
-        pipe.partial(promptA, "a", text("assistant", "A corrected"))
-        pipe.partial(promptB, "b", text("assistant", "B corrected"))
-        runCurrent()
-        assertNull(resultA)
-        assertEquals(text("assistant", "A corrected"), pipe.gateway.state.value.byDirectory[directoryA]?.partial)
-        assertEquals(text("assistant", "B corrected"), pipe.gateway.state.value.byDirectory[directoryB]?.partial)
-        assertTrue(pipe.gateway.state.value.byDirectory[directoryB]?.busy == true)
-
-        val finalA = sessionA.copy(
-            messages = sessionA.messages + text("assistant", "A finished"),
-            busy = false,
-            prompt = PiPromptState.Finished(promptA.id),
-        )
-        val finalB = sessionB.copy(busy = false, prompt = PiPromptState.Finished(promptB.id, "Model failed."))
-        pipe.session(promptA, finalA)
-        pipe.session(promptB, finalB)
-        runCurrent()
-        assertEquals(Result.Success(promptB.id), resultB)
-        assertEquals(finalA, pipe.gateway.state.value.byDirectory[directoryA])
-        assertEquals(finalB, pipe.gateway.state.value.byDirectory[directoryB])
-    }
-
-    @Test
-    fun aSlowObserverSeesFinalHistoryAndDoesNotBlockAnotherRequest() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        var result: Result<String, String>? = null
-        val prompting = launch { result = pipe.gateway.prompt(directory, "A") }
-        runCurrent()
-        val prompt = pipe.takeCommand()
-        val busy = PiSessionState(
-            "a", messages = listOf(text("user", "A")), busy = true, prompt = PiPromptState.Running(prompt.id),
-        )
-        val partial = text("assistant", "first")
-        pipe.session(prompt, busy)
-        pipe.acknowledge(prompt)
-        pipe.partial(prompt, "a", partial)
-        runCurrent()
-        val resumeObserver = MutableStateFlow(false)
-        var observed: PiSessionState? = null
-        val observer = launch {
-            observed = pipe.gateway.state
-                .map { it.byDirectory[directory] }
-                .onEach { if (it?.partial == partial) resumeObserver.first { ready -> ready } }
-                .first { it != null && !it.busy }
-        }
-        runCurrent()
-
-        val later = text("assistant", "A replacement snapshot")
-        pipe.partial(prompt, "a", later)
-        var reply: Result<PiSessionState, String>? = null
-        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
-        runCurrent()
-        pipe.sessionReply(pipe.takeCommand(), "b")
-        runCurrent()
-        assertTrue(query.isCompleted)
-        assertEquals(Result.Success(PiSessionState("b")), reply)
-        assertEquals(busy.copy(partial = later), pipe.gateway.state.value.byDirectory[directory])
-        assertTrue(prompting.isCompleted)
-        assertEquals(Result.Success(prompt.id), result)
-
-        val expected = busy.copy(
-            messages = busy.messages + text("assistant", "Final message"),
-            busy = false,
-            prompt = PiPromptState.Finished(prompt.id, "Model failed."),
-        )
-        pipe.session(prompt, expected)
-        runCurrent()
-        assertFalse(observer.isCompleted)
-        resumeObserver.value = true
-        runCurrent()
-        assertTrue(observer.isCompleted)
-        assertEquals(expected, observed)
-    }
-
-    @Test
-    fun retriesCancellationWhileThePromptIsStillStopping() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        val prompt = acceptPrompt(pipe, directory)
-
-        var stopped: Result<Unit, String>? = null
-        launch { stopped = pipe.gateway.cancelPrompt(directory, prompt.id) }
-        runCurrent()
-        val cancel = pipe.takeCancellation(directory, prompt.id)
-
-        val stopping = PiSessionState("a", busy = true, prompt = PiPromptState.Stopping(prompt.id))
-        pipe.session(prompt, stopping)
-        advanceTimeBy(15_000)
-        runCurrent()
-        assertEquals(Result.Failure("Pi did not reply in time."), stopped)
-        assertEquals(stopping, pipe.gateway.state.value.byDirectory[directory])
-
-        var retried: Result<Unit, String>? = null
-        val retry = launch { retried = pipe.gateway.cancelPrompt(directory, prompt.id) }
-        runCurrent()
-        val retryCancel = pipe.takeCancellation(directory, prompt.id)
-        assertNotEquals(cancel.id, retryCancel.id)
-        pipe.acknowledge(cancel)
-        runCurrent()
-        assertFalse(retry.isCompleted)
-        assertEquals(stopping, pipe.gateway.state.value.byDirectory[directory])
-
-        val finished = stopping.copy(busy = false, prompt = PiPromptState.Finished(prompt.id))
-        pipe.session(prompt, finished)
-        pipe.acknowledge(retryCancel)
-        runCurrent()
-        assertEquals(Result.Success(Unit), retried)
-        assertEquals(finished, pipe.gateway.state.value.byDirectory[directory])
-    }
-
-    @Test
-    fun cancellationWhileIdleLeavesTheSessionStateUnchanged() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        val idle = PiSessionState("a")
-        launch { assertEquals(Result.Success(idle), pipe.gateway.openSession(directory)) }
-        runCurrent()
-        pipe.sessionReply(pipe.takeCommand(), idle)
-        runCurrent()
-
-        var result: Result<Unit, String>? = null
-        launch { result = pipe.gateway.cancelPrompt(directory, "previous-prompt") }
-        runCurrent()
-        val cancel = pipe.takeCancellation(directory, "previous-prompt")
-        pipe.acknowledge(cancel)
-        runCurrent()
-
-        assertEquals(Result.Success(Unit), result)
-        assertEquals(PiSessionsState(byDirectory = mapOf(directory to idle)), pipe.gateway.state.value)
-    }
-
-    @Test
-    fun overlappingCancellationsWaitForTheirOwnReplies() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        val prompt = acceptPrompt(pipe, directory)
-        val results = mutableMapOf<String, Result<Unit, String>>()
-
-        launch { results["first"] = pipe.gateway.cancelPrompt(directory, prompt.id) }
-        runCurrent()
-        val firstCancel = pipe.takeCancellation(directory, prompt.id)
-        pipe.session(prompt, PiSessionState("a", busy = true, prompt = PiPromptState.Stopping(prompt.id)))
-        runCurrent()
-
-        launch { results["second"] = pipe.gateway.cancelPrompt(directory, prompt.id) }
-        runCurrent()
-        val secondCancel = pipe.takeCancellation(directory, prompt.id)
-        assertNotEquals(firstCancel.id, secondCancel.id)
-        assertTrue(results.isEmpty())
-
-        val finished = PiSessionState("a", prompt = PiPromptState.Finished(prompt.id))
-        pipe.session(prompt, finished)
-        pipe.acknowledge(secondCancel)
-        runCurrent()
-        assertEquals(mapOf("second" to Result.Success(Unit)), results)
-
-        pipe.acknowledge(firstCancel)
-        runCurrent()
-        assertEquals(mapOf("first" to Result.Success(Unit), "second" to Result.Success(Unit)), results)
-        assertEquals(finished, pipe.gateway.state.value.byDirectory[directory])
-    }
-
-    @Test
-    fun tenBackToBackCancellationsCompleteByRequestId() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        val prompt = acceptPrompt(pipe, directory)
-        val results = mutableMapOf<Int, Result<Unit, String>>()
-
-        repeat(10) { index -> launch { results[index] = pipe.gateway.cancelPrompt(directory, prompt.id) } }
-        runCurrent()
-        val cancellations = List(10) { pipe.takeCancellation(directory, prompt.id) }
-        assertEquals(10, cancellations.map { it.id }.toSet().size)
-        assertTrue(results.isEmpty())
-
-        val finished = PiSessionState("a", prompt = PiPromptState.Finished(prompt.id))
-        pipe.session(prompt, finished)
-        for ((index, cancel) in cancellations.withIndex().reversed()) {
-            pipe.acknowledge(cancel)
-            runCurrent()
-            assertEquals(Result.Success(Unit), results[index])
-            assertEquals(cancellations.size - index, results.size)
-        }
-        assertEquals(finished, pipe.gateway.state.value.byDirectory[directory])
-    }
-
-    @Test
-    fun hostExitFailsPendingRequestsAndPreservesPartialPromptText() = withPipe { pipe ->
-        val directory = "/projects/a/chat"
-        var result: Result<String, String>? = null
-        val prompting = launch { result = pipe.gateway.prompt(directory, "A") }
+        var promptResult: Result<String, String>? = null
+        launch { promptResult = pipe.gateway.prompt(directory, "A") }
         runCurrent()
         val prompt = pipe.takeCommand()
         val busy = PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id))
@@ -378,36 +136,61 @@ class PiGatewayTest {
         pipe.session(prompt, busy)
         pipe.acknowledge(prompt)
         pipe.partial(prompt, "a", partial)
-        var reply: Result<PiSessionState, String>? = null
-        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
+        var pendingOpen: Result<PiSessionState, String>? = null
+        val opening = launch { pendingOpen = pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
         pipe.takeCommand()
         pipe.incoming.close()
         runCurrent()
 
         val failure = Result.Failure("Pi closed its output.")
-        assertTrue(query.isCompleted)
-        assertTrue(prompting.isCompleted)
-        assertEquals(failure, reply)
-        assertEquals(Result.Success(prompt.id), result)
-        assertEquals(
-            busy.copy(partial = partial, busy = false, prompt = null),
-            pipe.gateway.state.value.byDirectory[directory],
-        )
-        assertEquals(failure.error, pipe.gateway.state.value.error)
+        assertTrue(opening.isCompleted)
+        assertEquals(failure, pendingOpen)
+        assertEquals(Result.Success(prompt.id), promptResult)
+        assertEquals(Result.Success(PiEvent.SessionUpdated(directory, busy)), pipe.gateway.nextEvent())
+        assertEquals(Result.Success(PiEvent.MessageUpdated(directory, "a", partial)), pipe.gateway.nextEvent())
+        assertEquals(failure, pipe.gateway.nextEvent())
         assertEquals(failure, pipe.gateway.openSession("/projects/c/chat"))
     }
 
-    private fun TestScope.acceptPrompt(pipe: Pipe, directory: String): Command {
-        var accepted: Result<String, String>? = null
-        launch { accepted = pipe.gateway.prompt(directory, "A") }
+    @Test
+    fun unreadEventsDoNotBlockConcurrentRpcRequests() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        launch { pipe.gateway.prompt(directory, "A") }
         runCurrent()
         val prompt = pipe.takeCommand()
-        pipe.session(prompt, PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id)))
+        val busy = PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id))
+        pipe.session(prompt, busy)
         pipe.acknowledge(prompt)
+        repeat(5) { index -> pipe.partial(prompt, "a", text("assistant", "chunk $index")) }
+
+        var reply: Result<PiSessionState, String>? = null
+        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
         runCurrent()
-        assertEquals(Result.Success(prompt.id), accepted)
-        return prompt
+        pipe.sessionReply(pipe.takeCommand(), "b")
+        runCurrent()
+
+        assertTrue(query.isCompleted)
+        assertEquals(Result.Success(PiSessionState("b")), reply)
+    }
+
+    @Test
+    fun overlappingCancellationsCompleteByRequestId() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val results = mutableMapOf<Int, Result<Unit, String>>()
+
+        repeat(10) { index -> launch { results[index] = pipe.gateway.cancelPrompt(directory, "p1") } }
+        runCurrent()
+        val cancellations = List(10) { pipe.takeCancellation(directory, "p1") }
+        assertEquals(10, cancellations.map { it.id }.toSet().size)
+        assertTrue(results.isEmpty())
+
+        for ((index, cancel) in cancellations.withIndex().reversed()) {
+            pipe.acknowledge(cancel)
+            runCurrent()
+            assertEquals(Result.Success(Unit), results[index])
+            assertEquals(cancellations.size - index, results.size)
+        }
     }
 
     private fun withPipe(test: suspend TestScope.(Pipe) -> Unit) = runTest {

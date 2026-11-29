@@ -46,7 +46,7 @@ data class PiMessage(
     val errorMessage: String? = null,
 )
 
-data class PiSessionsState(
-    val byDirectory: Map<String, PiSessionState> = emptyMap(),
-    val error: String? = null,
-)
+sealed interface PiEvent {
+    data class SessionUpdated(val cwd: String, val session: PiSessionState) : PiEvent
+    data class MessageUpdated(val cwd: String, val sessionId: String, val message: PiMessage) : PiEvent
+}

@@ -19,7 +19,8 @@ import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
@@ -75,28 +76,20 @@ private val RuntimeEntry.mode: Int
         is RuntimeEntry.Link -> mode
     }
 
-sealed interface PiRuntimeState {
-    data object Installing : PiRuntimeState
-    data class Ready(val root: File) : PiRuntimeState
-    data class Failed(val error: String) : PiRuntimeState
-}
-
 class PiRuntimeInstaller(
     private val app: Application,
     dispatchers: AppDispatchers,
 ) {
     private val installationScope = CoroutineScope(dispatchers.io)
-    private val mutableState = MutableStateFlow<PiRuntimeState>(PiRuntimeState.Installing)
-    val state = mutableState.asStateFlow()
+    private val installation = MutableStateFlow<Result<File, String>?>(null)
 
     init {
         installationScope.launch {
-            mutableState.value = when (val installation = install()) {
-                is Result.Success -> PiRuntimeState.Ready(installation.value)
-                is Result.Failure -> PiRuntimeState.Failed(installation.error)
-            }
+            installation.value = install()
         }
     }
+
+    suspend fun awaitInstalled(): Result<File, String> = installation.filterNotNull().first()
 
     private fun install(): Result<File, String> {
         return captureResult({ it.message ?: "Could not install the Pi runtime." }) {
