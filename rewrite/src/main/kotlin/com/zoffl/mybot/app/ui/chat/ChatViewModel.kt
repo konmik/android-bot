@@ -3,12 +3,12 @@ package com.zoffl.mybot.app.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.app.gateway.ChatSessionRegistry
-import com.zoffl.mybot.app.gateway.ChatSessionState
 import com.zoffl.mybot.app.gateway.PiMessage
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
+import com.zoffl.mybot.app.stateful.ChatSessionRegistry
+import com.zoffl.mybot.app.stateful.ChatSessionState
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.stateful
