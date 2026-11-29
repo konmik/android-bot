@@ -6,12 +6,12 @@ import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
+import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.getOrElse
+import com.zoffl.mybot.app.util.stateful
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 data class PiSessionsState(
@@ -23,20 +23,27 @@ class PiSessions(
     private val pi: PiGateway,
     dispatchers: AppDispatchers,
 ) {
-    private val mutableState = MutableStateFlow(PiSessionsState())
-    val state: StateFlow<PiSessionsState> = mutableState.asStateFlow()
+    private val scope = CoroutineScope(dispatchers.io)
+    private val stateful: Stateful<PiSessionsState> = stateful(
+        scope = scope,
+        initial = PiSessionsState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<PiSessionsState> = stateful.state
 
     init {
-        CoroutineScope(dispatchers.io).launch { collectEvents() }
+        scope.launch { collectEvents() }
     }
 
     suspend fun openSession(cwd: String): Result<PiSessionState, String> {
         val session = pi.openSession(cwd).getOrElse { return Result.Failure(it) }
-        mutableState.update { current ->
-            if (cwd in current.byDirectory) current
-            else {
-                val initial = if (current.error == null) session else session.withoutActivePrompt()
-                current.copy(byDirectory = current.byDirectory + (cwd to initial))
+        stateful.update {
+            if (cwd in byDirectory) {
+                this
+            } else {
+                val initial = if (error == null) session else session.withoutActivePrompt()
+                copy(byDirectory = byDirectory + (cwd to initial))
             }
         }
         return Result.Success(session)
@@ -62,22 +69,25 @@ class PiSessions(
 
     private fun applyEvent(event: PiEvent) {
         when (event) {
-            is PiEvent.SessionUpdated -> mutableState.update {
-                it.copy(byDirectory = it.byDirectory + (event.cwd to event.session))
+            is PiEvent.SessionUpdated -> stateful.update {
+                copy(byDirectory = byDirectory + (event.cwd to event.session))
             }
-            is PiEvent.MessageUpdated -> mutableState.update { current ->
-                val session = current.byDirectory[event.cwd] ?: return@update current
-                if (event.sessionId != session.sessionId || !session.busy) return@update current
-                current.copy(byDirectory = current.byDirectory + (event.cwd to session.copy(partial = event.message)))
+            is PiEvent.MessageUpdated -> stateful.update {
+                val session = byDirectory[event.cwd]
+                if (session == null || event.sessionId != session.sessionId || !session.busy) {
+                    this
+                } else {
+                    copy(byDirectory = byDirectory + (event.cwd to session.copy(partial = event.message)))
+                }
             }
         }
     }
 
-    private fun failConnection(error: String) {
-        mutableState.update { current ->
-            current.copy(
-                error = error,
-                byDirectory = current.byDirectory.mapValues { (_, session) ->
+    private fun failConnection(message: String) {
+        stateful.update {
+            copy(
+                error = message,
+                byDirectory = byDirectory.mapValues { (_, session) ->
                     session.withoutActivePrompt()
                 },
             )

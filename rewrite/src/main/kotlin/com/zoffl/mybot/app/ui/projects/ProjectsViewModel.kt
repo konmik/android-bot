@@ -5,10 +5,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.util.Result
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
+import com.zoffl.mybot.app.util.Stateful
+import com.zoffl.mybot.app.util.stateful
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 sealed interface ProjectsState {
@@ -27,8 +27,13 @@ sealed interface ProjectCreation {
 private val projectOrder = String.CASE_INSENSITIVE_ORDER.then(naturalOrder())
 
 class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
-    private val mutableState = MutableStateFlow<ProjectsState>(ProjectsState.Loading)
-    val state = mutableState.asStateFlow()
+    private val stateful: Stateful<ProjectsState> = stateful(
+        scope = viewModelScope,
+        initial = ProjectsState.Loading,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProjectsState> = stateful.state
 
     init {
         viewModelScope.launch {
@@ -39,37 +44,46 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
                     ProjectsState.Unavailable
                 }
             }
-            mutableState.update { loaded }
+            stateful.update { loaded }
         }
     }
 
     fun createProject(name: String) {
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ProjectsState.Ready && current.creation.canCreate()) {
-                current.copy(creation = ProjectCreation.Creating)
+        var started = false
+        stateful.update {
+            if (this is ProjectsState.Ready && creation.canCreate()) {
+                started = true
+                copy(creation = ProjectCreation.Creating)
             } else {
-                current
+                started = false
+                this
             }
         }
-        if (previous !is ProjectsState.Ready || !previous.creation.canCreate()) return
+        if (!started) return
         viewModelScope.launch {
-            val created = when (val result = storage.createProject(name)) {
-                is Result.Success -> ProjectsState.Ready(
-                    projects = (previous.projects + result.value).distinct().sortedWith(projectOrder),
-                    creation = ProjectCreation.Created,
-                )
-                is Result.Failure -> previous.copy(creation = ProjectCreation.Failed(result.error))
+            val result = storage.createProject(name)
+            stateful.update {
+                if (this is ProjectsState.Ready) {
+                    when (result) {
+                        is Result.Success -> ProjectsState.Ready(
+                            projects = (projects + result.value).distinct().sortedWith(projectOrder),
+                            creation = ProjectCreation.Created,
+                        )
+                        is Result.Failure -> copy(creation = ProjectCreation.Failed(result.error))
+                    }
+                } else {
+                    this
+                }
             }
-            mutableState.update { created }
         }
     }
 
     fun clearCreationResult() {
-        mutableState.update { current ->
-            if (current is ProjectsState.Ready && current.creation != ProjectCreation.Creating) {
-                current.copy(creation = ProjectCreation.Idle)
+        stateful.update {
+            if (this is ProjectsState.Ready && creation != ProjectCreation.Creating) {
+                copy(creation = ProjectCreation.Idle)
             } else {
-                current
+                this
             }
         }
     }
