@@ -4,7 +4,7 @@ import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
 import com.zoffl.mybot.app.gateway.ProjectStorage
-import com.zoffl.mybot.app.gateway.projectChatDirectory
+import com.zoffl.mybot.app.gateway.chatWorkingDirectory
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
@@ -32,7 +32,7 @@ sealed interface ChatSessionState {
     data class OpenFailed(val error: String) : ChatSessionState
     data class Ready(
         val session: PiSessionState,
-        val error: String? = null,
+        val commandError: String? = null,
     ) : ChatSessionState
     data class Disconnected(
         val error: String,
@@ -42,27 +42,27 @@ sealed interface ChatSessionState {
 
 class ChatSessionRegistry(
     private val storage: ProjectStorage,
-    private val pi: PiSessions,
+    private val piSessionStore: PiSessionStore,
     private val dispatchers: AppDispatchers,
 ) {
     private val sessions = ConcurrentHashMap<String, ChatSession>()
 
-    fun session(project: String): ChatSession =
-        sessions.computeIfAbsent(project) { ChatSession(project, storage, pi, dispatchers) }
+    fun getOrCreate(project: String): ChatSession =
+        sessions.computeIfAbsent(project) { ChatSession(project, storage, piSessionStore, dispatchers) }
 }
 
 class ChatSession(
     private val project: String,
     private val storage: ProjectStorage,
-    private val pi: PiSessions,
+    private val piSessionStore: PiSessionStore,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
     private val stateful: Stateful<ChatSessionState> = stateful(
         scope = scope,
-        initial = deriveChatSessionState(ChatSessionState.Loading, pi.state.value, projectChatDirectory(project)),
-        reduce = { sessions -> deriveChatSessionState(this, sessions, projectChatDirectory(project)) },
-        combined = pi.state,
+        initial = deriveChatSessionState(ChatSessionState.Loading, piSessionStore.state.value, chatWorkingDirectory(project)),
+        reduce = { sessions -> deriveChatSessionState(this, sessions, chatWorkingDirectory(project)) },
+        combined = piSessionStore.state,
     )
     val state: StateFlow<ChatSessionState> = stateful.state
 
@@ -73,21 +73,21 @@ class ChatSession(
     suspend fun submitPrompt(message: String): Result<String, String> {
         if (message.isBlank()) {
             stateful.update {
-                if (this is ChatSessionState.Ready) copy(error = BLANK_MESSAGE_ERROR) else this
+                if (this is ChatSessionState.Ready) copy(commandError = BLANK_MESSAGE_ERROR) else this
             }
             return Result.Failure(BLANK_MESSAGE_ERROR)
         }
         var outcome: Result<String, String>? = null
         scope.launch {
             val result = captureResult({ it.message ?: SEND_FAILED_ERROR }) {
-                withTimeoutOrNull(COMMAND_TIMEOUT) { pi.prompt(projectChatDirectory(project), message) }
+                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.startPrompt(chatWorkingDirectory(project), message) }
                     ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
             }.flatMap { it }
             stateful.update {
                 when (this) {
                     is ChatSessionState.Ready -> when (result) {
-                        is Result.Success -> copy(error = null)
-                        is Result.Failure -> if (session.busy) this else copy(error = result.error)
+                        is Result.Success -> copy(commandError = null)
+                        is Result.Failure -> if (session.isBusy) this else copy(commandError = result.error)
                     }
                     else -> this
                 }
@@ -97,18 +97,18 @@ class ChatSession(
         return outcome ?: throw CancellationException("Chat session closed.")
     }
 
-    suspend fun requestStopPrompt(promptId: String): Result<Unit, String> {
+    suspend fun stopPrompt(promptId: String): Result<Unit, String> {
         var outcome: Result<Unit, String>? = null
         scope.launch {
             val result = captureResult({ it.message ?: STOP_FAILED_ERROR }) {
-                withTimeoutOrNull(COMMAND_TIMEOUT) { pi.cancelPrompt(projectChatDirectory(project), promptId) }
+                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.cancelPrompt(chatWorkingDirectory(project), promptId) }
                     ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
             }.flatMap { it }
             stateful.update {
                 if (this is ChatSessionState.Ready && session.prompt == PiPromptState.Running(promptId)) {
                     when (result) {
-                        is Result.Success -> copy(error = null)
-                        is Result.Failure -> copy(error = result.error)
+                        is Result.Success -> copy(commandError = null)
+                        is Result.Failure -> copy(commandError = result.error)
                     }
                 } else {
                     this
@@ -122,8 +122,8 @@ class ChatSession(
     private suspend fun openChat() {
         val result = captureResult({ it.message ?: OPEN_FAILED_ERROR }) {
             withTimeoutOrNull(COMMAND_TIMEOUT) {
-                storage.openChatDirectory(project).flatMap { openedDirectory ->
-                    pi.openSession(openedDirectory)
+                storage.ensureChatWorkingDirectory(project).flatMap { workingDirectory ->
+                    piSessionStore.openSession(workingDirectory)
                 }
             } ?: Result.Failure(OPEN_TIMED_OUT_ERROR)
         }.flatMap { it }
@@ -138,22 +138,22 @@ class ChatSession(
 private fun deriveChatSessionState(
     current: ChatSessionState,
     sessions: PiSessionsState,
-    directory: String,
+    workingDirectory: String,
 ): ChatSessionState {
-    val piSession = sessions.byDirectory[directory]
-    val error = sessions.error
+    val piSession = sessions.sessionsByDirectory[workingDirectory]
+    val connectionError = sessions.connectionError
     return when {
-        error != null -> ChatSessionState.Disconnected(error, piSession)
+        connectionError != null -> ChatSessionState.Disconnected(connectionError, piSession)
         piSession != null -> ChatSessionState.Ready(
             session = piSession,
-            error = (current as? ChatSessionState.Ready)?.let { retainError(it, piSession) },
+            commandError = (current as? ChatSessionState.Ready)?.let { retainCommandError(it, piSession) },
         )
         current is ChatSessionState.OpenFailed -> current
         else -> ChatSessionState.Loading
     }
 }
 
-private fun retainError(previous: ChatSessionState.Ready, next: PiSessionState): String? =
-    previous.error?.takeIf {
+private fun retainCommandError(previous: ChatSessionState.Ready, next: PiSessionState): String? =
+    previous.commandError?.takeIf {
         next.sessionId == previous.session.sessionId && next.prompt == previous.session.prompt
     }

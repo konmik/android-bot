@@ -41,14 +41,14 @@ import org.koin.compose.viewmodel.koinViewModel
 fun ProjectsScreen(onOpenChat: (ChatDestination) -> Unit, viewModel: ProjectsViewModel = koinViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val ready = state as? ProjectsState.Ready
-    val creation = ready?.creation ?: ProjectCreation.Idle
+    val creation = ready?.creation ?: ProjectCreationState.Idle
     var showCreateDialog by rememberSaveable { mutableStateOf(false) }
-    val onDismiss = {
+    val dismissCreateDialog = {
         showCreateDialog = false
         viewModel.clearCreationResult()
     }
     LaunchedEffect(creation) {
-        if (creation == ProjectCreation.Created) onDismiss()
+        if (creation == ProjectCreationState.Created) dismissCreateDialog()
     }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -71,10 +71,10 @@ fun ProjectsScreen(onOpenChat: (ChatDestination) -> Unit, viewModel: ProjectsVie
     }
     if (showCreateDialog) {
         var name by rememberSaveable { mutableStateOf("") }
-        val busy = creation == ProjectCreation.Creating || creation == ProjectCreation.Created
-        val error = (creation as? ProjectCreation.Failed)?.error
+        val busy = creation == ProjectCreationState.Creating || creation == ProjectCreationState.Created
+        val error = (creation as? ProjectCreationState.Failed)?.error
         AlertDialog(
-            onDismissRequest = { if (!busy) onDismiss() },
+            onDismissRequest = { if (!busy) dismissCreateDialog() },
             title = { Text(stringResource(R.string.projects_new)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -96,7 +96,7 @@ fun ProjectsScreen(onOpenChat: (ChatDestination) -> Unit, viewModel: ProjectsVie
                 }
             },
             dismissButton = {
-                TextButton(onClick = onDismiss, enabled = !busy) {
+                TextButton(onClick = dismissCreateDialog, enabled = !busy) {
                     Text(stringResource(R.string.projects_cancel))
                 }
             },

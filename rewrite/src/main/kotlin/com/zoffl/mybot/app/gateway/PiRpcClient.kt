@@ -96,37 +96,37 @@ private data class PiMessageUpdate(
     val message: PiWireMessage,
 )
 
-private data class PiRpcPending(
+private data class PendingRpcRequests(
     val requests: Map<String, String?> = emptyMap(),
     val closed: String? = null,
 )
 
-class PiGateway(private val host: PiHost, private val dispatchers: AppDispatchers) {
-    private val pending = MutableStateFlow(PiRpcPending())
+class PiRpcClient(private val process: PiHostProcess, private val dispatchers: AppDispatchers) {
+    private val pending = MutableStateFlow(PendingRpcRequests())
     private val events = Channel<PiEvent>(Channel.UNLIMITED)
 
     init {
-        CoroutineScope(dispatchers.io).launch { readMessages() }
+        CoroutineScope(dispatchers.io).launch { readHostMessages() }
     }
 
-    suspend fun openSession(cwd: String): Result<PiSessionState, String> {
-        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, cwd)
-        return exchange(command)
+    suspend fun openSession(workingDirectory: String): Result<PiSessionState, String> {
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, workingDirectory)
+        return sendAndAwaitReply(command)
             .flatMap { decodeReply<PiWireSessionState>(it) }
             .map { it.toDomain() }
     }
 
-    suspend fun prompt(cwd: String, message: String): Result<String, String> {
-        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.Prompt, cwd, message = message)
-        return exchange(command).flatMap { decodeReply<Unit>(it) }.map { command.id }
+    suspend fun startPrompt(workingDirectory: String, message: String): Result<String, String> {
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.Prompt, workingDirectory, message = message)
+        return sendAndAwaitReply(command).flatMap { decodeReply<Unit>(it) }.map { command.id }
     }
 
-    suspend fun cancelPrompt(cwd: String, promptId: String): Result<Unit, String> {
-        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, cwd, promptId = promptId)
-        return exchange(command).flatMap { decodeReply<Unit>(it) }
+    suspend fun cancelPrompt(workingDirectory: String, promptId: String): Result<Unit, String> {
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, workingDirectory, promptId = promptId)
+        return sendAndAwaitReply(command).flatMap { decodeReply<Unit>(it) }
     }
 
-    suspend fun nextEvent(): Result<PiEvent, String> {
+    suspend fun receiveEvent(): Result<PiEvent, String> {
         val event = events.receiveCatching().getOrNull()
         return if (event != null) {
             Result.Success(event)
@@ -135,8 +135,8 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         }
     }
 
-    private suspend fun exchange(command: PiRpcCommand): Result<String, String> {
-        host.awaitRunning().getOrElse { return Result.Failure(it) }
+    private suspend fun sendAndAwaitReply(command: PiRpcCommand): Result<String, String> {
+        process.awaitReady().getOrElse { return Result.Failure(it) }
         registerRequest(command.id).getOrElse { return Result.Failure(it) }
         try {
             sendCommand(command).getOrElse { return Result.Failure(it) }
@@ -146,27 +146,27 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         }
     }
 
-    private fun registerRequest(id: String): Result<Unit, String> {
+    private fun registerRequest(requestId: String): Result<Unit, String> {
         val previous = pending.getAndUpdate { current ->
             if (current.closed != null) current
-            else current.copy(requests = current.requests + (id to null))
+            else current.copy(requests = current.requests + (requestId to null))
         }
         previous.closed?.let { return Result.Failure(it) }
         return Result.Success(Unit)
     }
 
-    private fun unregisterRequest(id: String) {
-        pending.update { it.copy(requests = it.requests - id) }
+    private fun unregisterRequest(requestId: String) {
+        pending.update { it.copy(requests = it.requests - requestId) }
     }
 
     private suspend fun sendCommand(command: PiRpcCommand): Result<Unit, String> =
-        withTimeoutOrNull(RPC_TIMEOUT) { host.writeLine(appJson.encodeToString(command)) }
+        withTimeoutOrNull(RPC_TIMEOUT) { process.writeLine(appJson.encodeToString(command)) }
             ?: Result.Failure("Could not send the request to Pi in time.")
 
-    private suspend fun awaitReply(id: String): Result<String, String> =
+    private suspend fun awaitReply(requestId: String): Result<String, String> =
         withTimeoutOrNull(RPC_TIMEOUT) {
             pending.mapNotNull { current ->
-                val reply = current.requests[id]
+                val reply = current.requests[requestId]
                 when {
                     reply != null -> Result.Success(reply)
                     current.closed != null -> Result.Failure(current.closed)
@@ -175,16 +175,16 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
             }.first()
         } ?: Result.Failure("Pi did not reply in time.")
 
-    private suspend fun readMessages() {
+    private suspend fun readHostMessages() {
         var error = "The Pi RPC connection closed."
         try {
             while (true) {
-                val line = host.readLine().getOrElse {
+                val line = process.readLine().getOrElse {
                     error = it
                     return
                 }
                 try {
-                    dispatchMessage(line)
+                    handleIncomingLine(line)
                 } catch (_: SerializationException) {
                     continue
                 }
@@ -195,26 +195,26 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
         }
     }
 
-    private fun dispatchMessage(line: String) {
+    private fun handleIncomingLine(line: String) {
         val header = appJson.decodeFromString<PiRpcHeader>(line)
         when (header.type) {
             PiRpcMessageType.Ready -> Unit
-            PiRpcMessageType.Response -> header.id?.let { routeReply(it, line) }
+            PiRpcMessageType.Response -> header.id?.let { deliverReply(it, line) }
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
                 events.trySend(PiEvent.SessionUpdated(update.cwd, update.data.toDomain()))
             }
             PiRpcMessageType.Message -> {
                 val update = appJson.decodeFromString<PiMessageUpdate>(line)
-                events.trySend(PiEvent.MessageUpdated(update.cwd, update.sessionId, update.message.toDomain()))
+                events.trySend(PiEvent.StreamingMessageUpdated(update.cwd, update.sessionId, update.message.toDomain()))
             }
         }
     }
 
-    private fun routeReply(id: String, line: String) {
+    private fun deliverReply(requestId: String, line: String) {
         pending.update { current ->
-            if (id !in current.requests || current.requests[id] != null) current
-            else current.copy(requests = current.requests + (id to line))
+            if (requestId !in current.requests || current.requests[requestId] != null) current
+            else current.copy(requests = current.requests + (requestId to line))
         }
     }
 
@@ -236,8 +236,8 @@ class PiGateway(private val host: PiHost, private val dispatchers: AppDispatcher
 private fun PiWireSessionState.toDomain(): PiSessionState = PiSessionState(
     sessionId = sessionId,
     messages = messages.map { it.toDomain() },
-    partial = partial?.toDomain(),
-    busy = busy,
+    streamingMessage = partial?.toDomain(),
+    isBusy = busy,
     prompt = prompt,
 )
 

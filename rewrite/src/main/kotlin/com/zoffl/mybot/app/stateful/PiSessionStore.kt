@@ -1,8 +1,8 @@
 package com.zoffl.mybot.app.stateful
 
 import com.zoffl.mybot.app.gateway.PiEvent
-import com.zoffl.mybot.app.gateway.PiGateway
 import com.zoffl.mybot.app.gateway.PiPromptState
+import com.zoffl.mybot.app.gateway.PiRpcClient
 import com.zoffl.mybot.app.gateway.PiSessionState
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
@@ -15,12 +15,12 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 data class PiSessionsState(
-    val byDirectory: Map<String, PiSessionState> = emptyMap(),
-    val error: String? = null,
+    val sessionsByDirectory: Map<String, PiSessionState> = emptyMap(),
+    val connectionError: String? = null,
 )
 
-class PiSessions(
-    private val pi: PiGateway,
+class PiSessionStore(
+    private val rpcClient: PiRpcClient,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
@@ -36,28 +36,28 @@ class PiSessions(
         scope.launch { collectEvents() }
     }
 
-    suspend fun openSession(cwd: String): Result<PiSessionState, String> {
-        val session = pi.openSession(cwd).getOrElse { return Result.Failure(it) }
+    suspend fun openSession(workingDirectory: String): Result<PiSessionState, String> {
+        val session = rpcClient.openSession(workingDirectory).getOrElse { return Result.Failure(it) }
         stateful.update {
-            if (cwd in byDirectory) {
+            if (workingDirectory in sessionsByDirectory) {
                 this
             } else {
-                val initial = if (error == null) session else session.withoutActivePrompt()
-                copy(byDirectory = byDirectory + (cwd to initial))
+                val initial = if (connectionError == null) session else session.withoutActivePrompt()
+                copy(sessionsByDirectory = sessionsByDirectory + (workingDirectory to initial))
             }
         }
         return Result.Success(session)
     }
 
-    suspend fun prompt(cwd: String, message: String): Result<String, String> =
-        pi.prompt(cwd, message)
+    suspend fun startPrompt(workingDirectory: String, message: String): Result<String, String> =
+        rpcClient.startPrompt(workingDirectory, message)
 
-    suspend fun cancelPrompt(cwd: String, promptId: String): Result<Unit, String> =
-        pi.cancelPrompt(cwd, promptId)
+    suspend fun cancelPrompt(workingDirectory: String, promptId: String): Result<Unit, String> =
+        rpcClient.cancelPrompt(workingDirectory, promptId)
 
     private suspend fun collectEvents() {
         while (true) {
-            when (val event = pi.nextEvent()) {
+            when (val event = rpcClient.receiveEvent()) {
                 is Result.Success -> applyEvent(event.value)
                 is Result.Failure -> {
                     failConnection(event.error)
@@ -70,14 +70,18 @@ class PiSessions(
     private fun applyEvent(event: PiEvent) {
         when (event) {
             is PiEvent.SessionUpdated -> stateful.update {
-                copy(byDirectory = byDirectory + (event.cwd to event.session))
+                copy(sessionsByDirectory = sessionsByDirectory + (event.workingDirectory to event.session))
             }
-            is PiEvent.MessageUpdated -> stateful.update {
-                val session = byDirectory[event.cwd]
-                if (session == null || event.sessionId != session.sessionId || !session.busy) {
+            is PiEvent.StreamingMessageUpdated -> stateful.update {
+                val session = sessionsByDirectory[event.workingDirectory]
+                if (session == null || event.sessionId != session.sessionId || !session.isBusy) {
                     this
                 } else {
-                    copy(byDirectory = byDirectory + (event.cwd to session.copy(partial = event.message)))
+                    copy(
+                        sessionsByDirectory = sessionsByDirectory + (
+                            event.workingDirectory to session.copy(streamingMessage = event.message)
+                        ),
+                    )
                 }
             }
         }
@@ -86,8 +90,8 @@ class PiSessions(
     private fun failConnection(message: String) {
         stateful.update {
             copy(
-                error = message,
-                byDirectory = byDirectory.mapValues { (_, session) ->
+                connectionError = message,
+                sessionsByDirectory = sessionsByDirectory.mapValues { (_, session) ->
                     session.withoutActivePrompt()
                 },
             )
@@ -96,4 +100,4 @@ class PiSessions(
 }
 
 private fun PiSessionState.withoutActivePrompt(): PiSessionState =
-    copy(busy = false, prompt = prompt as? PiPromptState.Finished)
+    copy(isBusy = false, prompt = prompt as? PiPromptState.Finished)

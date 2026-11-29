@@ -55,7 +55,7 @@ private sealed interface RuntimeEntry {
 
     @Serializable
     @SerialName("file")
-    data class Payload(val path: String, val mode: Int, val size: Long) : RuntimeEntry
+    data class RegularFile(val path: String, val mode: Int, val size: Long) : RuntimeEntry
 
     @Serializable
     @SerialName("symlink")
@@ -65,14 +65,14 @@ private sealed interface RuntimeEntry {
 private val RuntimeEntry.path: String
     get() = when (this) {
         is RuntimeEntry.Directory -> path
-        is RuntimeEntry.Payload -> path
+        is RuntimeEntry.RegularFile -> path
         is RuntimeEntry.Link -> path
     }
 
 private val RuntimeEntry.mode: Int
     get() = when (this) {
         is RuntimeEntry.Directory -> mode
-        is RuntimeEntry.Payload -> mode
+        is RuntimeEntry.RegularFile -> mode
         is RuntimeEntry.Link -> mode
     }
 
@@ -85,13 +85,13 @@ class PiRuntimeInstaller(
 
     init {
         installationScope.launch {
-            installation.value = install()
+            installation.value = ensureInstalled()
         }
     }
 
-    suspend fun awaitInstalled(): Result<File, String> = installation.filterNotNull().first()
+    suspend fun awaitInstalledRoot(): Result<File, String> = installation.filterNotNull().first()
 
-    private fun install(): Result<File, String> {
+    private fun ensureInstalled(): Result<File, String> {
         return captureResult({ it.message ?: "Could not install the Pi runtime." }) {
             val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
                 appJson.decodeFromString<RuntimeManifest>(it.readText())
@@ -106,7 +106,7 @@ class PiRuntimeInstaller(
             val root = base.resolve("${manifest.environmentId}-$abi")
             if (Files.isDirectory(root, NOFOLLOW_LINKS)) return Result.Success(root.toFile())
 
-            val entries = readIndex(archive).getOrElse { return Result.Failure(it) }
+            val entries = loadVerifiedIndex(archive).getOrElse { return Result.Failure(it) }
             val stage = base.resolve(".installing")
             deleteStage(stage)
             Files.createDirectories(stage)
@@ -119,7 +119,7 @@ class PiRuntimeInstaller(
         }
     }
 
-    private fun readIndex(archive: RuntimeArchive): Result<List<RuntimeEntry>, String> {
+    private fun loadVerifiedIndex(archive: RuntimeArchive): Result<List<RuntimeEntry>, String> {
         val index = app.assets.open(archive.indexPath).use { it.readBytes() }
         if (sha256().digest(index).toHexString() != archive.indexSha256) {
             return Result.Failure("The Pi runtime index is damaged.")
@@ -152,22 +152,22 @@ class PiRuntimeInstaller(
         for ((path) in entries.filterIsInstance<RuntimeEntry.Directory>()) {
             Files.createDirectories(stage.resolve(path))
         }
-        val files = entries.filterIsInstance<RuntimeEntry.Payload>()
-        extractFiles(archive, files, stage).getOrElse { return Result.Failure(it) }
+        val files = entries.filterIsInstance<RuntimeEntry.RegularFile>()
+        extractAndVerifyFiles(archive, files, stage).getOrElse { return Result.Failure(it) }
 
         for (entry in entries) {
             val path = stage.resolve(entry.path)
             when (entry) {
                 is RuntimeEntry.Link -> Os.symlink(entry.target, path.toString())
-                is RuntimeEntry.Directory, is RuntimeEntry.Payload -> Os.chmod(path.toString(), entry.mode and PERMISSION_BITS)
+                is RuntimeEntry.Directory, is RuntimeEntry.RegularFile -> Os.chmod(path.toString(), entry.mode and PERMISSION_BITS)
             }
         }
         return Result.Success(Unit)
     }
 
-    private fun extractFiles(
+    private fun extractAndVerifyFiles(
         archive: RuntimeArchive,
-        files: List<RuntimeEntry.Payload>,
+        files: List<RuntimeEntry.RegularFile>,
         stage: Path,
     ): Result<Unit, String> {
         val digest = sha256()

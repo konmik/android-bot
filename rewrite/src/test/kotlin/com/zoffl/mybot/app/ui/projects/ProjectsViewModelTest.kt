@@ -62,7 +62,7 @@ class ProjectsViewModelTest {
         release.value = true
         runCurrent()
         assertEquals(
-            ProjectsState.Ready(listOf("Alpha", "alpha", "beta"), ProjectCreation.Idle),
+            ProjectsState.Ready(listOf("Alpha", "alpha", "beta"), ProjectCreationState.Idle),
             model.state.value,
         )
     }
@@ -93,22 +93,22 @@ class ProjectsViewModelTest {
         runCurrent()
 
         model.createProject("alpha")
-        assertEquals(ProjectsState.Ready(listOf("zeta"), ProjectCreation.Creating), model.state.value)
+        assertEquals(ProjectsState.Ready(listOf("zeta"), ProjectCreationState.Creating), model.state.value)
 
         model.createProject("ignored")
         model.clearCreationResult()
-        assertEquals(ProjectsState.Ready(listOf("zeta"), ProjectCreation.Creating), model.state.value)
+        assertEquals(ProjectsState.Ready(listOf("zeta"), ProjectCreationState.Creating), model.state.value)
 
         release.value = true
         runCurrent()
-        assertEquals(ProjectsState.Ready(listOf("alpha", "zeta"), ProjectCreation.Created), model.state.value)
+        assertEquals(ProjectsState.Ready(listOf("alpha", "zeta"), ProjectCreationState.Created), model.state.value)
 
         model.createProject("ignored-while-created")
         runCurrent()
         coVerify(exactly = 1) { storage.createProject(any()) }
 
         model.clearCreationResult()
-        assertEquals(ProjectsState.Ready(listOf("alpha", "zeta"), ProjectCreation.Idle), model.state.value)
+        assertEquals(ProjectsState.Ready(listOf("alpha", "zeta"), ProjectCreationState.Idle), model.state.value)
     }
 
     @Test
@@ -123,20 +123,20 @@ class ProjectsViewModelTest {
         model.createProject("bad")
         runCurrent()
         assertEquals(
-            ProjectsState.Ready(listOf("existing"), ProjectCreation.Failed("Already exists.")),
+            ProjectsState.Ready(listOf("existing"), ProjectCreationState.Failed("Already exists.")),
             model.state.value,
         )
 
         model.createProject("good")
         runCurrent()
         assertEquals(
-            ProjectsState.Ready(listOf("existing", "good"), ProjectCreation.Created),
+            ProjectsState.Ready(listOf("existing", "good"), ProjectCreationState.Created),
             model.state.value,
         )
 
         model.clearCreationResult()
         assertEquals(
-            ProjectsState.Ready(listOf("existing", "good"), ProjectCreation.Idle),
+            ProjectsState.Ready(listOf("existing", "good"), ProjectCreationState.Idle),
             model.state.value,
         )
     }

@@ -23,12 +23,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PiGatewayTest {
+class PiRpcClientTest {
     @Test
     fun deliversOutOfOrderRepliesByRequestId() = withPipe { pipe ->
         val replies = mutableMapOf<String, Result<PiSessionState, String>>()
-        val first = launch { replies["a"] = pipe.gateway.openSession("/projects/a/chat") }
-        val second = launch { replies["b"] = pipe.gateway.openSession("/projects/b/chat") }
+        val first = launch { replies["a"] = pipe.rpcClient.openSession("/projects/a/chat") }
+        val second = launch { replies["b"] = pipe.rpcClient.openSession("/projects/b/chat") }
         runCurrent()
         val requestA = pipe.takeCommand()
         val requestB = pipe.takeCommand()
@@ -49,8 +49,8 @@ class PiGatewayTest {
     @Test
     fun ignoresRepliesToCancelledAndTimedOutRequests() = withPipe { pipe ->
         val results = mutableListOf<Result<PiSessionState, String>>()
-        val cancelled = launch { results += pipe.gateway.openSession("/projects/a/chat") }
-        val timedOut = launch { results += pipe.gateway.openSession("/projects/b/chat") }
+        val cancelled = launch { results += pipe.rpcClient.openSession("/projects/a/chat") }
+        val timedOut = launch { results += pipe.rpcClient.openSession("/projects/b/chat") }
         runCurrent()
         val cancelledRequest = pipe.takeCommand()
         val timedOutRequest = pipe.takeCommand()
@@ -60,7 +60,7 @@ class PiGatewayTest {
         assertTrue(timedOut.isCompleted)
         assertEquals(listOf(Result.Failure("Pi did not reply in time.")), results)
 
-        val next = launch { results += pipe.gateway.openSession("/projects/c/chat") }
+        val next = launch { results += pipe.rpcClient.openSession("/projects/c/chat") }
         runCurrent()
         val nextRequest = pipe.takeCommand()
         pipe.sessionReply(cancelledRequest, "cancelled")
@@ -77,8 +77,8 @@ class PiGatewayTest {
     fun rejectsMalformedPayloadForOnlyTheMatchingRequest() = withPipe { pipe ->
         var session: Result<PiSessionState, String>? = null
         var prompt: Result<String, String>? = null
-        launch { session = pipe.gateway.openSession("/projects/a/chat") }
-        val prompting = launch { prompt = pipe.gateway.prompt("/projects/b/chat", "B") }
+        launch { session = pipe.rpcClient.openSession("/projects/a/chat") }
+        val prompting = launch { prompt = pipe.rpcClient.startPrompt("/projects/b/chat", "B") }
         runCurrent()
         val sessionCommand = pipe.takeCommand()
         val promptCommand = pipe.takeCommand()
@@ -96,7 +96,7 @@ class PiGatewayTest {
     @Test
     fun rejectsMissingSessionPayload() = withPipe { pipe ->
         var result: Result<PiSessionState, String>? = null
-        launch { result = pipe.gateway.openSession("/projects/a/chat") }
+        launch { result = pipe.rpcClient.openSession("/projects/a/chat") }
         runCurrent()
 
         pipe.replyWithoutPayload(pipe.takeCommand())
@@ -108,7 +108,7 @@ class PiGatewayTest {
     @Test
     fun anUnacknowledgedPromptTimesOutWithoutClosingEvents() = withPipe { pipe ->
         var result: Result<String, String>? = null
-        val prompting = launch { result = pipe.gateway.prompt("/projects/a/chat", "A") }
+        val prompting = launch { result = pipe.rpcClient.startPrompt("/projects/a/chat", "A") }
         runCurrent()
         val command = pipe.takeCommand()
 
@@ -121,23 +121,23 @@ class PiGatewayTest {
         val session = PiSessionState("a")
         pipe.session(command, session)
         runCurrent()
-        assertEquals(Result.Success(PiEvent.SessionUpdated("/projects/a/chat", session)), pipe.gateway.nextEvent())
+        assertEquals(Result.Success(PiEvent.SessionUpdated("/projects/a/chat", session)), pipe.rpcClient.receiveEvent())
     }
 
     @Test
-    fun nextEventDeliversSessionAndMessageUpdatesInOrderAndFailsAfterDrainingOnHostExit() = withPipe { pipe ->
+    fun receiveEventDeliversSessionAndStreamingUpdatesInOrderAndFailsAfterDrainingOnHostExit() = withPipe { pipe ->
         val directory = "/projects/a/chat"
         var promptResult: Result<String, String>? = null
-        launch { promptResult = pipe.gateway.prompt(directory, "A") }
+        launch { promptResult = pipe.rpcClient.startPrompt(directory, "A") }
         runCurrent()
         val prompt = pipe.takeCommand()
-        val busy = PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id))
-        val partial = text("assistant", "partial")
+        val busy = PiSessionState("a", isBusy = true, prompt = PiPromptState.Running(prompt.id))
+        val streamingMessage = text("assistant", "partial")
         pipe.session(prompt, busy)
         pipe.acknowledge(prompt)
-        pipe.partial(prompt, "a", partial)
+        pipe.streamingMessage(prompt, "a", streamingMessage)
         var pendingOpen: Result<PiSessionState, String>? = null
-        val opening = launch { pendingOpen = pipe.gateway.openSession("/projects/b/chat") }
+        val opening = launch { pendingOpen = pipe.rpcClient.openSession("/projects/b/chat") }
         runCurrent()
         pipe.takeCommand()
         pipe.incoming.close()
@@ -147,25 +147,28 @@ class PiGatewayTest {
         assertTrue(opening.isCompleted)
         assertEquals(failure, pendingOpen)
         assertEquals(Result.Success(prompt.id), promptResult)
-        assertEquals(Result.Success(PiEvent.SessionUpdated(directory, busy)), pipe.gateway.nextEvent())
-        assertEquals(Result.Success(PiEvent.MessageUpdated(directory, "a", partial)), pipe.gateway.nextEvent())
-        assertEquals(failure, pipe.gateway.nextEvent())
-        assertEquals(failure, pipe.gateway.openSession("/projects/c/chat"))
+        assertEquals(Result.Success(PiEvent.SessionUpdated(directory, busy)), pipe.rpcClient.receiveEvent())
+        assertEquals(
+            Result.Success(PiEvent.StreamingMessageUpdated(directory, "a", streamingMessage)),
+            pipe.rpcClient.receiveEvent(),
+        )
+        assertEquals(failure, pipe.rpcClient.receiveEvent())
+        assertEquals(failure, pipe.rpcClient.openSession("/projects/c/chat"))
     }
 
     @Test
     fun unreadEventsDoNotBlockConcurrentRpcRequests() = withPipe { pipe ->
         val directory = "/projects/a/chat"
-        launch { pipe.gateway.prompt(directory, "A") }
+        launch { pipe.rpcClient.startPrompt(directory, "A") }
         runCurrent()
         val prompt = pipe.takeCommand()
-        val busy = PiSessionState("a", busy = true, prompt = PiPromptState.Running(prompt.id))
+        val busy = PiSessionState("a", isBusy = true, prompt = PiPromptState.Running(prompt.id))
         pipe.session(prompt, busy)
         pipe.acknowledge(prompt)
-        repeat(5) { index -> pipe.partial(prompt, "a", text("assistant", "chunk $index")) }
+        repeat(5) { index -> pipe.streamingMessage(prompt, "a", text("assistant", "chunk $index")) }
 
         var reply: Result<PiSessionState, String>? = null
-        val query = launch { reply = pipe.gateway.openSession("/projects/b/chat") }
+        val query = launch { reply = pipe.rpcClient.openSession("/projects/b/chat") }
         runCurrent()
         pipe.sessionReply(pipe.takeCommand(), "b")
         runCurrent()
@@ -179,7 +182,7 @@ class PiGatewayTest {
         val directory = "/projects/a/chat"
         val results = mutableMapOf<Int, Result<Unit, String>>()
 
-        repeat(10) { index -> launch { results[index] = pipe.gateway.cancelPrompt(directory, "p1") } }
+        repeat(10) { index -> launch { results[index] = pipe.rpcClient.cancelPrompt(directory, "p1") } }
         runCurrent()
         val cancellations = List(10) { pipe.takeCancellation(directory, "p1") }
         assertEquals(10, cancellations.map { it.id }.toSet().size)
@@ -255,8 +258,8 @@ class PiGatewayTest {
         private val dispatchers = mockk<AppDispatchers> {
             every { io } returns this@Pipe.io
         }
-        private val host = mockk<PiHost> {
-            coEvery { awaitRunning() } returns Result.Success(Unit)
+        private val process = mockk<PiHostProcess> {
+            coEvery { awaitReady() } returns Result.Success(Unit)
             coEvery { readLine() } coAnswers {
                 val line = incoming.receiveCatching().getOrNull()
                 if (line == null) Result.Failure("Pi closed its output.") else Result.Success(line)
@@ -266,7 +269,7 @@ class PiGatewayTest {
                 Result.Success(Unit)
             }
         }
-        val gateway = PiGateway(host, dispatchers)
+        val rpcClient = PiRpcClient(process, dispatchers)
 
         fun takeCommand(): Command = outgoing.tryReceive().getOrThrow()
 
@@ -287,14 +290,14 @@ class PiGatewayTest {
         fun session(command: Command, state: PiSessionState) =
             send(Frame("session", cwd = command.cwd, data = wireSession(state)))
 
-        fun partial(command: Command, sessionId: String, message: PiMessage) =
+        fun streamingMessage(command: Command, sessionId: String, message: PiMessage) =
             send(Frame<Unit>("message", cwd = command.cwd, sessionId = sessionId, message = wireMessage(message)))
 
         private fun wireSession(state: PiSessionState): WireSessionState = WireSessionState(
             sessionId = state.sessionId,
             messages = state.messages.map(::wireMessage),
-            partial = state.partial?.let(::wireMessage),
-            busy = state.busy,
+            partial = state.streamingMessage?.let(::wireMessage),
+            busy = state.isBusy,
             prompt = state.prompt,
         )
 

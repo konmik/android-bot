@@ -13,10 +13,10 @@ private data class DebugDeepSeekCredential(val apiKey: String)
 
 fun piHostInvocation(
     app: Application,
-    root: File,
+    runtimeRoot: File,
     temporaryDirectory: File,
-    projects: File,
-    home: File,
+    projectsDirectory: File,
+    homeDirectory: File,
 ): ProotInvocation {
     val native = app.applicationInfo.nativeLibraryDir
     val environment = mutableMapOf(
@@ -39,14 +39,14 @@ fun piHostInvocation(
         environment["DEEPSEEK_API_KEY"] = credential.apiKey
     }
     val arguments = buildList {
-        addAll(listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath))
+        addAll(listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", runtimeRoot.absolutePath))
         val mounts = listOf(
             "/dev",
             "/proc",
             "/sys",
             "${temporaryDirectory.absolutePath}:/tmp",
-            "${projects.absolutePath}:/projects",
-            "${home.absolutePath}:/root",
+            "${projectsDirectory.absolutePath}:/projects",
+            "${homeDirectory.absolutePath}:/root",
         )
         for (mount in mounts) {
             addAll(listOf("-b", mount))

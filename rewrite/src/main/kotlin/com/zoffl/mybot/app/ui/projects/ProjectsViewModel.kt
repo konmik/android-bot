@@ -13,18 +13,21 @@ import kotlinx.coroutines.launch
 
 sealed interface ProjectsState {
     data object Loading : ProjectsState
-    data class Ready(val projects: List<String>, val creation: ProjectCreation = ProjectCreation.Idle) : ProjectsState
+    data class Ready(
+        val projects: List<String>,
+        val creation: ProjectCreationState = ProjectCreationState.Idle,
+    ) : ProjectsState
     data object Unavailable : ProjectsState
 }
 
-sealed interface ProjectCreation {
-    data object Idle : ProjectCreation
-    data object Creating : ProjectCreation
-    data object Created : ProjectCreation
-    data class Failed(val error: String) : ProjectCreation
+sealed interface ProjectCreationState {
+    data object Idle : ProjectCreationState
+    data object Creating : ProjectCreationState
+    data object Created : ProjectCreationState
+    data class Failed(val error: String) : ProjectCreationState
 }
 
-private val projectOrder = String.CASE_INSENSITIVE_ORDER.then(naturalOrder())
+private val projectNameOrder = String.CASE_INSENSITIVE_ORDER.then(naturalOrder())
 
 class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
     private val stateful: Stateful<ProjectsState> = stateful(
@@ -38,7 +41,7 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
     init {
         viewModelScope.launch {
             val loaded = when (val projects = storage.listProjects()) {
-                is Result.Success -> ProjectsState.Ready(projects.value.sortedWith(projectOrder))
+                is Result.Success -> ProjectsState.Ready(projects.value.sortedWith(projectNameOrder))
                 is Result.Failure -> {
                     Log.e("Projects", projects.error)
                     ProjectsState.Unavailable
@@ -53,7 +56,7 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
         stateful.update {
             if (this is ProjectsState.Ready && creation.canCreate()) {
                 started = true
-                copy(creation = ProjectCreation.Creating)
+                copy(creation = ProjectCreationState.Creating)
             } else {
                 started = false
                 this
@@ -66,10 +69,10 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
                 if (this is ProjectsState.Ready) {
                     when (result) {
                         is Result.Success -> ProjectsState.Ready(
-                            projects = (projects + result.value).distinct().sortedWith(projectOrder),
-                            creation = ProjectCreation.Created,
+                            projects = (projects + result.value).distinct().sortedWith(projectNameOrder),
+                            creation = ProjectCreationState.Created,
                         )
-                        is Result.Failure -> copy(creation = ProjectCreation.Failed(result.error))
+                        is Result.Failure -> copy(creation = ProjectCreationState.Failed(result.error))
                     }
                 } else {
                     this
@@ -80,8 +83,8 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
 
     fun clearCreationResult() {
         stateful.update {
-            if (this is ProjectsState.Ready && creation != ProjectCreation.Creating) {
-                copy(creation = ProjectCreation.Idle)
+            if (this is ProjectsState.Ready && creation != ProjectCreationState.Creating) {
+                copy(creation = ProjectCreationState.Idle)
             } else {
                 this
             }
@@ -89,4 +92,5 @@ class ProjectsViewModel(private val storage: ProjectStorage) : ViewModel() {
     }
 }
 
-private fun ProjectCreation.canCreate(): Boolean = this == ProjectCreation.Idle || this is ProjectCreation.Failed
+private fun ProjectCreationState.canCreate(): Boolean =
+    this == ProjectCreationState.Idle || this is ProjectCreationState.Failed

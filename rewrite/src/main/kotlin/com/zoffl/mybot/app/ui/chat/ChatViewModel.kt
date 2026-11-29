@@ -14,28 +14,28 @@ import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 
-const val CHAT_PROJECT = "project"
+const val CHAT_PROJECT_KEY = "project"
 
 sealed interface ChatTranscriptState {
     data object Empty : ChatTranscriptState
     data object LoadingFirstMessage : ChatTranscriptState
     data class Messages(
         val items: List<PiMessage>,
-        val partial: PiMessage?,
+        val streamingMessage: PiMessage?,
     ) : ChatTranscriptState
 }
 
-sealed interface ChatDraftOutcome {
-    data object Active : ChatDraftOutcome
-    data class Finished(val promptId: String, val failed: Boolean) : ChatDraftOutcome
-    data object Disconnected : ChatDraftOutcome
+sealed interface ChatPromptOutcome {
+    data object Pending : ChatPromptOutcome
+    data class Finished(val promptId: String, val failed: Boolean) : ChatPromptOutcome
+    data object Disconnected : ChatPromptOutcome
 }
 
 data class ChatComposerState(
     val canSend: Boolean,
     val runningPromptId: String?,
     val canStop: Boolean,
-    val draftOutcome: ChatDraftOutcome,
+    val promptOutcome: ChatPromptOutcome,
 )
 
 sealed interface ChatState {
@@ -49,10 +49,10 @@ sealed interface ChatState {
 }
 
 class ChatViewModel(
-    registry: ChatSessionRegistry,
+    sessionRegistry: ChatSessionRegistry,
     savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val session = registry.session(savedState.get<String>(CHAT_PROJECT)!!)
+    private val session = sessionRegistry.getOrCreate(savedState.get<String>(CHAT_PROJECT_KEY)!!)
     private val stateful: Stateful<ChatState> = stateful(
         scope = viewModelScope,
         initial = toChatState(session.state.value),
@@ -64,8 +64,8 @@ class ChatViewModel(
     suspend fun submitPrompt(message: String): Result<String, String> =
         session.submitPrompt(message)
 
-    suspend fun requestStopPrompt(promptId: String): Result<Unit, String> =
-        session.requestStopPrompt(promptId)
+    suspend fun stopPrompt(promptId: String): Result<Unit, String> =
+        session.stopPrompt(promptId)
 }
 
 private fun toChatState(sessionState: ChatSessionState): ChatState = when (sessionState) {
@@ -84,7 +84,7 @@ private fun toDisconnectedState(disconnected: ChatSessionState.Disconnected): Ch
             canSend = false,
             runningPromptId = null,
             canStop = false,
-            draftOutcome = ChatDraftOutcome.Disconnected,
+            promptOutcome = ChatPromptOutcome.Disconnected,
         ),
     )
 }
@@ -93,22 +93,22 @@ private fun toConnectedState(ready: ChatSessionState.Ready): ChatState.Ready {
     val session = ready.session
     return ChatState.Ready(
         transcript = toTranscriptState(session),
-        errorBanner = connectedErrorBanner(session, ready.error),
+        errorBanner = connectedErrorBanner(session, ready.commandError),
         composer = ChatComposerState(
-            canSend = !session.busy,
+            canSend = !session.isBusy,
             runningPromptId = (session.prompt as? PiPromptState.Running)?.id,
             canStop = session.prompt is PiPromptState.Running,
-            draftOutcome = toDraftOutcome(session.prompt),
+            promptOutcome = toPromptOutcome(session.prompt),
         ),
     )
 }
 
 private fun toTranscriptState(session: PiSessionState): ChatTranscriptState {
     val items = session.messages.filter { it.role != PiMessageRole.System && it.hasVisibleContent() }
-    val partial = session.partial?.takeIf { it.hasVisibleContent() }
+    val streamingMessage = session.streamingMessage?.takeIf { it.hasVisibleContent() }
     return when {
-        items.isNotEmpty() || partial != null -> ChatTranscriptState.Messages(items, partial)
-        session.busy -> ChatTranscriptState.LoadingFirstMessage
+        items.isNotEmpty() || streamingMessage != null -> ChatTranscriptState.Messages(items, streamingMessage)
+        session.isBusy -> ChatTranscriptState.LoadingFirstMessage
         else -> ChatTranscriptState.Empty
     }
 }
@@ -119,9 +119,9 @@ private fun connectedErrorBanner(session: PiSessionState, commandError: String?)
     return error?.takeUnless { it == lastMessageError }
 }
 
-private fun toDraftOutcome(prompt: PiPromptState?): ChatDraftOutcome = when (prompt) {
-    is PiPromptState.Finished -> ChatDraftOutcome.Finished(prompt.id, failed = prompt.error != null)
-    is PiPromptState.Running, is PiPromptState.Stopping, null -> ChatDraftOutcome.Active
+private fun toPromptOutcome(prompt: PiPromptState?): ChatPromptOutcome = when (prompt) {
+    is PiPromptState.Finished -> ChatPromptOutcome.Finished(prompt.id, failed = prompt.error != null)
+    is PiPromptState.Running, is PiPromptState.Stopping, null -> ChatPromptOutcome.Pending
 }
 
 private fun PiMessage.hasVisibleContent(): Boolean = parts.isNotEmpty() || errorMessage != null

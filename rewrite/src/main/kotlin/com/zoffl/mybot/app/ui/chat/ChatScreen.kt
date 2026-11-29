@@ -60,7 +60,7 @@ private data class SubmittedDraft(val promptId: String, val text: String) : Seri
 fun ChatScreen(
     destination: ChatDestination,
     onBack: () -> Unit,
-    viewModel: ChatViewModel = koinViewModel(extras = chatArguments(destination)),
+    viewModel: ChatViewModel = koinViewModel(extras = chatCreationExtras(destination)),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -91,7 +91,7 @@ fun ChatScreen(
                     ChatComposer(
                         state = current.composer,
                         onSubmitPrompt = viewModel::submitPrompt,
-                        onRequestStopPrompt = viewModel::requestStopPrompt,
+                        onStopPrompt = viewModel::stopPrompt,
                     )
                 }
             }
@@ -100,9 +100,9 @@ fun ChatScreen(
 }
 
 @Composable
-private fun chatArguments(destination: ChatDestination): CreationExtras {
+private fun chatCreationExtras(destination: ChatDestination): CreationExtras {
     val owner = LocalViewModelStoreOwner.current as HasDefaultViewModelProviderFactory
-    val arguments = Bundle().apply { putString(CHAT_PROJECT, destination.project) }
+    val arguments = Bundle().apply { putString(CHAT_PROJECT_KEY, destination.project) }
     return MutableCreationExtras(owner.defaultViewModelCreationExtras).apply { set(DEFAULT_ARGS_KEY, arguments) }
 }
 
@@ -138,7 +138,7 @@ private fun ChatTranscript(state: ChatTranscriptState, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(16.dp),
         ) {
-            item(key = "latest") { state.partial?.let { ChatMessage(it) } ?: Spacer(Modifier) }
+            item(key = "latest") { state.streamingMessage?.let { ChatMessage(it) } ?: Spacer(Modifier) }
             items(state.items.size, key = { index -> state.items.lastIndex - index }) { index ->
                 ChatMessage(state.items[state.items.lastIndex - index])
             }
@@ -187,25 +187,25 @@ private fun ChatMessage(message: PiMessage) {
 private fun ChatComposer(
     state: ChatComposerState,
     onSubmitPrompt: suspend (String) -> Result<String, String>,
-    onRequestStopPrompt: suspend (String) -> Result<Unit, String>,
+    onStopPrompt: suspend (String) -> Result<Unit, String>,
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
     var sending by remember { mutableStateOf(false) }
     var stoppingPromptId by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(submittedDraft, state.draftOutcome) {
+    LaunchedEffect(submittedDraft, state.promptOutcome) {
         val submitted = submittedDraft ?: return@LaunchedEffect
-        when (val outcome = state.draftOutcome) {
-            is ChatDraftOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
+        when (val outcome = state.promptOutcome) {
+            is ChatPromptOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
                 submittedDraft = null
                 if (outcome.failed) draft = submitted.text
             }
-            ChatDraftOutcome.Disconnected -> {
+            ChatPromptOutcome.Disconnected -> {
                 submittedDraft = null
                 draft = submitted.text
             }
-            ChatDraftOutcome.Active -> Unit
+            ChatPromptOutcome.Pending -> Unit
         }
     }
     HorizontalDivider()
@@ -233,7 +233,7 @@ private fun ChatComposer(
                     stoppingPromptId = promptId
                     scope.launch {
                         try {
-                            onRequestStopPrompt(promptId)
+                            onStopPrompt(promptId)
                         } finally {
                             if (stoppingPromptId == promptId) stoppingPromptId = null
                         }

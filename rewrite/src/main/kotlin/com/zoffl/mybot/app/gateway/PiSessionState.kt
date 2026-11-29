@@ -6,8 +6,8 @@ import kotlinx.serialization.Serializable
 data class PiSessionState(
     val sessionId: String,
     val messages: List<PiMessage> = emptyList(),
-    val partial: PiMessage? = null,
-    val busy: Boolean = false,
+    val streamingMessage: PiMessage? = null,
+    val isBusy: Boolean = false,
     val prompt: PiPromptState? = null,
 )
 
@@ -47,6 +47,10 @@ data class PiMessage(
 )
 
 sealed interface PiEvent {
-    data class SessionUpdated(val cwd: String, val session: PiSessionState) : PiEvent
-    data class MessageUpdated(val cwd: String, val sessionId: String, val message: PiMessage) : PiEvent
+    data class SessionUpdated(val workingDirectory: String, val session: PiSessionState) : PiEvent
+    data class StreamingMessageUpdated(
+        val workingDirectory: String,
+        val sessionId: String,
+        val message: PiMessage,
+    ) : PiEvent
 }

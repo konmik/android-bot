@@ -20,24 +20,24 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PiHostTest {
+class PiHostProcessTest {
     @Test
     fun stalledInstallationFailsEveryWaiterAtTheSharedStartupDeadline() = runTest {
         val installed = MutableStateFlow<Result<File, String>?>(null)
         val installer = mockk<PiRuntimeInstaller> {
-            coEvery { awaitInstalled() } coAnswers { installed.filterNotNull().first() }
+            coEvery { awaitInstalledRoot() } coAnswers { installed.filterNotNull().first() }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val dispatchers = mockk<AppDispatchers> { every { io } returns dispatcher }
-        val host = PiHost(mockk(), installer, dispatchers, mockk())
+        val process = PiHostProcess(mockk(), installer, dispatchers, mockk())
         val results = mutableListOf<Result<Unit, String>>()
         var read: Result<String, String>? = null
 
         try {
-            backgroundScope.launch { results += host.awaitRunning() }
-            backgroundScope.launch { read = host.readLine() }
+            backgroundScope.launch { results += process.awaitReady() }
+            backgroundScope.launch { read = process.readLine() }
             advanceTimeBy(299_999)
-            backgroundScope.launch { results += host.awaitRunning() }
+            backgroundScope.launch { results += process.awaitReady() }
             runCurrent()
             assertEquals(emptyList<Result<Unit, String>>(), results)
             assertNull(read)
@@ -51,7 +51,7 @@ class PiHostTest {
 
             installed.value = Result.Failure("Installation failed.")
             runCurrent()
-            assertEquals(failure, host.awaitRunning())
+            assertEquals(failure, process.awaitReady())
         } finally {
             installed.value = Result.Failure("Installation failed.")
             runCurrent()
