@@ -13,6 +13,7 @@ sys.path.insert(0, str(CHECKS))
 from check_dependency_injection import check as injection
 from check_failure_results import check as failures
 from check_screen_boundaries import check as screens
+from check_state_flows import check as state_flows
 from configuration import load
 
 
@@ -90,6 +91,39 @@ class ConfigurationTest(unittest.TestCase):
             self.assertTrue(any('cannot be ignorable' in error for error in failures(root)))
             path.write_text('package org.example.app.outcomes\nfun load(): Result<Int> = Result.success(1)', encoding='utf-8')
             self.assertTrue(any('org.example.app.outcomes.Outcome' in error for error in failures(root)))
+
+    def test_stateful_type_configuration_allows_only_the_configured_helper(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root, modules={'rewrite': {'statefulType': 'org.example.rewrite.util.Stateful'}})
+            self.source(
+                root,
+                'util/Stateful.kt',
+                'package org.example.rewrite.util\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'typealias Update<T> = (T.() -> T) -> Unit\n'
+                'interface Stateful<T> { val state: StateFlow<T>; val update: Update<T> }',
+                module='rewrite',
+            )
+            component = self.source(
+                root,
+                'Component.kt',
+                'package org.example.rewrite\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'import org.example.rewrite.util.Stateful\n'
+                'data class Snapshot(val count: Int = 0)\n'
+                'class Component(private val holder: Stateful<Snapshot>) { val state: StateFlow<Snapshot> = holder.state }',
+                module='rewrite',
+            )
+            self.assertEqual([], state_flows(root, module='rewrite'))
+            self.assertEqual([], state_flows(root))
+            component.write_text(
+                'package org.example.rewrite\nimport kotlinx.coroutines.flow.StateFlow\n'
+                'import org.example.rewrite.util.Stateful\n'
+                'import org.example.rewrite.util.Update\n'
+                'data class Snapshot(val count: Int = 0)\n'
+                'class Component(override val state: StateFlow<Snapshot>, override val update: Update<Snapshot>) : Stateful<Snapshot>',
+                encoding='utf-8',
+            )
+            self.assertTrue(state_flows(root, module='rewrite'))
 
     def test_missing_required_binding_names_the_configuration_key(self):
         with tempfile.TemporaryDirectory() as directory:

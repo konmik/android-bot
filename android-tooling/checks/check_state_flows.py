@@ -6,6 +6,8 @@ import sys
 
 from source_scope import parse_scope, source_files
 
+from configuration import load
+
 from check_composition import MODIFIERS, skip_annotation, tokens
 from check_dependency_injection import pairs
 from check_fqn import headers
@@ -581,7 +583,18 @@ class Model:
                     yield from nested(Type(child.name), seen)
 
 
+def stateful_type_for(root, path, config, module_configs):
+    entry = module_configs.get(path.relative_to(root).parts[0], config) if module_configs else config
+    value = entry.get('statefulType') if entry else None
+    return value if isinstance(value, str) and value else None
+
+
 def check(root, *, module=None):
+    config = load(root, module=module) if (root / 'android-tooling.json').is_file() else None
+    module_configs = {
+        name: load(root, module=name)
+        for name in config.get('modules', {})
+    } if config and module is None else {}
     sources = []
     for path in source_files(root, module):
         source_set = path.relative_to(root).parts[2].lower()
@@ -597,7 +610,8 @@ def check(root, *, module=None):
     errors = []
     for owner in model.declarations.values():
         hidden = 'private' in owner.modifiers or any('private' in parent.modifiers and owner.name.startswith(parent.name + '.') for parent in model.declarations.values())
-        if owner.value or hidden:
+        stateful_type = stateful_type_for(root, owner.source.path, config, module_configs)
+        if owner.value or hidden or owner.name == stateful_type:
             continue
         properties = model.inherited(owner)
         typed = [(origin, prop, model.property_type(origin, prop)) for origin, prop in properties.values()]

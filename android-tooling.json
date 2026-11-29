@@ -9,7 +9,8 @@
     "rewrite": {
       "namespace": "com.zoffl.mybot.app",
       "uiPackage": "com.zoffl.mybot.app.ui",
-      "resultType": "com.zoffl.mybot.app.util.Result"
+      "resultType": "com.zoffl.mybot.app.util.Result",
+      "statefulType": "com.zoffl.mybot.app.util.Stateful"
     }
   },
   "coveragePackage": "com/zoffl/mybot/**",
