@@ -8,16 +8,22 @@ import com.zoffl.mybot.app.util.flatMap
 import com.zoffl.mybot.app.util.getOrElse
 import com.zoffl.mybot.app.util.map
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
@@ -26,10 +32,11 @@ import kotlinx.serialization.SerializationException
 
 private val RPC_TIMEOUT = BuildConfig.PI_RPC_TIMEOUT_SECONDS.seconds
 
-data class PiSessionsSnapshot(
-    val sessionsByDirectory: Map<String, PiSessionState> = emptyMap(),
-    val connectionError: String? = null,
-)
+sealed interface PiSessionEvent {
+    data class Ready(val session: PiSessionState) : PiSessionEvent
+    data class OpenFailed(val error: String) : PiSessionEvent
+    data class Disconnected(val error: String, val session: PiSessionState? = null) : PiSessionEvent
+}
 
 data class PiSessionState(
     val sessionId: String,
@@ -69,6 +76,7 @@ private enum class PiRpcCommandType {
     @SerialName("get_state") GetState,
     @SerialName("prompt") Prompt,
     @SerialName("cancel_prompt") CancelPrompt,
+    @SerialName("close_session") CloseSession,
 }
 
 @Serializable
@@ -165,33 +173,30 @@ private data class RawSession(
 
 private data class GatewaySessions(
     val sessions: Map<String, RawSession> = emptyMap(),
+    val observers: Map<String, Int> = emptyMap(),
+    val openedDirectories: Set<String> = emptySet(),
     val connectionError: String? = null,
 )
 
 class PiGateway(private val process: PiHostProcess, private val dispatchers: AppDispatchers) {
     private val pending = MutableStateFlow(PendingRpcRequests())
     private val sessions = MutableStateFlow(GatewaySessions())
-    val updates: Flow<PiSessionsSnapshot> = sessions.map { it.toSnapshot() }
+    private val directoryLocks = ConcurrentHashMap<String, Mutex>()
 
     init {
         CoroutineScope(dispatchers.io).launch { readHostMessages() }
     }
 
-    suspend fun openSession(workingDirectory: String): Result<PiSessionState, String> {
-        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, workingDirectory)
-        val raw = sendAndAwaitReply(command)
-            .flatMap { decodeReply<PiWireSessionState>(it) }
-            .map { it.toRaw() }
-            .getOrElse { return Result.Failure(it) }
-        sessions.update { current ->
-            if (workingDirectory in current.sessions) {
-                current
-            } else {
-                val initial = if (current.connectionError == null) raw else raw.withoutActivePrompt()
-                current.copy(sessions = current.sessions + (workingDirectory to initial))
+    fun observeSession(workingDirectory: String): Flow<PiSessionEvent> = flow {
+        registerObserver(workingDirectory)
+        try {
+            val openResult = ensureSessionOpen(workingDirectory)
+            emitAll(sessionEvents(workingDirectory, openResult))
+        } finally {
+            withContext(NonCancellable) {
+                unregisterObserver(workingDirectory)
             }
         }
-        return Result.Success(raw.toSnapshot())
     }
 
     suspend fun startPrompt(workingDirectory: String, message: String): Result<String, String> {
@@ -203,6 +208,62 @@ class PiGateway(private val process: PiHostProcess, private val dispatchers: App
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, workingDirectory, promptId = promptId)
         return sendAndAwaitReply(command).flatMap { decodeReply<Unit>(it) }
     }
+
+    private fun registerObserver(workingDirectory: String) {
+        sessions.update { it.withObserver(workingDirectory) }
+    }
+
+    private suspend fun ensureSessionOpen(workingDirectory: String): Result<Unit, String> =
+        withDirectoryLock(workingDirectory) {
+            val current = sessions.value
+            when {
+                current.connectionError != null -> Result.Failure(current.connectionError)
+                workingDirectory in current.sessions -> Result.Success(Unit)
+                else -> process.awaitReady().flatMap { openSession(workingDirectory) }
+            }
+        }
+
+    private fun sessionEvents(
+        workingDirectory: String,
+        openResult: Result<Unit, String>,
+    ): Flow<PiSessionEvent> = sessions
+        .mapNotNull { it.toSessionEvent(workingDirectory, openResult) }
+        .distinctUntilChanged()
+
+    private suspend fun openSession(workingDirectory: String): Result<Unit, String> {
+        sessions.update { current ->
+            current.copy(openedDirectories = current.openedDirectories + workingDirectory)
+        }
+        val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, workingDirectory)
+        val raw = sendAndAwaitReply(command)
+            .flatMap { decodeReply<PiWireSessionState>(it) }
+            .map { it.toRaw() }
+            .getOrElse { return Result.Failure(it) }
+        sessions.update { it.withInitialSession(workingDirectory, raw) }
+        return Result.Success(Unit)
+    }
+
+    private suspend fun unregisterObserver(workingDirectory: String) {
+        withDirectoryLock(workingDirectory) {
+            val previous = sessions.getAndUpdate { it.withoutObserver(workingDirectory) }
+            if (shouldCloseSession(previous, workingDirectory)) {
+                closeSession(workingDirectory)
+            }
+        }
+    }
+
+    private fun shouldCloseSession(previous: GatewaySessions, workingDirectory: String): Boolean {
+        val wasLastObserver = (previous.observers[workingDirectory] ?: 0) == 1
+        val hadHostSession = workingDirectory in previous.openedDirectories || workingDirectory in previous.sessions
+        return wasLastObserver && hadHostSession && sessions.value.connectionError == null
+    }
+
+    private suspend fun closeSession(workingDirectory: String) {
+        sendAndAwaitReply(PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CloseSession, workingDirectory))
+    }
+
+    private suspend inline fun <T> withDirectoryLock(workingDirectory: String, action: () -> T): T =
+        directoryLocks.computeIfAbsent(workingDirectory) { Mutex() }.withLock { action() }
 
     private suspend fun sendAndAwaitReply(command: PiRpcCommand): Result<String, String> {
         process.awaitReady().getOrElse { return Result.Failure(it) }
@@ -277,14 +338,18 @@ class PiGateway(private val process: PiHostProcess, private val dispatchers: App
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
                 sessions.update { current ->
-                    current.copy(sessions = current.sessions + (update.cwd to update.data.toRaw()))
+                    if ((current.observers[update.cwd] ?: 0) == 0) {
+                        current
+                    } else {
+                        current.copy(sessions = current.sessions + (update.cwd to update.data.toRaw()))
+                    }
                 }
             }
             PiRpcMessageType.Message -> {
                 val update = appJson.decodeFromString<PiMessageUpdate>(line)
                 sessions.update { current ->
                     val session = current.sessions[update.cwd]
-                    if (session == null || update.sessionId != session.sessionId || !session.isBusy) {
+                    if ((current.observers[update.cwd] ?: 0) == 0 || session == null || update.sessionId != session.sessionId || !session.isBusy) {
                         current
                     } else {
                         current.copy(
@@ -361,7 +426,42 @@ private fun RawSession.toSnapshot(): PiSessionState = PiSessionState(
 private fun RawSession.withoutActivePrompt(): RawSession =
     copy(isBusy = false, prompt = prompt as? PiPromptState.Finished)
 
-private fun GatewaySessions.toSnapshot(): PiSessionsSnapshot = PiSessionsSnapshot(
-    sessionsByDirectory = sessions.mapValues { (_, session) -> session.toSnapshot() },
-    connectionError = connectionError,
-)
+private fun GatewaySessions.withObserver(workingDirectory: String): GatewaySessions {
+    val count = observers[workingDirectory] ?: 0
+    return copy(observers = observers + (workingDirectory to (count + 1)))
+}
+
+private fun GatewaySessions.withoutObserver(workingDirectory: String): GatewaySessions {
+    val count = observers[workingDirectory] ?: 0
+    return if (count <= 1) {
+        copy(
+            observers = observers - workingDirectory,
+            sessions = sessions - workingDirectory,
+            openedDirectories = openedDirectories - workingDirectory,
+        )
+    } else {
+        copy(observers = observers + (workingDirectory to (count - 1)))
+    }
+}
+
+private fun GatewaySessions.withInitialSession(
+    workingDirectory: String,
+    raw: RawSession,
+): GatewaySessions {
+    if ((observers[workingDirectory] ?: 0) == 0 || workingDirectory in sessions) return this
+    val initial = if (connectionError == null) raw else raw.withoutActivePrompt()
+    return copy(sessions = sessions + (workingDirectory to initial))
+}
+
+private fun GatewaySessions.toSessionEvent(
+    workingDirectory: String,
+    openResult: Result<Unit, String>,
+): PiSessionEvent? {
+    val session = sessions[workingDirectory]?.toSnapshot()
+    return when {
+        connectionError != null -> PiSessionEvent.Disconnected(connectionError, session)
+        session != null -> PiSessionEvent.Ready(session)
+        openResult is Result.Failure -> PiSessionEvent.OpenFailed(openResult.error)
+        else -> null
+    }
+}

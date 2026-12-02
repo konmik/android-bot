@@ -3,8 +3,7 @@ package com.zoffl.mybot.app.di
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.gateway.pi.PiGateway
 import com.zoffl.mybot.app.gateway.pi.PiHostProcess
-import com.zoffl.mybot.app.stateful.ChatSessionRegistry
-import com.zoffl.mybot.app.stateful.PiSessionStore
+import com.zoffl.mybot.app.stateful.ChatSessionRepository
 import com.zoffl.mybot.app.stateful.ProjectStore
 import com.zoffl.mybot.app.ui.chat.ChatViewModel
 import com.zoffl.mybot.app.ui.projects.ProjectsViewModel
@@ -19,8 +18,7 @@ fun appModule() = module {
     singleOf(::ProjectStore)
     singleOf(::PiHostProcess)
     singleOf(::PiGateway)
-    singleOf(::PiSessionStore)
-    singleOf(::ChatSessionRegistry)
+    singleOf(::ChatSessionRepository)
     viewModelOf(::ProjectsViewModel)
     viewModelOf(::ChatViewModel)
 }

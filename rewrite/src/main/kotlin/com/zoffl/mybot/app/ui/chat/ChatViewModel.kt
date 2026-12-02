@@ -7,7 +7,7 @@ import com.zoffl.mybot.app.gateway.pi.PiMessage
 import com.zoffl.mybot.app.gateway.pi.PiMessageRole
 import com.zoffl.mybot.app.gateway.pi.PiPromptState
 import com.zoffl.mybot.app.gateway.pi.PiSessionState
-import com.zoffl.mybot.app.stateful.ChatSessionRegistry
+import com.zoffl.mybot.app.stateful.ChatSessionRepository
 import com.zoffl.mybot.app.stateful.ChatSessionState
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
@@ -46,10 +46,10 @@ sealed interface ChatState {
 }
 
 class ChatViewModel(
-    sessionRegistry: ChatSessionRegistry,
+    sessionRepository: ChatSessionRepository,
     savedState: SavedStateHandle,
 ) : ViewModel() {
-    private val session = sessionRegistry.getOrCreate(savedState.get<String>(CHAT_PROJECT_KEY)!!)
+    private val session = sessionRepository.getOrCreate(savedState.get<String>(CHAT_PROJECT_KEY)!!)
     private val stateful: Stateful<ChatState> = stateful(
         scope = viewModelScope,
         initial = toChatState(session.state.value),

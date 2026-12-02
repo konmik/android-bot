@@ -12,24 +12,45 @@ import { parentPort, workerData } from "node:worker_threads";
 async function run() {
   let prompt;
   let abort;
-  const session = {
-    sessionId: "session-a",
-    isIdle: true,
-    messages: [],
-    agent: { state: {} },
-    sessionManager: { getSessionName: mock.fn() },
-    subscribe: mock.fn(),
-    prompt: mock.fn(() => {
-      prompt = Promise.withResolvers();
-      parentPort.postMessage("prompt started");
-      return prompt.promise;
-    }),
-    abort: mock.fn(() => {
-      abort = Promise.withResolvers();
-      return abort.promise;
-    }),
-    dispose: mock.fn(),
-  };
+  let nextSnapshotError;
+  const sessions = [];
+
+  function createSession() {
+    const unsubscribe = mock.fn();
+    const record = { listener: undefined, unsubscribe, session: undefined };
+    const session = {
+      sessionId: "session-" + (sessions.length + 1),
+      isIdle: true,
+      messages: [],
+      agent: { state: {} },
+      sessionManager: {
+        getSessionName: mock.fn(() => {
+          if (nextSnapshotError !== undefined) {
+            const message = nextSnapshotError;
+            nextSnapshotError = undefined;
+            throw new Error(message);
+          }
+        }),
+      },
+      subscribe: mock.fn(listener => {
+        record.listener = listener;
+        return unsubscribe;
+      }),
+      prompt: mock.fn(() => {
+        prompt = Promise.withResolvers();
+        parentPort.postMessage("prompt started");
+        return prompt.promise;
+      }),
+      abort: mock.fn(() => {
+        abort = Promise.withResolvers();
+        return abort.promise;
+      }),
+      dispose: mock.fn(),
+    };
+    record.session = session;
+    sessions.push(record);
+    return { session };
+  }
 
   const mockUrl = "data:text/javascript,";
   const hooks = registerHooks({
@@ -40,19 +61,29 @@ async function run() {
   });
   mock.module(mockUrl, { exports: {
     createAgentSessionServices: mock.fn(),
-    createAgentSessionFromServices: mock.fn(() => ({ session })),
+    createAgentSessionFromServices: mock.fn(createSession),
     SessionManager: { list: mock.fn(() => []), create: mock.fn() },
     SettingsManager: { inMemory: mock.fn() },
   } });
-  parentPort.on("message", ({ operation, error }) => {
+  parentPort.on("message", ({ operation, error, index, event }) => {
     if (operation === "snapshot") {
-      session.sessionManager.getSessionName.mock.mockImplementationOnce(() => { throw new Error(error); });
+      nextSnapshotError = error;
+      parentPort.postMessage(operation);
+    } else if (operation === "emit") {
+      sessions.at(index ?? -1)?.listener?.(event);
+      parentPort.postMessage(operation);
+    } else if (operation === "stats") {
+      parentPort.postMessage(sessions.map(item => ({
+        sessionId: item.session.sessionId,
+        unsubscribeCalls: item.unsubscribe.mock.callCount(),
+        disposeCalls: item.session.dispose.mock.callCount(),
+      })));
     } else {
       const pending = operation === "prompt" ? prompt : abort;
       if (error === undefined) pending.resolve();
       else pending.reject(new Error(error));
+      parentPort.postMessage(operation);
     }
-    parentPort.postMessage(operation);
   });
   await import(workerData);
   hooks.deregister();
@@ -83,6 +114,16 @@ function startHost(t) {
       const received = once(worker, "message");
       worker.postMessage({ operation, error });
       assert.deepEqual(await received, [operation]);
+    },
+    emit: async (index, event) => {
+      const received = once(worker, "message");
+      worker.postMessage({ operation: "emit", index, event });
+      assert.deepEqual(await received, ["emit"]);
+    },
+    stats: async () => {
+      const received = once(worker, "message");
+      worker.postMessage({ operation: "stats" });
+      return (await received)[0];
     },
   };
 }
@@ -186,4 +227,71 @@ test("rewrite Pi host releases the prompt reservation if admission fails", async
   assert.deepEqual(await host.read(), { type: "response", id: "prompt", success: false, error: "Session snapshot failed" });
   host.send({ id: "probe", type: "get_state", cwd });
   assert.equal((await host.read()).data.busy, false);
+});
+
+test("rewrite Pi host closes an idle session, suppresses later events, and reopens fresh", async t => {
+  const host = startHost(t);
+  const cwd = "/projects/a/chat";
+  await host.read();
+
+  host.send({ id: "open", type: "get_state", cwd });
+  const opened = await host.read();
+  assert.equal(opened.type, "response");
+  assert.equal(opened.id, "open");
+  assert.equal(opened.success, true);
+  assert.equal(opened.data.sessionId, "session-1");
+
+  host.send({ id: "close", type: "close_session", cwd });
+  assert.deepEqual(await host.read(), { type: "response", id: "close", success: true, data: {} });
+  assert.deepEqual(await host.stats(), [
+    { sessionId: "session-1", unsubscribeCalls: 1, disposeCalls: 1 },
+  ]);
+
+  await host.emit(0, { type: "message_update", message: { role: "assistant", content: "late" } });
+  await host.emit(0, { type: "compaction_end" });
+
+  host.send({ id: "reopen", type: "get_state", cwd });
+  const reopened = await host.read();
+  assert.equal(reopened.type, "response");
+  assert.equal(reopened.id, "reopen");
+  assert.equal(reopened.success, true);
+  assert.equal(reopened.data.sessionId, "session-2");
+  assert.deepEqual(await host.stats(), [
+    { sessionId: "session-1", unsubscribeCalls: 1, disposeCalls: 1 },
+    { sessionId: "session-2", unsubscribeCalls: 0, disposeCalls: 0 },
+  ]);
+});
+
+test("rewrite Pi host closes an unopened directory without error or dispose", async t => {
+  const host = startHost(t);
+  await host.read();
+
+  host.send({ id: "close", type: "close_session", cwd: "/projects/unopened/chat" });
+  assert.deepEqual(await host.read(), { type: "response", id: "close", success: true, data: {} });
+  assert.deepEqual(await host.stats(), []);
+});
+
+test("rewrite Pi host skips closing while a prompt is active and disposes once finished", async t => {
+  const host = startHost(t);
+  const cwd = "/projects/a/chat";
+  await host.read();
+  await submit(host, "first", cwd);
+
+  host.send({ id: "close-busy", type: "close_session", cwd });
+  assert.deepEqual(await host.read(), { type: "response", id: "close-busy", success: true, data: {} });
+  assert.deepEqual(await host.stats(), [
+    { sessionId: "session-1", unsubscribeCalls: 0, disposeCalls: 0 },
+  ]);
+
+  await host.signal("prompt");
+  const finished = await host.read();
+  assert.equal(finished.type, "session");
+  assert.equal(finished.data.busy, false);
+  assert.deepEqual(finished.data.prompt, { type: "finished", id: "first" });
+
+  host.send({ id: "close-idle", type: "close_session", cwd });
+  assert.deepEqual(await host.read(), { type: "response", id: "close-idle", success: true, data: {} });
+  assert.deepEqual(await host.stats(), [
+    { sessionId: "session-1", unsubscribeCalls: 1, disposeCalls: 1 },
+  ]);
 });

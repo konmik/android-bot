@@ -17,9 +17,27 @@ async function openSession(cwd) {
     services,
     sessionManager,
   });
-  const entry = { cwd, session, activePrompt: undefined, finishedPrompt: undefined };
-  session.subscribe(event => updateSession(entry, event));
+  const entry = {
+    cwd,
+    session,
+    activePrompt: undefined,
+    finishedPrompt: undefined,
+    closed: false,
+    unsubscribe: undefined,
+  };
+  entry.unsubscribe = session.subscribe(event => updateSession(entry, event));
   return entry;
+}
+
+async function closeSession(sessions, cwd) {
+  const opening = sessions.get(cwd);
+  if (!opening) return;
+  const entry = await opening.catch(() => undefined);
+  if (!entry || sessions.get(cwd) !== opening || entry.activePrompt || !entry.session.isIdle) return;
+  sessions.delete(cwd);
+  entry.closed = true;
+  entry.unsubscribe?.();
+  entry.session.dispose();
 }
 
 function getSession(sessions, cwd) {
@@ -76,6 +94,7 @@ function publishSession(entry) {
 }
 
 function updateSession(entry, event) {
+  if (entry.closed) return;
   const active = entry.activePrompt;
   if (event.type === "message_update") {
     send({ type: "message", cwd: entry.cwd, sessionId: entry.session.sessionId, message: messageSnapshot(event.message) });
@@ -150,7 +169,9 @@ async function handleLine(sessions, line) {
     id = command?.id;
     if (typeof id !== "string") return;
     const { type, cwd, message, promptId } = command;
-    if (type !== "get_state" && type !== "prompt" && type !== "cancel_prompt") throw new Error("Unknown Pi command.");
+    if (type !== "get_state" && type !== "prompt" && type !== "cancel_prompt" && type !== "close_session") {
+      throw new Error("Unknown Pi command.");
+    }
     if (typeof cwd !== "string" || !cwd.startsWith("/projects/")) {
       throw new Error("Invalid chat working directory.");
     }
@@ -164,6 +185,11 @@ async function handleLine(sessions, line) {
       if (typeof promptId !== "string" || !promptId) throw new Error("Invalid Pi prompt ID.");
       const entry = await sessions.get(cwd);
       if (entry) await cancelPrompt(entry, promptId);
+      respond({ id, success: true, data: {} });
+      return;
+    }
+    if (type === "close_session") {
+      await closeSession(sessions, cwd);
       respond({ id, success: true, data: {} });
       return;
     }
