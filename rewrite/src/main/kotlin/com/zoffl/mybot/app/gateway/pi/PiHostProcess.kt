@@ -141,11 +141,7 @@ class PiHostProcess(
                 process.inputStream.bufferedReader().use { stdout ->
                     while (true) {
                         val line = runInterruptible { stdout.readLine() } ?: break
-                        if (status.value == PiHostProcessState.Starting && isReadyMessage(line)) {
-                            status.compareAndSet(PiHostProcessState.Starting, PiHostProcessState.Ready)
-                        } else {
-                            incoming.send(line)
-                        }
+                        handleStdoutLine(line)
                     }
                 }
                 if (process.isAlive && failStartup("Pi closed its output before it was ready.")) {
@@ -164,6 +160,14 @@ class PiHostProcess(
                 writer.cancel()
                 reader.cancel()
             }
+        }
+    }
+
+    private suspend fun handleStdoutLine(line: String) {
+        if (status.value == PiHostProcessState.Starting && isReadyMessage(line)) {
+            status.compareAndSet(PiHostProcessState.Starting, PiHostProcessState.Ready)
+        } else {
+            incoming.send(line)
         }
     }
 }
