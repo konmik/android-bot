@@ -107,6 +107,22 @@ tasks.matching { it.name == "check" || it.name.startsWith("lint") }.configureEac
     dependsOn(checkSourceNames, checkComponentArchitecture)
 }
 
+extra["sourceCheckModule"] = rootProject.relativePath(projectDir)
+apply(from = rootProject.file("android-tooling/gradle/source-checks.gradle"))
+
+val sourceCheckTasks = extra["sourceCheckTasks"] as List<*>
+
+tasks.register("checkAll") {
+    group = "verification"
+    description = "Runs the rewrite app's source checks, inspections, lint, and tests."
+    dependsOn(sourceCheckTasks)
+    dependsOn(
+        "check",
+        "lintRelease",
+        "connectedDebugAndroidTest",
+    )
+}
+
 android {
     sourceSets.getByName("main") {
         assets.directories.add(runtimeAssets.get().asFile.absolutePath)
