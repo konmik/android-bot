@@ -337,6 +337,91 @@ class ChatSessionTest {
         collector.cancelAndJoin()
     }
 
+    @Test
+    fun commandsCaptureThrownGatewayExceptionsAndIgnoreStateUpdateWhenNotReady() = runTest {
+        val env = environment(this)
+        env.events.value = PiSessionEvent.OpenFailed("Opening failed")
+        coEvery { env.gateway.startPrompt(directory, "Hello") } throws IllegalStateException("Host broken")
+        val session = env.repository.getOrCreate("example")
+        val collector = collectState(session)
+        runCurrent()
+
+        assertEquals(Result.Failure("Host broken"), session.submitPrompt("Hello"))
+        runCurrent()
+        assertEquals(ChatSessionState.OpenFailed("Opening failed"), session.state.value)
+
+        env.events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        runCurrent()
+        coEvery { env.gateway.startPrompt(directory, "Fallback") } throws IllegalStateException()
+        assertEquals(Result.Failure("Could not send the message."), session.submitPrompt("Fallback"))
+        runCurrent()
+        assertEquals("Could not send the message.", (session.state.value as ChatSessionState.Ready).commandError)
+        collector.cancelAndJoin()
+    }
+
+    @Test
+    fun keepAliveWaitsPastPrePromptSnapshotAndReleasesOnDisconnectOrOpenFailed() = runTest {
+        val env = environment(this)
+        val idle = PiSessionState("session")
+        val busy = idle.copy(isBusy = true, prompt = PiPromptState.Running("p1"))
+        env.events.value = PiSessionEvent.Ready(idle)
+        coEvery { env.gateway.startPrompt(directory, "Deferred") } returns Result.Success("p1")
+        val session = env.repository.getOrCreate("example")
+        val uiObserver = collectState(session)
+        runCurrent()
+
+        assertEquals(Result.Success("p1"), session.submitPrompt("Deferred"))
+        runCurrent()
+        uiObserver.cancelAndJoin()
+        runCurrent()
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(1, env.metrics.activeObservers)
+
+        env.events.value = PiSessionEvent.Ready(busy)
+        runCurrent()
+        env.events.value = PiSessionEvent.Disconnected("Lost host", busy)
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, env.metrics.activeObservers)
+
+        val secondIdle = PiSessionState("session-2")
+        env.events.value = PiSessionEvent.Ready(secondIdle)
+        coEvery { env.gateway.startPrompt(directory, "FailOpen") } coAnswers {
+            env.events.value = PiSessionEvent.Ready(secondIdle.copy(isBusy = true, prompt = PiPromptState.Running("p2")))
+            Result.Success("p2")
+        }
+        val second = env.repository.getOrCreate("example")
+        val secondObserver = collectState(second)
+        runCurrent()
+        assertEquals(Result.Success("p2"), second.submitPrompt("FailOpen"))
+        runCurrent()
+        secondObserver.cancelAndJoin()
+        runCurrent()
+        env.events.value = PiSessionEvent.OpenFailed("Session closed")
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, env.metrics.activeObservers)
+
+        env.events.value = null
+        coEvery { env.gateway.startPrompt(directory, "Early") } returns Result.Success("p3")
+        val loadingSession = env.repository.getOrCreate("example")
+        assertEquals(ChatSessionState.Loading, loadingSession.state.value)
+        assertEquals(Result.Success("p3"), loadingSession.submitPrompt("Early"))
+        runCurrent()
+        advanceTimeBy(120_000)
+        runCurrent()
+        assertEquals(1, env.metrics.activeObservers)
+
+        env.events.value = PiSessionEvent.Ready(PiSessionState("session-3"))
+        runCurrent()
+        advanceTimeBy(60_000)
+        runCurrent()
+        assertEquals(0, env.metrics.activeObservers)
+    }
+
     private fun TestScope.collectState(session: ChatSession): Job =
         backgroundScope.launch { session.state.collect {} }
 
