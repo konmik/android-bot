@@ -125,7 +125,7 @@ class ChatSessionRepository(
 }
 
 class ChatSession(
-    private val project: String,
+    project: String,
     private val gateway: PiGateway,
     private val scope: CoroutineScope,
     onCollectorDelta: (Int) -> Unit = {},

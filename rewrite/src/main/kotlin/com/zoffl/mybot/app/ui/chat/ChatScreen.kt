@@ -65,11 +65,14 @@ private enum class SubmittedDraftResolution {
 private fun resolveSubmittedDraft(
     submitted: SubmittedDraft,
     outcome: ChatPromptOutcome,
-): SubmittedDraftResolution = when {
-    outcome is ChatPromptOutcome.Disconnected -> SubmittedDraftResolution.Restore
-    outcome is ChatPromptOutcome.Finished && outcome.promptId == submitted.promptId ->
-        if (outcome.failed) SubmittedDraftResolution.Restore else SubmittedDraftResolution.Clear
-    else -> SubmittedDraftResolution.Keep
+): SubmittedDraftResolution = when (outcome) {
+    ChatPromptOutcome.Disconnected -> SubmittedDraftResolution.Restore
+    is ChatPromptOutcome.Finished -> when {
+        outcome.promptId != submitted.promptId -> SubmittedDraftResolution.Keep
+        outcome.failed -> SubmittedDraftResolution.Restore
+        else -> SubmittedDraftResolution.Clear
+    }
+    ChatPromptOutcome.Pending -> SubmittedDraftResolution.Keep
 }
 
 @Composable
