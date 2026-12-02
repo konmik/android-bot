@@ -32,6 +32,7 @@ const val LINUX_HOME_RELATIVE_PATH = "linux/data/home"
 const val PROOT_PROJECTS_PATH = "/projects"
 
 private const val PERMISSION_BITS = 0x1ff
+private val UNSAFE_PATH_SEGMENTS = setOf("", ".", "..")
 
 @Serializable
 private data class RuntimeManifest(
@@ -137,22 +138,30 @@ class PiRuntimeInstaller(
             return Result.Failure("Invalid Pi runtime entries.")
         }
         for (entry in entries) {
-            val path = entry.path
-            if ('\\' in path || path.split('/').any { it.isEmpty() || it == "." || it == ".." }) {
-                return Result.Failure("Unsafe Pi runtime path.")
-            }
-            val parent = path.substringBeforeLast('/', "")
-            if (parent.isNotEmpty() && byPath[parent] !is RuntimeEntry.Directory) {
-                return Result.Failure("A Pi runtime entry has an invalid parent directory.")
-            }
-            if (entry is RuntimeEntry.Link) {
-                val target = Path.of(entry.target)
-                if (target.isAbsolute || Path.of(path).resolveSibling(target).normalize().startsWith("..")) {
-                    return Result.Failure("A Pi runtime link points outside the installation.")
-                }
-            }
+            validateEntry(entry, byPath)?.let { return Result.Failure(it) }
         }
         return Result.Success(entries)
+    }
+
+    private fun validateEntry(entry: RuntimeEntry, byPath: Map<String, RuntimeEntry>): String? = when {
+        isUnsafePath(entry.path) -> "Unsafe Pi runtime path."
+        hasInvalidParent(entry.path, byPath) -> "A Pi runtime entry has an invalid parent directory."
+        entry is RuntimeEntry.Link && linkEscapesInstallation(entry.path, entry.target) ->
+            "A Pi runtime link points outside the installation."
+        else -> null
+    }
+
+    private fun isUnsafePath(path: String): Boolean =
+        '\\' in path || path.split('/').any { it in UNSAFE_PATH_SEGMENTS }
+
+    private fun hasInvalidParent(path: String, byPath: Map<String, RuntimeEntry>): Boolean {
+        val parent = path.substringBeforeLast('/', "")
+        return parent.isNotEmpty() && byPath[parent] !is RuntimeEntry.Directory
+    }
+
+    private fun linkEscapesInstallation(path: String, target: String): Boolean {
+        val resolved = Path.of(target)
+        return resolved.isAbsolute || Path.of(path).resolveSibling(resolved).normalize().startsWith("..")
     }
 
     private fun extract(archive: RuntimeArchive, entries: List<RuntimeEntry>, stage: Path): Result<Unit, String> {
@@ -181,14 +190,7 @@ class PiRuntimeInstaller(
         val remaining = files.associateByTo(mutableMapOf()) { it.path }
         DigestInputStream(app.assets.open(archive.assetPath), digest).use { input ->
             ZipInputStream(input.buffered()).use { zip ->
-                while (true) {
-                    val item = zip.nextEntry ?: break
-                    val entry = remaining.remove(item.name)
-                        ?: return Result.Failure("Unexpected Pi runtime file.")
-                    val bytes = Files.newOutputStream(stage.resolve(entry.path)).use { zip.copyTo(it) }
-                    if (bytes != entry.size) return Result.Failure("Incomplete Pi runtime file.")
-                    zip.closeEntry()
-                }
+                extractZipEntries(zip, remaining, stage).getOrElse { return Result.Failure(it) }
                 input.copyTo(OutputStream.nullOutputStream())
             }
         }
@@ -196,6 +198,20 @@ class PiRuntimeInstaller(
             return Result.Failure("The Pi runtime archive is damaged.")
         }
         return Result.Success(Unit)
+    }
+
+    private fun extractZipEntries(
+        zip: ZipInputStream,
+        remaining: MutableMap<String, RuntimeEntry.RegularFile>,
+        stage: Path,
+    ): Result<Unit, String> {
+        while (true) {
+            val item = zip.nextEntry ?: return Result.Success(Unit)
+            val entry = remaining.remove(item.name) ?: return Result.Failure("Unexpected Pi runtime file.")
+            val bytes = Files.newOutputStream(stage.resolve(entry.path)).use { zip.copyTo(it) }
+            if (bytes != entry.size) return Result.Failure("Incomplete Pi runtime file.")
+            zip.closeEntry()
+        }
     }
 
     private fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
