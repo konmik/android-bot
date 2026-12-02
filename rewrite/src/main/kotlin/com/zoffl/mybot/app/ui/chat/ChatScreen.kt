@@ -148,19 +148,8 @@ private fun ChatTranscript(state: ChatTranscriptState, modifier: Modifier) {
 @Composable
 private fun ChatMessage(message: PiMessage) {
     val fromUser = message.role == PiMessageRole.User
-    val title = when (val role = message.role) {
-        PiMessageRole.User -> stringResource(R.string.chat_you)
-        PiMessageRole.Assistant -> stringResource(R.string.chat_pi)
-        is PiMessageRole.ToolResult -> role.toolName ?: stringResource(R.string.chat_tool)
-        PiMessageRole.System, PiMessageRole.Other -> null
-    }
-    val lines = message.parts.map { part ->
-        when (part) {
-            is PiMessagePart.Text -> part.text
-            is PiMessagePart.ToolCall -> stringResource(R.string.chat_tool_call, part.name)
-            PiMessagePart.Image -> stringResource(R.string.chat_image)
-        }
-    }
+    val title = messageTitle(message.role)
+    val lines = message.parts.map { messagePartText(it) }
     Box(Modifier.fillMaxWidth(), contentAlignment = if (fromUser) Alignment.CenterEnd else Alignment.CenterStart) {
         Surface(
             modifier = Modifier.widthIn(max = 520.dp),
@@ -180,6 +169,21 @@ private fun ChatMessage(message: PiMessage) {
             }
         }
     }
+}
+
+@Composable
+private fun messageTitle(role: PiMessageRole): String? = when (role) {
+    PiMessageRole.User -> stringResource(R.string.chat_you)
+    PiMessageRole.Assistant -> stringResource(R.string.chat_pi)
+    is PiMessageRole.ToolResult -> role.toolName ?: stringResource(R.string.chat_tool)
+    PiMessageRole.System, PiMessageRole.Other -> null
+}
+
+@Composable
+private fun messagePartText(part: PiMessagePart): String = when (part) {
+    is PiMessagePart.Text -> part.text
+    is PiMessagePart.ToolCall -> stringResource(R.string.chat_tool_call, part.name)
+    PiMessagePart.Image -> stringResource(R.string.chat_image)
 }
 
 @Composable
