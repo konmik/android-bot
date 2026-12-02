@@ -545,6 +545,86 @@ class PiGatewayTest {
         assertEquals(listOf(PiSessionEvent.Disconnected(error = error, session = null)), observerC.events)
     }
 
+    @Test
+    fun decodesAllWireMessageRolesPartsAndErrors() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val observer = observe(pipe, directory)
+        runCurrent()
+        val request = pipe.takeGetState(directory)
+        val rawReply = """
+            {
+              "type": "response",
+              "id": "${request.id}",
+              "success": true,
+              "data": {
+                "sessionId": "s1",
+                "messages": [
+                  {
+                    "role": "user",
+                    "content": [
+                      {"type": "text", "text": "hello"},
+                      {"type": "text", "text": "   "},
+                      {"type": "text"},
+                      {"type": "toolCall", "name": "bash"},
+                      {"type": "toolCall"},
+                      {"type": "image"},
+                      {"type": "unknown"}
+                    ],
+                    "errorMessage": "   "
+                  },
+                  {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "reply"}],
+                    "errorMessage": "rate limited"
+                  },
+                  {
+                    "role": "system",
+                    "content": []
+                  },
+                  {
+                    "role": "toolResult",
+                    "toolName": "bash",
+                    "content": [{"type": "text", "text": "ok"}]
+                  },
+                  {
+                    "role": "custom",
+                    "content": []
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        pipe.incoming.trySend(rawReply).getOrThrow()
+        runCurrent()
+
+        val expected = PiSessionState(
+            sessionId = "s1",
+            messages = listOf(
+                PiMessage(
+                    role = PiMessageRole.User,
+                    parts = listOf(
+                        PiMessagePart.Text("hello"),
+                        PiMessagePart.ToolCall("bash"),
+                        PiMessagePart.Image,
+                    ),
+                    errorMessage = null,
+                ),
+                PiMessage(
+                    role = PiMessageRole.Assistant,
+                    parts = listOf(PiMessagePart.Text("reply")),
+                    errorMessage = "rate limited",
+                ),
+                PiMessage(role = PiMessageRole.System, parts = emptyList()),
+                PiMessage(
+                    role = PiMessageRole.ToolResult("bash"),
+                    parts = listOf(PiMessagePart.Text("ok")),
+                ),
+                PiMessage(role = PiMessageRole.Other, parts = emptyList()),
+            ),
+        )
+        assertEquals(PiSessionEvent.Ready(expected), observer.latest)
+    }
+
     private fun TestScope.observe(pipe: Pipe, directory: String): Observation {
         val events = mutableListOf<PiSessionEvent>()
         val job = backgroundScope.launch {

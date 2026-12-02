@@ -397,24 +397,42 @@ private fun PiWirePromptState.toDomain(): PiPromptState = when (this) {
     is PiWirePromptState.Finished -> PiPromptState.Finished(id, error)
 }
 
-private fun PiWireMessage.toDomain(): PiMessage = PiMessage(
-    role = when (role) {
-        "user" -> PiMessageRole.User
-        "assistant" -> PiMessageRole.Assistant
-        "system" -> PiMessageRole.System
-        "toolResult" -> PiMessageRole.ToolResult(toolName)
-        else -> PiMessageRole.Other
-    },
-    parts = content.mapNotNull { part ->
-        when (part.type) {
-            "text" -> part.text?.takeUnless { it.isBlank() }?.let(PiMessagePart::Text)
-            "toolCall" -> part.name?.let(PiMessagePart::ToolCall)
-            "image" -> PiMessagePart.Image
-            else -> null
-        }
-    },
-    errorMessage = errorMessage?.takeUnless { it.isBlank() },
+private enum class WirePartKind {
+    Text,
+    ToolCall,
+    Image,
+}
+
+private val WIRE_ROLES: Map<String, PiMessageRole> = mapOf(
+    "user" to PiMessageRole.User,
+    "assistant" to PiMessageRole.Assistant,
+    "system" to PiMessageRole.System,
 )
+
+private val WIRE_PART_KINDS: Map<String, WirePartKind> = mapOf(
+    "text" to WirePartKind.Text,
+    "toolCall" to WirePartKind.ToolCall,
+    "image" to WirePartKind.Image,
+)
+
+private fun PiWireMessage.toDomain(): PiMessage = PiMessage(
+    role = toRole(),
+    parts = content.mapNotNull { it.toDomain() },
+    errorMessage = nonBlank(errorMessage),
+)
+
+private fun PiWireMessageContent.toDomain(): PiMessagePart? = when (WIRE_PART_KINDS[type]) {
+    WirePartKind.Text -> nonBlank(text)?.let(PiMessagePart::Text)
+    WirePartKind.ToolCall -> name?.let(PiMessagePart::ToolCall)
+    WirePartKind.Image -> PiMessagePart.Image
+    null -> null
+}
+
+private fun PiWireMessage.toRole(): PiMessageRole =
+    if (role == "toolResult") PiMessageRole.ToolResult(toolName)
+    else WIRE_ROLES[role] ?: PiMessageRole.Other
+
+private fun nonBlank(value: String?): String? = value?.takeUnless { it.isBlank() }
 
 private fun RawSession.toSnapshot(): PiSessionState = PiSessionState(
     sessionId = sessionId,
