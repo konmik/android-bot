@@ -1,10 +1,9 @@
 package com.zoffl.mybot.app.stateful
 
 import com.zoffl.mybot.app.BuildConfig
+import com.zoffl.mybot.app.gateway.PROOT_PROJECTS_PATH
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.ProjectStorage
-import com.zoffl.mybot.app.gateway.chatWorkingDirectory
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
@@ -41,27 +40,25 @@ sealed interface ChatSessionState {
 }
 
 class ChatSessionRegistry(
-    private val storage: ProjectStorage,
     private val piSessionStore: PiSessionStore,
     private val dispatchers: AppDispatchers,
 ) {
     private val sessions = ConcurrentHashMap<String, ChatSession>()
 
     fun getOrCreate(project: String): ChatSession =
-        sessions.computeIfAbsent(project) { ChatSession(project, storage, piSessionStore, dispatchers) }
+        sessions.computeIfAbsent(project) { ChatSession(project, piSessionStore, dispatchers) }
 }
 
 class ChatSession(
     private val project: String,
-    private val storage: ProjectStorage,
     private val piSessionStore: PiSessionStore,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
     private val stateful: Stateful<ChatSessionState> = stateful(
         scope = scope,
-        initial = deriveChatSessionState(ChatSessionState.Loading, piSessionStore.state.value, chatWorkingDirectory(project)),
-        reduce = { sessions -> deriveChatSessionState(this, sessions, chatWorkingDirectory(project)) },
+        initial = deriveChatSessionState(ChatSessionState.Loading, piSessionStore.state.value, projectWorkingDirectory(project)),
+        reduce = { sessions -> deriveChatSessionState(this, sessions, projectWorkingDirectory(project)) },
         combined = piSessionStore.state,
     )
     val state: StateFlow<ChatSessionState> = stateful.state
@@ -80,7 +77,7 @@ class ChatSession(
         var outcome: Result<String, String>? = null
         scope.launch {
             val result = captureResult({ it.message ?: SEND_FAILED_ERROR }) {
-                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.startPrompt(chatWorkingDirectory(project), message) }
+                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.startPrompt(projectWorkingDirectory(project), message) }
                     ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
             }.flatMap { it }
             stateful.update {
@@ -101,7 +98,7 @@ class ChatSession(
         var outcome: Result<Unit, String>? = null
         scope.launch {
             val result = captureResult({ it.message ?: STOP_FAILED_ERROR }) {
-                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.cancelPrompt(chatWorkingDirectory(project), promptId) }
+                withTimeoutOrNull(COMMAND_TIMEOUT) { piSessionStore.cancelPrompt(projectWorkingDirectory(project), promptId) }
                     ?: Result.Failure(COMMAND_TIMED_OUT_ERROR)
             }.flatMap { it }
             stateful.update {
@@ -122,9 +119,7 @@ class ChatSession(
     private suspend fun openChat() {
         val result = captureResult({ it.message ?: OPEN_FAILED_ERROR }) {
             withTimeoutOrNull(COMMAND_TIMEOUT) {
-                storage.ensureChatWorkingDirectory(project).flatMap { workingDirectory ->
-                    piSessionStore.openSession(workingDirectory)
-                }
+                piSessionStore.openSession(projectWorkingDirectory(project))
             } ?: Result.Failure(OPEN_TIMED_OUT_ERROR)
         }.flatMap { it }
         if (result is Result.Failure) {
@@ -134,6 +129,8 @@ class ChatSession(
         }
     }
 }
+
+private fun projectWorkingDirectory(project: String): String = "$PROOT_PROJECTS_PATH/$project"
 
 private fun deriveChatSessionState(
     current: ChatSessionState,

@@ -7,7 +7,6 @@ import com.zoffl.mybot.app.gateway.PiMessagePart
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.stateful.ChatSessionRegistry
 import com.zoffl.mybot.app.stateful.PiSessionStore
 import com.zoffl.mybot.app.stateful.PiSessionsState
@@ -40,10 +39,9 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
-    private val directory = "/projects/example/chat"
+    private val directory = "/projects/example"
     private val dispatcher = StandardTestDispatcher()
     private val sessions = MutableStateFlow(PiSessionsState())
-    private val storage = mockk<ProjectStorage>()
     private val piSessionStore = mockk<PiSessionStore>()
     private val dispatchers = mockk<AppDispatchers>()
     private lateinit var registry: ChatSessionRegistry
@@ -54,7 +52,6 @@ class ChatViewModelTest {
         Dispatchers.setMain(dispatcher)
         every { dispatchers.io } returns dispatcher
         every { piSessionStore.state } returns sessions
-        coEvery { storage.ensureChatWorkingDirectory("example") } returns Result.Success(directory)
         coEvery { piSessionStore.openSession(directory) } coAnswers {
             val current = sessions.value
             current.connectionError?.let { return@coAnswers Result.Failure(it) }
@@ -63,7 +60,7 @@ class ChatViewModelTest {
             }
             Result.Success(session)
         }
-        registry = ChatSessionRegistry(storage, piSessionStore, dispatchers)
+        registry = ChatSessionRegistry(piSessionStore, dispatchers)
     }
 
     @After
@@ -100,7 +97,6 @@ class ChatViewModelTest {
             model.state.value,
         )
         runCurrent()
-        coVerify(exactly = 1) { storage.ensureChatWorkingDirectory("example") }
         coVerify(exactly = 1) { piSessionStore.openSession(directory) }
     }
 
@@ -169,7 +165,7 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(ChatState.Unavailable("Opening failed"), model.state.value)
 
-        sessions.value = PiSessionsState(sessionsByDirectory = mapOf("/projects/other/chat" to PiSessionState("other")))
+        sessions.value = PiSessionsState(sessionsByDirectory = mapOf("/projects/other" to PiSessionState("other")))
         runCurrent()
         assertEquals(ChatState.Unavailable("Opening failed"), model.state.value)
 

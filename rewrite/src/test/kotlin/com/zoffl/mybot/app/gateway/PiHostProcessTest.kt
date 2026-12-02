@@ -29,7 +29,7 @@ class PiHostProcessTest {
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
         val dispatchers = mockk<AppDispatchers> { every { io } returns dispatcher }
-        val process = PiHostProcess(mockk(), installer, dispatchers, mockk())
+        val process = PiHostProcess(mockk(), installer, dispatchers)
         val results = mutableListOf<Result<Unit, String>>()
         var read: Result<String, String>? = null
 

@@ -6,6 +6,10 @@ import com.zoffl.mybot.app.util.appJson
 import java.io.File
 import kotlinx.serialization.Serializable
 
+const val PROJECTS_RELATIVE_PATH = "linux/data/projects"
+const val LINUX_HOME_RELATIVE_PATH = "linux/data/home"
+const val PROOT_PROJECTS_PATH = "/projects"
+
 data class ProotInvocation(val arguments: List<String>, val environment: Map<String, String>)
 
 @Serializable
@@ -45,13 +49,13 @@ fun piHostInvocation(
             "/proc",
             "/sys",
             "${temporaryDirectory.absolutePath}:/tmp",
-            "${projectsDirectory.absolutePath}:/projects",
+            "${projectsDirectory.absolutePath}:$PROOT_PROJECTS_PATH",
             "${homeDirectory.absolutePath}:/root",
         )
         for (mount in mounts) {
             addAll(listOf("-b", mount))
         }
-        addAll(listOf("-w", "/projects", "/usr/bin/env"))
+        addAll(listOf("-w", PROOT_PROJECTS_PATH, "/usr/bin/env"))
         for (key in environment.keys.filter { it.startsWith("PROOT_") || it == "LD_LIBRARY_PATH" }) {
             addAll(listOf("-u", key))
         }

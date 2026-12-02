@@ -1,104 +1,127 @@
 package com.zoffl.mybot.app.stateful
 
-import com.zoffl.mybot.app.gateway.ProjectStorage
+import android.app.Application
+import com.zoffl.mybot.app.gateway.PROJECTS_RELATIVE_PATH
+import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ProjectStoreTest {
     @Test
-    fun startsInLoadingAndSortsProjectsCaseInsensitively() = withStore { snapshots, _, store ->
-        assertEquals(ProjectsState.Loading, store.state.value)
-        runCurrent()
+    fun startsInLoadingAndSortsProjectsCaseInsensitivelyAfterInstall() = withStore { root, installed, store ->
         assertEquals(ProjectsState.Loading, store.state.value)
 
-        snapshots.send(Result.Success(listOf("beta", "Alpha", "alpha")))
-        runCurrent()
+        val projectsFolder = Files.createDirectories(root.resolve(PROJECTS_RELATIVE_PATH))
+        Files.createDirectory(projectsFolder.resolve("zeta"))
+        Files.createDirectory(projectsFolder.resolve("Beta"))
+        Files.createDirectory(projectsFolder.resolve("alpha"))
+        installed.value = Result.Success(root.toFile())
 
         assertEquals(
-            ProjectsState.Ready(listOf("Alpha", "alpha", "beta")),
-            store.state.value,
+            ProjectsState.Ready(listOf("alpha", "Beta", "zeta")),
+            awaitState(store) { it is ProjectsState.Ready },
         )
     }
 
     @Test
-    fun updatesReadyListWhenSubsequentSnapshotsArrive() = withStore { snapshots, _, store ->
-        snapshots.send(Result.Success(listOf("zeta", "alpha")))
-        runCurrent()
-        assertEquals(ProjectsState.Ready(listOf("alpha", "zeta")), store.state.value)
+    fun updatesReadyListWhenFoldersChangeOnDisk() = withStore { root, installed, store ->
+        val projectsFolder = Files.createDirectories(root.resolve(PROJECTS_RELATIVE_PATH))
+        val alpha = Files.createDirectory(projectsFolder.resolve("alpha"))
+        installed.value = Result.Success(root.toFile())
+        awaitState(store) { it == ProjectsState.Ready(listOf("alpha")) }
 
-        snapshots.send(Result.Success(listOf("zeta", "alpha", "Beta")))
-        runCurrent()
-        assertEquals(ProjectsState.Ready(listOf("alpha", "Beta", "zeta")), store.state.value)
+        val beta = Files.createDirectory(projectsFolder.resolve("Beta"))
+        awaitState(store) { it == ProjectsState.Ready(listOf("alpha", "Beta")) }
 
-        snapshots.send(Result.Success(listOf("renamed", "Beta")))
-        runCurrent()
-        assertEquals(ProjectsState.Ready(listOf("Beta", "renamed")), store.state.value)
+        val renamed = Files.move(alpha, projectsFolder.resolve("renamed"))
+        awaitState(store) { it == ProjectsState.Ready(listOf("Beta", "renamed")) }
 
-        snapshots.send(Result.Success(emptyList()))
-        runCurrent()
-        assertEquals(ProjectsState.Ready(emptyList()), store.state.value)
+        Files.delete(beta)
+        Files.delete(renamed)
+        awaitState(store) { it == ProjectsState.Ready(emptyList()) }
     }
 
     @Test
-    fun transitionsToUnavailableOnFailureSnapshot() = withStore { snapshots, _, store ->
-        snapshots.send(Result.Failure("Disk error"))
-        runCurrent()
+    fun transitionsToUnavailableWhenInstallationFails() = withStore { _, installed, store ->
+        installed.value = Result.Failure("Install failed.")
 
-        assertEquals(ProjectsState.Unavailable, store.state.value)
+        assertEquals(ProjectsState.Unavailable, awaitState(store) { it == ProjectsState.Unavailable })
     }
 
     @Test
-    fun createProjectDelegatesToStorageAndUpdatesStateFromSnapshots() = withStore { snapshots, storage, store ->
-        snapshots.send(Result.Success(listOf("zeta")))
-        runCurrent()
+    fun transitionsToUnavailableWhenProjectsFolderIsMissing() = withStore { root, installed, store ->
+        installed.value = Result.Success(root.toFile())
 
-        coEvery { storage.createProject("Alpha") } returns Result.Success("Alpha")
-        coEvery { storage.createProject("bad") } returns Result.Failure("Already exists.")
+        assertEquals(ProjectsState.Unavailable, awaitState(store) { it == ProjectsState.Unavailable })
+    }
 
-        val created = store.createProject("Alpha")
-        assertEquals(Result.Success("Alpha"), created)
-        assertEquals(ProjectsState.Ready(listOf("zeta")), store.state.value)
+    @Test
+    fun createProjectValidatesCreatesFolderAndRejectsDuplicates() = withStore { root, installed, store ->
+        val projectsFolder = Files.createDirectories(root.resolve(PROJECTS_RELATIVE_PATH))
+        Files.createDirectory(projectsFolder.resolve("zeta"))
+        installed.value = Result.Success(root.toFile())
+        awaitState(store) { it == ProjectsState.Ready(listOf("zeta")) }
 
-        snapshots.send(Result.Success(listOf("zeta", "Alpha")))
-        runCurrent()
-        assertEquals(ProjectsState.Ready(listOf("Alpha", "zeta")), store.state.value)
+        assertEquals(Result.Success("Alpha"), store.createProject(" Alpha "))
+        assertTrue(Files.isDirectory(projectsFolder.resolve("Alpha")))
+        awaitState(store) { it == ProjectsState.Ready(listOf("Alpha", "zeta")) }
 
-        val failed = store.createProject("bad")
-        assertEquals(Result.Failure("Already exists."), failed)
-        assertEquals(ProjectsState.Ready(listOf("Alpha", "zeta")), store.state.value)
+        assertEquals(Result.Failure("A folder with that name already exists."), store.createProject("Alpha"))
+        assertEquals(Result.Failure("Invalid project folder name."), store.createProject("../bad"))
+        assertEquals(Result.Failure("Invalid project folder name."), store.createProject("   "))
+        assertEquals(Result.Failure("Invalid project folder name."), store.createProject("."))
+        assertEquals(Result.Failure("Invalid project folder name."), store.createProject("a\\b"))
+    }
+
+    private suspend fun awaitState(
+        store: ProjectStore,
+        predicate: (ProjectsState) -> Boolean,
+    ): ProjectsState = withTimeout(5.seconds) {
+        store.state.first(predicate)
     }
 
     private fun withStore(
-        block: suspend TestScope.(Channel<Result<List<String>, String>>, ProjectStorage, ProjectStore) -> Unit,
-    ) = runTest {
-        val snapshots = Channel<Result<List<String>, String>>(Channel.UNLIMITED)
-        val io = StandardTestDispatcher(testScheduler)
-        val dispatchers = mockk<AppDispatchers> {
-            every { this@mockk.io } returns io
-        }
-        val storage = mockk<ProjectStorage> {
-            coEvery { receiveProjects() } coAnswers {
-                snapshots.receiveCatching().getOrNull() ?: Result.Failure("Closed")
-            }
-        }
-        val store = ProjectStore(storage, dispatchers)
+        block: suspend (Path, MutableStateFlow<Result<File, String>?>, ProjectStore) -> Unit,
+    ) = runBlocking {
+        val root = Files.createTempDirectory("project-store-test")
+        val executor = Executors.newCachedThreadPool()
+        val installed = MutableStateFlow<Result<File, String>?>(null)
         try {
-            block(snapshots, storage, store)
+            val dispatcher = executor.asCoroutineDispatcher()
+            val app = mockk<Application> {
+                every { filesDir } returns root.toFile()
+            }
+            val installer = mockk<PiRuntimeInstaller> {
+                coEvery { awaitInstalledRoot() } coAnswers { installed.filterNotNull().first() }
+            }
+            val dispatchers = mockk<AppDispatchers> {
+                every { io } returns dispatcher
+            }
+            val store = ProjectStore(app, installer, dispatchers)
+            block(root, installed, store)
         } finally {
-            snapshots.close()
-            runCurrent()
+            installed.value = Result.Failure("Cancelled.")
+            executor.shutdownNow()
+            executor.awaitTermination(5, TimeUnit.SECONDS)
+            root.toFile().deleteRecursively()
         }
     }
 }

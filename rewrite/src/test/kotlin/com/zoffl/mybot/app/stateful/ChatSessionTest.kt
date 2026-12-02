@@ -5,7 +5,6 @@ import com.zoffl.mybot.app.gateway.PiMessagePart
 import com.zoffl.mybot.app.gateway.PiMessageRole
 import com.zoffl.mybot.app.gateway.PiPromptState
 import com.zoffl.mybot.app.gateway.PiSessionState
-import com.zoffl.mybot.app.gateway.ProjectStorage
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import io.mockk.coEvery
@@ -29,7 +28,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatSessionTest {
-    private val directory = "/projects/example/chat"
+    private val directory = "/projects/example"
 
     @Test
     fun registryReusesSessionInstancePerProjectAndOpensOnce() = runTest {
@@ -42,7 +41,6 @@ class ChatSessionTest {
 
         assertSame(first, second)
         assertEquals(ChatSessionState.Ready(PiSessionState("session")), first.state.value)
-        coVerify(exactly = 1) { env.storage.ensureChatWorkingDirectory("example") }
         coVerify(exactly = 1) { env.piSessionStore.openSession(directory) }
     }
 
@@ -51,11 +49,8 @@ class ChatSessionTest {
         val env = environment(this)
         val release = MutableStateFlow(false)
         val opened = PiSessionState("opened")
-        coEvery { env.storage.ensureChatWorkingDirectory("example") } coAnswers {
-            release.first { it }
-            Result.Success(directory)
-        }
         coEvery { env.piSessionStore.openSession(directory) } coAnswers {
+            release.first { it }
             env.sessions.value = PiSessionsState(sessionsByDirectory = mapOf(directory to opened))
             Result.Success(opened)
         }
@@ -76,9 +71,9 @@ class ChatSessionTest {
 
         val timedOutEnv = environment(this)
         val never = MutableStateFlow(false)
-        coEvery { timedOutEnv.storage.ensureChatWorkingDirectory("example") } coAnswers {
+        coEvery { timedOutEnv.piSessionStore.openSession(directory) } coAnswers {
             never.first { it }
-            Result.Success(directory)
+            Result.Success(PiSessionState("never"))
         }
         val slow = timedOutEnv.registry.getOrCreate("example")
         runCurrent()
@@ -233,13 +228,11 @@ class ChatSessionTest {
 
     private fun environment(scope: TestScope): Environment {
         val sessions = MutableStateFlow(PiSessionsState())
-        val storage = mockk<ProjectStorage>()
         val piSessionStore = mockk<PiSessionStore>()
         val io = StandardTestDispatcher(scope.testScheduler)
         val dispatchers = mockk<AppDispatchers>()
         every { dispatchers.io } returns io
         every { piSessionStore.state } returns sessions
-        coEvery { storage.ensureChatWorkingDirectory("example") } returns Result.Success(directory)
         coEvery { piSessionStore.openSession(directory) } coAnswers {
             val current = sessions.value
             current.connectionError?.let { return@coAnswers Result.Failure(it) }
@@ -250,15 +243,13 @@ class ChatSessionTest {
         }
         return Environment(
             sessions = sessions,
-            storage = storage,
             piSessionStore = piSessionStore,
-            registry = ChatSessionRegistry(storage, piSessionStore, dispatchers),
+            registry = ChatSessionRegistry(piSessionStore, dispatchers),
         )
     }
 
     private class Environment(
         val sessions: MutableStateFlow<PiSessionsState>,
-        val storage: ProjectStorage,
         val piSessionStore: PiSessionStore,
         val registry: ChatSessionRegistry,
     )

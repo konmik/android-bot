@@ -104,18 +104,21 @@ class PiRuntimeInstaller(
             val archive = manifest.architectures.getValue(abi)
             val base = app.filesDir.toPath().resolve("pi-runtime")
             val root = base.resolve("${manifest.environmentId}-$abi")
-            if (Files.isDirectory(root, NOFOLLOW_LINKS)) return Result.Success(root.toFile())
-
-            val entries = loadVerifiedIndex(archive).getOrElse { return Result.Failure(it) }
-            val stage = base.resolve(".installing")
-            deleteStage(stage)
-            Files.createDirectories(stage)
-            try {
-                extract(archive, entries, stage).getOrElse { return Result.Failure(it) }
-                Files.move(stage, root, ATOMIC_MOVE).toFile()
-            } finally {
+            if (!Files.isDirectory(root, NOFOLLOW_LINKS)) {
+                val entries = loadVerifiedIndex(archive).getOrElse { return Result.Failure(it) }
+                val stage = base.resolve(".installing")
                 deleteStage(stage)
+                Files.createDirectories(stage)
+                try {
+                    extract(archive, entries, stage).getOrElse { return Result.Failure(it) }
+                    Files.move(stage, root, ATOMIC_MOVE)
+                } finally {
+                    deleteStage(stage)
+                }
             }
+            Files.createDirectories(app.filesDir.toPath().resolve(PROJECTS_RELATIVE_PATH))
+            Files.createDirectories(app.filesDir.toPath().resolve(LINUX_HOME_RELATIVE_PATH))
+            root.toFile()
         }
     }
 

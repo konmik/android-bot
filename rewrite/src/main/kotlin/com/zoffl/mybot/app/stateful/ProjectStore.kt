@@ -1,14 +1,22 @@
 package com.zoffl.mybot.app.stateful
 
-import com.zoffl.mybot.app.gateway.ProjectStorage
+import android.app.Application
+import com.zoffl.mybot.app.gateway.PROJECTS_RELATIVE_PATH
+import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
+import com.zoffl.mybot.app.gateway.watchSubfolders
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
+import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.stateful
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withContext
 
 sealed interface ProjectsState {
     data object Loading : ProjectsState
@@ -19,30 +27,37 @@ sealed interface ProjectsState {
 private val projectNameOrder = String.CASE_INSENSITIVE_ORDER.then(naturalOrder())
 
 class ProjectStore(
-    private val storage: ProjectStorage,
-    dispatchers: AppDispatchers,
+    app: Application,
+    private val installer: PiRuntimeInstaller,
+    private val dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
+    private val projectsFolder = app.filesDir.toPath().resolve(PROJECTS_RELATIVE_PATH)
     private val stateful: Stateful<ProjectsState> = stateful(
         scope = scope,
         initial = ProjectsState.Loading,
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        reduce = { snapshot -> toProjectsState(snapshot) },
+        combined = watchProjectsAfterInstall(),
     )
     val state: StateFlow<ProjectsState> = stateful.state
 
-    init {
-        scope.launch { collectProjects() }
+    private fun watchProjectsAfterInstall(): Flow<Result<List<String>, String>> = flow {
+        when (val installed = installer.awaitInstalledRoot()) {
+            is Result.Success -> emitAll(watchSubfolders(projectsFolder))
+            is Result.Failure -> emit(installed)
+        }
     }
 
-    suspend fun createProject(name: String): Result<String, String> =
-        storage.createProject(name)
-
-    private suspend fun collectProjects() {
-        while (true) {
-            val snapshot = storage.receiveProjects()
-            stateful.update { toProjectsState(snapshot) }
-            if (snapshot is Result.Failure) return
+    suspend fun createProject(name: String): Result<String, String> = withContext(dispatchers.io) {
+        val folder = name.trim()
+        if (!isValidFolderName(folder)) return@withContext Result.Failure("Invalid project folder name.")
+        captureResult({ it.message ?: "Could not create the project folder." }) {
+            try {
+                Files.createDirectory(projectsFolder.resolve(folder))
+            } catch (_: FileAlreadyExistsException) {
+                return@withContext Result.Failure("A folder with that name already exists.")
+            }
+            folder
         }
     }
 }
@@ -51,3 +66,6 @@ private fun toProjectsState(snapshot: Result<List<String>, String>): ProjectsSta
     is Result.Success -> ProjectsState.Ready(snapshot.value.sortedWith(projectNameOrder))
     is Result.Failure -> ProjectsState.Unavailable
 }
+
+private fun isValidFolderName(name: String): Boolean =
+    name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name

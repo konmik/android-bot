@@ -37,7 +37,6 @@ class PiHostProcess(
     private val app: Application,
     private val installer: PiRuntimeInstaller,
     dispatchers: AppDispatchers,
-    private val projectStorage: ProjectStorage,
 ) {
     private val scope = CoroutineScope(dispatchers.io)
     private val outgoing = Channel<String>()
@@ -53,7 +52,7 @@ class PiHostProcess(
                 }
                 closeConnection()
                 status.update { current ->
-                    if (current is PiHostProcessState.Unavailable) current else PiHostProcessState.Unavailable(error)
+                    current as? PiHostProcessState.Unavailable ?: PiHostProcessState.Unavailable(error)
                 }
             }
             if (withTimeoutOrNull(STARTUP_TIMEOUT) { awaitReady() } == null &&
@@ -96,8 +95,8 @@ class PiHostProcess(
         val runtimeRoot = installer.awaitInstalledRoot().getOrElse { return Result.Failure(it) }
 
         return captureResult({ it.message ?: "Could not start Pi." }) {
-            val projectsRoot = Files.createDirectories(projectStorage.hostProjectsDirectory()).toFile()
-            val home = Files.createDirectories(app.filesDir.toPath().resolve("linux/data/home")).toFile()
+            val projectsRoot = app.filesDir.toPath().resolve(PROJECTS_RELATIVE_PATH).toFile()
+            val home = app.filesDir.toPath().resolve(LINUX_HOME_RELATIVE_PATH).toFile()
             val directory = Files.createTempDirectory(app.cacheDir.toPath(), "pi-host-").toFile()
             try {
                 val errors = File(directory, "stderr")
