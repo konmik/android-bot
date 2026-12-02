@@ -46,9 +46,9 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.zoffl.mybot.app.R
-import com.zoffl.mybot.app.gateway.PiMessage
-import com.zoffl.mybot.app.gateway.PiMessagePart
-import com.zoffl.mybot.app.gateway.PiMessageRole
+import com.zoffl.mybot.app.gateway.pi.PiMessage
+import com.zoffl.mybot.app.gateway.pi.PiMessagePart
+import com.zoffl.mybot.app.gateway.pi.PiMessageRole
 import com.zoffl.mybot.app.util.Result
 import java.io.Serializable
 import kotlinx.coroutines.launch
@@ -138,7 +138,6 @@ private fun ChatTranscript(state: ChatTranscriptState, modifier: Modifier) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
             contentPadding = PaddingValues(16.dp),
         ) {
-            item(key = "latest") { state.streamingMessage?.let { ChatMessage(it) } ?: Spacer(Modifier) }
             items(state.items.size, key = { index -> state.items.lastIndex - index }) { index ->
                 ChatMessage(state.items[state.items.lastIndex - index])
             }

@@ -1,10 +1,10 @@
 package com.zoffl.mybot.app.stateful
 
-import com.zoffl.mybot.app.gateway.PiMessage
-import com.zoffl.mybot.app.gateway.PiMessagePart
-import com.zoffl.mybot.app.gateway.PiMessageRole
-import com.zoffl.mybot.app.gateway.PiPromptState
-import com.zoffl.mybot.app.gateway.PiSessionState
+import com.zoffl.mybot.app.gateway.pi.PiMessage
+import com.zoffl.mybot.app.gateway.pi.PiMessagePart
+import com.zoffl.mybot.app.gateway.pi.PiMessageRole
+import com.zoffl.mybot.app.gateway.pi.PiPromptState
+import com.zoffl.mybot.app.gateway.pi.PiSessionState
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import io.mockk.coEvery

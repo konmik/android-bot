@@ -27,6 +27,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonClassDiscriminator
 
+const val PROJECTS_RELATIVE_PATH = "linux/data/projects"
+const val LINUX_HOME_RELATIVE_PATH = "linux/data/home"
+const val PROOT_PROJECTS_PATH = "/projects"
+
 private const val PERMISSION_BITS = 0x1ff
 
 @Serializable

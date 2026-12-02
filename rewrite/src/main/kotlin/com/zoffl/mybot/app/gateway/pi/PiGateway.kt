@@ -1,4 +1,4 @@
-package com.zoffl.mybot.app.gateway
+package com.zoffl.mybot.app.gateway.pi
 
 import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.util.AppDispatchers
@@ -10,10 +10,11 @@ import com.zoffl.mybot.app.util.map
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -42,7 +43,7 @@ private data class PiRpcCommand(
 )
 
 @Serializable
-enum class PiRpcMessageType {
+private enum class PiRpcMessageType {
     @SerialName("ready") Ready,
     @SerialName("response") Response,
     @SerialName("session") Session,
@@ -50,7 +51,7 @@ enum class PiRpcMessageType {
 }
 
 @Serializable
-data class PiRpcHeader(
+private data class PiRpcHeader(
     val type: PiRpcMessageType,
     val id: String? = null,
 )
@@ -61,6 +62,21 @@ private data class PiRpcFrame<out T>(
     val error: String? = null,
     val data: T? = null,
 )
+
+@Serializable
+private sealed interface PiWirePromptState {
+    @Serializable
+    @SerialName("running")
+    data class Running(val id: String) : PiWirePromptState
+
+    @Serializable
+    @SerialName("stopping")
+    data class Stopping(val id: String) : PiWirePromptState
+
+    @Serializable
+    @SerialName("finished")
+    data class Finished(val id: String, val error: String? = null) : PiWirePromptState
+}
 
 @Serializable
 private data class PiWireMessageContent(
@@ -83,7 +99,7 @@ private data class PiWireSessionState(
     val messages: List<PiWireMessage> = emptyList(),
     val partial: PiWireMessage? = null,
     val busy: Boolean = false,
-    val prompt: PiPromptState? = null,
+    val prompt: PiWirePromptState? = null,
 )
 
 @Serializable
@@ -101,9 +117,38 @@ private data class PendingRpcRequests(
     val closed: String? = null,
 )
 
-class PiRpcClient(private val process: PiHostProcess, private val dispatchers: AppDispatchers) {
+private data class RawSession(
+    val sessionId: String,
+    val messages: List<PiMessage>,
+    val partial: PiMessage?,
+    val isBusy: Boolean,
+    val prompt: PiPromptState?,
+) {
+    fun toSnapshot(): PiSessionState = PiSessionState(
+        sessionId = sessionId,
+        messages = if (partial != null) messages + partial else messages,
+        isBusy = isBusy,
+        prompt = prompt,
+    )
+
+    fun withoutActivePrompt(): RawSession =
+        copy(isBusy = false, prompt = prompt as? PiPromptState.Finished)
+}
+
+private data class GatewaySessions(
+    val sessions: Map<String, RawSession> = emptyMap(),
+    val connectionError: String? = null,
+) {
+    fun toSnapshot(): PiSessionsSnapshot = PiSessionsSnapshot(
+        sessionsByDirectory = sessions.mapValues { (_, session) -> session.toSnapshot() },
+        connectionError = connectionError,
+    )
+}
+
+class PiGateway(private val process: PiHostProcess, private val dispatchers: AppDispatchers) {
     private val pending = MutableStateFlow(PendingRpcRequests())
-    private val events = Channel<PiEvent>(Channel.UNLIMITED)
+    private val sessions = MutableStateFlow(GatewaySessions())
+    val updates: Flow<PiSessionsSnapshot> = sessions.map { it.toSnapshot() }
 
     init {
         CoroutineScope(dispatchers.io).launch { readHostMessages() }
@@ -111,9 +156,19 @@ class PiRpcClient(private val process: PiHostProcess, private val dispatchers: A
 
     suspend fun openSession(workingDirectory: String): Result<PiSessionState, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.GetState, workingDirectory)
-        return sendAndAwaitReply(command)
+        val raw = sendAndAwaitReply(command)
             .flatMap { decodeReply<PiWireSessionState>(it) }
-            .map { it.toDomain() }
+            .map { it.toRaw() }
+            .getOrElse { return Result.Failure(it) }
+        sessions.update { current ->
+            if (workingDirectory in current.sessions) {
+                current
+            } else {
+                val initial = if (current.connectionError == null) raw else raw.withoutActivePrompt()
+                current.copy(sessions = current.sessions + (workingDirectory to initial))
+            }
+        }
+        return Result.Success(raw.toSnapshot())
     }
 
     suspend fun startPrompt(workingDirectory: String, message: String): Result<String, String> {
@@ -124,15 +179,6 @@ class PiRpcClient(private val process: PiHostProcess, private val dispatchers: A
     suspend fun cancelPrompt(workingDirectory: String, promptId: String): Result<Unit, String> {
         val command = PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CancelPrompt, workingDirectory, promptId = promptId)
         return sendAndAwaitReply(command).flatMap { decodeReply<Unit>(it) }
-    }
-
-    suspend fun receiveEvent(): Result<PiEvent, String> {
-        val event = events.receiveCatching().getOrNull()
-        return if (event != null) {
-            Result.Success(event)
-        } else {
-            Result.Failure(pending.value.closed ?: "The Pi RPC connection closed.")
-        }
     }
 
     private suspend fun sendAndAwaitReply(command: PiRpcCommand): Result<String, String> {
@@ -191,7 +237,12 @@ class PiRpcClient(private val process: PiHostProcess, private val dispatchers: A
             }
         } finally {
             pending.update { it.copy(closed = error) }
-            events.close()
+            sessions.update { current ->
+                current.copy(
+                    connectionError = error,
+                    sessions = current.sessions.mapValues { (_, session) -> session.withoutActivePrompt() },
+                )
+            }
         }
     }
 
@@ -202,11 +253,22 @@ class PiRpcClient(private val process: PiHostProcess, private val dispatchers: A
             PiRpcMessageType.Response -> header.id?.let { deliverReply(it, line) }
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
-                events.trySend(PiEvent.SessionUpdated(update.cwd, update.data.toDomain()))
+                sessions.update { current ->
+                    current.copy(sessions = current.sessions + (update.cwd to update.data.toRaw()))
+                }
             }
             PiRpcMessageType.Message -> {
                 val update = appJson.decodeFromString<PiMessageUpdate>(line)
-                events.trySend(PiEvent.StreamingMessageUpdated(update.cwd, update.sessionId, update.message.toDomain()))
+                sessions.update { current ->
+                    val session = current.sessions[update.cwd]
+                    if (session == null || update.sessionId != session.sessionId || !session.isBusy) {
+                        current
+                    } else {
+                        current.copy(
+                            sessions = current.sessions + (update.cwd to session.copy(partial = update.message.toDomain())),
+                        )
+                    }
+                }
             }
         }
     }
@@ -233,13 +295,19 @@ class PiRpcClient(private val process: PiHostProcess, private val dispatchers: A
     }
 }
 
-private fun PiWireSessionState.toDomain(): PiSessionState = PiSessionState(
+private fun PiWireSessionState.toRaw(): RawSession = RawSession(
     sessionId = sessionId,
     messages = messages.map { it.toDomain() },
-    streamingMessage = partial?.toDomain(),
+    partial = partial?.toDomain(),
     isBusy = busy,
-    prompt = prompt,
+    prompt = prompt?.toDomain(),
 )
+
+private fun PiWirePromptState.toDomain(): PiPromptState = when (this) {
+    is PiWirePromptState.Running -> PiPromptState.Running(id)
+    is PiWirePromptState.Stopping -> PiPromptState.Stopping(id)
+    is PiWirePromptState.Finished -> PiPromptState.Finished(id, error)
+}
 
 private fun PiWireMessage.toDomain(): PiMessage = PiMessage(
     role = when (role) {

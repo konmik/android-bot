@@ -2,11 +2,11 @@ package com.zoffl.mybot.app.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.app.gateway.PiMessage
-import com.zoffl.mybot.app.gateway.PiMessagePart
-import com.zoffl.mybot.app.gateway.PiMessageRole
-import com.zoffl.mybot.app.gateway.PiPromptState
-import com.zoffl.mybot.app.gateway.PiSessionState
+import com.zoffl.mybot.app.gateway.pi.PiMessage
+import com.zoffl.mybot.app.gateway.pi.PiMessagePart
+import com.zoffl.mybot.app.gateway.pi.PiMessageRole
+import com.zoffl.mybot.app.gateway.pi.PiPromptState
+import com.zoffl.mybot.app.gateway.pi.PiSessionState
 import com.zoffl.mybot.app.stateful.ChatSessionRegistry
 import com.zoffl.mybot.app.stateful.PiSessionStore
 import com.zoffl.mybot.app.stateful.PiSessionsState
@@ -85,7 +85,7 @@ class ChatViewModelTest {
 
         assertEquals(
             ChatState.Ready(
-                transcript = ChatTranscriptState.Messages(items = listOf(message), streamingMessage = null),
+                transcript = ChatTranscriptState.Messages(items = listOf(message)),
                 errorBanner = null,
                 composer = ChatComposerState(
                     canSend = true,
@@ -125,7 +125,7 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(
             ChatState.Ready(
-                transcript = ChatTranscriptState.Messages(items = listOf(userMessage), streamingMessage = null),
+                transcript = ChatTranscriptState.Messages(items = listOf(userMessage)),
                 errorBanner = null,
                 composer = ChatComposerState(
                     canSend = false,
@@ -137,15 +137,15 @@ class ChatViewModelTest {
             model.state.value,
         )
 
-        val streaming = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Reply")))
+        val reply = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Reply")))
         sessions.value = PiSessionsState(
-            sessionsByDirectory = mapOf(directory to running.copy(streamingMessage = streaming)),
+            sessionsByDirectory = mapOf(directory to running.copy(messages = running.messages + reply)),
             connectionError = "Connection closed",
         )
         runCurrent()
         assertEquals(
             ChatState.Ready(
-                transcript = ChatTranscriptState.Messages(items = listOf(userMessage), streamingMessage = streaming),
+                transcript = ChatTranscriptState.Messages(items = listOf(userMessage, reply)),
                 errorBanner = "Connection closed",
                 composer = ChatComposerState(
                     canSend = false,
@@ -232,7 +232,7 @@ class ChatViewModelTest {
         runCurrent()
         val current = model.state.value as ChatState.Ready
         assertEquals(
-            ChatTranscriptState.Messages(items = listOf(message), streamingMessage = null),
+            ChatTranscriptState.Messages(items = listOf(message)),
             current.transcript,
         )
         assertEquals("Send failed", current.errorBanner)

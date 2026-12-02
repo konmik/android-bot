@@ -1,5 +1,6 @@
-package com.zoffl.mybot.app.gateway
+package com.zoffl.mybot.app.gateway.pi
 
+import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import io.mockk.coEvery

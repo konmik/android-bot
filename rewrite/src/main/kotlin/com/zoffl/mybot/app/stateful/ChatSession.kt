@@ -2,8 +2,8 @@ package com.zoffl.mybot.app.stateful
 
 import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.gateway.PROOT_PROJECTS_PATH
-import com.zoffl.mybot.app.gateway.PiPromptState
-import com.zoffl.mybot.app.gateway.PiSessionState
+import com.zoffl.mybot.app.gateway.pi.PiPromptState
+import com.zoffl.mybot.app.gateway.pi.PiSessionState
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful

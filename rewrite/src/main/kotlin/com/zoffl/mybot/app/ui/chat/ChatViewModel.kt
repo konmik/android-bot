@@ -3,10 +3,10 @@ package com.zoffl.mybot.app.ui.chat
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.app.gateway.PiMessage
-import com.zoffl.mybot.app.gateway.PiMessageRole
-import com.zoffl.mybot.app.gateway.PiPromptState
-import com.zoffl.mybot.app.gateway.PiSessionState
+import com.zoffl.mybot.app.gateway.pi.PiMessage
+import com.zoffl.mybot.app.gateway.pi.PiMessageRole
+import com.zoffl.mybot.app.gateway.pi.PiPromptState
+import com.zoffl.mybot.app.gateway.pi.PiSessionState
 import com.zoffl.mybot.app.stateful.ChatSessionRegistry
 import com.zoffl.mybot.app.stateful.ChatSessionState
 import com.zoffl.mybot.app.util.Result
@@ -19,10 +19,7 @@ const val CHAT_PROJECT_KEY = "project"
 sealed interface ChatTranscriptState {
     data object Empty : ChatTranscriptState
     data object LoadingFirstMessage : ChatTranscriptState
-    data class Messages(
-        val items: List<PiMessage>,
-        val streamingMessage: PiMessage?,
-    ) : ChatTranscriptState
+    data class Messages(val items: List<PiMessage>) : ChatTranscriptState
 }
 
 sealed interface ChatPromptOutcome {
@@ -105,9 +102,8 @@ private fun toConnectedState(ready: ChatSessionState.Ready): ChatState.Ready {
 
 private fun toTranscriptState(session: PiSessionState): ChatTranscriptState {
     val items = session.messages.filter { it.role != PiMessageRole.System && it.hasVisibleContent() }
-    val streamingMessage = session.streamingMessage?.takeIf { it.hasVisibleContent() }
     return when {
-        items.isNotEmpty() || streamingMessage != null -> ChatTranscriptState.Messages(items, streamingMessage)
+        items.isNotEmpty() -> ChatTranscriptState.Messages(items)
         session.isBusy -> ChatTranscriptState.LoadingFirstMessage
         else -> ChatTranscriptState.Empty
     }
