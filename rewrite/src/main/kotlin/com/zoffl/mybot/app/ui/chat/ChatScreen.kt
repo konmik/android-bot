@@ -56,6 +56,22 @@ import org.koin.compose.viewmodel.koinViewModel
 
 private data class SubmittedDraft(val promptId: String, val text: String) : Serializable
 
+private enum class SubmittedDraftResolution {
+    Keep,
+    Clear,
+    Restore,
+}
+
+private fun resolveSubmittedDraft(
+    submitted: SubmittedDraft,
+    outcome: ChatPromptOutcome,
+): SubmittedDraftResolution = when {
+    outcome is ChatPromptOutcome.Disconnected -> SubmittedDraftResolution.Restore
+    outcome is ChatPromptOutcome.Finished && outcome.promptId == submitted.promptId ->
+        if (outcome.failed) SubmittedDraftResolution.Restore else SubmittedDraftResolution.Clear
+    else -> SubmittedDraftResolution.Keep
+}
+
 @Composable
 fun ChatScreen(
     destination: ChatDestination,
@@ -199,16 +215,10 @@ private fun ChatComposer(
     val scope = rememberCoroutineScope()
     LaunchedEffect(submittedDraft, state.promptOutcome) {
         val submitted = submittedDraft ?: return@LaunchedEffect
-        when (val outcome = state.promptOutcome) {
-            is ChatPromptOutcome.Finished -> if (outcome.promptId == submitted.promptId) {
-                submittedDraft = null
-                if (outcome.failed) draft = submitted.text
-            }
-            ChatPromptOutcome.Disconnected -> {
-                submittedDraft = null
-                draft = submitted.text
-            }
-            ChatPromptOutcome.Pending -> Unit
+        val resolution = resolveSubmittedDraft(submitted, state.promptOutcome)
+        if (resolution != SubmittedDraftResolution.Keep) {
+            submittedDraft = null
+            if (resolution == SubmittedDraftResolution.Restore) draft = submitted.text
         }
     }
     HorizontalDivider()
