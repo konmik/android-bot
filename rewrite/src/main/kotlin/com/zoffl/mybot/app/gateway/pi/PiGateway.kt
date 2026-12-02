@@ -161,27 +161,12 @@ private data class RawSession(
     val partial: PiMessage?,
     val isBusy: Boolean,
     val prompt: PiPromptState?,
-) {
-    fun toSnapshot(): PiSessionState = PiSessionState(
-        sessionId = sessionId,
-        messages = if (partial != null) messages + partial else messages,
-        isBusy = isBusy,
-        prompt = prompt,
-    )
-
-    fun withoutActivePrompt(): RawSession =
-        copy(isBusy = false, prompt = prompt as? PiPromptState.Finished)
-}
+)
 
 private data class GatewaySessions(
     val sessions: Map<String, RawSession> = emptyMap(),
     val connectionError: String? = null,
-) {
-    fun toSnapshot(): PiSessionsSnapshot = PiSessionsSnapshot(
-        sessionsByDirectory = sessions.mapValues { (_, session) -> session.toSnapshot() },
-        connectionError = connectionError,
-    )
-}
+)
 
 class PiGateway(private val process: PiHostProcess, private val dispatchers: AppDispatchers) {
     private val pending = MutableStateFlow(PendingRpcRequests())
@@ -364,4 +349,19 @@ private fun PiWireMessage.toDomain(): PiMessage = PiMessage(
         }
     },
     errorMessage = errorMessage?.takeUnless { it.isBlank() },
+)
+
+private fun RawSession.toSnapshot(): PiSessionState = PiSessionState(
+    sessionId = sessionId,
+    messages = if (partial != null) messages + partial else messages,
+    isBusy = isBusy,
+    prompt = prompt,
+)
+
+private fun RawSession.withoutActivePrompt(): RawSession =
+    copy(isBusy = false, prompt = prompt as? PiPromptState.Finished)
+
+private fun GatewaySessions.toSnapshot(): PiSessionsSnapshot = PiSessionsSnapshot(
+    sessionsByDirectory = sessions.mapValues { (_, session) -> session.toSnapshot() },
+    connectionError = connectionError,
 )

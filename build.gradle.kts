@@ -24,9 +24,9 @@ val checkRuntimeTests = tasks.register<Exec>("checkRuntimeTests") {
 }
 
 tasks.named("check") {
-    dependsOn(checkRuntimeTests, ":rewrite:checkSourceNames", ":rewrite:checkComponentArchitecture")
+    dependsOn(checkRuntimeTests, ":rewrite:checkSourceNames", ":rewrite:checkDataClasses", ":rewrite:checkComponentArchitecture")
 }
 
 tasks.named("verify") {
-    dependsOn(":rewrite:checkSourceNames", ":rewrite:checkComponentArchitecture")
+    dependsOn(":rewrite:checkSourceNames", ":rewrite:checkDataClasses", ":rewrite:checkComponentArchitecture")
 }
