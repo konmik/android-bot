@@ -625,6 +625,111 @@ class PiGatewayTest {
         assertEquals(PiSessionEvent.Ready(expected), observer.latest)
     }
 
+    @Test
+    fun ignoresReadyFramesIdlessResponsesAndNonApplicableStreamingMessages() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val observer = observe(pipe, directory)
+        runCurrent()
+        val request = pipe.takeGetState(directory)
+
+        pipe.incoming.trySend("""{"type":"ready"}""").getOrThrow()
+        pipe.incoming.trySend("""{"type":"response","success":true}""").getOrThrow()
+        pipe.streamingMessage(directory, "s1", text("assistant", "before-session"))
+        runCurrent()
+        assertTrue(observer.events.isEmpty())
+
+        val idle = PiSessionState("s1", isBusy = false)
+        pipe.sessionReply(request, idle)
+        runCurrent()
+        assertEquals(listOf(PiSessionEvent.Ready(idle)), observer.events)
+
+        pipe.streamingMessage(directory, "s1", text("assistant", "while-idle"))
+        runCurrent()
+        assertEquals(listOf(PiSessionEvent.Ready(idle)), observer.events)
+    }
+
+    @Test
+    fun liveSessionPushBeforeGetStateReplyIsNotOverwrittenByInitialReply() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val observer = observe(pipe, directory)
+        runCurrent()
+        val request = pipe.takeGetState(directory)
+
+        val live = PiSessionState("live", messages = listOf(text("assistant", "Latest")))
+        pipe.session(directory, live)
+        runCurrent()
+        assertTrue(observer.events.isEmpty())
+
+        pipe.sessionReply(request, PiSessionState("stale"))
+        runCurrent()
+        assertEquals(listOf(PiSessionEvent.Ready(live)), observer.events)
+    }
+
+    @Test
+    fun hostDisconnectDuringInitialReplyClearsActivePromptInInitialSession() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val observer = observe(pipe, directory)
+        runCurrent()
+        val request = pipe.takeGetState(directory)
+
+        val busy = PiSessionState(
+            "s1",
+            messages = listOf(text("user", "Hi")),
+            isBusy = true,
+            prompt = PiPromptState.Running("p1"),
+        )
+        pipe.sessionReply(request, busy)
+        pipe.incoming.close()
+        runCurrent()
+
+        assertEquals(
+            PiSessionEvent.Disconnected(
+                error = "Pi closed its output.",
+                session = PiSessionState("s1", messages = listOf(text("user", "Hi")), isBusy = false, prompt = null),
+            ),
+            observer.latest,
+        )
+
+        observer.job.cancelAndJoin()
+        runCurrent()
+        assertNull(pipe.tryTakeCommand())
+    }
+
+    @Test
+    fun cancellingObserverAfterStartupFailureDoesNotSendCloseSession() = runTest {
+        val io = StandardTestDispatcher(testScheduler)
+        val dispatchers = mockk<AppDispatchers> { every { this@mockk.io } returns io }
+        val incoming = Channel<String>(Channel.UNLIMITED)
+        val commands = mutableListOf<String>()
+        val process = mockk<PiHostProcess> {
+            coEvery { awaitReady() } returns Result.Failure("Host unavailable.")
+            coEvery { readLine() } coAnswers {
+                val line = incoming.receiveCatching().getOrNull()
+                if (line == null) Result.Failure("Pi closed its output.") else Result.Success(line)
+            }
+            coEvery { writeLine(any()) } coAnswers {
+                commands += firstArg<String>()
+                Result.Success(Unit)
+            }
+        }
+        val gateway = PiGateway(process, dispatchers)
+        val events = mutableListOf<PiSessionEvent>()
+        val observer = backgroundScope.launch {
+            gateway.observeSession("/projects/a/chat").collect { events += it }
+        }
+        try {
+            runCurrent()
+            assertEquals(listOf(PiSessionEvent.OpenFailed("Host unavailable.")), events)
+
+            observer.cancelAndJoin()
+            runCurrent()
+            assertTrue(commands.isEmpty())
+        } finally {
+            incoming.close()
+            runCurrent()
+        }
+    }
+
     private fun TestScope.observe(pipe: Pipe, directory: String): Observation {
         val events = mutableListOf<PiSessionEvent>()
         val job = backgroundScope.launch {

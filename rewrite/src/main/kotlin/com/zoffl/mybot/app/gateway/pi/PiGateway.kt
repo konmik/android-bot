@@ -252,11 +252,10 @@ class PiGateway(private val process: PiHostProcess, private val dispatchers: App
         }
     }
 
-    private fun shouldCloseSession(previous: GatewaySessions, workingDirectory: String): Boolean {
-        val wasLastObserver = (previous.observers[workingDirectory] ?: 0) == 1
-        val hadHostSession = workingDirectory in previous.openedDirectories || workingDirectory in previous.sessions
-        return wasLastObserver && hadHostSession && sessions.value.connectionError == null
-    }
+    private fun shouldCloseSession(previous: GatewaySessions, workingDirectory: String): Boolean =
+        previous.observers[workingDirectory] == 1 &&
+            previous.hasHostSession(workingDirectory) &&
+            sessions.value.connectionError == null
 
     private suspend fun closeSession(workingDirectory: String) {
         sendAndAwaitReply(PiRpcCommand(UUID.randomUUID().toString(), PiRpcCommandType.CloseSession, workingDirectory))
@@ -337,26 +336,11 @@ class PiGateway(private val process: PiHostProcess, private val dispatchers: App
             PiRpcMessageType.Response -> header.id?.let { deliverReply(it, line) }
             PiRpcMessageType.Session -> {
                 val update = appJson.decodeFromString<PiSessionUpdate>(line)
-                sessions.update { current ->
-                    if ((current.observers[update.cwd] ?: 0) == 0) {
-                        current
-                    } else {
-                        current.copy(sessions = current.sessions + (update.cwd to update.data.toRaw()))
-                    }
-                }
+                sessions.update { it.withSessionUpdate(update) }
             }
             PiRpcMessageType.Message -> {
                 val update = appJson.decodeFromString<PiMessageUpdate>(line)
-                sessions.update { current ->
-                    val session = current.sessions[update.cwd]
-                    if ((current.observers[update.cwd] ?: 0) == 0 || session == null || update.sessionId != session.sessionId || !session.isBusy) {
-                        current
-                    } else {
-                        current.copy(
-                            sessions = current.sessions + (update.cwd to session.copy(partial = update.message.toDomain())),
-                        )
-                    }
-                }
+                sessions.update { it.withStreamingMessage(update) }
             }
         }
     }
@@ -460,6 +444,19 @@ private fun GatewaySessions.withoutObserver(workingDirectory: String): GatewaySe
     } else {
         copy(observers = observers + (workingDirectory to (count - 1)))
     }
+}
+
+private fun GatewaySessions.hasHostSession(workingDirectory: String): Boolean =
+    workingDirectory in openedDirectories || workingDirectory in sessions
+
+private fun GatewaySessions.withSessionUpdate(update: PiSessionUpdate): GatewaySessions =
+    if (observers[update.cwd] == null) this
+    else copy(sessions = sessions + (update.cwd to update.data.toRaw()))
+
+private fun GatewaySessions.withStreamingMessage(update: PiMessageUpdate): GatewaySessions {
+    val session = sessions[update.cwd] ?: return this
+    if (update.sessionId != session.sessionId || !session.isBusy) return this
+    return copy(sessions = sessions + (update.cwd to session.copy(partial = update.message.toDomain())))
 }
 
 private fun GatewaySessions.withInitialSession(
