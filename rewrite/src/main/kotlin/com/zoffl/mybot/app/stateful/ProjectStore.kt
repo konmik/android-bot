@@ -25,6 +25,7 @@ sealed interface ProjectsState {
 }
 
 private val projectNameOrder = String.CASE_INSENSITIVE_ORDER.then(naturalOrder())
+private val INVALID_FOLDER_NAMES = setOf("", ".", "..")
 
 class ProjectStore(
     app: Application,
@@ -68,4 +69,4 @@ private fun toProjectsState(snapshot: Result<List<String>, String>): ProjectsSta
 }
 
 private fun isValidFolderName(name: String): Boolean =
-    name.isNotEmpty() && name != "." && name != ".." && '/' !in name && '\\' !in name
+    name !in INVALID_FOLDER_NAMES && '/' !in name && '\\' !in name

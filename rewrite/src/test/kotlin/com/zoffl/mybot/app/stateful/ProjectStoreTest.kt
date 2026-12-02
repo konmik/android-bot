@@ -88,6 +88,7 @@ class ProjectStoreTest {
         assertEquals(Result.Failure("Invalid project folder name."), store.createProject("../bad"))
         assertEquals(Result.Failure("Invalid project folder name."), store.createProject("   "))
         assertEquals(Result.Failure("Invalid project folder name."), store.createProject("."))
+        assertEquals(Result.Failure("Invalid project folder name."), store.createProject(".."))
         assertEquals(Result.Failure("Invalid project folder name."), store.createProject("a\\b"))
     }
 
