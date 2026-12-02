@@ -98,12 +98,7 @@ class PiRuntimeInstaller(
 
     private fun ensureInstalled(): Result<File, String> {
         return captureResult({ it.message ?: "Could not install the Pi runtime." }) {
-            val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
-                appJson.decodeFromString<RuntimeManifest>(it.readText())
-            }
-            if (manifest.schemaVersion != 1 || !manifest.environmentId.matches(Regex("[a-f0-9]{64}"))) {
-                return Result.Failure("Invalid Pi runtime manifest.")
-            }
+            val manifest = loadManifest().getOrElse { return Result.Failure(it) }
             val abi = Build.SUPPORTED_ABIS.firstOrNull { it in manifest.architectures }
                 ?: return Result.Failure("The Pi runtime does not support this device architecture.")
             val archive = manifest.architectures.getValue(abi)
@@ -125,6 +120,16 @@ class PiRuntimeInstaller(
             Files.createDirectories(app.filesDir.toPath().resolve(LINUX_HOME_RELATIVE_PATH))
             root.toFile()
         }
+    }
+
+    private fun loadManifest(): Result<RuntimeManifest, String> {
+        val manifest = app.assets.open("runtime/environment/manifest.json").bufferedReader().use {
+            appJson.decodeFromString<RuntimeManifest>(it.readText())
+        }
+        if (manifest.schemaVersion != 1 || !manifest.environmentId.matches(Regex("[a-f0-9]{64}"))) {
+            return Result.Failure("Invalid Pi runtime manifest.")
+        }
+        return Result.Success(manifest)
     }
 
     private fun loadVerifiedIndex(archive: RuntimeArchive): Result<List<RuntimeEntry>, String> {

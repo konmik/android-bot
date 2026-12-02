@@ -17,6 +17,8 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileNotFoundException
+import java.io.IOException
+import java.io.InputStream
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.util.zip.ZipEntry
@@ -198,19 +200,25 @@ class PiRuntimeInstallerTest {
     }
 
     @Test
-    fun returnsFailureWhenManifestAssetIsMissing() = runTest {
+    fun returnsFailureWhenManifestAssetIsMissingCorruptOrThrowsWithoutMessage() = runTest {
         assetsByPath.clear()
-        val result = install()
-        assertTrue(result is Result.Failure)
+        assertTrue(install() is Result.Failure)
+
+        assetsByPath["runtime/environment/manifest.json"] = "{not json".toByteArray()
+        assertTrue(install() is Result.Failure)
+
+        val fallback = install { throw IOException() }
+        assertEquals(Result.Failure("Could not install the Pi runtime."), fallback)
     }
 
-    private suspend fun install(): Result<File, String> {
+    private suspend fun install(
+        openAsset: (String) -> InputStream = { path ->
+            ByteArrayInputStream(assetsByPath[path] ?: throw FileNotFoundException(path))
+        },
+    ): Result<File, String> {
         val dispatcher = UnconfinedTestDispatcher()
         val assets = mockk<AssetManager> {
-            every { open(any<String>()) } answers {
-                val path = firstArg<String>()
-                ByteArrayInputStream(assetsByPath[path] ?: throw FileNotFoundException(path))
-            }
+            every { open(any<String>()) } answers { openAsset(firstArg()) }
         }
         val app = mockk<Application> {
             every { filesDir } returns temporary.root
