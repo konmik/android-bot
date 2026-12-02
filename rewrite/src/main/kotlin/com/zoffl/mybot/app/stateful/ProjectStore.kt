@@ -3,12 +3,12 @@ package com.zoffl.mybot.app.stateful
 import android.app.Application
 import com.zoffl.mybot.app.gateway.PROJECTS_RELATIVE_PATH
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
-import com.zoffl.mybot.app.gateway.watchSubfolders
 import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.stateful
+import com.zoffl.mybot.app.util.watchSubfolders
 import java.nio.file.FileAlreadyExistsException
 import java.nio.file.Files
 import kotlinx.coroutines.CoroutineScope

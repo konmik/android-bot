@@ -1,6 +1,5 @@
-package com.zoffl.mybot.app.gateway
+package com.zoffl.mybot.app.util
 
-import com.zoffl.mybot.app.util.Result
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
