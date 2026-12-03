@@ -3,87 +3,80 @@ package com.zoffl.mybot.app.stateful
 import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.gateway.pi.PiGateway
 import com.zoffl.mybot.app.util.AppDispatchers
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 private val IDLE_TIMEOUT = BuildConfig.CHAT_SESSION_IDLE_TIMEOUT_SECONDS.seconds
-
-private class CollectorTracker {
-    val collectors = MutableStateFlow(0)
-    val touched = MutableStateFlow(0L)
-
-    fun touch() {
-        touched.update { it + 1 }
-    }
-
-    fun updateCollectors(delta: Int) {
-        collectors.update { it + delta }
-    }
-}
-
-private class SessionEntry(
-    val session: ChatSession,
-    val scope: CoroutineScope,
-    val tracker: CollectorTracker,
-)
 
 class ChatSessionRepository(
     private val gateway: PiGateway,
     private val dispatchers: AppDispatchers,
 ) {
-    private val sessions = ConcurrentHashMap<String, SessionEntry>()
+    private val sessions = mutableMapOf<String, Entry>()
 
-    fun getOrCreate(project: String): ChatSession {
-        var created: SessionEntry? = null
-        val entry = sessions.compute(project) { _, existing ->
-            if (existing != null) {
-                created = null
-                existing.tracker.touch()
-                existing
-            } else {
-                val sessionScope = CoroutineScope(dispatchers.io + SupervisorJob())
-                val tracker = CollectorTracker()
-                val next = SessionEntry(
-                    session = ChatSession(project, gateway, sessionScope, tracker::updateCollectors),
-                    scope = sessionScope,
-                    tracker = tracker,
-                )
-                created = next
-                next
-            }
-        }!!
-        created?.let { monitorIdleShutdown(project, it) }
-        return entry.session
+    fun getOrCreate(project: String): ChatSession = synchronized(sessions) {
+        val entry = sessions.getOrPut(project) { createEntry(project) }
+        if (entry.collectors == 0) rescheduleShutdown(project, entry)
+        entry.session
     }
 
-    private fun monitorIdleShutdown(project: String, entry: SessionEntry) {
-        entry.scope.launch {
-            combine(entry.tracker.collectors, entry.tracker.touched) { count, touch -> count to touch }
-                .collectLatest { (count, touch) ->
-                    if (count == 0) {
-                        delay(IDLE_TIMEOUT)
-                        sessions.compute(project) { _, existing ->
-                            if (existing === entry &&
-                                existing.tracker.collectors.value == 0 &&
-                                existing.tracker.touched.value == touch
-                            ) {
-                                entry.scope.cancel()
-                                null
-                            } else {
-                                existing
-                            }
-                        }
-                    }
-                }
+    private fun createEntry(project: String): Entry {
+        val scope = CoroutineScope(dispatchers.io + SupervisorJob())
+        val session = ChatSession(project, gateway, scope) { delta ->
+            updateCollectors(project, scope, delta)
+        }
+        return Entry(session, scope)
+    }
+
+    private fun updateCollectors(project: String, scope: CoroutineScope, delta: Int) {
+        synchronized(sessions) {
+            val entry = activeEntry(project, scope) ?: return
+            val updated = entry.copy(collectors = entry.collectors + delta)
+            if (updated.collectors == 0) {
+                rescheduleShutdown(project, updated)
+            } else {
+                cancelShutdown(project, updated)
+            }
         }
     }
+
+    private fun activeEntry(project: String, scope: CoroutineScope): Entry? {
+        val entry = sessions[project] ?: return null
+        return if (entry.scope === scope) entry else null
+    }
+
+    private fun rescheduleShutdown(project: String, entry: Entry) {
+        entry.shutdownJob?.cancel()
+        val shutdownJob = entry.scope.launch {
+            delay(IDLE_TIMEOUT)
+            shutdownIfCurrent(project, entry.scope, coroutineContext.job)
+        }
+        sessions[project] = entry.copy(shutdownJob = shutdownJob)
+    }
+
+    private fun cancelShutdown(project: String, entry: Entry) {
+        entry.shutdownJob?.cancel()
+        sessions[project] = entry.copy(shutdownJob = null)
+    }
+
+    private fun shutdownIfCurrent(project: String, scope: CoroutineScope, job: Job) {
+        synchronized(sessions) {
+            if (sessions[project]?.shutdownJob !== job) return
+            sessions.remove(project)
+            scope.cancel()
+        }
+    }
+
+    private data class Entry(
+        val session: ChatSession,
+        val scope: CoroutineScope,
+        val collectors: Int = 0,
+        val shutdownJob: Job? = null,
+    )
 }
