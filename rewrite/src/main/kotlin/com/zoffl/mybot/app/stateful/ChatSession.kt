@@ -8,33 +8,23 @@ import com.zoffl.mybot.app.gateway.pi.PiGateway
 import com.zoffl.mybot.app.gateway.pi.PiPromptState
 import com.zoffl.mybot.app.gateway.pi.PiSessionEvent
 import com.zoffl.mybot.app.gateway.pi.PiSessionState
-import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.Stateful
 import com.zoffl.mybot.app.util.captureResult
 import com.zoffl.mybot.app.util.flatMap
 import com.zoffl.mybot.app.util.stateful
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.FlowCollector
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val COMMAND_TIMEOUT = BuildConfig.PI_RPC_TIMEOUT_SECONDS.seconds
-private val IDLE_TIMEOUT = BuildConfig.CHAT_SESSION_IDLE_TIMEOUT_SECONDS.seconds
 private const val BLANK_MESSAGE_ERROR = "Enter a message."
 private const val SEND_FAILED_ERROR = "Could not send the message."
 private const val STOP_FAILED_ERROR = "Could not stop the response."
@@ -51,77 +41,6 @@ sealed interface ChatSessionState {
         val error: String,
         val session: PiSessionState? = null,
     ) : ChatSessionState
-}
-
-private class CollectorTracker {
-    val collectors = MutableStateFlow(0)
-    val touched = MutableStateFlow(0L)
-
-    fun touch() {
-        touched.update { it + 1 }
-    }
-
-    fun updateCollectors(delta: Int) {
-        collectors.update { it + delta }
-    }
-}
-
-private class SessionEntry(
-    val session: ChatSession,
-    val scope: CoroutineScope,
-    val tracker: CollectorTracker,
-)
-
-class ChatSessionRepository(
-    private val gateway: PiGateway,
-    private val dispatchers: AppDispatchers,
-) {
-    private val sessions = ConcurrentHashMap<String, SessionEntry>()
-
-    fun getOrCreate(project: String): ChatSession {
-        var created: SessionEntry? = null
-        val entry = sessions.compute(project) { _, existing ->
-            if (existing != null) {
-                created = null
-                existing.tracker.touch()
-                existing
-            } else {
-                val sessionScope = CoroutineScope(dispatchers.io + SupervisorJob())
-                val tracker = CollectorTracker()
-                val next = SessionEntry(
-                    session = ChatSession(project, gateway, sessionScope, tracker::updateCollectors),
-                    scope = sessionScope,
-                    tracker = tracker,
-                )
-                created = next
-                next
-            }
-        }!!
-        created?.let { monitorIdleShutdown(project, it) }
-        return entry.session
-    }
-
-    private fun monitorIdleShutdown(project: String, entry: SessionEntry) {
-        entry.scope.launch {
-            combine(entry.tracker.collectors, entry.tracker.touched) { count, touch -> count to touch }
-                .collectLatest { (count, touch) ->
-                    if (count == 0) {
-                        delay(IDLE_TIMEOUT)
-                        sessions.compute(project) { _, existing ->
-                            if (existing === entry &&
-                                existing.tracker.collectors.value == 0 &&
-                                existing.tracker.touched.value == touch
-                            ) {
-                                entry.scope.cancel()
-                                null
-                            } else {
-                                existing
-                            }
-                        }
-                    }
-                }
-        }
-    }
 }
 
 class ChatSession(
