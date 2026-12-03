@@ -1,10 +1,23 @@
 import com.android.build.api.variant.HasUnitTestBuilder
 import groovy.json.JsonSlurper
+import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.specs.Spec
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.TaskAction
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import org.gradle.testing.jacoco.tasks.JacocoReport
 
 plugins {
+    jacoco
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+}
+
+jacoco {
+    toolVersion = libs.versions.jacoco.get()
 }
 
 apply(from = rootProject.file("constants.gradle"))
@@ -101,8 +114,18 @@ val checkComponentArchitecture = tasks.register<Exec>("checkComponentArchitectur
     commandLine("python", moduleRoot.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
 }
 
+val checkCrapTests = tasks.register<Exec>("checkCrapTests") {
+    group = "verification"
+    description = "Runs the CRAP checker unit tests."
+    val moduleRoot = layout.projectDirectory
+    inputs.file(moduleRoot.file("check_crap.py"))
+    inputs.file(moduleRoot.file("test_crap.py"))
+    workingDir(moduleRoot.asFile)
+    commandLine("python", "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-q")
+}
+
 tasks.matching { it.name == "check" || it.name.startsWith("lint") }.configureEach {
-    dependsOn(checkSourceNames, checkDataClasses, checkComponentArchitecture)
+    dependsOn(checkSourceNames, checkDataClasses, checkComponentArchitecture, checkCrapTests)
 }
 
 extra["sourceCheckModule"] = rootProject.relativePath(projectDir)
@@ -112,12 +135,13 @@ val sourceCheckTasks = extra["sourceCheckTasks"] as List<*>
 
 tasks.register("checkAll") {
     group = "verification"
-    description = "Runs the rewrite app's source checks, inspections, lint, and tests."
+    description = "Runs the rewrite app's source checks, inspections, lint, tests, and coverage CRAP check."
     dependsOn(sourceCheckTasks)
     dependsOn(
         "check",
         "lintRelease",
         "connectedDebugAndroidTest",
+        "checkCrap",
     )
 }
 
@@ -150,6 +174,16 @@ android {
         versionName = "0.1.0"
     }
 
+    buildTypes {
+        debug {
+            enableAndroidTestCoverage = true
+            enableUnitTestCoverage = true
+        }
+        release {
+            enableUnitTestCoverage = true
+        }
+    }
+
     buildFeatures {
         buildConfig = true
         compose = true
@@ -159,6 +193,97 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
     }
+
+    testCoverage {
+        jacocoVersion = libs.versions.jacoco.get()
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    extensions.configure(JacocoTaskExtension::class.java) {
+        isIncludeNoLocationClasses = true
+        excludes = (excludes ?: emptyList()) + "jdk.internal.*"
+    }
+}
+
+val coverageCoreName = "org.jacoco.core-${libs.versions.jacoco.get()}.jar"
+val patchedJacocoCore = rootProject.layout.projectDirectory
+    .file("android-tooling/coverage-compatibility/build/libs/jacoco-core-compose-compatibility.jar")
+val coverageSources = files("src/main/kotlin", "src/main/java")
+val coverageClasses = fileTree(layout.buildDirectory.dir("intermediates/built_in_kotlinc/debug/compileDebugKotlin/classes")) {
+    include("com/zoffl/mybot/app/**")
+    exclude("**/R.class", "**/R$*.class", "**/BuildConfig.class")
+}
+val debugUnitTestCoverageData = fileTree(layout.buildDirectory.dir("outputs/unit_test_code_coverage/debugUnitTest")) {
+    include("**/*.exec")
+}
+val instrumentedTestSources = fileTree("src/androidTest") {
+    include("**/*.kt", "**/*.java")
+}
+val androidTestCoverageData = fileTree(layout.buildDirectory.dir("outputs/code_coverage")) {
+    include("**/*.ec")
+}
+val coverageExecutionData = files(
+    fileTree(layout.buildDirectory.dir("outputs/unit_test_code_coverage")) { include("**/*.exec") },
+    androidTestCoverageData,
+)
+val coverageXmlReport = layout.buildDirectory.file("reports/jacoco/coverage/coverage.xml")
+val coverageHtmlReport = layout.buildDirectory.dir("reports/jacoco/coverage/html")
+
+val checkCoverageData = tasks.register<CheckCoverageDataTask>("checkCoverageData") {
+    group = "verification"
+    description = "Verifies collected coverage data files before generating coverage reports."
+    mustRunAfter("testDebugUnitTest", "testReleaseUnitTest", "connectedDebugAndroidTest")
+    unitTestCoverage.from(debugUnitTestCoverageData)
+    androidTestSources.from(instrumentedTestSources)
+    androidTestCoverage.from(androidTestCoverageData)
+    allCoverage.from(coverageExecutionData)
+}
+
+val coverageReportFromResults = tasks.register<JacocoReport>("coverageReportFromResults") {
+    group = "verification"
+    description = "Generates combined coverage reports from completed test suites."
+    dependsOn("compileDebugKotlin", ":coverageCompatibility:patchedJacocoCore", checkCoverageData)
+    mustRunAfter("testDebugUnitTest", "testReleaseUnitTest", "connectedDebugAndroidTest")
+    jacocoClasspath = files(configurations.getByName("jacocoAnt").filter(ExcludeJar(coverageCoreName)), patchedJacocoCore)
+    sourceDirectories.setFrom(coverageSources)
+    classDirectories.setFrom(coverageClasses)
+    executionData.setFrom(coverageExecutionData)
+    reports {
+        html.required.set(true)
+        html.outputLocation.set(coverageHtmlReport)
+        xml.required.set(true)
+        xml.outputLocation.set(coverageXmlReport)
+    }
+}
+
+val coverageReport = tasks.register("coverageReport") {
+    group = "verification"
+    description = "Runs unit tests and generates coverage reports."
+    dependsOn("testDebugUnitTest", coverageReportFromResults)
+}
+
+val checkCrap = tasks.register<Exec>("checkCrap") {
+    group = "verification"
+    description = "Fails when method CRAP exceeds 6 for Kotlin or 8 for Compose."
+    dependsOn(coverageReport)
+    val script = layout.projectDirectory.file("check_crap.py")
+    inputs.file(script)
+    inputs.file(coverageXmlReport)
+    commandLine(
+        "python",
+        script.asFile,
+        "--report",
+        coverageXmlReport.get().asFile,
+        "--kotlin-max",
+        "6",
+        "--compose-max",
+        "8",
+    )
+}
+
+tasks.matching { it.name == "check" }.configureEach {
+    dependsOn(checkCrap)
 }
 
 androidComponents {
@@ -183,6 +308,44 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.mockk.jvm)
+}
+
+private class ExcludeJar(private val excludedName: String) : Spec<File> {
+    override fun isSatisfiedBy(element: File): Boolean = element.name != excludedName
+}
+
+abstract class CheckCoverageDataTask : DefaultTask() {
+    @get:InputFiles
+    abstract val unitTestCoverage: ConfigurableFileCollection
+
+    @get:InputFiles
+    abstract val androidTestSources: ConfigurableFileCollection
+
+    @get:InputFiles
+    abstract val androidTestCoverage: ConfigurableFileCollection
+
+    @get:InputFiles
+    abstract val allCoverage: ConfigurableFileCollection
+
+    @TaskAction
+    fun verify() {
+        if (!unitTestCoverage.files.any { it.isFile && it.length() > 0 }) {
+            throw GradleException("Missing rewrite unit test coverage data. Run coverageReport to collect it.")
+        }
+        if (!androidTestSources.isEmpty && !androidTestCoverage.files.any { it.isFile && it.length() > 0 }) {
+            throw GradleException("Missing rewrite Android test coverage data. Run connectedDebugAndroidTest to collect it.")
+        }
+        val invalid = allCoverage.files.filter { file ->
+            file.isFile && file.length() > 0L && !hasJacocoHeader(file)
+        }
+        if (invalid.isNotEmpty()) {
+            throw GradleException("Invalid JaCoCo coverage data: ${invalid.joinToString(", ")}")
+        }
+    }
+
+    private fun hasJacocoHeader(file: File): Boolean = file.inputStream().use {
+        it.read() == 1 && it.read() == 192 && it.read() == 192
+    }
 }
 
 private class RuntimeDependencyFiles(private val repository: Directory) : Transformer<List<File>, String> {
