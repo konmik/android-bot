@@ -380,6 +380,56 @@ class ChatViewModelTest {
         assertEquals(ChatPromptOutcome.Finished("prompt", failed = true), ready.composer.promptOutcome)
     }
 
+    @Test
+    fun hidesEmptyMessagesDuringFirstReplyAndShowsNonDuplicatePromptErrorIgnoringSystemMessages() = runViewModelTest {
+        val emptyAssistant = PiMessage(PiMessageRole.Assistant, emptyList(), errorMessage = null)
+        val trailingSystem = PiMessage(PiMessageRole.System, listOf(PiMessagePart.Text("Info")), errorMessage = "Model failed")
+        events.value = PiSessionEvent.Ready(
+            PiSessionState(
+                "session",
+                messages = listOf(emptyAssistant, trailingSystem),
+                isBusy = true,
+                prompt = PiPromptState.Stopping("p1"),
+            ),
+        )
+        model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
+        runCurrent()
+
+        val loadingFirst = model.state.value as ChatState.Ready
+        assertEquals(ChatTranscriptState.LoadingFirstMessage, loadingFirst.transcript)
+        assertEquals(ChatPromptOutcome.Pending, loadingFirst.composer.promptOutcome)
+
+        events.value = PiSessionEvent.Ready(
+            PiSessionState(
+                "session",
+                messages = listOf(emptyAssistant, trailingSystem),
+                isBusy = false,
+                prompt = PiPromptState.Finished("p1", error = "Model failed"),
+            ),
+        )
+        runCurrent()
+
+        val failedBanner = model.state.value as ChatState.Ready
+        assertEquals(ChatTranscriptState.Empty, failedBanner.transcript)
+        assertEquals("Model failed", failedBanner.errorBanner)
+        assertEquals(ChatPromptOutcome.Finished("p1", failed = true), failedBanner.composer.promptOutcome)
+
+        val failedAssistant = PiMessage(PiMessageRole.Assistant, emptyList(), errorMessage = "Model failed")
+        events.value = PiSessionEvent.Ready(
+            PiSessionState(
+                "session",
+                messages = listOf(failedAssistant, trailingSystem),
+                isBusy = false,
+                prompt = PiPromptState.Finished("p2", error = "Model failed"),
+            ),
+        )
+        runCurrent()
+
+        val deduplicated = model.state.value as ChatState.Ready
+        assertNull(deduplicated.errorBanner)
+        assertEquals(ChatTranscriptState.Messages(listOf(failedAssistant)), deduplicated.transcript)
+    }
+
     private fun runViewModelTest(block: suspend TestScope.() -> Unit) = runTest(dispatcher) {
         try {
             block()

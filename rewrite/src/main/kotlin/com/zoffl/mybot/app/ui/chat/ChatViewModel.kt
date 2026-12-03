@@ -110,14 +110,18 @@ private fun toTranscriptState(session: PiSessionState): ChatTranscriptState {
 }
 
 private fun connectedErrorBanner(session: PiSessionState, commandError: String?): String? {
-    val error = commandError ?: (session.prompt as? PiPromptState.Finished)?.error
-    val lastMessageError = session.messages.lastOrNull { it.role != PiMessageRole.System }?.errorMessage
-    return error?.takeUnless { it == lastMessageError }
+    val error = commandError ?: (session.prompt as? PiPromptState.Finished)?.error ?: return null
+    return error.takeUnless { it == lastNonSystemError(session.messages) }
 }
 
-private fun toPromptOutcome(prompt: PiPromptState?): ChatPromptOutcome = when (prompt) {
-    is PiPromptState.Finished -> ChatPromptOutcome.Finished(prompt.id, failed = prompt.error != null)
-    is PiPromptState.Running, is PiPromptState.Stopping, null -> ChatPromptOutcome.Pending
-}
+private fun lastNonSystemError(messages: List<PiMessage>): String? =
+    messages.lastOrNull { it.role != PiMessageRole.System }?.errorMessage
+
+private fun toPromptOutcome(prompt: PiPromptState?): ChatPromptOutcome =
+    if (prompt is PiPromptState.Finished) {
+        ChatPromptOutcome.Finished(prompt.id, failed = prompt.error != null)
+    } else {
+        ChatPromptOutcome.Pending
+    }
 
 private fun PiMessage.hasVisibleContent(): Boolean = parts.isNotEmpty() || errorMessage != null
