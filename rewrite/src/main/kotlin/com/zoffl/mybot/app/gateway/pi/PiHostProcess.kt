@@ -2,7 +2,6 @@ package com.zoffl.mybot.app.gateway.pi
 
 import android.app.Application
 import android.content.pm.ApplicationInfo
-import com.zoffl.mybot.app.BuildConfig
 import com.zoffl.mybot.app.gateway.LINUX_HOME_RELATIVE_PATH
 import com.zoffl.mybot.app.gateway.PROJECTS_RELATIVE_PATH
 import com.zoffl.mybot.app.gateway.PROOT_PROJECTS_PATH
@@ -15,7 +14,6 @@ import com.zoffl.mybot.app.util.getOrElse
 import java.io.File
 import java.nio.file.Files
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -27,11 +25,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-
-private val STARTUP_TIMEOUT = BuildConfig.PI_STARTUP_TIMEOUT_SECONDS.seconds
 
 @Serializable
 private data class PiReadyHeader(val type: String)
@@ -54,28 +49,15 @@ class PiHostProcess(
 
     init {
         scope.launch {
-            val attempt = launch {
-                val error = when (val result = runProcessUntilExit()) {
-                    is Result.Failure -> result.error
-                    is Result.Success -> "The Pi process stopped."
-                }
-                closeConnection()
-                status.update { current ->
-                    current as? PiHostProcessState.Unavailable ?: PiHostProcessState.Unavailable(error)
-                }
+            val error = when (val result = runProcessUntilExit()) {
+                is Result.Failure -> result.error
+                is Result.Success -> "The Pi process stopped."
             }
-            if (withTimeoutOrNull(STARTUP_TIMEOUT) { awaitReady() } == null &&
-                failStartup("Pi startup timed out.")
-            ) {
-                attempt.cancel()
+            closeConnection()
+            status.update { current ->
+                current as? PiHostProcessState.Unavailable ?: PiHostProcessState.Unavailable(error)
             }
         }
-    }
-
-    private fun failStartup(error: String): Boolean {
-        val failed = status.compareAndSet(PiHostProcessState.Starting, PiHostProcessState.Unavailable(error))
-        if (failed) closeConnection()
-        return failed
     }
 
     private fun closeConnection() {
@@ -110,10 +92,11 @@ class PiHostProcess(
             try {
                 val errors = File(directory, "stderr")
                 val command = piHostInvocation(app, runtimeRoot, directory, projectsRoot, home)
-                val builder = ProcessBuilder(command.arguments)
+                val process = ProcessBuilder(command.arguments)
                     .redirectError(errors)
                     .apply { environment().apply { clear(); putAll(command.environment) } }
-                val exitCode = streamProcessUntilExit(builder)
+                    .start()
+                val exitCode = streamProcessUntilExit(process)
                 if (exitCode != 0) {
                     return Result.Failure(errors.readText().trim().ifBlank { "Pi exited with code $exitCode." })
                 }
@@ -123,9 +106,7 @@ class PiHostProcess(
         }
     }
 
-    private suspend fun streamProcessUntilExit(builder: ProcessBuilder): Int = coroutineScope {
-        currentCoroutineContext().ensureActive()
-        val process = builder.start()
+    private suspend fun streamProcessUntilExit(process: Process): Int = coroutineScope {
         val writer = launch {
             process.outputStream.use { stdin ->
                 for (line in outgoing) {
@@ -144,7 +125,13 @@ class PiHostProcess(
                         handleStdoutLine(line)
                     }
                 }
-                if (process.isAlive && failStartup("Pi closed its output before it was ready.")) {
+                if (process.isAlive &&
+                    status.compareAndSet(
+                        PiHostProcessState.Starting,
+                        PiHostProcessState.Unavailable("Pi closed its output before it was ready."),
+                    )
+                ) {
+                    closeConnection()
                     this@coroutineScope.cancel()
                 }
             } finally {

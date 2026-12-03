@@ -22,7 +22,6 @@ jacoco {
 
 apply(from = rootProject.file("constants.gradle"))
 val rewritePiRpcTimeoutSeconds = extra["rewritePiRpcTimeoutSeconds"] as Int
-val rewritePiStartupTimeoutSeconds = extra["rewritePiStartupTimeoutSeconds"] as Int
 val rewriteChatSessionIdleTimeoutSeconds = extra["rewriteChatSessionIdleTimeoutSeconds"] as Int
 
 val runtimeDirectory = layout.buildDirectory.dir("generated/environment")
@@ -168,7 +167,6 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)
         buildConfigField("int", "PI_RPC_TIMEOUT_SECONDS", rewritePiRpcTimeoutSeconds.toString())
-        buildConfigField("int", "PI_STARTUP_TIMEOUT_SECONDS", rewritePiStartupTimeoutSeconds.toString())
         buildConfigField("int", "CHAT_SESSION_IDLE_TIMEOUT_SECONDS", rewriteChatSessionIdleTimeoutSeconds.toString())
         versionCode = 1
         versionName = "0.1.0"
