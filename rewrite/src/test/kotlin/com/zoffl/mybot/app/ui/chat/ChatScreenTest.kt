@@ -25,6 +25,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
@@ -235,6 +236,29 @@ class ChatScreenTest {
         composeRule.onNodeWithText("Stop").assertDoesNotExist()
     }
 
+    @Test
+    fun rendersLoadingUnavailableErrorBannerAndBackNavigation() {
+        val state = MutableStateFlow<ChatState>(ChatState.Loading)
+        var backClicks = 0
+
+        renderScreen(mockViewModel(state), onBack = { backClicks += 1 })
+
+        composeRule.onNodeWithText("demo").assertIsDisplayed()
+        composeRule.onNodeWithText("Send").assertDoesNotExist()
+        composeRule.onNodeWithText("Back").performClick()
+        assertEquals(1, backClicks)
+
+        state.value = ChatState.Unavailable("Session unavailable")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Session unavailable").assertIsDisplayed()
+        composeRule.onNodeWithText("Send").assertDoesNotExist()
+
+        state.value = readyState(errorBanner = "Host disconnected")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Host disconnected").assertIsDisplayed()
+        composeRule.onNodeWithText("Send").assertIsDisplayed()
+    }
+
     private fun renderMessages(messages: List<PiMessage>) {
         val state = MutableStateFlow<ChatState>(readyState(transcript = ChatTranscriptState.Messages(messages)))
         renderScreen(mockViewModel(state))
@@ -242,13 +266,14 @@ class ChatScreenTest {
 
     private fun readyState(
         transcript: ChatTranscriptState = ChatTranscriptState.Empty,
+        errorBanner: String? = null,
         canSend: Boolean = true,
         runningPromptId: String? = null,
         canStop: Boolean = false,
         promptOutcome: ChatPromptOutcome = ChatPromptOutcome.Pending,
     ) = ChatState.Ready(
         transcript = transcript,
-        errorBanner = null,
+        errorBanner = errorBanner,
         composer = ChatComposerState(
             canSend = canSend,
             runningPromptId = runningPromptId,
@@ -267,12 +292,15 @@ class ChatScreenTest {
         coEvery { stopPrompt(any()) } coAnswers { onStop(firstArg()) }
     }
 
-    private fun renderScreen(viewModel: ChatViewModel) {
+    private fun renderScreen(
+        viewModel: ChatViewModel,
+        onBack: () -> Unit = {},
+    ) {
         composeRule.setContent {
             MaterialTheme {
                 ChatScreen(
                     destination = ChatDestination("demo"),
-                    onBack = {},
+                    onBack = onBack,
                     viewModel = viewModel,
                 )
             }
