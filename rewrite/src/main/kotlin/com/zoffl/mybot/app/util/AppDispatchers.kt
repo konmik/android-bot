@@ -5,4 +5,5 @@ import kotlinx.coroutines.Dispatchers
 
 class AppDispatchers {
     val io: CoroutineDispatcher = Dispatchers.IO
+    val main: CoroutineDispatcher get() = Dispatchers.Main.immediate
 }

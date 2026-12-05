@@ -24,13 +24,12 @@ sealed interface ChatTranscriptState {
 
 sealed interface ChatPromptOutcome {
     data object Pending : ChatPromptOutcome
-    data class Finished(val promptId: String, val failed: Boolean) : ChatPromptOutcome
+    data class Finished(val sequence: Int, val failed: Boolean) : ChatPromptOutcome
     data object Disconnected : ChatPromptOutcome
 }
 
 data class ChatComposerState(
     val canSend: Boolean,
-    val runningPromptId: String?,
     val canStop: Boolean,
     val promptOutcome: ChatPromptOutcome,
 )
@@ -58,11 +57,11 @@ class ChatViewModel(
     )
     val state: StateFlow<ChatState> = stateful.state
 
-    suspend fun submitPrompt(message: String): Result<String, String> =
+    suspend fun submitPrompt(message: String): Result<Unit, String> =
         session.submitPrompt(message)
 
-    suspend fun stopPrompt(promptId: String): Result<Unit, String> =
-        session.stopPrompt(promptId)
+    suspend fun stopPrompt(): Result<Unit, String> =
+        session.stopPrompt()
 }
 
 private fun toChatState(sessionState: ChatSessionState): ChatState = when (sessionState) {
@@ -79,7 +78,6 @@ private fun toDisconnectedState(disconnected: ChatSessionState.Disconnected): Ch
         errorBanner = disconnected.error,
         composer = ChatComposerState(
             canSend = false,
-            runningPromptId = null,
             canStop = false,
             promptOutcome = ChatPromptOutcome.Disconnected,
         ),
@@ -93,9 +91,8 @@ private fun toConnectedState(ready: ChatSessionState.Ready): ChatState.Ready {
         errorBanner = connectedErrorBanner(session, ready.commandError),
         composer = ChatComposerState(
             canSend = !session.isBusy,
-            runningPromptId = (session.prompt as? PiPromptState.Running)?.id,
             canStop = session.prompt is PiPromptState.Running,
-            promptOutcome = toPromptOutcome(session.prompt),
+            promptOutcome = toPromptOutcome(session.prompt, ready.completedPrompts),
         ),
     )
 }
@@ -117,9 +114,9 @@ private fun connectedErrorBanner(session: PiSessionState, commandError: String?)
 private fun lastNonSystemError(messages: List<PiMessage>): String? =
     messages.lastOrNull { it.role != PiMessageRole.System }?.errorMessage
 
-private fun toPromptOutcome(prompt: PiPromptState?): ChatPromptOutcome =
+private fun toPromptOutcome(prompt: PiPromptState?, completedPrompts: Int): ChatPromptOutcome =
     if (prompt is PiPromptState.Finished) {
-        ChatPromptOutcome.Finished(prompt.id, failed = prompt.error != null)
+        ChatPromptOutcome.Finished(completedPrompts, failed = prompt.error != null)
     } else {
         ChatPromptOutcome.Pending
     }

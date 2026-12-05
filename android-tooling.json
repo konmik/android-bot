@@ -10,7 +10,8 @@
       "namespace": "com.zoffl.mybot.app",
       "uiPackage": "com.zoffl.mybot.app.ui",
       "resultType": "com.zoffl.mybot.app.util.Result",
-      "statefulType": "com.zoffl.mybot.app.util.Stateful"
+      "statefulType": "com.zoffl.mybot.app.util.Stateful",
+      "componentFactory": "com.zoffl.mybot.app.di.AndroidComponentFactory"
     }
   },
   "coveragePackage": "com/zoffl/mybot/**",

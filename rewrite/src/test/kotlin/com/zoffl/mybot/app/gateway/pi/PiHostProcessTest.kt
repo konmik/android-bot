@@ -33,13 +33,14 @@ class PiHostProcessTest {
     @Test
     fun failedInstallationMarksProcessUnavailableAndClosesChannels() = runBlocking {
         val installer = mockk<PiRuntimeInstaller> {
-            coEvery { awaitInstalledRoot() } returns Result.Failure("Runtime missing.")
+            coEvery { ensureInstalledRoot() } returns Result.Failure("Runtime missing.")
         }
         val process = PiHostProcess(mockk(), installer, AppDispatchers())
+        process.start()
 
         withTimeout(5.seconds) {
             assertEquals(Result.Failure("Runtime missing."), process.awaitReady())
-            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("Runtime missing."), process.readLine())
             assertEquals(Result.Failure("Could not write to Pi."), process.writeLine("ping"))
         }
     }
@@ -65,7 +66,7 @@ class PiHostProcessTest {
             assertEquals(Result.Success("""{"type":"ready"}"""), process.readLine())
             assertEquals(Result.Success(Unit), process.writeLine("hello"))
             assertEquals(Result.Success("echo:hello"), process.readLine())
-            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("The Pi process stopped."), process.readLine())
             awaitTempDirectoryCleaned(cache)
         }
     }
@@ -77,7 +78,7 @@ class PiHostProcessTest {
 
         withTimeout(5.seconds) {
             assertEquals(Result.Failure("The Pi process stopped."), process.awaitReady())
-            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("The Pi process stopped."), process.readLine())
             awaitTempDirectoryCleaned(cache)
         }
     }
@@ -88,6 +89,7 @@ class PiHostProcessTest {
         val withStderr = startPythonProcess("import sys; sys.stderr.write('  fatal host error \\n'); sys.exit(7)", stderrCache)
         withTimeout(5.seconds) {
             assertEquals(Result.Failure("fatal host error"), withStderr.awaitReady())
+            assertEquals(Result.Failure("fatal host error"), withStderr.readLine())
             awaitTempDirectoryCleaned(stderrCache)
         }
 
@@ -95,6 +97,7 @@ class PiHostProcessTest {
         val withoutStderr = startPythonProcess("import sys; sys.exit(9)", silentCache)
         withTimeout(5.seconds) {
             assertEquals(Result.Failure("Pi exited with code 9."), withoutStderr.awaitReady())
+            assertEquals(Result.Failure("Pi exited with code 9."), withoutStderr.readLine())
             awaitTempDirectoryCleaned(silentCache)
         }
     }
@@ -106,7 +109,7 @@ class PiHostProcessTest {
 
         withTimeout(5.seconds) {
             assertEquals(Result.Failure("Pi closed its output before it was ready."), process.awaitReady())
-            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("Pi closed its output before it was ready."), process.readLine())
             awaitTempDirectoryCleaned(cache)
         }
     }
@@ -124,6 +127,69 @@ class PiHostProcessTest {
         }
     }
 
+    @Test
+    fun requestStopTerminatesProcessAndCleansTempDirectory() = runBlocking {
+        val script = """
+            import time
+            print('{"type":"ready"}', flush=True)
+            time.sleep(30)
+        """.trimIndent()
+        val cache = temporary.newFolder()
+        val process = startPythonProcess(script, cache)
+
+        withTimeout(5.seconds) {
+            assertEquals(Result.Success(Unit), process.awaitReady())
+            process.requestStop()
+            awaitTempDirectoryCleaned(cache)
+            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("Could not write to Pi."), process.writeLine("ping"))
+        }
+    }
+
+    @Test
+    fun reportsStoppedBeforeStartAndAllowsIdempotentRequestStop() = runBlocking {
+        val process = PiHostProcess(mockk(), mockk(), AppDispatchers())
+
+        withTimeout(5.seconds) {
+            assertEquals(Result.Failure("The Pi process stopped."), process.awaitReady())
+            assertEquals(Result.Failure("Pi closed its output."), process.readLine())
+            assertEquals(Result.Failure("Could not write to Pi."), process.writeLine("ping"))
+        }
+        process.requestStop()
+        process.requestStop()
+    }
+
+    @Test
+    fun restartsCleanlyAfterStopAndWhenAlreadyRunning() = runBlocking {
+        val script = """
+            import sys
+            print('{"type":"ready"}', flush=True)
+            line = sys.stdin.readline().strip()
+            print(f"echo:{line}", flush=True)
+        """.trimIndent()
+        val cache = temporary.newFolder()
+        val process = startPythonProcess(script, cache)
+
+        withTimeout(5.seconds) {
+            assertEquals(Result.Success(Unit), process.awaitReady())
+            process.requestStop()
+            assertEquals(Result.Failure("The Pi process stopped."), process.awaitReady())
+            awaitTempDirectoryCleaned(cache)
+
+            process.start()
+            assertEquals(Result.Success(Unit), process.awaitReady())
+            assertEquals(Result.Success(Unit), process.writeLine("second"))
+            assertEquals(Result.Success("echo:second"), process.readLine())
+
+            process.start()
+            assertEquals(Result.Success(Unit), process.awaitReady())
+            assertEquals(Result.Success(Unit), process.writeLine("third"))
+            assertEquals(Result.Success("echo:third"), process.readLine())
+            assertEquals(Result.Failure("The Pi process stopped."), process.readLine())
+            awaitTempDirectoryCleaned(cache)
+        }
+    }
+
     private fun startPythonProcess(script: String, cache: File): PiHostProcess {
         val scriptFile = File(temporary.newFolder(), "host.py").apply { writeText(script) }
         return startProcess(listOf("python", "-u", scriptFile.absolutePath), cache)
@@ -137,14 +203,14 @@ class PiHostProcessTest {
             every { cacheDir } returns cache
         }
         val installer = mockk<PiRuntimeInstaller> {
-            coEvery { awaitInstalledRoot() } returns Result.Success(runtimeRoot)
+            coEvery { ensureInstalledRoot() } returns Result.Success(runtimeRoot)
         }
         mockkStatic("com.zoffl.mybot.app.gateway.pi.PiHostProcessKt")
         every { piHostInvocation(any(), any(), any(), any(), any()) } returns ProotInvocation(
             arguments = arguments,
             environment = System.getenv(),
         )
-        return PiHostProcess(app, installer, AppDispatchers())
+        return PiHostProcess(app, installer, AppDispatchers()).apply { start() }
     }
 
     private suspend fun awaitTempDirectoryCleaned(cache: File) {

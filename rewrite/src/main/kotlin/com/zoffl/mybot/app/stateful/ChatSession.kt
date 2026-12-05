@@ -36,6 +36,7 @@ sealed interface ChatSessionState {
     data class Ready(
         val session: PiSessionState,
         val commandError: String? = null,
+        val completedPrompts: Int = 0,
     ) : ChatSessionState
     data class Disconnected(
         val error: String,
@@ -58,7 +59,7 @@ class ChatSession(
     )
     val state: StateFlow<ChatSessionState> = countingStateFlow(stateful.state, onCollectorDelta)
 
-    suspend fun submitPrompt(message: String): Result<String, String> {
+    suspend fun submitPrompt(message: String): Result<Unit, String> {
         if (message.isBlank()) {
             stateful.update {
                 if (this is ChatSessionState.Ready) copy(commandError = BLANK_MESSAGE_ERROR) else this
@@ -84,19 +85,13 @@ class ChatSession(
         }
     }
 
-    suspend fun stopPrompt(promptId: String): Result<Unit, String> = runCommand(
-        fallbackError = STOP_FAILED_ERROR,
-        action = { gateway.cancelPrompt(workingDirectory, promptId) },
-    ) { result, _ ->
-        stateful.update {
-            if (this is ChatSessionState.Ready && session.prompt == PiPromptState.Running(promptId)) {
-                when (result) {
-                    is Result.Success -> copy(commandError = null)
-                    is Result.Failure -> copy(commandError = result.error)
-                }
-            } else {
-                this
-            }
+    suspend fun stopPrompt(): Result<Unit, String> {
+        val completedBefore = (state.value as? ChatSessionState.Ready)?.completedPrompts
+        return runCommand(
+            fallbackError = STOP_FAILED_ERROR,
+            action = { gateway.cancelPrompt(workingDirectory) },
+        ) { result, _ ->
+            stateful.update { applyStopResult(this, completedBefore, result) }
         }
     }
 
@@ -156,12 +151,32 @@ private fun deriveChatSessionState(
     is PiSessionEvent.Ready -> ChatSessionState.Ready(
         session = event.session,
         commandError = (current as? ChatSessionState.Ready)?.let { retainCommandError(it, event.session) },
+        completedPrompts = nextCompletedPrompts(current as? ChatSessionState.Ready, event.session),
     )
     is PiSessionEvent.OpenFailed -> ChatSessionState.OpenFailed(event.error)
     is PiSessionEvent.Disconnected -> ChatSessionState.Disconnected(event.error, event.session)
 }
 
 private fun retainCommandError(previous: ChatSessionState.Ready, next: PiSessionState): String? =
-    previous.commandError?.takeIf {
-        next.sessionId == previous.session.sessionId && next.prompt == previous.session.prompt
-    }
+    previous.commandError?.takeIf { next.prompt == previous.session.prompt }
+
+private fun applyStopResult(
+    current: ChatSessionState,
+    completedBefore: Int?,
+    result: Result<Unit, String>,
+): ChatSessionState {
+    if (current !is ChatSessionState.Ready || !current.isSameRunningPrompt(completedBefore)) return current
+    val error = if (result is Result.Failure) result.error else null
+    return current.copy(commandError = error)
+}
+
+private fun ChatSessionState.Ready.isSameRunningPrompt(completedBefore: Int?): Boolean =
+    session.prompt == PiPromptState.Running && completedPrompts == completedBefore
+
+private fun nextCompletedPrompts(previous: ChatSessionState.Ready?, next: PiSessionState): Int {
+    val count = previous?.completedPrompts ?: 0
+    return if (isNewCompletion(previous?.session?.prompt, next.prompt)) count + 1 else count
+}
+
+private fun isNewCompletion(previous: PiPromptState?, next: PiPromptState?): Boolean =
+    next is PiPromptState.Finished && next != previous

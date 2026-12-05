@@ -89,6 +89,23 @@ def direct_in_span(items, index, span):
     return start <= index < end and sum(value == '{' for value, _ in items[start:index]) == sum(value == '}' for value, _ in items[start:index])
 
 
+def direct_factory_lookup(items, index, span, close_to_open):
+    start, end = span
+    if not (start <= index < end):
+        return False
+    brace_stack = []
+    for cursor in range(start, index):
+        tok = items[cursor][0]
+        if tok == '{':
+            prev = items[cursor - 1][0] if cursor > start else ''
+            open_paren = close_to_open.get(cursor - 1) if prev == ')' else None
+            is_when = open_paren is not None and open_paren > 0 and items[open_paren - 1][0] == 'when'
+            brace_stack.append(is_when)
+        elif tok == '}' and brace_stack:
+            brace_stack.pop()
+    return all(brace_stack)
+
+
 def activity_bodies(items, matching, imports):
     activities = {'androidx.activity.ComponentActivity', 'androidx.appcompat.app.AppCompatActivity', 'android.app.Activity'}
     for index, (value, _) in enumerate(items):
@@ -143,7 +160,9 @@ def check(root, *, module=None):
         activities = list(activity_bodies(items, matching, imports))
         defaults = [span for _, start, end, composable in declarations if composable for span in default_spans(items, start, end, matching)]
         roots = []
+        factory_roots = []
         provider_roots = []
+        close_to_open = {close_idx: open_idx for open_idx, close_idx in matching.items()}
         is_factory = source.stem == factory_name and re.search(r'^package\s+' + re.escape(factory_package) + r'\s*$', code, re.M) is not None and re.search(r'class\s+' + re.escape(factory_name) + r'\s*:\s*(?:android\.app\.)?AppComponentFactory\s*\(', code) is not None
         is_module = source.parent.name == 'di' and source.name.endswith('Module.kt')
         if is_factory:
@@ -162,8 +181,10 @@ def check(root, *, module=None):
                         else:
                             body += 1
                     roots.append((expression, body))
+                    factory_roots.append((expression, body))
                 elif body in matching and items[body][0] == '{':
                     roots.append((body + 1, matching[body]))
+                    factory_roots.append((body + 1, matching[body]))
                 if name == 'instantiateProvider' and roots:
                     provider_roots.append(roots[-1])
         for index, (value, _) in enumerate(items):
@@ -200,8 +221,9 @@ def check(root, *, module=None):
             if koin_access:
                 compose = name.rsplit('.', 1)[-1] in COMPOSE_ACCESS and any(direct_in_span(items, index, span) for span in defaults)
                 construction = any(direct_in_span(items, index, span) for span in graph)
+                factory_lookup = any(direct_factory_lookup(items, index, span, close_to_open) for span in factory_roots)
                 activity_model = name == 'org.koin.androidx.viewmodel.ext.android.viewModel' and index > 0 and items[index - 1][0] == 'by' and any(direct_in_span(items, index, span) for span in activities)
-                if not compose and not construction and not activity_model:
+                if not compose and not construction and not factory_lookup and not activity_model:
                     line = text.count('\n', 0, offset) + 1
                     errors.append(f'{source.relative_to(root)}:{line}: {MESSAGE}')
             index = end

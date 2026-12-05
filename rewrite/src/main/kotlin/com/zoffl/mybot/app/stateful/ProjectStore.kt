@@ -43,7 +43,7 @@ class ProjectStore(
     val state: StateFlow<ProjectsState> = stateful.state
 
     private fun watchProjectsAfterInstall(): Flow<Result<List<String>, String>> = flow {
-        when (val installed = installer.awaitInstalledRoot()) {
+        when (val installed = installer.ensureInstalledRoot()) {
             is Result.Success -> emitAll(watchSubfolders(projectsFolder))
             is Result.Failure -> emit(installed)
         }

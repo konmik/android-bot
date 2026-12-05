@@ -80,7 +80,7 @@ class ChatViewModelTest {
     @Test
     fun reopeningChatWithinOneMinuteImmediatelySeesReadyWithoutReopeningSession() = runViewModelTest {
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Existing reply")))
-        events.value = PiSessionEvent.Ready(PiSessionState("session", messages = listOf(message)))
+        events.value = PiSessionEvent.Ready(PiSessionState(messages = listOf(message)))
         val first = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
         assertEquals(1, openCount)
@@ -90,7 +90,6 @@ class ChatViewModelTest {
             errorBanner = null,
             composer = ChatComposerState(
                 canSend = true,
-                runningPromptId = null,
                 canStop = false,
                 promptOutcome = ChatPromptOutcome.Pending,
             ),
@@ -117,7 +116,7 @@ class ChatViewModelTest {
     @Test
     fun reopeningChatAfterOneMinuteOpensFreshSession() = runViewModelTest {
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("First reply")))
-        events.value = PiSessionEvent.Ready(PiSessionState("first", messages = listOf(message)))
+        events.value = PiSessionEvent.Ready(PiSessionState(messages = listOf(message)))
         val first = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
         assertEquals(1, openCount)
@@ -137,7 +136,7 @@ class ChatViewModelTest {
         assertEquals(1, activeObservers)
 
         val secondMessage = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Fresh reply")))
-        events.value = PiSessionEvent.Ready(PiSessionState("second", messages = listOf(secondMessage)))
+        events.value = PiSessionEvent.Ready(PiSessionState(messages = listOf(secondMessage)))
         runCurrent()
         assertEquals(
             ChatTranscriptState.Messages(items = listOf(secondMessage)),
@@ -155,10 +154,9 @@ class ChatViewModelTest {
         val userMessage = PiMessage(PiMessageRole.User, listOf(PiMessagePart.Text("Hello")))
         val systemMessage = PiMessage(PiMessageRole.System, listOf(PiMessagePart.Text("Hidden")))
         val running = PiSessionState(
-            "session",
             messages = listOf(systemMessage, userMessage),
             isBusy = true,
-            prompt = PiPromptState.Running("prompt"),
+            prompt = PiPromptState.Running,
         )
         events.value = PiSessionEvent.Ready(running)
         runCurrent()
@@ -168,7 +166,6 @@ class ChatViewModelTest {
                 errorBanner = null,
                 composer = ChatComposerState(
                     canSend = false,
-                    runningPromptId = "prompt",
                     canStop = true,
                     promptOutcome = ChatPromptOutcome.Pending,
                 ),
@@ -188,7 +185,6 @@ class ChatViewModelTest {
                 errorBanner = "Connection closed",
                 composer = ChatComposerState(
                     canSend = false,
-                    runningPromptId = null,
                     canStop = false,
                     promptOutcome = ChatPromptOutcome.Disconnected,
                 ),
@@ -208,7 +204,7 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(ChatState.Unavailable("Connection closed"), model.state.value)
 
-        events.value = PiSessionEvent.Ready(PiSessionState("late"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         runCurrent()
         assertEquals(ChatTranscriptState.Empty, (model.state.value as ChatState.Ready).transcript)
     }
@@ -223,7 +219,7 @@ class ChatViewModelTest {
         assertEquals(1, openCount)
         assertEquals(1, activeObservers)
 
-        events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         runCurrent()
         assertEquals(ChatTranscriptState.Empty, (model.state.value as ChatState.Ready).transcript)
         first.viewModelScope.cancel()
@@ -236,7 +232,7 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(ChatState.Unavailable("Transient host error"), model.state.value)
 
-        events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         runCurrent()
         val ready = model.state.value as ChatState.Ready
         assertEquals(ChatTranscriptState.Empty, ready.transcript)
@@ -246,7 +242,7 @@ class ChatViewModelTest {
 
     @Test
     fun sendErrorSurvivesSessionUpdatesAndClearsOnTheNextSend() = runViewModelTest {
-        events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         coEvery { gateway.startPrompt(directory, "Hello") } returns Result.Failure("Send failed")
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
@@ -256,27 +252,19 @@ class ChatViewModelTest {
         assertEquals("Send failed", (model.state.value as ChatState.Ready).errorBanner)
 
         val message = PiMessage(PiMessageRole.Assistant, listOf(PiMessagePart.Text("Earlier reply")))
-        events.value = PiSessionEvent.Ready(PiSessionState("session", messages = listOf(message)))
+        events.value = PiSessionEvent.Ready(PiSessionState(messages = listOf(message)))
         runCurrent()
         val current = model.state.value as ChatState.Ready
-        assertEquals(
-            ChatTranscriptState.Messages(items = listOf(message)),
-            current.transcript,
-        )
+        assertEquals(ChatTranscriptState.Messages(items = listOf(message)), current.transcript)
         assertEquals("Send failed", current.errorBanner)
 
         coEvery { gateway.startPrompt(directory, "Hello") } coAnswers {
             events.value = PiSessionEvent.Ready(
-                PiSessionState(
-                    "session",
-                    messages = listOf(message),
-                    isBusy = true,
-                    prompt = PiPromptState.Running("prompt"),
-                ),
+                PiSessionState(messages = listOf(message), isBusy = true, prompt = PiPromptState.Running),
             )
-            Result.Success("prompt")
+            Result.Success(Unit)
         }
-        assertEquals(Result.Success("prompt"), model.submitPrompt("Hello"))
+        assertEquals(Result.Success(Unit), model.submitPrompt("Hello"))
         runCurrent()
         val accepted = model.state.value as ChatState.Ready
         assertNull(accepted.errorBanner)
@@ -285,7 +273,7 @@ class ChatViewModelTest {
 
     @Test
     fun blankPromptPublishesErrorBanner() = runViewModelTest {
-        events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
 
@@ -296,21 +284,21 @@ class ChatViewModelTest {
 
     @Test
     fun stopPublishesErrorAndClearsWhenStoppingOrFinished() = runViewModelTest {
-        val running = PiSessionState("session", isBusy = true, prompt = PiPromptState.Running("prompt"))
+        val running = PiSessionState(isBusy = true, prompt = PiPromptState.Running)
         events.value = PiSessionEvent.Ready(running)
-        coEvery { gateway.cancelPrompt(directory, "prompt") } returns Result.Failure("Stop failed")
+        coEvery { gateway.cancelPrompt(directory) } returns Result.Failure("Stop failed")
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
 
-        assertEquals(Result.Failure("Stop failed"), model.stopPrompt("prompt"))
+        assertEquals(Result.Failure("Stop failed"), model.stopPrompt())
         runCurrent()
         assertEquals("Stop failed", (model.state.value as ChatState.Ready).errorBanner)
 
-        events.value = PiSessionEvent.Ready(running.copy(prompt = PiPromptState.Stopping("prompt")))
+        events.value = PiSessionEvent.Ready(running.copy(prompt = PiPromptState.Stopping))
         runCurrent()
         assertNull((model.state.value as ChatState.Ready).errorBanner)
 
-        val finished = running.copy(isBusy = false, prompt = PiPromptState.Finished("prompt"))
+        val finished = running.copy(isBusy = false, prompt = PiPromptState.Finished())
         events.value = PiSessionEvent.Ready(finished)
         runCurrent()
         assertNull((model.state.value as ChatState.Ready).errorBanner)
@@ -319,24 +307,25 @@ class ChatViewModelTest {
     @Test
     fun lateCancellationFailureDoesNotAffectTheReplacementPrompt() = runViewModelTest {
         val replied = MutableStateFlow(false)
-        val running = PiSessionState("session", isBusy = true, prompt = PiPromptState.Running("old"))
+        val running = PiSessionState(isBusy = true, prompt = PiPromptState.Running)
         events.value = PiSessionEvent.Ready(running)
-        coEvery { gateway.cancelPrompt(directory, "old") } coAnswers {
+        coEvery { gateway.cancelPrompt(directory) } coAnswers {
             replied.first { it }
             Result.Failure("Stop failed")
         }
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
         runCurrent()
-        launch { model.stopPrompt("old") }
+        launch { model.stopPrompt() }
         runCurrent()
 
-        val replacement = running.copy(prompt = PiPromptState.Running("new"))
-        events.value = PiSessionEvent.Ready(replacement)
+        events.value = PiSessionEvent.Ready(running.copy(isBusy = false, prompt = PiPromptState.Finished()))
+        runCurrent()
+        events.value = PiSessionEvent.Ready(running.copy(isBusy = true, prompt = PiPromptState.Running))
+        runCurrent()
         replied.value = true
         runCurrent()
 
         val current = model.state.value as ChatState.Ready
-        assertEquals("new", current.composer.runningPromptId)
         assertTrue(current.composer.canStop)
         assertNull(current.errorBanner)
     }
@@ -344,7 +333,7 @@ class ChatViewModelTest {
     @Test
     fun callerCancellationDuringSubmitStillPublishesCommandError() = runViewModelTest {
         val release = MutableStateFlow(false)
-        events.value = PiSessionEvent.Ready(PiSessionState("session"))
+        events.value = PiSessionEvent.Ready(PiSessionState())
         coEvery { gateway.startPrompt(directory, "Hello") } coAnswers {
             release.first { it }
             Result.Failure("Send failed")
@@ -367,9 +356,8 @@ class ChatViewModelTest {
     fun errorBannerDeduplicatesMatchingLastMessageError() = runViewModelTest {
         val failedMessage = PiMessage(PiMessageRole.Assistant, emptyList(), errorMessage = "Model failed")
         val finished = PiSessionState(
-            "session",
             messages = listOf(failedMessage),
-            prompt = PiPromptState.Finished("prompt", error = "Model failed"),
+            prompt = PiPromptState.Finished(error = "Model failed"),
         )
         events.value = PiSessionEvent.Ready(finished)
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
@@ -377,7 +365,7 @@ class ChatViewModelTest {
 
         val ready = model.state.value as ChatState.Ready
         assertNull(ready.errorBanner)
-        assertEquals(ChatPromptOutcome.Finished("prompt", failed = true), ready.composer.promptOutcome)
+        assertEquals(ChatPromptOutcome.Finished(1, failed = true), ready.composer.promptOutcome)
     }
 
     @Test
@@ -386,10 +374,9 @@ class ChatViewModelTest {
         val trailingSystem = PiMessage(PiMessageRole.System, listOf(PiMessagePart.Text("Info")), errorMessage = "Model failed")
         events.value = PiSessionEvent.Ready(
             PiSessionState(
-                "session",
                 messages = listOf(emptyAssistant, trailingSystem),
                 isBusy = true,
-                prompt = PiPromptState.Stopping("p1"),
+                prompt = PiPromptState.Stopping,
             ),
         )
         model = ChatViewModel(repository, SavedStateHandle(mapOf(CHAT_PROJECT_KEY to "example")))
@@ -401,10 +388,9 @@ class ChatViewModelTest {
 
         events.value = PiSessionEvent.Ready(
             PiSessionState(
-                "session",
                 messages = listOf(emptyAssistant, trailingSystem),
                 isBusy = false,
-                prompt = PiPromptState.Finished("p1", error = "Model failed"),
+                prompt = PiPromptState.Finished(error = "Model failed"),
             ),
         )
         runCurrent()
@@ -412,15 +398,14 @@ class ChatViewModelTest {
         val failedBanner = model.state.value as ChatState.Ready
         assertEquals(ChatTranscriptState.Empty, failedBanner.transcript)
         assertEquals("Model failed", failedBanner.errorBanner)
-        assertEquals(ChatPromptOutcome.Finished("p1", failed = true), failedBanner.composer.promptOutcome)
+        assertEquals(ChatPromptOutcome.Finished(1, failed = true), failedBanner.composer.promptOutcome)
 
         val failedAssistant = PiMessage(PiMessageRole.Assistant, emptyList(), errorMessage = "Model failed")
         events.value = PiSessionEvent.Ready(
             PiSessionState(
-                "session",
                 messages = listOf(failedAssistant, trailingSystem),
                 isBusy = false,
-                prompt = PiPromptState.Finished("p2", error = "Model failed"),
+                prompt = PiPromptState.Finished(error = "Model failed"),
             ),
         )
         runCurrent()

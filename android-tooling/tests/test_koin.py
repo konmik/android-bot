@@ -20,8 +20,10 @@ class KoinTest(unittest.TestCase):
         self.assertEqual([], self.errors('''
             import org.koin.core.module.dsl.viewModelOf
             import org.koin.core.module.dsl.singleOf
+            import org.koin.core.module.dsl.factoryOf
             class SettingsHomeViewModel(device: DeviceControl, sessions: ChatProjects)
-            fun module() { viewModelOf(::SettingsHomeViewModel); singleOf(::createDevice) }
+            class PiService(host: HostProcess)
+            fun module() { viewModelOf(::SettingsHomeViewModel); singleOf(::createDevice); factoryOf(::PiService) }
         '''))
 
     def test_manual_viewmodel_wiring_names_constructor_fix(self):
@@ -52,7 +54,7 @@ class KoinTest(unittest.TestCase):
             'single { DeviceControl(get()) }',
             'singleOf({ DeviceControl(get()) })',
             'viewModelOf({ Model(get()) })',
-            'factoryOf(::DeviceControl)',
+            'factoryOf({ DeviceControl(get()) })',
             'factory { DeviceControl(get()) }',
             'scopedOf(::DeviceControl)',
             'viewModelOf(::Model) { }',

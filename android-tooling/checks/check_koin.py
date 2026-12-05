@@ -66,7 +66,7 @@ def check_dependency_parameters(root, sources):
         for function in re.finditer(r'\bfun\s+(\w+)\s*\(', text):
             functions[function[1]] = source
         if 'org.koin' in text:
-            registered.update(re.findall(r'\b(?:singleOf|viewModelOf)\s*(?:<[^>]+>)?\s*\(\s*::(\w+)', text))
+            registered.update(re.findall(r'\b(?:singleOf|factoryOf|viewModelOf)\s*(?:<[^>]+>)?\s*\(\s*::(\w+)', text))
         records = []
         for index, (value, offset) in enumerate(items):
             if value != 'class' or index and items[index - 1][0] == '.' or index + 1 >= len(items):
@@ -135,7 +135,7 @@ def check(root, *, module=None):
     errors = []
     ignored = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|//[^\n]*|/\*[\s\S]*?\*/')
     calls = re.compile(r'(?<![\w.])(?:(?:this(?:@\w+)?|org\.koin[\w.]*)\.)?(?:single|singleOf|factory|factoryOf|scoped|scopedOf|viewModel|viewModelOf)\s*(?=[<({])')
-    reference = re.compile(r'(?:singleOf|viewModelOf)\s*(?:<[\w.,\s?]+>\s*)?\(\s*::[A-Za-z_]\w*\s*\)')
+    reference = re.compile(r'(?:singleOf|factoryOf|viewModelOf)\s*(?:<[\w.,\s?]+>\s*)?\(\s*::[A-Za-z_]\w*\s*\)')
     for source in sources:
         text = source.read_text(encoding='utf-8')
         if 'org.koin' not in text:
@@ -156,7 +156,7 @@ def check(root, *, module=None):
                 if not options.startswith('{') or re.match(r'\{\s*(?:bind\s*<[\w.]+>\s*\(\s*\)\s*)+\}', options):
                     continue
             line = code.count('\n', 0, call.start()) + 1
-            errors.append(f'{source.relative_to(root)}:{line}: Use viewModelOf(::ViewModel) or singleOf(::Type). Move platform setup into the owning class and register its constructor.')
+            errors.append(f'{source.relative_to(root)}:{line}: Use viewModelOf(::ViewModel), singleOf(::Type), or factoryOf(::Type). Move platform setup into the owning class and register its constructor.')
         for alias in re.finditer(r'import\s+org\.koin\.[\w.]*\.(?:single|singleOf|factory|factoryOf|scoped|scopedOf|viewModel|viewModelOf)\s+as\s+\w+', code):
             line = code.count('\n', 0, alias.start()) + 1
             errors.append(f'{source.relative_to(root)}:{line}: Use Koin imports without aliases so registration references remain visible.')

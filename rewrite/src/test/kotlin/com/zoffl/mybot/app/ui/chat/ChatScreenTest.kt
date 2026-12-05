@@ -111,9 +111,11 @@ class ChatScreenTest {
 
     @Test
     fun submitsDraftAndRestoresItWhenMatchingPromptFailsOrDisconnects() {
-        val state = MutableStateFlow<ChatState>(readyState())
-        val firstSubmit = MutableStateFlow<Result<String, String>?>(null)
-        val secondSubmit = MutableStateFlow<Result<String, String>?>(null)
+        val state = MutableStateFlow<ChatState>(
+            readyState(promptOutcome = ChatPromptOutcome.Finished(sequence = 1, failed = true)),
+        )
+        val firstSubmit = MutableStateFlow<Result<Unit, String>?>(null)
+        val secondSubmit = MutableStateFlow<Result<Unit, String>?>(null)
         val submissions = ArrayDeque(listOf(firstSubmit, secondSubmit))
         val viewModel = mockViewModel(state, onSubmit = { submissions.removeFirst().filterNotNull().first() })
 
@@ -127,23 +129,23 @@ class ChatScreenTest {
         composeRule.onNodeWithText("Send").assertIsEnabled().performClick()
         composeRule.onNodeWithText("Send").assertIsNotEnabled()
 
-        firstSubmit.value = Result.Success("p-1")
+        firstSubmit.value = Result.Success(Unit)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Hello world").assertDoesNotExist()
         composeRule.onNodeWithText("Send").assertIsNotEnabled()
 
-        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(promptId = "other", failed = true))
+        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(sequence = 1, failed = true))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Hello world").assertDoesNotExist()
 
-        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(promptId = "p-1", failed = true))
+        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(sequence = 2, failed = true))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Message").assertTextContains("Hello world")
 
         state.value = readyState(promptOutcome = ChatPromptOutcome.Pending)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Send").assertIsEnabled().performClick()
-        secondSubmit.value = Result.Success("p-2")
+        secondSubmit.value = Result.Success(Unit)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Hello world").assertDoesNotExist()
 
@@ -156,8 +158,7 @@ class ChatScreenTest {
     @Test
     fun keepsDraftClearedAfterSuccessfulPromptAndRespectsUserEdits() {
         val state = MutableStateFlow<ChatState>(readyState())
-        val promptIds = ArrayDeque(listOf("p-1", "p-2"))
-        val viewModel = mockViewModel(state, onSubmit = { Result.Success(promptIds.removeFirst()) })
+        val viewModel = mockViewModel(state, onSubmit = { Result.Success(Unit) })
 
         renderScreen(viewModel)
 
@@ -166,7 +167,7 @@ class ChatScreenTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("First prompt").assertDoesNotExist()
 
-        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(promptId = "p-1", failed = false))
+        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(sequence = 1, failed = false))
         composeRule.waitForIdle()
         state.value = readyState(promptOutcome = ChatPromptOutcome.Disconnected)
         composeRule.waitForIdle()
@@ -179,7 +180,7 @@ class ChatScreenTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithText("Message").performTextInput("New text")
-        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(promptId = "p-2", failed = true))
+        state.value = readyState(promptOutcome = ChatPromptOutcome.Finished(sequence = 2, failed = true))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Message").assertTextContains("New text")
     }
@@ -187,8 +188,8 @@ class ChatScreenTest {
     @Test
     fun preservesDraftWhenSubmitFailsOrUserEditsWhileSending() {
         val state = MutableStateFlow<ChatState>(readyState())
-        val failedSubmit = MutableStateFlow<Result<String, String>?>(null)
-        val editedSubmit = MutableStateFlow<Result<String, String>?>(null)
+        val failedSubmit = MutableStateFlow<Result<Unit, String>?>(null)
+        val editedSubmit = MutableStateFlow<Result<Unit, String>?>(null)
         val submissions = ArrayDeque(listOf(failedSubmit, editedSubmit))
         val viewModel = mockViewModel(state, onSubmit = { submissions.removeFirst().filterNotNull().first() })
 
@@ -204,16 +205,14 @@ class ChatScreenTest {
         composeRule.onNodeWithText("Message").performTextInput("Original")
         composeRule.onNodeWithText("Send").performClick()
         composeRule.onNodeWithText("Message").performTextReplacement("Edited")
-        editedSubmit.value = Result.Success("p-3")
+        editedSubmit.value = Result.Success(Unit)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Message").assertTextContains("Edited")
     }
 
     @Test
     fun stopsRunningPromptAndTracksStopAvailability() {
-        val state = MutableStateFlow<ChatState>(
-            readyState(canSend = false, runningPromptId = "p-run", canStop = true),
-        )
+        val state = MutableStateFlow<ChatState>(readyState(canSend = false, canStop = true))
         val stopResult = MutableStateFlow<Result<Unit, String>?>(null)
         val viewModel = mockViewModel(state, onStop = { stopResult.filterNotNull().first() })
 
@@ -225,13 +224,9 @@ class ChatScreenTest {
         stopResult.value = Result.Success(Unit)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Stop").assertIsEnabled()
-        coVerify(exactly = 1) { viewModel.stopPrompt("p-run") }
+        coVerify(exactly = 1) { viewModel.stopPrompt() }
 
-        state.value = readyState(canSend = false, runningPromptId = "p-run", canStop = false)
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Stop").assertIsNotEnabled()
-
-        state.value = readyState(canSend = true, runningPromptId = null, canStop = false)
+        state.value = readyState(canSend = true, canStop = false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Stop").assertDoesNotExist()
     }
@@ -268,7 +263,6 @@ class ChatScreenTest {
         transcript: ChatTranscriptState = ChatTranscriptState.Empty,
         errorBanner: String? = null,
         canSend: Boolean = true,
-        runningPromptId: String? = null,
         canStop: Boolean = false,
         promptOutcome: ChatPromptOutcome = ChatPromptOutcome.Pending,
     ) = ChatState.Ready(
@@ -276,7 +270,6 @@ class ChatScreenTest {
         errorBanner = errorBanner,
         composer = ChatComposerState(
             canSend = canSend,
-            runningPromptId = runningPromptId,
             canStop = canStop,
             promptOutcome = promptOutcome,
         ),
@@ -284,12 +277,12 @@ class ChatScreenTest {
 
     private fun mockViewModel(
         state: MutableStateFlow<ChatState>,
-        onSubmit: suspend (String) -> Result<String, String> = { Result.Success("p-default") },
-        onStop: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) },
+        onSubmit: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) },
+        onStop: suspend () -> Result<Unit, String> = { Result.Success(Unit) },
     ): ChatViewModel = mockk {
         every { this@mockk.state } returns state
         coEvery { submitPrompt(any()) } coAnswers { onSubmit(firstArg()) }
-        coEvery { stopPrompt(any()) } coAnswers { onStop(firstArg()) }
+        coEvery { stopPrompt() } coAnswers { onStop() }
     }
 
     private fun renderScreen(

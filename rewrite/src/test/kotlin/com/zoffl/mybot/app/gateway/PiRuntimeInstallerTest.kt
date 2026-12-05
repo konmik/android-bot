@@ -211,6 +211,36 @@ class PiRuntimeInstallerTest {
         assertEquals(Result.Failure("Could not install the Pi runtime."), fallback)
     }
 
+    @Test
+    fun retriesAfterTransientFailureAndCachesSuccessfulInstallation() = runTest {
+        var openCount = 0
+        val dispatcher = UnconfinedTestDispatcher()
+        val assets = mockk<AssetManager> {
+            every { open(any<String>()) } answers {
+                openCount += 1
+                if (openCount == 1) throw IOException("temporary read error")
+                ByteArrayInputStream(assetsByPath[firstArg()] ?: throw FileNotFoundException(firstArg()))
+            }
+        }
+        val app = mockk<Application> {
+            every { filesDir } returns temporary.root
+            every { getAssets() } returns assets
+        }
+        val dispatchers = mockk<AppDispatchers> {
+            every { io } returns dispatcher
+        }
+        publishManifest(indexBytes = "[]".toByteArray(), archiveBytes = zip(), entryCount = 0)
+        val installer = PiRuntimeInstaller(app, dispatchers)
+
+        assertEquals(0, openCount)
+        assertEquals(Result.Failure("temporary read error"), installer.ensureInstalledRoot())
+        val expectedRoot = File(temporary.root, "pi-runtime/$environmentId-$abi")
+        assertEquals(Result.Success(expectedRoot), installer.ensureInstalledRoot())
+        val readsAfterSuccess = openCount
+        assertEquals(Result.Success(expectedRoot), installer.ensureInstalledRoot())
+        assertEquals(readsAfterSuccess, openCount)
+    }
+
     private suspend fun install(
         openAsset: (String) -> InputStream = { path ->
             ByteArrayInputStream(assetsByPath[path] ?: throw FileNotFoundException(path))
@@ -227,7 +257,7 @@ class PiRuntimeInstallerTest {
         val dispatchers = mockk<AppDispatchers> {
             every { io } returns dispatcher
         }
-        return PiRuntimeInstaller(app, dispatchers).awaitInstalledRoot()
+        return PiRuntimeInstaller(app, dispatchers).ensureInstalledRoot()
     }
 
     private fun publishManifest(

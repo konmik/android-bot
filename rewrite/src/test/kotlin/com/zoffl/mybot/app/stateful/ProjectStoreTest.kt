@@ -111,7 +111,7 @@ class ProjectStoreTest {
                 every { filesDir } returns root.toFile()
             }
             val installer = mockk<PiRuntimeInstaller> {
-                coEvery { awaitInstalledRoot() } coAnswers { installed.filterNotNull().first() }
+                coEvery { ensureInstalledRoot() } coAnswers { installed.filterNotNull().first() }
             }
             val dispatchers = mockk<AppDispatchers> {
                 every { io } returns dispatcher

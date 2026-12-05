@@ -54,7 +54,7 @@ import java.io.Serializable
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
-private data class SubmittedDraft(val promptId: String, val text: String) : Serializable
+private data class SubmittedDraft(val afterSequence: Int, val text: String) : Serializable
 
 private enum class SubmittedDraftResolution {
     Keep,
@@ -68,7 +68,7 @@ private fun resolveSubmittedDraft(
 ): SubmittedDraftResolution = when (outcome) {
     ChatPromptOutcome.Disconnected -> SubmittedDraftResolution.Restore
     is ChatPromptOutcome.Finished -> when {
-        outcome.promptId != submitted.promptId -> SubmittedDraftResolution.Keep
+        outcome.sequence <= submitted.afterSequence -> SubmittedDraftResolution.Keep
         outcome.failed -> SubmittedDraftResolution.Restore
         else -> SubmittedDraftResolution.Clear
     }
@@ -208,13 +208,13 @@ private fun messagePartText(part: PiMessagePart): String = when (part) {
 @Composable
 private fun ChatComposer(
     state: ChatComposerState,
-    onSubmitPrompt: suspend (String) -> Result<String, String>,
-    onStopPrompt: suspend (String) -> Result<Unit, String>,
+    onSubmitPrompt: suspend (String) -> Result<Unit, String>,
+    onStopPrompt: suspend () -> Result<Unit, String>,
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     var submittedDraft by rememberSaveable { mutableStateOf<SubmittedDraft?>(null) }
     var sending by remember { mutableStateOf(false) }
-    var stoppingPromptId by remember { mutableStateOf<String?>(null) }
+    var stopping by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(submittedDraft, state.promptOutcome) {
         val submitted = submittedDraft ?: return@LaunchedEffect
@@ -242,20 +242,19 @@ private fun ChatComposer(
             label = { Text(stringResource(R.string.chat_message)) },
             maxLines = 4,
         )
-        if (state.runningPromptId != null) {
-            val promptId = state.runningPromptId
+        if (state.canStop) {
             TextButton(
                 onClick = {
-                    stoppingPromptId = promptId
+                    stopping = true
                     scope.launch {
                         try {
-                            onStopPrompt(promptId)
+                            onStopPrompt()
                         } finally {
-                            if (stoppingPromptId == promptId) stoppingPromptId = null
+                            stopping = false
                         }
                     }
                 },
-                enabled = state.canStop && stoppingPromptId != promptId,
+                enabled = !stopping,
                 modifier = Modifier.padding(bottom = 4.dp),
             ) {
                 Text(stringResource(R.string.chat_stop))
@@ -264,12 +263,13 @@ private fun ChatComposer(
         Button(
             onClick = {
                 val message = draft
+                val sequenceBeforeSend = (state.promptOutcome as? ChatPromptOutcome.Finished)?.sequence ?: 0
                 sending = true
                 scope.launch {
                     try {
                         val result = onSubmitPrompt(message)
                         if (result is Result.Success && draft == message) {
-                            submittedDraft = SubmittedDraft(result.value, message)
+                            submittedDraft = SubmittedDraft(sequenceBeforeSend, message)
                             draft = ""
                         }
                     } finally {

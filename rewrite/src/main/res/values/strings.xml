@@ -16,4 +16,6 @@
     <string name="chat_message">Message</string>
     <string name="chat_send">Send</string>
     <string name="chat_stop">Stop</string>
+    <string name="pi_process_channel_name">Pi process</string>
+    <string name="pi_process_notification_text">Pi is working</string>
 </resources>

@@ -7,21 +7,25 @@ import com.zoffl.mybot.app.util.AppDispatchers
 import com.zoffl.mybot.app.util.Result
 import com.zoffl.mybot.app.util.appJson
 import com.zoffl.mybot.app.util.captureResult
+import com.zoffl.mybot.app.util.flatMap
 import com.zoffl.mybot.app.util.getOrElse
 import java.io.File
 import java.io.OutputStream
+import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.WRITE
 import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -83,43 +87,60 @@ private val RuntimeEntry.mode: Int
 
 class PiRuntimeInstaller(
     private val app: Application,
-    dispatchers: AppDispatchers,
+    private val dispatchers: AppDispatchers,
 ) {
-    private val installationScope = CoroutineScope(dispatchers.io)
-    private val installation = MutableStateFlow<Result<File, String>?>(null)
+    private val installMutex = Mutex()
+    private val installedRoot = MutableStateFlow<File?>(null)
 
-    init {
-        installationScope.launch {
-            installation.value = ensureInstalled()
+    suspend fun ensureInstalledRoot(): Result<File, String> {
+        installedRoot.value?.let { return Result.Success(it) }
+        return installMutex.withLock {
+            installedRoot.value?.let { return@withLock Result.Success(it) }
+            val result = captureResult({ it.message ?: "Could not install the Pi runtime." }) {
+                runInterruptible(dispatchers.io) { ensureInstalled() }
+            }.flatMap { it }
+            if (result is Result.Success) {
+                installedRoot.update { result.value }
+            }
+            result
         }
     }
 
-    suspend fun awaitInstalledRoot(): Result<File, String> = installation.filterNotNull().first()
-
     private fun ensureInstalled(): Result<File, String> {
-        return captureResult({ it.message ?: "Could not install the Pi runtime." }) {
-            val manifest = loadManifest().getOrElse { return Result.Failure(it) }
-            val abi = Build.SUPPORTED_ABIS.firstOrNull { it in manifest.architectures }
-                ?: return Result.Failure("The Pi runtime does not support this device architecture.")
-            val archive = manifest.architectures.getValue(abi)
-            val base = app.filesDir.toPath().resolve("pi-runtime")
-            val root = base.resolve("${manifest.environmentId}-$abi")
-            if (!Files.isDirectory(root, NOFOLLOW_LINKS)) {
-                val entries = loadVerifiedIndex(archive).getOrElse { return Result.Failure(it) }
-                val stage = base.resolve(".installing")
-                deleteStage(stage)
-                Files.createDirectories(stage)
-                try {
-                    extract(archive, entries, stage).getOrElse { return Result.Failure(it) }
-                    Files.move(stage, root, ATOMIC_MOVE)
-                } finally {
-                    deleteStage(stage)
-                }
+        val manifest = loadManifest().getOrElse { return Result.Failure(it) }
+        val abi = Build.SUPPORTED_ABIS.firstOrNull { it in manifest.architectures }
+            ?: return Result.Failure("The Pi runtime does not support this device architecture.")
+        val archive = manifest.architectures.getValue(abi)
+        val base = app.filesDir.toPath().resolve("pi-runtime")
+        val root = base.resolve("${manifest.environmentId}-$abi")
+        installIfNeeded(base, root, archive).getOrElse { return Result.Failure(it) }
+        Files.createDirectories(app.filesDir.toPath().resolve(PROJECTS_RELATIVE_PATH))
+        Files.createDirectories(app.filesDir.toPath().resolve(LINUX_HOME_RELATIVE_PATH))
+        return Result.Success(root.toFile())
+    }
+
+    private fun installIfNeeded(base: Path, root: Path, archive: RuntimeArchive): Result<Unit, String> {
+        Files.createDirectories(base)
+        return FileChannel.open(base.resolve(".install.lock"), CREATE, WRITE).use { channel ->
+            channel.lock().use {
+                if (Files.isDirectory(root, NOFOLLOW_LINKS)) Result.Success(Unit)
+                else extractToRoot(base, root, archive)
             }
-            Files.createDirectories(app.filesDir.toPath().resolve(PROJECTS_RELATIVE_PATH))
-            Files.createDirectories(app.filesDir.toPath().resolve(LINUX_HOME_RELATIVE_PATH))
-            root.toFile()
         }
+    }
+
+    private fun extractToRoot(base: Path, root: Path, archive: RuntimeArchive): Result<Unit, String> {
+        val entries = loadVerifiedIndex(archive).getOrElse { return Result.Failure(it) }
+        val stage = base.resolve(".installing")
+        deleteStage(stage)
+        Files.createDirectories(stage)
+        try {
+            extract(archive, entries, stage).getOrElse { return Result.Failure(it) }
+            Files.move(stage, root, ATOMIC_MOVE)
+        } finally {
+            deleteStageSafely(stage)
+        }
+        return Result.Success(Unit)
     }
 
     private fun loadManifest(): Result<RuntimeManifest, String> {
@@ -220,6 +241,12 @@ class PiRuntimeInstaller(
     }
 
     private fun sha256(): MessageDigest = MessageDigest.getInstance("SHA-256")
+
+    private fun deleteStageSafely(stage: Path) {
+        captureResult("Could not remove staging directory.") {
+            deleteStage(stage)
+        }
+    }
 
     private fun deleteStage(stage: Path) {
         if (!Files.exists(stage, NOFOLLOW_LINKS)) return
