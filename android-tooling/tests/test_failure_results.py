@@ -202,6 +202,33 @@ class FailureResultTest(unittest.TestCase):
         self.assertEqual([], self.errors('import com.zoffl.mybot.result.*\nfun load(): Result<Int, String> = Result.Failure("missing")'))
         self.assertTrue(self.errors('import kotlin.*\nfun fail() = require(false)'))
 
+    def test_coroutine_exception_handler_is_rejected(self):
+        for source in (
+            'import kotlinx.coroutines.CoroutineExceptionHandler\nval handler = CoroutineExceptionHandler { _, _ -> }',
+            'val handler = kotlinx.coroutines.CoroutineExceptionHandler { _, _ -> }',
+            'import kotlinx.coroutines.*\nval handler = CoroutineExceptionHandler { _, _ -> }',
+            'import kotlinx.coroutines.CoroutineExceptionHandler as ErrorHandler\nval handler = ErrorHandler { _, _ -> }',
+            'import kotlinx.coroutines.CoroutineExceptionHandler\ntypealias ErrorHandler = CoroutineExceptionHandler\nfun create(): ErrorHandler = ErrorHandler { _, _ -> }',
+            'import kotlinx.coroutines.CoroutineExceptionHandler\nval handler = object : CoroutineExceptionHandler { override val key = CoroutineExceptionHandler.Key }',
+            'import kotlinx.coroutines.CoroutineExceptionHandler\nclass Handler : CoroutineExceptionHandler { override val key = CoroutineExceptionHandler.Key }',
+            'import kotlinx.coroutines.CoroutineExceptionHandler\nval key = CoroutineExceptionHandler.Key',
+            'import kotlinx.coroutines.CoroutineExceptionHandler\nfun current() = coroutineContext[CoroutineExceptionHandler]',
+        ):
+            with self.subTest(source=source):
+                errors = self.errors(source)
+                self.assertTrue(errors)
+                self.assertTrue(all('Return com.zoffl.mybot.result.Result instead of using CoroutineExceptionHandler.' in error for error in errors))
+        for source in (
+            'val text = "CoroutineExceptionHandler"',
+            '/* CoroutineExceptionHandler */ val value = 1',
+            '// CoroutineExceptionHandler\nval value = 1',
+        ):
+            with self.subTest(source=source):
+                self.assertEqual([], self.errors(source))
+        test_source = 'import kotlinx.coroutines.CoroutineExceptionHandler\nval handler = CoroutineExceptionHandler { _, _ -> }'
+        self.assertEqual([], self.errors(test_source, 'test'))
+        self.assertEqual([], self.errors(test_source, 'androidTest'))
+
     def test_literals_members_result_values_and_test_fakes_are_allowed(self):
         for source in (
             'import com.zoffl.mybot.result.Result\nfun read(): Result<Int, String> = Result.Failure("broken")',

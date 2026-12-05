@@ -54,6 +54,7 @@ SYMBOLS = set(NATIVE) | {
     'kotlinx.serialization.SerializationException',
     'kotlin.coroutines.cancellation.CancellationException',
     'kotlinx.coroutines.CancellationException',
+    'kotlinx.coroutines.CoroutineExceptionHandler',
     'java.util.concurrent.CancellationException',
 }
 SYMBOLS.update(kind for signatures in SIGNATURES.values() for signature in signatures for kind in signature)
@@ -322,6 +323,8 @@ def check(root, *, module=None):
             reference = index >= 2 and items[index - 1][0] == ':' and items[index - 2][0] == ':'
             if resolved == 'kotlin.Result' or resolved.startswith('kotlin.Result.'):
                 report(index, f'Use {result} with Success and Failure instead of kotlin.Result.')
+            if resolved == 'kotlinx.coroutines.CoroutineExceptionHandler' or resolved.startswith('kotlinx.coroutines.CoroutineExceptionHandler.'):
+                report(index, f'Return {result} instead of using CoroutineExceptionHandler.')
             if (call or reference) and ((name in INTRINSICS and (index == 0 or items[index - 1][0] != '.')) or resolved in {'kotlin.' + intrinsic for intrinsic in INTRINSICS} or leaf in EXCEPTIONAL):
                 report(index)
             if (call or reference) and leaf in {'startWrite', 'finishWrite', 'failWrite'}:
