@@ -12,10 +12,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
@@ -65,6 +63,7 @@ data class PiMessage(
 )
 
 private data class GatewayState(
+    val connectionError: String? = null,
     val sessions: Map<String, PiRawSession> = emptyMap(),
     val observers: Map<String, Int> = emptyMap(),
     val openedDirectories: Set<String> = emptySet(),
@@ -81,25 +80,23 @@ class PiGateway(
 
     init {
         scope.launch { observeUpdates() }
-        scope.launch { observeDisconnection() }
     }
 
     fun observeSession(workingDirectory: String): Flow<PiSessionEvent> = flow {
         waitUntilRegistered(workingDirectory)
         try {
             val openResult = withDirectoryLock(workingDirectory) { ensureDirectorySessionOpen(workingDirectory) }
-            emitAll(
-                combine(state, commands.connectionStatus) { current, status ->
-                    current.toSessionEvent(workingDirectory, status, openResult)
-                }.mapNotNull { it }.distinctUntilChanged(),
-            )
+            emitAll(state.mapNotNull { it.toSessionEvent(workingDirectory, openResult) }.distinctUntilChanged())
         } finally {
             withContext(NonCancellable) { unregisterAndScheduleClose(workingDirectory) }
         }
     }
 
-    suspend fun startPrompt(workingDirectory: String, message: String): Result<Unit, String> =
-        commands.startPrompt(workingDirectory, message)
+    suspend fun startPrompt(workingDirectory: String, message: String): Result<Unit, String> {
+        val current = state.first { workingDirectory !in it.closingDirectories || it.connectionError != null }
+        current.connectionError?.let { return Result.Failure(it) }
+        return commands.startPrompt(workingDirectory, message)
+    }
 
     suspend fun cancelPrompt(workingDirectory: String): Result<Unit, String> {
         val activePromptId = state.value.sessions[workingDirectory]?.prompt.activePromptId()
@@ -109,33 +106,23 @@ class PiGateway(
 
     private suspend fun waitUntilRegistered(workingDirectory: String) {
         while (true) {
-            if (!canRegister(workingDirectory)) awaitCanRegister(workingDirectory)
+            state.first { workingDirectory !in it.closingDirectories || it.connectionError != null }
             val registered = withDirectoryLock(workingDirectory) { tryRegister(workingDirectory) }
             if (registered) return
         }
     }
 
-    private fun canRegister(workingDirectory: String): Boolean =
-        workingDirectory !in state.value.closingDirectories ||
-            commands.connectionStatus.value is PiConnectionStatus.Unavailable
-
-    private suspend fun awaitCanRegister(workingDirectory: String) {
-        combine(state, commands.connectionStatus) { current, status ->
-            workingDirectory !in current.closingDirectories || status is PiConnectionStatus.Unavailable
-        }.first { it }
-    }
-
     private fun tryRegister(workingDirectory: String): Boolean {
-        if (!canRegister(workingDirectory)) return false
+        if (workingDirectory in state.value.closingDirectories) return false
         state.update { it.withObserver(workingDirectory) }
         return true
     }
 
     private suspend fun ensureDirectorySessionOpen(workingDirectory: String): Result<Unit, String> {
-        val status = commands.connectionStatus.value
+        val current = state.value
         return when {
-            status is PiConnectionStatus.Unavailable -> Result.Failure(status.error)
-            workingDirectory in state.value.sessions -> Result.Success(Unit)
+            current.connectionError != null -> Result.Failure(current.connectionError)
+            workingDirectory in current.sessions -> Result.Success(Unit)
             else -> commands.awaitReady().flatMap { openSession(workingDirectory) }
         }
     }
@@ -148,9 +135,8 @@ class PiGateway(
     }
 
     private fun unregisterAndScheduleClose(workingDirectory: String) {
-        val isAvailable = commands.connectionStatus.value !is PiConnectionStatus.Unavailable
-        val previous = state.getAndUpdate { it.withoutObserver(workingDirectory, isAvailable) }
-        if (previous.shouldScheduleClose(workingDirectory, isAvailable)) {
+        val previous = state.getAndUpdate { it.withoutObserver(workingDirectory) }
+        if (previous.shouldScheduleClose(workingDirectory)) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 closeSessionInOwnerScope(workingDirectory)
             }
@@ -161,9 +147,7 @@ class PiGateway(
         try {
             withDirectoryLock(workingDirectory) {
                 val current = state.value
-                if ((current.observers[workingDirectory] ?: 0) == 0 &&
-                    commands.connectionStatus.value !is PiConnectionStatus.Unavailable
-                ) {
+                if ((current.observers[workingDirectory] ?: 0) == 0 && current.connectionError == null) {
                     commands.closeSession(workingDirectory)
                 }
             }
@@ -176,18 +160,20 @@ class PiGateway(
         directoryLocks.computeIfAbsent(workingDirectory) { Mutex() }.withLock { action() }
 
     private suspend fun observeUpdates() {
-        commands.updates.collect { update ->
+        commands.observeUpdates().collect { update ->
             when (update) {
                 is PiHostUpdate.Session -> state.update { it.withSessionUpdate(update) }
                 is PiHostUpdate.StreamingMessage -> state.update { it.withStreamingMessage(update) }
+                is PiHostUpdate.Disconnected -> markUnavailable(update.error)
             }
         }
     }
 
-    private suspend fun observeDisconnection() {
-        commands.connectionStatus.filterIsInstance<PiConnectionStatus.Unavailable>().first()
+    private fun markUnavailable(error: String) {
         state.update { current ->
-            current.copy(
+            if (current.connectionError != null) current
+            else current.copy(
+                connectionError = error,
                 closingDirectories = emptySet(),
                 sessions = current.sessions.mapValues { (_, session) -> session.withoutActivePrompt() },
             )
@@ -220,10 +206,10 @@ private fun PiRawSession.withoutActivePrompt(): PiRawSession =
 private fun GatewayState.withObserver(workingDirectory: String): GatewayState =
     copy(observers = observers + (workingDirectory to ((observers[workingDirectory] ?: 0) + 1)))
 
-private fun GatewayState.withoutObserver(workingDirectory: String, isAvailable: Boolean): GatewayState {
+private fun GatewayState.withoutObserver(workingDirectory: String): GatewayState {
     val count = observers[workingDirectory] ?: 0
     if (count > 1) return copy(observers = observers + (workingDirectory to (count - 1)))
-    val closing = if (shouldScheduleClose(workingDirectory, isAvailable)) {
+    val closing = if (shouldScheduleClose(workingDirectory)) {
         closingDirectories + workingDirectory
     } else {
         closingDirectories
@@ -239,8 +225,8 @@ private fun GatewayState.withoutObserver(workingDirectory: String, isAvailable: 
 private fun GatewayState.hasHostSession(workingDirectory: String): Boolean =
     workingDirectory in openedDirectories || workingDirectory in sessions
 
-private fun GatewayState.shouldScheduleClose(workingDirectory: String, isAvailable: Boolean): Boolean =
-    observers[workingDirectory] == 1 && hasHostSession(workingDirectory) && isAvailable
+private fun GatewayState.shouldScheduleClose(workingDirectory: String): Boolean =
+    observers[workingDirectory] == 1 && hasHostSession(workingDirectory) && connectionError == null
 
 private fun GatewayState.withSessionUpdate(update: PiHostUpdate.Session): GatewayState =
     if (observers[update.workingDirectory] == null || update.workingDirectory in closingDirectories) this
@@ -257,18 +243,11 @@ private fun GatewayState.withInitialSession(workingDirectory: String, raw: PiRaw
     return copy(sessions = sessions + (workingDirectory to raw))
 }
 
-private fun PiRawSession.toDisconnectedState(): PiSessionState =
-    withoutActivePrompt().toPublicState()
-
-private fun GatewayState.toSessionEvent(
-    workingDirectory: String,
-    status: PiConnectionStatus,
-    openResult: Result<Unit, String>,
-): PiSessionEvent? {
-    val session = sessions[workingDirectory]
+private fun GatewayState.toSessionEvent(workingDirectory: String, openResult: Result<Unit, String>): PiSessionEvent? {
+    val session = sessions[workingDirectory]?.toPublicState()
     return when {
-        status is PiConnectionStatus.Unavailable -> PiSessionEvent.Disconnected(status.error, session?.toDisconnectedState())
-        session != null -> PiSessionEvent.Ready(session.toPublicState())
+        connectionError != null -> PiSessionEvent.Disconnected(connectionError, session)
+        session != null -> PiSessionEvent.Ready(session)
         openResult is Result.Failure -> PiSessionEvent.OpenFailed(openResult.error)
         else -> null
     }

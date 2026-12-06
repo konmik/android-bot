@@ -22,11 +22,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
@@ -40,18 +39,18 @@ private const val CONNECT_FAILED_ERROR = "Could not connect to the Pi process."
 private const val WRITE_FAILED_ERROR = "Could not write to Pi."
 private const val BUFFER_OVERFLOW_ERROR = "The Pi process output buffer overflowed."
 
-sealed interface PiConnectionStatus {
-    data object Connecting : PiConnectionStatus
-    data object Attached : PiConnectionStatus
-    data object Ready : PiConnectionStatus
-    data class Unavailable(val error: String) : PiConnectionStatus
+private sealed interface ConnectionStatus {
+    data object Connecting : ConnectionStatus
+    data object Attached : ConnectionStatus
+    data object Ready : ConnectionStatus
+    data class Unavailable(val error: String) : ConnectionStatus
 }
 
 class PiServiceConnection(
     private val app: Application,
     private val dispatchers: AppDispatchers,
 ) {
-    private val statusState = MutableStateFlow<PiConnectionStatus>(PiConnectionStatus.Connecting)
+    private val statusState = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Connecting)
     private val incomingChannel = Channel<String>(INCOMING_BUFFER_CAPACITY)
     private val writeMutex = Mutex()
     private val serverMessenger = AtomicReference<Messenger?>(null)
@@ -64,27 +63,35 @@ class PiServiceConnection(
     )
     private val scope = CoroutineScope(Job() + dispatchers.io)
 
-    val status: StateFlow<PiConnectionStatus> = statusState.asStateFlow()
-    val incomingLines: Flow<String> = incomingChannel.receiveAsFlow()
-
     init {
         scope.launch { runConnection() }
     }
 
-    suspend fun awaitReady(): Result<Unit, String> = status.mapNotNull { current ->
+    fun observeLines(): Flow<String> = flow {
+        for (line in incomingChannel) {
+            if (statusState.value is ConnectionStatus.Unavailable) break
+            emit(line)
+        }
+    }
+
+    suspend fun awaitReady(): Result<Unit, String> = statusState.mapNotNull { current ->
         when (current) {
-            PiConnectionStatus.Ready -> Result.Success(Unit)
-            is PiConnectionStatus.Unavailable -> Result.Failure(current.error)
-            PiConnectionStatus.Connecting, PiConnectionStatus.Attached -> null
+            ConnectionStatus.Ready -> Result.Success(Unit)
+            is ConnectionStatus.Unavailable -> Result.Failure(current.error)
+            ConnectionStatus.Connecting, ConnectionStatus.Attached -> null
         }
     }.first()
 
+    suspend fun awaitUnavailable(): String =
+        statusState.filterIsInstance<ConnectionStatus.Unavailable>().first().error
+
     suspend fun sendRawLine(line: String): Result<Unit, String> = withContext(dispatchers.io) {
         writeMutex.withLock {
-            val remote = serverMessenger.get()
-            if (remote == null || statusState.value is PiConnectionStatus.Unavailable) {
-                return@withLock Result.Failure(WRITE_FAILED_ERROR)
+            val current = statusState.value
+            if (current is ConnectionStatus.Unavailable) {
+                return@withLock Result.Failure(current.error)
             }
+            val remote = serverMessenger.get() ?: return@withLock Result.Failure(WRITE_FAILED_ERROR)
             if (sendLine(remote, line) is Result.Failure) {
                 markUnavailable(WRITE_FAILED_ERROR)
                 Result.Failure(WRITE_FAILED_ERROR)
@@ -166,7 +173,7 @@ class PiServiceConnection(
         val sent = sendAttach(remote, clientMessenger)
         if (sent is Result.Failure) return@withLock sent
         serverMessenger.set(remote)
-        statusState.update { if (it == PiConnectionStatus.Connecting) PiConnectionStatus.Attached else it }
+        statusState.update { if (it == ConnectionStatus.Connecting) ConnectionStatus.Attached else it }
         Result.Success(Unit)
     }
 
@@ -179,7 +186,7 @@ class PiServiceConnection(
     }
 
     private fun markReady() {
-        statusState.update { if (it is PiConnectionStatus.Unavailable) it else PiConnectionStatus.Ready }
+        statusState.update { if (it is ConnectionStatus.Unavailable) it else ConnectionStatus.Ready }
     }
 
     private fun enqueueIncomingLine(message: Message) {
@@ -190,7 +197,7 @@ class PiServiceConnection(
 
     private fun markUnavailable(error: String) {
         statusState.update { current ->
-            if (current is PiConnectionStatus.Unavailable) current else PiConnectionStatus.Unavailable(error)
+            if (current is ConnectionStatus.Unavailable) current else ConnectionStatus.Unavailable(error)
         }
         serverMessenger.set(null)
         incomingChannel.close()

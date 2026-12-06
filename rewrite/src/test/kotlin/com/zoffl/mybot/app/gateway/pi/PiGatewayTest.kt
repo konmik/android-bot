@@ -132,6 +132,53 @@ class PiGatewayTest {
     }
 
     @Test
+    fun cancellingBeforeReadyDoesNotScheduleClose() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        val first = observe(pipe, directory)
+        pipe.flush()
+        first.job.cancelAndJoin()
+
+        pipe.connectAndReady()
+        assertNull(pipe.tryTakeCommand())
+
+        val second = observe(pipe, directory)
+        pipe.flush()
+        pipe.sessionReply(pipe.takeGetState(directory), "fresh")
+        pipe.flush()
+        assertEquals(listOf(PiSessionEvent.Ready(PiSessionState())), second.events)
+    }
+
+    @Test
+    fun startPromptWaitsForInFlightCloseSession() = withPipe { pipe ->
+        val directory = "/projects/a/chat"
+        pipe.connectAndReady()
+        val observer = observe(pipe, directory)
+        pipe.flush()
+        pipe.sessionReply(pipe.takeGetState(directory), "s1")
+        pipe.flush()
+
+        observer.job.cancelAndJoin()
+        pipe.flush()
+        val close = pipe.takeCloseSession(directory)
+
+        var promptResult: Result<Unit, String>? = null
+        val promptJob = launch { promptResult = pipe.gateway.startPrompt(directory, "After close") }
+        pipe.flush()
+        assertNull(pipe.tryTakeCommand())
+        assertFalse(promptJob.isCompleted)
+
+        pipe.acknowledge(close)
+        pipe.flush()
+        val prompt = pipe.takeCommand()
+        assertEquals("prompt", prompt.type)
+        assertEquals(directory, prompt.cwd)
+
+        pipe.acknowledge(prompt)
+        pipe.flush()
+        assertEquals(Result.Success(Unit), promptResult)
+    }
+
+    @Test
     fun cancellingWhileGetStateIsInFlightStillSendsCloseSession() = withPipe { pipe ->
         val directory = "/projects/a/chat"
         pipe.connectAndReady()
@@ -334,6 +381,40 @@ class PiGatewayTest {
         val lateObserver = observe(pipe, "/projects/b/chat")
         pipe.flush()
         assertEquals(listOf(PiSessionEvent.Disconnected("Host crashed.", null)), lateObserver.events)
+    }
+
+    @Test
+    fun disconnectCompletesPendingRequestsAndRejectsLateReplies() = withPipe { pipe ->
+        pipe.connectAndReady()
+        val directory = "/projects/a/chat"
+        val observer = observe(pipe, directory)
+        pipe.flush()
+        pipe.sessionReply(pipe.takeGetState(directory), "s1")
+        pipe.flush()
+
+        var firstResult: Result<Unit, String>? = null
+        var secondResult: Result<Unit, String>? = null
+        val first = launch { firstResult = pipe.gateway.startPrompt(directory, "First") }
+        val second = launch { secondResult = pipe.gateway.startPrompt(directory, "Second") }
+        pipe.flush()
+        val firstCommand = pipe.takeCommand()
+        val secondCommand = pipe.takeCommand()
+
+        pipe.sendUnavailable("Host crashed.")
+        pipe.flush()
+        assertTrue(first.isCompleted)
+        assertTrue(second.isCompleted)
+        assertEquals(Result.Failure("Host crashed."), firstResult)
+        assertEquals(Result.Failure("Host crashed."), secondResult)
+        assertEquals(PiSessionEvent.Disconnected("Host crashed.", PiSessionState()), observer.latest)
+
+        pipe.acknowledge(firstCommand)
+        pipe.acknowledge(secondCommand)
+        pipe.session(directory, "late", isBusy = true, prompt = WirePrompt.Running("late"))
+        pipe.flush()
+        assertEquals(PiSessionEvent.Disconnected("Host crashed.", PiSessionState()), observer.latest)
+        assertEquals(Result.Failure("Host crashed."), pipe.gateway.startPrompt(directory, "After disconnect"))
+        assertNull(pipe.tryTakeCommand())
     }
 
     @Test

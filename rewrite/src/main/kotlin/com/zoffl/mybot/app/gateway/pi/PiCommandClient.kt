@@ -13,13 +13,13 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerialName
@@ -50,6 +50,7 @@ data class PiRawSession(
 sealed interface PiHostUpdate {
     data class Session(val workingDirectory: String, val session: PiRawSession) : PiHostUpdate
     data class StreamingMessage(val workingDirectory: String, val sessionId: String, val message: PiMessage) : PiHostUpdate
+    data class Disconnected(val error: String) : PiHostUpdate
 }
 
 @Serializable
@@ -130,16 +131,14 @@ class PiCommandClient(
     dispatchers: AppDispatchers,
 ) {
     private val replies = MutableSharedFlow<RpcReplyEvent>(extraBufferCapacity = STREAM_BUFFER_CAPACITY)
-    private val updateEvents = MutableSharedFlow<PiHostUpdate>(extraBufferCapacity = STREAM_BUFFER_CAPACITY)
+    private val updateEvents = Channel<PiHostUpdate>(STREAM_BUFFER_CAPACITY)
     private val scope = CoroutineScope(Job() + dispatchers.io)
 
-    val connectionStatus: StateFlow<PiConnectionStatus> = connection.status
-    val updates: Flow<PiHostUpdate> = updateEvents
-
     init {
-        scope.launch { readIncomingLines() }
-        scope.launch { observeDisconnection() }
+        scope.launch { runIncomingLoop() }
     }
+
+    fun observeUpdates(): Flow<PiHostUpdate> = updateEvents.receiveAsFlow()
 
     suspend fun awaitReady(): Result<Unit, String> = connection.awaitReady()
 
@@ -170,9 +169,9 @@ class PiCommandClient(
         return withTimeoutOrNull(RPC_TIMEOUT) {
             replies
                 .onSubscription {
-                    val status = connection.status.value
-                    if (status is PiConnectionStatus.Unavailable) {
-                        emit(RpcReplyEvent.Closed(status.error))
+                    val ready = connection.awaitReady()
+                    if (ready is Result.Failure) {
+                        emit(RpcReplyEvent.Closed(ready.error))
                     } else {
                         val sent = sendCommand(command)
                         if (sent is Result.Failure) emit(RpcReplyEvent.Closed(sent.error))
@@ -194,13 +193,12 @@ class PiCommandClient(
         return connection.sendRawLine(encoded)
     }
 
-    private suspend fun readIncomingLines() {
-        connection.incomingLines.collect { line -> handleWireLine(line) }
-    }
-
-    private suspend fun observeDisconnection() {
-        val unavailable = connection.status.filterIsInstance<PiConnectionStatus.Unavailable>().first()
-        replies.tryEmit(RpcReplyEvent.Closed(unavailable.error))
+    private suspend fun runIncomingLoop() {
+        connection.observeLines().collect { line -> handleWireLine(line) }
+        val error = connection.awaitUnavailable()
+        replies.emit(RpcReplyEvent.Closed(error))
+        updateEvents.send(PiHostUpdate.Disconnected(error))
+        updateEvents.close()
         scope.cancel()
     }
 
@@ -216,12 +214,12 @@ class PiCommandClient(
 
     private suspend fun forwardSessionUpdate(line: String) {
         val update = decodeJson<WireSessionUpdate>(line).getOrNull() ?: return
-        updateEvents.emit(PiHostUpdate.Session(update.cwd, update.data.toRaw()))
+        updateEvents.send(PiHostUpdate.Session(update.cwd, update.data.toRaw()))
     }
 
     private suspend fun forwardStreamingMessage(line: String) {
         val update = decodeJson<WireMessageUpdate>(line).getOrNull() ?: return
-        updateEvents.emit(PiHostUpdate.StreamingMessage(update.cwd, update.sessionId, update.message.toDomain()))
+        updateEvents.send(PiHostUpdate.StreamingMessage(update.cwd, update.sessionId, update.message.toDomain()))
     }
 
     private inline fun <reified T> decodeReply(line: String): Result<T, String> =
