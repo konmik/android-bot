@@ -31,6 +31,7 @@ val runtimeLibraries = runtimeDirectory.map { it.dir("jniLibs") }
 val runtimeManifest = rootProject.layout.buildDirectory.file("dependencies/environment.json")
 val repository = rootProject.layout.projectDirectory
 val installScripts = repository.dir("scripts/install")
+val checkScripts = repository.dir("scripts/checks")
 val piHostScript = layout.projectDirectory.file("src/main/runtime/pi-host.mjs")
 val appName = rootProject.name
 val runtimeDependencies = providers.fileContents(runtimeManifest).asText
@@ -90,7 +91,7 @@ val checkSourceNames = tasks.register<Exec>("checkSourceNames") {
     group = "verification"
     description = "Rejects the temporary module name in Android source."
     val moduleRoot = layout.projectDirectory
-    commandLine("python", moduleRoot.file("check_source_names.py").asFile, "--root", moduleRoot.asFile)
+    commandLine("python", checkScripts.file("check_source_names.py").asFile, "--root", moduleRoot.asFile)
 }
 
 val checkDataClasses = tasks.register<Exec>("checkDataClasses") {
@@ -111,16 +112,15 @@ val checkComponentArchitecture = tasks.register<Exec>("checkComponentArchitectur
     group = "verification"
     description = "Checks coroutine result types, IO dispatcher access, and typed JSON serialization in Android source."
     val moduleRoot = layout.projectDirectory
-    commandLine("python", moduleRoot.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
+    commandLine("python", checkScripts.file("check_component_architecture.py").asFile, "--root", moduleRoot.asFile)
 }
 
 val checkCrapTests = tasks.register<Exec>("checkCrapTests") {
     group = "verification"
     description = "Runs the CRAP checker unit tests."
-    val moduleRoot = layout.projectDirectory
-    inputs.file(moduleRoot.file("check_crap.py"))
-    inputs.file(moduleRoot.file("test_crap.py"))
-    workingDir(moduleRoot.asFile)
+    inputs.file(checkScripts.file("check_crap.py"))
+    inputs.file(checkScripts.file("test_crap.py"))
+    workingDir(checkScripts.asFile)
     commandLine("python", "-m", "unittest", "discover", "-s", ".", "-p", "test_*.py", "-q")
 }
 
@@ -281,7 +281,7 @@ val checkCrap = tasks.register<Exec>("checkCrap") {
     group = "verification"
     description = "Fails when method CRAP exceeds 6 for Kotlin or 8 for Compose."
     dependsOn(coverageReport)
-    val script = layout.projectDirectory.file("check_crap.py")
+    val script = checkScripts.file("check_crap.py")
     inputs.file(script)
     inputs.file(coverageXmlReport)
     commandLine(
