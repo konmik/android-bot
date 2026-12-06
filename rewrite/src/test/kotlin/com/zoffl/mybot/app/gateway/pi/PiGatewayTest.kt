@@ -362,7 +362,7 @@ class PiGatewayTest {
             every { bindService(any(), any(), any<Int>()) } answers { restrictedConn = secondArg(); true }
             every { unbindService(any()) } just runs
         }
-        val restricted = PiGateway(restrictedApp, dispatchers)
+        val restricted = createGateway(restrictedApp, dispatchers)
         runCurrent()
         assertNotNull(restrictedConn)
         restrictedConn!!.onServiceDisconnected(ComponentName("com.zoffl.mybot.app", "Pi"))
@@ -376,7 +376,7 @@ class PiGatewayTest {
             every { bindService(any(), any(), any<Int>()) } returns true
             every { unbindService(any()) } just runs
         }
-        val blocked = PiGateway(blockedApp, dispatchers)
+        val blocked = createGateway(blockedApp, dispatchers)
         val blockedEvents = mutableListOf<PiSessionEvent>()
         val blockedJob = backgroundScope.launch { blocked.observeSession("/projects/a").collect { blockedEvents += it } }
         runCurrent()
@@ -384,7 +384,7 @@ class PiGatewayTest {
         blockedJob.cancelAndJoin()
 
         val refusedApp = mockApp(onBind = { false })
-        val refused = PiGateway(refusedApp, dispatchers)
+        val refused = createGateway(refusedApp, dispatchers)
         assertEquals(Result.Failure("Could not connect to the Pi process."), refused.startPrompt("/projects/a", "hi"))
 
         val deadBinder = mockk<IBinder> {
@@ -393,7 +393,7 @@ class PiGatewayTest {
         }
         var deadConn: ServiceConnection? = null
         val deadApp = mockApp(onBind = { deadConn = it; true })
-        val dead = PiGateway(deadApp, dispatchers)
+        val dead = createGateway(deadApp, dispatchers)
         runCurrent()
         deadConn!!.onServiceConnected(ComponentName("com.zoffl.mybot.app", "Pi"), deadBinder)
         runCurrent()
@@ -402,7 +402,7 @@ class PiGatewayTest {
 
         var nullConn: ServiceConnection? = null
         val nullApp = mockApp(onBind = { nullConn = it; true })
-        val nullClient = PiGateway(nullApp, dispatchers)
+        val nullClient = createGateway(nullApp, dispatchers)
         runCurrent()
         nullConn!!.onServiceConnected(ComponentName("com.zoffl.mybot.app", "Pi"), null)
         runCurrent()
@@ -410,7 +410,7 @@ class PiGatewayTest {
 
         var dyingConn: ServiceConnection? = null
         val dyingApp = mockApp(onBind = { dyingConn = it; true })
-        val dyingClient = PiGateway(dyingApp, dispatchers)
+        val dyingClient = createGateway(dyingApp, dispatchers)
         runCurrent()
         dyingConn!!.onBindingDied(ComponentName("com.zoffl.mybot.app", "Pi"))
         runCurrent()
@@ -426,7 +426,7 @@ class PiGatewayTest {
         }
         var writeFailConn: ServiceConnection? = null
         val writeFailApp = mockApp(onBind = { writeFailConn = it; true })
-        val writeFailGateway = PiGateway(writeFailApp, dispatchers)
+        val writeFailGateway = createGateway(writeFailApp, dispatchers)
         runCurrent()
         writeFailConn!!.onServiceConnected(ComponentName("com.zoffl.mybot.app", "Pi"), writeFailBinder)
         runCurrent()
@@ -491,6 +491,12 @@ class PiGatewayTest {
         every { startForegroundService(any()) } returns ComponentName("com.zoffl.mybot.app", PiProcessService::class.java.name)
         every { bindService(any(), any(), any<Int>()) } answers { onBind(secondArg()) }
         every { unbindService(any()) } just runs
+    }
+
+    private fun createGateway(app: Application, dispatchers: AppDispatchers): PiGateway {
+        val connection = PiServiceConnection(app, dispatchers)
+        val commands = PiCommandClient(connection, dispatchers)
+        return PiGateway(commands, dispatchers)
     }
 
     private fun TestScope.observe(pipe: Pipe, directory: String): Observation {
@@ -593,7 +599,7 @@ class PiGatewayTest {
             }
             every { unbindService(any()) } just runs
         }
-        val gateway = PiGateway(app, dispatchers)
+        val gateway = PiGateway(PiCommandClient(PiServiceConnection(app, dispatchers), dispatchers), dispatchers)
 
         fun connectAndReady() {
             flush()

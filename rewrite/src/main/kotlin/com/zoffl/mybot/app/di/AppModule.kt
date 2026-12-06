@@ -1,11 +1,13 @@
 package com.zoffl.mybot.app.di
 
 import com.zoffl.mybot.app.gateway.PiRuntimeInstaller
+import com.zoffl.mybot.app.gateway.pi.PiCommandClient
 import com.zoffl.mybot.app.gateway.pi.PiGateway
 import com.zoffl.mybot.app.gateway.pi.PiHostProcess
 import com.zoffl.mybot.app.gateway.pi.PiHostStatusStore
 import com.zoffl.mybot.app.gateway.pi.PiProcessNotificationTracker
 import com.zoffl.mybot.app.gateway.pi.PiProcessService
+import com.zoffl.mybot.app.gateway.pi.PiServiceConnection
 import com.zoffl.mybot.app.stateful.ChatSessionRepository
 import com.zoffl.mybot.app.stateful.ProjectStore
 import com.zoffl.mybot.app.ui.chat.ChatViewModel
@@ -27,6 +29,8 @@ fun appModule() = module {
 }
 
 private fun piGatewayModule() = module(createdAtStart = true) {
+    singleOf(::PiServiceConnection)
+    singleOf(::PiCommandClient)
     singleOf(::PiGateway)
 }
 
