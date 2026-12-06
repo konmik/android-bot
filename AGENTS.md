@@ -42,24 +42,11 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 - Push only when explicitly requested.
 - Use Pi's public APIs. Do not access its databases, private storage layout, or internal source modules directly, patch its source, or copy private implementation logic. If a required API is missing, identify the missing API before implementing the integration.
 
-## Android Quality Rules
+## Android Code Quality Rules
 
-Follow [android-app-strategy/rules.md](android-app-strategy/rules.md).
-
-A stateful component has a defined lifecycle and owns state, provides access to state, or performs IO. Examples include ViewModels, repositories, and services. Each stateful component must expose its state through a single read-only StateFlow. The state must be an immutable class or a sealed class representing different immutable states in the component's lifecycle.
-
-| Rule | Enforcement |
-| --- | --- |
-| Inject owning components directly; read their state inside the consumer. | `checkKoinRegistrations` rejects state flow constructor dependencies. |
-| Register dependency classes with `viewModelOf(::Type)` or `singleOf(::Type)`. | `checkKoinRegistrations` rejects construction helpers and other registration forms. |
-| Koin dependency constructors, including alternate constructors, accept owning classes. Pass request data and callbacks to operation methods. | `checkKoinRegistrations` follows the dependency graph and rejects callback and value constructor inputs, including aliases and wrappers. |
+Follow `${env:SHARED_SKILLS}/android-architecture/spec`.
 
 ## Tests
 
 - Use MockK mocks instead of handwritten test doubles.
 - Rules about mocks apply equally to fakes, stubs, spies, and other test doubles. Replacing a mock with another test double does not bypass those rules.
-- Keep real test data, state flows, and synchronization signals separate from mocked dependencies.
-
-## Other
-
-- `spec/` is a worktree of this repository on the orphan branch `spec`.
