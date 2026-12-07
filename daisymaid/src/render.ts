@@ -1,4 +1,5 @@
 import { drawConnections, type ConnectionDrawing } from "./browser.js";
+import { createConnectionPaths } from "./connections.js";
 import {
   BOX_FONT_SIZE,
   EDGE_LABEL_FONT_SIZE,
@@ -172,7 +173,7 @@ export function renderHtml(diagram: RoutedDiagram): string {
     viewport,
     cornerRadius: diagram.config.cornerRadius,
     color: palette.edgeStroke,
-    edges: [
+    edges: createConnectionPaths([
       ...diagram.edges.map((edge) => ({
         points: edge.points,
         style: edge.def.style,
@@ -180,7 +181,7 @@ export function renderHtml(diagram: RoutedDiagram): string {
         endArrow: edge.def.endArrow
       })),
       ...legendEdges
-    ]
+    ], diagram.config.cornerRadius)
   };
   const frames = diagram.layout.groups.map((group) => renderGroupFrame(group, viewport)).join("");
   const titles = diagram.layout.groups.map((group) => renderGroupTitle(group, viewport)).join("");

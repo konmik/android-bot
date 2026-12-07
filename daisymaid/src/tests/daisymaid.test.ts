@@ -229,7 +229,7 @@ test("renders edge styles, arrowheads, light theme, and optional legend", () => 
   assert.ok(html.includes("border-radius:10px"));
   const drawing = readDrawing(html);
   assert.equal(drawing.color, "#444444");
-  assert.equal(drawing.cornerRadius, 5);
+  assert.equal(drawing.cornerRadius, 12);
   assert.deepEqual(drawing.edges.map(({ style, startArrow, endArrow }) => ({ style, startArrow, endArrow })), [
     { style: "dashed", startArrow: "none", endArrow: "point" },
     { style: "thick", startArrow: "point", endArrow: "point" },

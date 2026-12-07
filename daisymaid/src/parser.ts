@@ -23,7 +23,7 @@ import {
 
 const DEFAULT_GROUP_PADDING = 28;
 const DEFAULT_DIAGRAM_PADDING = 24;
-const DEFAULT_CORNER_RADIUS = 5;
+const DEFAULT_CORNER_RADIUS = 12;
 
 const ID_SOURCE = "[A-Za-z_][A-Za-z0-9_-]*";
 const OP_SOURCE = "(<-->|-->|---|<-\\.->|-\\.->|-\\.-|<==>|==>|===)";

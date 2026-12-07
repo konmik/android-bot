@@ -1,3 +1,4 @@
+import { AvoidLib } from "libavoid-js";
 import {
   GROUP_TITLE_FONT_SIZE,
   LEGEND_FONT_SIZE,
@@ -7,7 +8,6 @@ import {
 import type {
   DiagramDocument,
   EdgeDefinition,
-  GroupId,
   LayoutResult,
   LegendItem,
   NodeId,
@@ -24,30 +24,15 @@ import type {
 } from "./types.js";
 
 const PORT_CORNER_MARGIN = 14;
-const DEFAULT_STUB_LENGTH = 24;
-const MIN_STUB_LENGTH = 12;
 const BOX_CLEARANCE = 6;
 const LANE_SPACING = 12;
-const BEND_PENALTY = 45;
-const CROSSING_PENALTY = 95;
-const OVERLAP_PENALTY = 650;
-const OUTSIDE_GROUP_PENALTY_PER_PX = 0.45;
-const UNRELATED_GROUP_PENALTY_PER_PX = 3.2;
-const UNRELATED_GROUP_ENTRY_PENALTY = 140;
-const GROUP_TITLE_PENALTY = 220;
-
 const LEGEND_ROW_HEIGHT = 28;
 const LEGEND_PAD_X = 14;
 const LEGEND_PAD_Y = 12;
 const LEGEND_SAMPLE_WIDTH = 56;
 const LEGEND_SAMPLE_GAP = 12;
 
-const SIDE_NORMAL: Readonly<Record<PortSide, Point>> = {
-  top: { x: 0, y: -1 },
-  bottom: { x: 0, y: 1 },
-  left: { x: -1, y: 0 },
-  right: { x: 1, y: 0 }
-};
+await AvoidLib.load();
 
 interface EdgePorts {
   readonly edge: EdgeDefinition;
@@ -75,11 +60,6 @@ interface SideBucket {
   readonly list: PortAttachment[];
 }
 
-interface RoutingGrid {
-  readonly xs: readonly number[];
-  readonly ys: readonly number[];
-}
-
 interface BoundsAccumulator {
   minX: number;
   minY: number;
@@ -95,82 +75,12 @@ interface Segment {
   readonly horizontal: boolean;
 }
 
-interface HeapItem {
-  readonly state: number;
-  readonly f: number;
-}
-
-class MinHeap {
-  private readonly items: HeapItem[] = [];
-
-  get size(): number {
-    return this.items.length;
-  }
-
-  push(item: HeapItem): void {
-    this.items.push(item);
-    let idx = this.items.length - 1;
-    while (idx > 0) {
-      const parent = (idx - 1) >> 1;
-      const parentItem = this.items[parent];
-      if (!parentItem || parentItem.f <= item.f) {
-        break;
-      }
-      this.items[parent] = item;
-      this.items[idx] = parentItem;
-      idx = parent;
-    }
-  }
-
-  pop(): HeapItem | undefined {
-    const top = this.items[0];
-    const last = this.items.pop();
-    if (this.items.length === 0 || !last) {
-      return top;
-    }
-    this.items[0] = last;
-    let idx = 0;
-    while (true) {
-      const left = idx * 2 + 1;
-      const right = left + 1;
-      let smallest = idx;
-      let best = last;
-      const leftItem = this.items[left];
-      if (leftItem && leftItem.f < best.f) {
-        smallest = left;
-        best = leftItem;
-      }
-      const rightItem = this.items[right];
-      if (rightItem && rightItem.f < best.f) {
-        smallest = right;
-        best = rightItem;
-      }
-      if (smallest === idx) {
-        break;
-      }
-      this.items[idx] = best;
-      this.items[smallest] = last;
-      idx = smallest;
-    }
-    return top;
-  }
-}
-
 function rectCenterX(rect: Rect): number {
   return rect.x + rect.width / 2;
 }
 
 function rectCenterY(rect: Rect): number {
   return rect.y + rect.height / 2;
-}
-
-function inflateRect(rect: Rect, padding: number): Rect {
-  return {
-    x: rect.x - padding,
-    y: rect.y - padding,
-    width: rect.width + padding * 2,
-    height: rect.height + padding * 2
-  };
 }
 
 function rectsOverlap(first: Rect, second: Rect, padding = 0): boolean {
@@ -194,25 +104,6 @@ function segmentIntersectsRect(
     Math.min(x1, x2) < rect.x + rect.width &&
     Math.max(y1, y2) > rect.y &&
     Math.min(y1, y2) < rect.y + rect.height
-  );
-}
-
-function segmentHitsAnyRect(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  rects: readonly Rect[]
-): boolean {
-  return rects.some((rect) => segmentIntersectsRect(x1, y1, x2, y2, rect));
-}
-
-function isPointInsideRect(x: number, y: number, rect: Rect): boolean {
-  return (
-    x > rect.x &&
-    x < rect.x + rect.width &&
-    y > rect.y &&
-    y < rect.y + rect.height
   );
 }
 
@@ -384,176 +275,6 @@ function assignPorts(
   return assignments;
 }
 
-function computePortStub(
-  port: Point,
-  side: PortSide,
-  allBoxes: readonly PlacedBox[],
-  ownerId: NodeId
-): Point {
-  const n = SIDE_NORMAL[side];
-  const horiz = side === "left" || side === "right";
-  const perp = horiz ? port.y : port.x;
-  let maxDist = DEFAULT_STUB_LENGTH;
-
-  for (const other of allBoxes) {
-    if (other.id === ownerId) {
-      continue;
-    }
-    const r = other.rect;
-    const perpStart = horiz ? r.y : r.x;
-    const perpEnd = horiz ? r.y + r.height : r.x + r.width;
-    if (perp < perpStart - 4 || perp > perpEnd + 4) {
-      continue;
-    }
-    const gap =
-      side === "bottom"
-        ? r.y - port.y
-        : side === "top"
-          ? port.y - (r.y + r.height)
-          : side === "right"
-            ? r.x - port.x
-            : port.x - (r.x + r.width);
-    if (gap >= 0) {
-      maxDist = Math.min(maxDist, gap / 2);
-    }
-  }
-
-  const dist = Math.max(MIN_STUB_LENGTH, Math.round(maxDist * 10) / 10);
-  return { x: port.x + n.x * dist, y: port.y + n.y * dist };
-}
-
-function collectSortedCoords(
-  exact: readonly number[],
-  soft: readonly number[],
-  mergeTolerance: number
-): number[] {
-  const combined: number[] = [];
-  for (const v of [...exact].sort((a, b) => a - b)) {
-    const prev = combined[combined.length - 1];
-    if (prev === undefined || Math.abs(v - prev) > 0.25) {
-      combined.push(v);
-    }
-  }
-  for (const v of [...soft].sort((a, b) => a - b)) {
-    if (!combined.some((existing) => Math.abs(v - existing) < mergeTolerance)) {
-      combined.push(v);
-    }
-  }
-  combined.sort((a, b) => a - b);
-  return combined;
-}
-
-function findNearestIndex(sorted: readonly number[], value: number): number {
-  let lo = 0;
-  let hi = sorted.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if ((sorted[mid] ?? 0) < value) {
-      lo = mid + 1;
-    } else {
-      hi = mid;
-    }
-  }
-  if (lo > 0) {
-    const prev = sorted[lo - 1] ?? 0;
-    const cur = sorted[lo] ?? 0;
-    if (Math.abs(prev - value) < Math.abs(cur - value)) {
-      return lo - 1;
-    }
-  }
-  return lo;
-}
-
-function buildRoutingGrid(
-  boxes: readonly PlacedBox[],
-  groups: readonly PlacedGroup[],
-  stubs: readonly { readonly sourceStub: Point; readonly targetStub: Point }[],
-  bounds: Rect
-): RoutingGrid {
-  const exactX: number[] = [];
-  const exactY: number[] = [];
-  const softX: number[] = [];
-  const softY: number[] = [];
-
-  for (const pair of stubs) {
-    exactX.push(pair.sourceStub.x, pair.targetStub.x);
-    exactY.push(pair.sourceStub.y, pair.targetStub.y);
-  }
-
-  const xLefts: number[] = [];
-  const xRights: number[] = [];
-  const yTops: number[] = [];
-  const yBottoms: number[] = [];
-
-  for (const box of boxes) {
-    const r = box.rect;
-    xLefts.push(r.x);
-    xRights.push(r.x + r.width);
-    yTops.push(r.y);
-    yBottoms.push(r.y + r.height);
-    softX.push(
-      r.x - 16,
-      r.x + r.width + 16,
-      r.x + r.width + 54,
-      r.x + r.width + 104,
-      r.x - 54,
-      r.x - 104
-    );
-    softY.push(r.y - 16, r.y + r.height + 16);
-  }
-
-  for (const group of groups) {
-    const r = group.rect;
-    softX.push(
-      r.x - 20,
-      r.x - 38,
-      r.x + r.width + 20,
-      r.x + r.width + 38,
-      r.x + 14,
-      r.x + r.width - 14
-    );
-    softY.push(r.y - 18, r.y + r.height + 18);
-  }
-
-  xLefts.sort((a, b) => a - b);
-  xRights.sort((a, b) => a - b);
-  for (const right of xRights) {
-    for (const left of xLefts) {
-      if (left > right + 8) {
-        softX.push((right + left) / 2);
-        break;
-      }
-    }
-  }
-
-  yTops.sort((a, b) => a - b);
-  yBottoms.sort((a, b) => a - b);
-  for (const bottom of yBottoms) {
-    for (const top of yTops) {
-      if (top > bottom + 8) {
-        softY.push((bottom + top) / 2);
-        if (top - bottom > 44) {
-          softY.push(bottom + (top - bottom) * 0.28, bottom + (top - bottom) * 0.72);
-        }
-        break;
-      }
-    }
-  }
-
-  softX.push(
-    bounds.x - 22,
-    bounds.x - 42,
-    bounds.x + bounds.width + 22,
-    bounds.x + bounds.width + 42
-  );
-  softY.push(bounds.y - 22, bounds.y + bounds.height + 22);
-
-  return {
-    xs: collectSortedCoords(exactX, softX, 4),
-    ys: collectSortedCoords(exactY, softY, 4)
-  };
-}
-
 function segmentsFromPoints(points: readonly Point[]): Segment[] {
   const result: Segment[] = [];
   for (let i = 0; i < points.length - 1; i++) {
@@ -573,495 +294,76 @@ function segmentsFromPoints(points: readonly Point[]): Segment[] {
   return result;
 }
 
-function computeSegmentConflictPenalty(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  horizontal: boolean,
-  existing: readonly Segment[]
-): number {
-  let penalty = 0;
-  const minX = Math.min(x1, x2);
-  const maxX = Math.max(x1, x2);
-  const minY = Math.min(y1, y2);
-  const maxY = Math.max(y1, y2);
-
-  for (const seg of existing) {
-    const sMinX = Math.min(seg.x1, seg.x2);
-    const sMaxX = Math.max(seg.x1, seg.x2);
-    const sMinY = Math.min(seg.y1, seg.y2);
-    const sMaxY = Math.max(seg.y1, seg.y2);
-
-    if (horizontal && seg.horizontal) {
-      if (Math.abs(y1 - seg.y1) < 2 && maxX > sMinX + 0.5 && minX < sMaxX - 0.5) {
-        penalty += OVERLAP_PENALTY;
-      }
-    } else if (!horizontal && !seg.horizontal) {
-      if (Math.abs(x1 - seg.x1) < 2 && maxY > sMinY + 0.5 && minY < sMaxY - 0.5) {
-        penalty += OVERLAP_PENALTY;
-      }
-    } else if (horizontal) {
-      if (seg.x1 > minX + 0.5 && seg.x1 < maxX - 0.5 && y1 > sMinY + 0.5 && y1 < sMaxY - 0.5) {
-        penalty += CROSSING_PENALTY;
-      }
-    } else {
-      if (x1 > sMinX + 0.5 && x1 < sMaxX - 0.5 && seg.y1 > minY + 0.5 && seg.y1 < maxY - 0.5) {
-        penalty += CROSSING_PENALTY;
-      }
+function routeConnections(
+  doc: DiagramDocument,
+  layout: LayoutResult,
+  groupTitleRects: readonly Rect[]
+): readonly { readonly def: EdgeDefinition; readonly points: readonly Point[] }[] {
+  const avoid = AvoidLib.getInstance();
+  const router = new avoid.Router(avoid.RouterFlag.OrthogonalRouting);
+  try {
+    router.setRoutingParameter(avoid.RoutingParameter.shapeBufferDistance, BOX_CLEARANCE);
+    router.setRoutingParameter(avoid.RoutingParameter.idealNudgingDistance, LANE_SPACING);
+    router.setRoutingParameter(avoid.RoutingParameter.segmentPenalty, 40);
+    router.setRoutingParameter(avoid.RoutingParameter.crossingPenalty, 250);
+    router.setRoutingParameter(avoid.RoutingParameter.fixedSharedPathPenalty, 10000);
+    router.setRoutingOption(avoid.RoutingOption.nudgeOrthogonalSegmentsConnectedToShapes, false);
+    router.setRoutingOption(avoid.RoutingOption.nudgeOrthogonalTouchingColinearSegments, true);
+    router.setRoutingOption(avoid.RoutingOption.nudgeSharedPathsWithCommonEndPoint, true);
+    router.setRoutingOption(avoid.RoutingOption.penaliseOrthogonalSharedPathsAtConnEnds, true);
+    const directions = {
+      top: avoid.ConnDirFlag.ConnDirUp,
+      bottom: avoid.ConnDirFlag.ConnDirDown,
+      left: avoid.ConnDirFlag.ConnDirLeft,
+      right: avoid.ConnDirFlag.ConnDirRight
+    };
+    const shapes = new Map([...layout.boxes.values()].map((box) => [box.id, router.addShape(box.rect)]));
+    for (const rect of groupTitleRects) {
+      router.addShape(rect);
     }
-  }
-
-  return penalty;
-}
-
-interface RoutePenalties {
-  readonly sharedGroupRect: Rect | undefined;
-  readonly unrelatedGroupRects: readonly Rect[];
-  readonly groupTitleRects: readonly Rect[];
-}
-
-const CARDINAL_STEPS: readonly {
-  readonly dx: number;
-  readonly dy: number;
-  readonly dir: number;
-}[] = [
-  { dx: 1, dy: 0, dir: 0 },
-  { dx: -1, dy: 0, dir: 0 },
-  { dx: 0, dy: 1, dir: 1 },
-  { dx: 0, dy: -1, dir: 1 }
-];
-
-function findOrthogonalPath(
-  grid: RoutingGrid,
-  startStub: Point,
-  endStub: Point,
-  startHorizontal: boolean,
-  endHorizontal: boolean,
-  obstacles: readonly Rect[],
-  existingSegments: readonly Segment[],
-  penalties: RoutePenalties
-): Point[] | null {
-  const { xs, ys } = grid;
-  const nx = xs.length;
-  const ny = ys.length;
-  const startIx = findNearestIndex(xs, startStub.x);
-  const startIy = findNearestIndex(ys, startStub.y);
-  const goalIx = findNearestIndex(xs, endStub.x);
-  const goalIy = findNearestIndex(ys, endStub.y);
-
-  const totalStates = nx * ny * 2;
-  const gScore = new Float64Array(totalStates);
-  gScore.fill(Number.POSITIVE_INFINITY);
-  const cameFrom = new Int32Array(totalStates);
-  cameFrom.fill(-1);
-  const closed = new Uint8Array(totalStates);
-
-  const encode = (ix: number, iy: number, dir: number): number =>
-    (iy * nx + ix) * 2 + dir;
-
-  const startState = encode(startIx, startIy, startHorizontal ? 0 : 1);
-  const goalDir = endHorizontal ? 0 : 1;
-  const startX = xs[startIx] ?? startStub.x;
-  const startY = ys[startIy] ?? startStub.y;
-  const goalX = xs[goalIx] ?? endStub.x;
-  const goalY = ys[goalIy] ?? endStub.y;
-
-  const heap = new MinHeap();
-  gScore[startState] = 0;
-  heap.push({
-    state: startState,
-    f: Math.abs(goalX - startX) + Math.abs(goalY - startY)
-  });
-
-  let foundGoalState = -1;
-
-  while (heap.size > 0) {
-    const popped = heap.pop();
-    if (!popped) {
-      break;
-    }
-    const state = popped.state;
-    if (closed[state] === 1) {
-      continue;
-    }
-    closed[state] = 1;
-
-    const dir = state & 1;
-    const cell = state >> 1;
-    const ix = cell % nx;
-    const iy = (cell - ix) / nx;
-
-    if (ix === goalIx && iy === goalIy) {
-      foundGoalState = state;
-      break;
-    }
-
-    const cx = xs[ix] ?? 0;
-    const cy = ys[iy] ?? 0;
-    const curG = gScore[state] ?? Number.POSITIVE_INFINITY;
-    const isStartEndpoint = ix === startIx && iy === startIy;
-
-    for (const step of CARDINAL_STEPS) {
-      const nix = ix + step.dx;
-      const niy = iy + step.dy;
-      if (nix < 0 || nix >= nx || niy < 0 || niy >= ny) {
-        continue;
+    const connections = assignPorts(doc.edges, layout.boxes).map((assignment, index) => {
+      const source = shapes.get(assignment.edge.from)!;
+      const target = shapes.get(assignment.edge.to)!;
+      const sourceRect = layout.boxes.get(assignment.edge.from)!.rect;
+      const targetRect = layout.boxes.get(assignment.edge.to)!.rect;
+      const sourcePin = index * 2 + 1;
+      const targetPin = index * 2 + 2;
+      source.addPin({
+        classId: sourcePin,
+        x: assignment.sourcePoint.x - sourceRect.x,
+        y: assignment.sourcePoint.y - sourceRect.y,
+        proportional: false,
+        directions: directions[assignment.sourceSide]
+      });
+      target.addPin({
+        classId: targetPin,
+        x: assignment.targetPoint.x - targetRect.x,
+        y: assignment.targetPoint.y - targetRect.y,
+        proportional: false,
+        directions: directions[assignment.targetSide]
+      });
+      const connector = router.addConnector({ shape: source, pin: sourcePin }, { shape: target, pin: targetPin });
+      if (assignment.edge.from === assignment.edge.to) {
+        connector.setRoutingCheckpoints([{
+          x: sourceRect.x + sourceRect.width + BOX_CLEARANCE + LANE_SPACING,
+          y: rectCenterY(sourceRect)
+        }]);
       }
-      const nextState = encode(nix, niy, step.dir);
-      if (closed[nextState] === 1) {
-        continue;
-      }
-      const nxCoord = xs[nix] ?? 0;
-      const nyCoord = ys[niy] ?? 0;
-      const isTargetEndpoint = nix === goalIx && niy === goalIy;
-
-      const blocked = obstacles.some(
-        (obs) =>
-          segmentIntersectsRect(cx, cy, nxCoord, nyCoord, obs) &&
-          !(
-            (isStartEndpoint && isPointInsideRect(cx, cy, obs)) ||
-            (isTargetEndpoint && isPointInsideRect(nxCoord, nyCoord, obs))
-          )
-      );
-      if (blocked) {
-        continue;
-      }
-
-      const dist = Math.abs(nxCoord - cx) + Math.abs(nyCoord - cy);
-      let cost = dist;
-      if (step.dir !== dir) {
-        cost += BEND_PENALTY;
-      }
-      if (isTargetEndpoint && step.dir !== goalDir) {
-        cost += BEND_PENALTY * 0.5;
-      }
-      cost += computeSegmentConflictPenalty(
-        cx,
-        cy,
-        nxCoord,
-        nyCoord,
-        step.dir === 0,
-        existingSegments
-      );
-
-      const midX = (cx + nxCoord) / 2;
-      const midY = (cy + nyCoord) / 2;
-
-      if (
-        penalties.sharedGroupRect &&
-        !isPointInsideRect(midX, midY, penalties.sharedGroupRect)
-      ) {
-        cost += dist * OUTSIDE_GROUP_PENALTY_PER_PX;
-      }
-
-      for (const unrelated of penalties.unrelatedGroupRects) {
-        if (isPointInsideRect(midX, midY, unrelated)) {
-          cost += dist * UNRELATED_GROUP_PENALTY_PER_PX;
-          if (!isPointInsideRect(cx, cy, unrelated)) {
-            cost += UNRELATED_GROUP_ENTRY_PENALTY;
-          }
-        }
-      }
-
-      for (const titleRect of penalties.groupTitleRects) {
-        if (segmentIntersectsRect(cx, cy, nxCoord, nyCoord, titleRect)) {
-          cost += GROUP_TITLE_PENALTY;
-        }
-      }
-
-      const tentativeG = curG + cost;
-      if (tentativeG < (gScore[nextState] ?? Number.POSITIVE_INFINITY)) {
-        gScore[nextState] = tentativeG;
-        cameFrom[nextState] = state;
-        heap.push({
-          state: nextState,
-          f: tentativeG + Math.abs(goalX - nxCoord) + Math.abs(goalY - nyCoord)
-        });
-      }
-    }
-  }
-
-  if (foundGoalState === -1) {
-    return null;
-  }
-
-  const path: Point[] = [];
-  let trace = foundGoalState;
-  while (trace !== -1) {
-    const cell = trace >> 1;
-    const ix = cell % nx;
-    const iy = (cell - ix) / nx;
-    path.push({ x: xs[ix] ?? 0, y: ys[iy] ?? 0 });
-    trace = cameFrom[trace] ?? -1;
-  }
-  path.reverse();
-  return path;
-}
-
-function simplifyPolyline(points: readonly Point[]): Point[] {
-  const deduped: Point[] = [];
-  for (const pt of points) {
-    const prev = deduped[deduped.length - 1];
-    if (!prev || Math.abs(prev.x - pt.x) > 0.05 || Math.abs(prev.y - pt.y) > 0.05) {
-      deduped.push(pt);
-    }
-  }
-  const first = deduped[0];
-  const last = deduped[deduped.length - 1];
-  if (deduped.length <= 2 || !first || !last) {
-    return deduped;
-  }
-  const result: Point[] = [first];
-  for (let i = 1; i < deduped.length - 1; i++) {
-    const prev = result[result.length - 1];
-    const curr = deduped[i];
-    const next = deduped[i + 1];
-    if (!prev || !curr || !next) {
-      continue;
-    }
-    const sameX = Math.abs(prev.x - curr.x) < 0.05 && Math.abs(curr.x - next.x) < 0.05;
-    const sameY = Math.abs(prev.y - curr.y) < 0.05 && Math.abs(curr.y - next.y) < 0.05;
-    if (!sameX && !sameY) {
-      result.push(curr);
-    }
-  }
-  result.push(last);
-  return result;
-}
-
-function hasStubClearance(
-  port: Point,
-  adjacent: Point,
-  side: PortSide
-): boolean {
-  const n = SIDE_NORMAL[side];
-  const dx = adjacent.x - port.x;
-  const dy = adjacent.y - port.y;
-  const outward = dx * n.x + dy * n.y;
-  const lateral = Math.abs(dx * n.y - dy * n.x);
-  return outward >= MIN_STUB_LENGTH && lateral < 0.5;
-}
-
-function separateOverlappingLanes(
-  polylines: Point[][],
-  assignments: readonly EdgePorts[],
-  paddedBoxRects: readonly Rect[]
-): void {
-  interface InteriorSeg {
-    readonly edgeIdx: number;
-    readonly segIdx: number;
-    readonly coord: number;
-    readonly minSpan: number;
-    readonly maxSpan: number;
-  }
-
-  const collectInterior = (horizontal: boolean): InteriorSeg[] => {
-    const segs: InteriorSeg[] = [];
-    for (const [e, pts] of polylines.entries()) {
-      if (!pts || pts.length < 4) {
-        continue;
-      }
-      for (let i = 1; i < pts.length - 2; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        if (!a || !b || (Math.abs(a.y - b.y) < 0.5) !== horizontal) {
-          continue;
-        }
-        const coord = horizontal ? a.y : a.x;
-        const minSpan = horizontal ? Math.min(a.x, b.x) : Math.min(a.y, b.y);
-        const maxSpan = horizontal ? Math.max(a.x, b.x) : Math.max(a.y, b.y);
-        if (maxSpan - minSpan >= 1) {
-          segs.push({ edgeIdx: e, segIdx: i, coord, minSpan, maxSpan });
-        }
-      }
-    }
-    return segs;
-  };
-
-  for (const horizontal of [true, false]) {
-    const segs = collectInterior(horizontal);
-    segs.sort((a, b) => a.coord - b.coord || a.minSpan - b.minSpan);
-
-    let i = 0;
-    while (i < segs.length) {
-      const seed = segs[i];
-      if (!seed) {
-        i++;
-        continue;
-      }
-      const group: InteriorSeg[] = [seed];
-      let j = i + 1;
-      while (j < segs.length) {
-        const cand = segs[j];
-        if (!cand || Math.abs(cand.coord - seed.coord) > 1.5) {
-          break;
-        }
-        group.push(cand);
-        j++;
-      }
-
-      if (group.length > 1) {
-        group.sort((a, b) => a.minSpan - b.minSpan || a.maxSpan - b.maxSpan);
-        const tracks: number[] = [];
-        const assignedTrack: number[] = [];
-        for (const seg of group) {
-          let track = 0;
-          while (track < tracks.length && (tracks[track] ?? -Infinity) > seg.minSpan - 4) {
-            track++;
-          }
-          tracks[track] = seg.maxSpan;
-          assignedTrack.push(track);
-        }
-
-        const trackCount = tracks.length;
-        if (trackCount > 1) {
-          for (const [g, seg] of group.entries()) {
-            const track = assignedTrack[g];
-            if (track === undefined) {
-              continue;
-            }
-            const delta = (track - (trackCount - 1) / 2) * LANE_SPACING;
-            if (Math.abs(delta) < 0.5) {
-              continue;
-            }
-            const pts = polylines[seg.edgeIdx];
-            const assignment = assignments[seg.edgeIdx];
-            const a = pts?.[seg.segIdx];
-            const b = pts?.[seg.segIdx + 1];
-            if (!pts || !assignment || !a || !b) {
-              continue;
-            }
-            const shiftedA: Point = horizontal
-              ? { x: a.x, y: a.y + delta }
-              : { x: a.x + delta, y: a.y };
-            const shiftedB: Point = horizontal
-              ? { x: b.x, y: b.y + delta }
-              : { x: b.x + delta, y: b.y };
-
-            const portStart = pts[0];
-            const portEnd = pts[pts.length - 1];
-            if (
-              (seg.segIdx === 1 &&
-                portStart &&
-                !hasStubClearance(portStart, shiftedA, assignment.sourceSide)) ||
-              (seg.segIdx + 1 === pts.length - 2 &&
-                portEnd &&
-                !hasStubClearance(portEnd, shiftedB, assignment.targetSide))
-            ) {
-              continue;
-            }
-
-            if (
-              !segmentHitsAnyRect(
-                shiftedA.x,
-                shiftedA.y,
-                shiftedB.x,
-                shiftedB.y,
-                paddedBoxRects
-              )
-            ) {
-              pts[seg.segIdx] = shiftedA;
-              pts[seg.segIdx + 1] = shiftedB;
-            }
-          }
-        }
-      }
-
-      i = j;
-    }
-  }
-}
-
-function spreadParallelLabeledEdges(
-  polylines: Point[][],
-  assignments: readonly EdgePorts[],
-  paddedBoxRects: readonly Rect[]
-): void {
-  const pairGroups = new Map<string, number[]>();
-  for (const [i, a] of assignments.entries()) {
-    if (a.edge.label === undefined || a.edge.label.length === 0) {
-      continue;
-    }
-    if (
-      (a.sourceSide !== "top" && a.sourceSide !== "bottom") ||
-      (a.targetSide !== "top" && a.targetSide !== "bottom")
-    ) {
-      continue;
-    }
-    const pairKey =
-      a.edge.from < a.edge.to
-        ? `${a.edge.from}|${a.edge.to}`
-        : `${a.edge.to}|${a.edge.from}`;
-    const list = pairGroups.get(pairKey);
-    if (list) {
-      list.push(i);
-    } else {
-      pairGroups.set(pairKey, [i]);
-    }
-  }
-
-  for (const indices of pairGroups.values()) {
-    if (indices.length < 2) {
-      continue;
-    }
-    indices.sort((ia, ib) => {
-      const pa = assignments[ia];
-      const pb = assignments[ib];
-      const xa = pa ? (pa.sourcePoint.x + pa.targetPoint.x) / 2 : 0;
-      const xb = pb ? (pb.sourcePoint.x + pb.targetPoint.x) / 2 : 0;
-      return xa - xb;
+      return {
+        def: assignment.edge,
+        connector
+      };
     });
-
-    let prevRightEdge = -Infinity;
-    for (const [k, idx] of indices.entries()) {
-      const a = assignments[idx];
-      if (!a || a.edge.label === undefined) {
-        continue;
+    router.processTransaction();
+    return connections.map(({ def, connector }) => {
+      const points = connector.displayRoute().map(({ x, y }) => ({ x, y }));
+      if (!connector.hasValidRoute() || connector.hasCrossingObstacles() || points.length < 2) {
+        throw new Error(`libavoid could not route ${def.from} to ${def.to} without crossing a box`);
       }
-      const labelW = measureEdgeLabelBox(a.edge.label).width;
-      const curCenterX = (a.sourcePoint.x + a.targetPoint.x) / 2;
-
-      if (k === 0) {
-        prevRightEdge = curCenterX + labelW / 2;
-        continue;
-      }
-
-      const minNeededX = prevRightEdge + labelW / 2 + 16;
-      if (curCenterX < minNeededX) {
-        const ySrc = a.sourcePoint.y;
-        const yTgt = a.targetPoint.y;
-        const dirY = yTgt > ySrc ? 1 : -1;
-        const spanY = Math.abs(yTgt - ySrc);
-        if (spanY >= 40) {
-          const stub = Math.min(18, Math.max(12, spanY * 0.24));
-          const y1 = ySrc + dirY * stub;
-          const y2 = yTgt - dirY * stub;
-          const candidateX = Math.max(
-            minNeededX,
-            Math.max(a.sourcePoint.x, a.targetPoint.x) + 32
-          );
-          const clear =
-            !segmentHitsAnyRect(candidateX, y1, candidateX, y2, paddedBoxRects) &&
-            !segmentHitsAnyRect(a.sourcePoint.x, y1, candidateX, y1, paddedBoxRects) &&
-            !segmentHitsAnyRect(candidateX, y2, a.targetPoint.x, y2, paddedBoxRects);
-          if (clear) {
-            polylines[idx] = simplifyPolyline([
-              a.sourcePoint,
-              { x: a.sourcePoint.x, y: y1 },
-              { x: candidateX, y: y1 },
-              { x: candidateX, y: y2 },
-              { x: a.targetPoint.x, y: y2 },
-              a.targetPoint
-            ]);
-            prevRightEdge = candidateX + labelW / 2;
-            continue;
-          }
-        }
-      }
-
-      prevRightEdge = Math.max(prevRightEdge, curCenterX + labelW / 2);
-    }
+      return { def, points };
+    });
+  } finally {
+    router.delete();
   }
 }
 
@@ -1090,13 +392,21 @@ function placeEdgeLabel(
   let bestScore = Number.POSITIVE_INFINITY;
 
   const fractions = [0.5, 0.36, 0.64, 0.26, 0.74, 0.18, 0.82];
-  const lateralShifts = [0, 12, -12, 24, -24, 38, -38];
   const maxSegLen = segs.reduce((max, seg) => Math.max(max, seg.len), 1);
 
   for (const seg of segs) {
     for (const t of fractions) {
       const baseX = seg.x1 + (seg.x2 - seg.x1) * t;
       const baseY = seg.y1 + (seg.y2 - seg.y1) * t;
+      const dimension = seg.horizontal ? height : width;
+      const lateralShifts = [0, 12, -12, 24, -24, 38, -38, dimension + 12, -dimension - 12];
+      for (const rect of placedLabels) {
+        if (seg.horizontal) {
+          lateralShifts.push(rect.y - height / 2 - 8 - baseY, rect.y + rect.height + height / 2 + 8 - baseY);
+        } else {
+          lateralShifts.push(rect.x - width / 2 - 8 - baseX, rect.x + rect.width + width / 2 + 8 - baseX);
+        }
+      }
 
       for (const shift of lateralShifts) {
         const cx = seg.horizontal ? baseX : baseX + shift;
@@ -1247,146 +557,23 @@ export function routeDiagram(
   doc: DiagramDocument,
   layout: LayoutResult
 ): RoutedDiagram {
-  const allBoxes = [...layout.boxes.values()];
-  const boxRects = allBoxes.map((b) => b.rect);
-  const groupById = new Map<GroupId, PlacedGroup>();
-  const groupTitleRects: Rect[] = [];
-  for (const g of layout.groups) {
-    groupById.set(g.id, g);
-    const titleW = Math.ceil(measureLineWidth(g.title, GROUP_TITLE_FONT_SIZE)) + 16;
-    groupTitleRects.push({
-      x: rectCenterX(g.rect) - titleW / 2,
-      y: g.rect.y + 4,
-      width: titleW,
-      height: 24
-    });
-  }
-
-  const assignments = assignPorts(doc.edges, layout.boxes);
-  const stubPairs = assignments.map((a) => ({
-    sourceStub: computePortStub(a.sourcePoint, a.sourceSide, allBoxes, a.edge.from),
-    targetStub: computePortStub(a.targetPoint, a.targetSide, allBoxes, a.edge.to)
-  }));
-
-  const grid = buildRoutingGrid(allBoxes, layout.groups, stubPairs, layout.contentBounds);
-  const strictObstacles = boxRects.map((r) => inflateRect(r, BOX_CLEARANCE));
-  const tightObstacles = boxRects.map((r) => inflateRect(r, 1));
-  const paddedBoxRects = boxRects.map((r) => inflateRect(r, 4));
-
-  const routeOrder = assignments
-    .map((a, idx) => ({
-      idx,
-      dist:
-        Math.abs(a.sourcePoint.x - a.targetPoint.x) +
-        Math.abs(a.sourcePoint.y - a.targetPoint.y)
-    }))
-    .sort((a, b) => a.dist - b.dist || a.idx - b.idx);
-
-  const rawPolylines: Point[][] = new Array<Point[]>(assignments.length);
-  const routedSegments: Segment[] = [];
-
-  for (const entry of routeOrder) {
-    const a = assignments[entry.idx];
-    const stubs = stubPairs[entry.idx];
-    if (!a || !stubs) {
-      continue;
-    }
-
-    if (a.edge.from === a.edge.to) {
-      const box = layout.boxes.get(a.edge.from);
-      if (box) {
-        const loopRight = box.rect.x + box.rect.width + 26;
-        const topY = box.rect.y + box.rect.height * 0.3;
-        const botY = box.rect.y + box.rect.height * 0.7;
-        const loopPts: Point[] = [
-          { x: box.rect.x + box.rect.width, y: topY },
-          { x: loopRight, y: topY },
-          { x: loopRight, y: botY },
-          { x: box.rect.x + box.rect.width, y: botY }
-        ];
-        rawPolylines[entry.idx] = loopPts;
-        routedSegments.push(...segmentsFromPoints(loopPts));
-      }
-      continue;
-    }
-
-    const sourceBox = layout.boxes.get(a.edge.from);
-    const targetBox = layout.boxes.get(a.edge.to);
-    const sharedGroupRect =
-      sourceBox?.groupId !== undefined && sourceBox.groupId === targetBox?.groupId
-        ? groupById.get(sourceBox.groupId)?.rect
-        : undefined;
-
-    const unrelatedGroupRects = layout.groups
-      .filter((g) => {
-        const containsSource =
-          sourceBox !== undefined &&
-          isPointInsideRect(rectCenterX(sourceBox.rect), rectCenterY(sourceBox.rect), g.rect);
-        const containsTarget =
-          targetBox !== undefined &&
-          isPointInsideRect(rectCenterX(targetBox.rect), rectCenterY(targetBox.rect), g.rect);
-        return !containsSource && !containsTarget;
-      })
-      .map((g) => g.rect);
-
-    const penalties: RoutePenalties = {
-      sharedGroupRect,
-      unrelatedGroupRects,
-      groupTitleRects
-    };
-
-    const startHoriz = a.sourceSide === "left" || a.sourceSide === "right";
-    const endHoriz = a.targetSide === "left" || a.targetSide === "right";
-    const tryRoute = (obstacles: readonly Rect[]): Point[] | null =>
-      findOrthogonalPath(
-        grid,
-        stubs.sourceStub,
-        stubs.targetStub,
-        startHoriz,
-        endHoriz,
-        obstacles,
-        routedSegments,
-        penalties
-      );
-
-    const midPath = tryRoute(strictObstacles) ?? tryRoute(tightObstacles);
-    const fullPts = midPath
-      ? [a.sourcePoint, stubs.sourceStub, ...midPath, stubs.targetStub, a.targetPoint]
-      : [
-          a.sourcePoint,
-          stubs.sourceStub,
-          { x: stubs.targetStub.x, y: stubs.sourceStub.y },
-          stubs.targetStub,
-          a.targetPoint
-        ];
-    const simplified = simplifyPolyline(fullPts);
-    rawPolylines[entry.idx] = simplified;
-    routedSegments.push(...segmentsFromPoints(simplified));
-  }
-
-  separateOverlappingLanes(rawPolylines, assignments, paddedBoxRects);
-  spreadParallelLabeledEdges(rawPolylines, assignments, paddedBoxRects);
-
-  const finalPolylines = rawPolylines.map((pts) => simplifyPolyline(pts ?? []));
-  const edgeSegmentsList = finalPolylines.map((pts) => segmentsFromPoints(pts));
+  const boxRects = [...layout.boxes.values()].map((box) => box.rect);
+  const groupTitleRects = layout.groups.map((group) => {
+    const width = Math.ceil(measureLineWidth(group.title, GROUP_TITLE_FONT_SIZE)) + 14;
+    return { x: rectCenterX(group.rect) - width / 2, y: group.rect.y + 7, width, height: 22 };
+  });
+  const connections = routeConnections(doc, layout, groupTitleRects);
+  const edgeSegmentsList = connections.map((connection) => segmentsFromPoints(connection.points));
   const placedLabelRects: Rect[] = [];
-
-  const routedEdges: RoutedEdge[] = assignments.map((a, idx) => {
-    const pts = finalPolylines[idx] ?? [a.sourcePoint, a.targetPoint];
-    if (a.edge.label === undefined || a.edge.label.length === 0) {
-      return { def: a.edge, points: pts };
+  const routedEdges: RoutedEdge[] = connections.map(({ def, points }, index) => {
+    if (def.label === undefined || def.label.length === 0) {
+      return { def, points };
     }
-    const placed = placeEdgeLabel(
-      a.edge.label,
-      pts[0] ?? a.sourcePoint,
-      boxRects,
-      groupTitleRects,
-      placedLabelRects,
-      edgeSegmentsList,
-      idx
+    const label = placeEdgeLabel(
+      def.label, points[0]!, boxRects, groupTitleRects, placedLabelRects, edgeSegmentsList, index
     );
-    placedLabelRects.push(placed.rect);
-    return { def: a.edge, points: pts, label: placed };
+    placedLabelRects.push(label.rect);
+    return { def, points, label };
   });
 
   const fittedGroups = expandGroupsAroundInternalEdges(
