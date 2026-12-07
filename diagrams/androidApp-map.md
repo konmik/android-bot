@@ -8,7 +8,7 @@ The graph contains each component and screen. It contains state and control flow
 
 Components inside Android processes are classified into `UI`, `ViewModels`, `Services`, `Stateful`, and `Gateways`, with `Gateways` placed below `Stateful`.
 
-Labels name observed state or state updates, including updates carried through flows, IPC, sockets, and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows.
+Labels name observed state or state updates, including updates carried through flows, IPC, sockets, and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows. State consumers must be placed above their state sources.
 
 ```daisymaid
 ---
@@ -19,19 +19,22 @@ daisymaid column
         row align=start
             column
                 subgraph UILayer["UI"]
-                    Activity["MainActivity"]
                     AppNav["App navigation"]
+                    Activity["MainActivity"]
+
                     row align=start
                         MainUI["MainScreen"]
                         NewProjectUI["NewProjectDialog"]
                         ChatUI["ChatScreen"]
+
                         column
                             SettingsNav["Settings navigation"]
+
                             row align=start
                                 ProvidersUI["ProvidersScreen"]
+
                                 column
-                                    ProviderMethodsUI["ProviderMethodsDialog"]
-                                    ProviderSetupUI["ProviderSetupDialog"]
+                                    ProviderDialogsUI["ProviderDialogs"]
                                 end
                                 DefaultModelUI["DefaultModelScreen"]
                                 ProviderSelUI["ProviderSelectionScreen"]
@@ -54,7 +57,6 @@ daisymaid column
                 subgraph VMLayer["ViewModels"] row align=start
                     MainVM["MainViewModel"]
                     NewProjectVM["NewProjectViewModel"]
-                    ChatRouteVM["ChatRouteViewModel"]
                     ChatVM["ChatViewModel"]
                     ProvidersVM["ProvidersViewModel"]
                     ProviderDialogVM["ProviderDialogViewModel"]
@@ -82,6 +84,7 @@ daisymaid column
                         ScheduleSvc["ScheduleService"]
                         ProjCmds["ProjectCommands"]
                     end
+
                     column
                         SocketSrv["DeviceSocketServer"]
                         CmdRouter["DeviceCommandRouter"]
@@ -96,66 +99,52 @@ daisymaid column
 
         subgraph StatefulLayer["Stateful"]
             row align=start
-                column
-                    CreateProj["CreateProject"]
-                    ProjectMgr["ProjectManager"]
-                    ProjectRepo["StoredProjectRepository"]
-                    Schedule["ScheduleTasks"]
-                end
+                Dictation["DictationSession"]
+                ProjectChats["ProjectChats"]
+                Readiness["SetupReadiness"]
+                CreateProj["CreateProject"]
+                ProjectMgr["ProjectManager"]
+                Schedule["ScheduleTasks"]
+                ProviderCmds["ProviderCatalogCommands"]
+                BackupCfg["BackupSettings"]
+                OwnerPolicies["DeviceOwnerPolicies"]
+                AdbPairing["AdbPairing"]
+                InputSession["AdbInputSession"]
+            end
 
-                column
-                    row align=start
-                        column
-                            ChatRouteReg["ChatRouteRegistry"]
-                            DefaultRoute["DefaultChatRoute"]
-                            Dictation["DictationSession"]
-                        end
-                        column
-                            ProjectChats["ProjectChats"]
-                            SessionReg["ProjectSessionRegistry"]
-                        end
-                        column
-                            ProjSession["ProjectSession"]
-                            ConvSession["ConversationSession"]
-                            ConvLease["ConversationDeviceLease"]
-                        end
-                    end
-                end
+            row align=start
+                SessionReg["ProjectSessionRegistry"]
+                WebSearch["StoredWebSearch"]
+                AppPerms["AppPermissions"]
+                ProjectRepo["StoredProjectRepository"]
+                Providers["ProviderModelsClient"]
+                ScreenCreds["ScreenCredentials"]
+            end
 
-                column
-                    Providers["ProviderModelsClient"]
-                    row align=start
-                        ProviderCatalog["ProviderCatalogRepository"]
-                        ProviderCmds["ProviderCatalogCommands"]
-                    end
-                    ProviderWorker["ProviderWorker"]
-                end
+            row align=start
+                ProjSession["ProjectSession"]
+                ProviderWorker["ProviderWorker"]
+            end
 
-                column
-                    WebSearch["StoredWebSearch"]
-                    Readiness["SetupReadiness"]
-                    AppPerms["AppPermissions"]
-                end
+            row align=start
+                ConvSession["ConversationSession"]
+                ProviderCatalog["ProviderCatalogRepository"]
+            end
 
-                column
-                    BackupCfg["BackupSettings"]
-                    ScreenCreds["ScreenCredentials"]
-                end
+            row align=start
+                ConvLease["ConversationDeviceLease"]
+            end
 
-                column
-                    row align=start
-                        AdbPairing["AdbPairing"]
-                        AdbSetup["AndroidAdbSetup"]
-                    end
-                    row align=start
-                        DeviceCtrl["AndroidDeviceControl"]
-                        OwnerPolicies["DeviceOwnerPolicies"]
-                    end
-                    row align=start
-                        AdbConn["AdbConnection"]
-                        InputSession["AdbInputSession"]
-                    end
-                end
+            row align=start
+                DeviceCtrl["AndroidDeviceControl"]
+            end
+
+            row align=start
+                AdbSetup["AndroidAdbSetup"]
+            end
+
+            row align=start
+                AdbConn["AdbConnection"]
             end
         end
 
@@ -175,6 +164,7 @@ daisymaid column
                         MicPerm["AndroidMicrophonePermission"]
                         DictationRec["AndroidDictationRecognizer"]
                     end
+
                     row align=start
                         Camera["CameraCaptures"]
                         ChatImages["StoredChatImages"]
@@ -185,10 +175,12 @@ daisymaid column
                 column
                     PiGateway["PiSessionGateway"]
                     AgentHost["AgentHostGateway"]
+
                     row align=start
                         LinuxProc["LinuxProcesses"]
                         Installer["AgentInstaller"]
                     end
+
                     row align=start
                         ProcGroups["AndroidProcessGroups"]
                         AgentStorageNode["AgentStorage"]
@@ -200,6 +192,7 @@ daisymaid column
                         ProviderInteract["AndroidProviderInteraction"]
                         ProviderTimeout["ProviderIdleTimeout"]
                     end
+
                     row align=start
                         SearchCat["SearchEngineCatalogue"]
                         UserNotif["UserNotifications"]
@@ -208,15 +201,18 @@ daisymaid column
 
                 column
                     Backup["ProjectBackup"]
+
                     row align=start
                         BackupFilesNode["BackupFiles"]
                         BackupArch["BackupArchive"]
                         BackupSftpNode["BackupSftp"]
                     end
+
                     row align=start
                         AppVer["AndroidAppVersion"]
                         SysMonitor["DeviceSystemMonitor"]
                     end
+
                     row align=start
                         ProcMon["ProcessMonitor"]
                         DiskMon["DiskMonitor"]
@@ -228,14 +224,17 @@ daisymaid column
                         AdbDisc["AdbDiscovery"]
                         AdbIdentity["AdbIdentityStore"]
                     end
+
                     row align=start
                         AdbBackend["DeviceAdbBackend"]
                         Frames["ScreenshotFrames"]
                     end
+
                     row align=start
                         ScreenUnlock["ScreenUnlockService"]
                         ScreenStatusNode["ScreenStatus"]
                     end
+
                     row align=start
                         HiddenAppsNode["HiddenApps"]
                         InputLeases["AdbInputLeases"]
@@ -248,12 +247,15 @@ daisymaid column
     row align=start
         subgraph Linux["PRoot Linux processes"]
             HostMjs["host.mjs (Node.js)"]
+
             row align=start
                 ShellProc["Scheduled bash shell"]
+
                 column
                     ConvWorker["worker.mjs"]
                     PiDurable["Pi durable session"]
                 end
+
                 column
                     SettingsWorker["settings-worker.mjs"]
                     ModelRuntimeNode["ModelRuntime"]
@@ -277,10 +279,12 @@ daisymaid column
                         HiddenDisplayCtrl["HiddenDisplayController"]
                         HiddenTasksNode["HiddenTasks"]
                     end
+
                     column
                         HiddenCaptureNode["HiddenCapture"]
                         HiddenInputCtrl["HiddenInputController"]
                     end
+
                     column
                         ScreenUnlockHelper["ScreenUnlock"]
                         Keyguard["AndroidKeyguard"]
@@ -350,20 +354,12 @@ daisymaid column
     CreateProj --> ProjectMgr
     Readiness -.->|"SetupStatus"| NewProjectVM
 
-    ChatRouteVM -.->|"ChatRouteState"| ChatUI
-    ChatRouteVM --> ChatRouteReg
-    ChatVM --> ChatRouteReg
-    DefaultRoute -.->|"ChatRouteState"| ChatRouteVM
-    DefaultRoute --> WebSearch
-    DefaultRoute --> Readiness
-    Readiness -.->|"SetupStatus"| DefaultRoute
-    DefaultRoute --> ProjectChats
+    ChatVM --> WebSearch
+    ChatVM --> Readiness
     ChatUI --> ChatVM
     ChatVM -.->|"ChatUiState"| ChatUI
     ChatUI --> Attachments
     ChatUI --> TargetApps
-    DefaultRoute -.->|"ChatRouteState"| ChatVM
-    ChatVM --> DefaultRoute
     Readiness -.->|"SetupStatus"| ChatVM
     ProjectChats -.->|"ProjectChatsState"| ChatVM
     ChatVM --> ProjectChats
@@ -389,10 +385,8 @@ daisymaid column
     SettingsHomeUI --> SettingsNav
     SettingsNav --> ProvidersUI
     ProvidersUI --> SettingsNav
-    SettingsNav --> ProviderMethodsUI
-    ProviderMethodsUI --> SettingsNav
-    SettingsNav --> ProviderSetupUI
-    ProviderSetupUI --> SettingsNav
+    SettingsNav --> ProviderDialogsUI
+    ProviderDialogsUI --> SettingsNav
     SettingsNav --> ProviderSelUI
     ProviderSelUI --> SettingsNav
     SettingsNav --> ProviderEdUI
@@ -429,8 +423,7 @@ daisymaid column
     ProvidersVM --> Providers
     Providers -.->|"ProviderState"| ProvidersVM
 
-    ProviderDialogVM -.->|"ProviderState"| ProviderMethodsUI
-    ProviderDialogVM -.->|"ProviderState"| ProviderSetupUI
+    ProviderDialogVM -.->|"ProviderState"| ProviderDialogsUI
     Providers -.->|"ProviderState"| ProviderDialogVM
 
     ProviderSelUI --> ProviderSelVM
@@ -748,8 +741,8 @@ daisymaid column
 | --- | --- | --- |
 | `MainActivity` / `App` navigation | UI | Hosts the top-level Compose `NavDisplay` back stack, forwards notification chat intents as `navigationRequests`, binds `AdbSetupViewModel` permission checks and `AdbPairingService` launch actions, toggles provider UI visibility, resumes scheduled alarms, and starts `SessionService`. |
 | `MainScreen` / `NewProjectDialog` / `ChatScreen` / `AdbSetupScreen` | UI | Top-level Compose screens and dialog rendered by `App` navigation. |
-| `Settings` navigation (`SettingsScreen`) | UI | Nested Compose `NavDisplay` routing across the 15 settings screens and dialogs (`SettingsHomeScreen`, `ProvidersScreen`, `ProviderMethodsDialog`, `ProviderSetupDialog`, `ProviderSelectionScreen`, `ProviderEditorScreen`, `ProviderAuthScreen`, `DefaultModelScreen`, `DeviceControlScreen`, `SearchScreen`, `SearchCatalogueScreen`, `SearchEngineScreen`, `ScreenCredentialScreen`, `BackupConnectionScreen`, `AppInformationScreen`). |
-| `MainViewModel` / `NewProjectViewModel` / `ChatRouteViewModel` / `ChatViewModel` / `AdbSetupViewModel` | ViewModel | Per-screen ViewModels combining stateful dependencies into screen UI state and forwarding user actions. |
+| `Settings` navigation (`SettingsScreen`) | UI | Nested Compose `NavDisplay` routing across the settings screens and dialogs (`SettingsHomeScreen`, `ProvidersScreen`, `ProviderDialogs`, `ProviderSelectionScreen`, `ProviderEditorScreen`, `ProviderAuthScreen`, `DefaultModelScreen`, `DeviceControlScreen`, `SearchScreen`, `SearchCatalogueScreen`, `SearchEngineScreen`, `ScreenCredentialScreen`, `BackupConnectionScreen`, `AppInformationScreen`). |
+| `MainViewModel` / `NewProjectViewModel` / `ChatViewModel` / `AdbSetupViewModel` | ViewModel | Per-screen ViewModels combining stateful dependencies into screen UI state and forwarding user actions. |
 | `SettingsHomeViewModel` / `ProvidersViewModel` / `ProviderDialogViewModel` / `ProviderSelectionViewModel` / `ProviderEditorViewModel` / `ProviderAuthViewModel` / `DefaultModelViewModel` / `DeviceControlViewModel` / `SearchViewModel` / `SearchCatalogueViewModel` / `SearchEngineViewModel` / `ScreenCredentialViewModel` / `BackupConnectionViewModel` / `AppInformationViewModel` | ViewModel | Per-screen settings ViewModels exposing settings UI state and issuing commands to stateful components and gateways. |
 | `SessionService` | Service | Foreground service that retains `AgentHostGateway`, restores/unloads `ProjectChats`, loads provider settings, initializes `ScreenCredentials`, updates the ongoing status notification, and handles notification stop actions for device control. |
 | `ScheduleReceiver` / `ScheduleService` | Service | BroadcastReceiver and foreground service that restore alarms, refresh PRoot timezones via `AgentInstaller`, await `AndroidAdbSetup` for scheduled intents, and execute scheduled Pi turns, PRoot bash shells, or virtual-display Android intents under a WakeLock. |
@@ -757,7 +750,7 @@ daisymaid column
 | `DeviceSocketServer` / `DeviceCommandRouter` / `ProjectCommands` | Service | Serves Unix domain socket `filesDir/device-control/control.sock` for PRoot processes (enforcing same-UID peer credentials) and routes `apps`, `search-config`, `notification`, `projects`, `schedule`, and device control commands. |
 | `AdbInputProvider` / `AdbInputMethod` | Service | Exported `ContentProvider` (`AdbInputProvider`, UID 2000 gated) and `InputMethodService` (`AdbInputMethod`) for focused-app text entry. |
 | `CreateProject` / `ProjectManager` / `StoredProjectRepository` | Stateful | Manages project creation, selection, deletion, and folder-to-session ID mapping, publishing `ProjectsState`. |
-| `ChatRouteRegistry` / `DefaultChatRoute` / `DictationSession` | Stateful | Coordinates active chat route readiness, project selection, draft-command locking (`ChatRouteState`), and offline dictation lifecycle (`DictationState` and `DictationTranscript`). |
+| `DictationSession` | Stateful | Owns one view model's offline dictation lifecycle and publishes `DictationState` and `DictationTranscript`. |
 | `ProjectChats` / `ProjectSessionRegistry` / `ProjectSession` / `ConversationSession` / `ConversationDeviceLease` | Stateful | Tracks selected and active project sessions, backup and project-change reservations, drafts, idle unload, scheduled turns, conversation state, and per-conversation device leases. |
 | `ScheduleTasks` | Stateful | Persists one-shot and cron tasks in `filesDir/scheduled-tasks.json`, tracks scheduled run state, and schedules execution. |
 | `SetupReadiness` / `AppPermissions` / `StoredWebSearch` / `ScreenCredentials` / `BackupSettings` | Stateful | Publishes setup readiness (`SetupStatus`), Android permission state (`AppPermissionState`), web search configuration (`SearchState`), encrypted screen lock status (`CredentialStatus`), and SFTP backup configuration (`BackupSettingsState`). |
@@ -778,9 +771,9 @@ daisymaid column
 ## Main flows
 
 1. **Startup and readiness:** `AndroidAdbSetup` starts auto-connect and `DeviceSocketServer` binds its Unix domain socket when the process launches. `MainActivity` starts `SessionService`, marks provider UI visible, and resumes `ScheduleTasks`. `SessionService` retains `AgentHostGateway`, restores the selected chat, loads provider catalogs, and initializes `ScreenCredentials`. `MainViewModel` loads `StoredWebSearch`. `SetupReadiness` aggregates permissions, provider, device control, screen credential, and search states to unlock `MainScreen` and chat routes.
-2. **Interactive chat and streaming:** Opening open chat or a project routes through `App` -> `ChatScreen` -> `ChatRouteViewModel` -> `ChatRouteRegistry` / `DefaultChatRoute` -> `ProjectChats` -> `ProjectSessionRegistry` -> `ProjectSession` -> `ConversationSession` -> `PiSessionGateway` -> `AgentHostGateway` -> `LinuxProcesses` -> `AndroidProcessGroups` -> `host.mjs` -> `worker.mjs` -> `Pi durable session`. Prompt submit/steer/stop/clear actions flow from `ChatScreen` -> `ChatViewModel` (acquiring `DefaultChatRoute`'s draft lock, and integrating `DictationSession`, `CameraCaptures`, and `StoredChatImages`) -> `ProjectSession` -> `ConversationSession` -> `PiSessionGateway` -> `AgentHostGateway` -> `LinuxProcesses` -> `AndroidProcessGroups` -> `host.mjs` -> `worker.mjs` -> `Pi durable session`, while durable snapshots and streaming updates flow back as `HostEnvelope` / `SessionEvent` / `ConversationState` / `ProjectSessionState` / `ChatUiState`. `ChatScreen` renders attachment and tool screenshot images via Coil and `ChatAttachmentStore`.
+2. **Interactive chat and streaming:** `App` opens `ChatScreen` with the selected project folder. `ChatViewModel` loads search settings, awaits `SetupReadiness`, selects the chat through `ProjectChats`, obtains its `ProjectSession`, restores the retained draft, and observes session state. Prompt submit, steer, stop, clear, and history actions pass through `ProjectSession` -> `ConversationSession` -> `PiSessionGateway` -> `AgentHostGateway` -> `LinuxProcesses` -> `AndroidProcessGroups` -> `host.mjs` -> `worker.mjs` -> `Pi durable session`. Snapshots and streaming updates return as `HostEnvelope`, `SessionEvent`, `ConversationState`, `ProjectSessionState`, and `ChatUiState`. `ProjectSession` retains versioned drafts; the view model saves draft snapshots in `SavedStateHandle` and serializes draft commands with its own mutex. The screen renders attachment and tool screenshot images through Coil and `ChatAttachmentStore`.
 3. **Agent skills and phone control:** `Pi durable session` (via its `phone` tool extension and skill scripts) and scheduled bash shells send JSON requests over `/device-control/control.sock` to `DeviceSocketServer` -> `DeviceCommandRouter`. Project (`ProjectCommands`), schedule, notification, and `search-config` requests execute inside the Android process (with `search.mjs` then calling remote web-search APIs from PRoot); `apps` validates `AndroidDeviceControl.displayPolicy` and routes through `HiddenApps` -> `AdbConnection` -> `HiddenAppServer` -> `InstalledApps`; `status` is answered directly by `AndroidDeviceControl`; `release` clears ownership via `HiddenApps.release` and `DeviceAdbBackend.forget`; other phone actions pass through `AndroidDeviceControl` -> `DeviceAdbBackend` (calling `ScreenUnlockService` for physical display access and `AdbInputLeases` for text entry) -> `HiddenApps` -> `AdbConnection` -> `HiddenAppServer` (`HiddenDisplayController`, `HiddenCapture`, `HiddenInputController`, `ScreenUnlock`). For text entry, `HiddenInputController` calls `AdbInputProvider`, which delegates through `AdbInputSession` and `AdbInputLeases` to `AdbInputMethod`.
-4. **Provider configuration and authentication:** Provider settings screens (`ProvidersScreen`, `ProviderMethodsDialog`, `ProviderSetupDialog`, `ProviderSelectionScreen`, `ProviderEditorScreen`, `ProviderAuthScreen`, `DefaultModelScreen`) and their ViewModels call `ProviderModelsClient` -> `ProviderCatalogCommands` -> `ProviderWorker`, which opens a `settings = true` worker thread (`settings-worker.mjs` -> `ModelRuntime`) in `AgentHostGateway`. Interactive OAuth and API-key prompts stream `ProviderAuthState` and `AuthPrompt` callbacks directly from `ProviderWorker` through `AuthenticationInteraction` to `ProviderEditorViewModel` and `ProviderAuthViewModel`, returning user answers, updating `/credentials`, and publishing refreshed `ProviderCatalogData` via `ProviderCatalogRepository`.
+4. **Provider configuration and authentication:** Provider settings screens (`ProvidersScreen`, `ProviderDialogs`, `ProviderSelectionScreen`, `ProviderEditorScreen`, `ProviderAuthScreen`, `DefaultModelScreen`) and their ViewModels call `ProviderModelsClient` -> `ProviderCatalogCommands` -> `ProviderWorker`, which opens a `settings = true` worker thread (`settings-worker.mjs` -> `ModelRuntime`) in `AgentHostGateway`. Interactive OAuth and API-key prompts stream `ProviderAuthState` and `AuthPrompt` callbacks from `ProviderWorker` through `AuthenticationInteraction` to `ProviderEditorViewModel` and `ProviderAuthViewModel`, returning user answers, updating `/credentials`, and publishing refreshed `ProviderCatalogData` via `ProviderCatalogRepository`.
 5. **Scheduled tasks:** Agents register tasks through `DeviceCommandRouter` -> `ScheduleTasks`, which persists `scheduled-tasks.json` and arms `AndroidScheduleAlarms`. When an alarm fires, `ScheduleReceiver` launches `ScheduleService`, which claims and runs the task as a scheduled Pi turn (`ProjectSession.runScheduled`), a PRoot bash shell (`LinuxProcesses.prepareShell`), or a virtual-display intent (`AndroidAdbSetup.awaitConnection` then `AndroidDeviceControl.scheduledIntent`). On timezone changes, `ScheduleReceiver` refreshes PRoot timezones via `AgentInstaller.refreshTimezones()` and restores alarms.
 6. **Wireless ADB pairing and recovery:** `AdbSetupScreen` triggers `AdbSetupViewModel`, which invokes the `MainActivity`-bound callback to start `AdbPairingService`; the service opens Developer options and collects the 6-digit code via notification RemoteInput. `AdbPairing` uses `AndroidAdbSetup` (`AdbDiscovery` and `AdbIdentityStore`) to discover, pair, and connect `AdbConnection`, bootstrapping `HiddenAppServer`. On reboot or app update, `DeviceControlRecoveryReceiver` starts `AndroidAdbSetup` and, when auto-connect is enabled, launches `SessionService` (`RECOVER_DEVICE_CONTROL`) to keep the process alive while reconnecting.
 7. **SFTP backup:** From `SettingsHomeScreen`, `SettingsHomeViewModel` invokes `ProjectBackup`, which loads `BackupSettings`, allocates a temporary file in `cacheDir` via `BackupFiles`, reserves idle sessions through `ProjectSessionRegistry`, archives `projects.json` (from `ProjectStore` and `ChatIdentityStore`), `sessions`, `projects`, and `workspace` via `BackupArchive` (checkpointing SQLite WAL databases and stripping credential-named files under `sessions/`), and uploads the archive via `BackupSftp` to the configured SFTP host using TOFU-pinned host keys in `noBackupFilesDir/backup-known-hosts`.

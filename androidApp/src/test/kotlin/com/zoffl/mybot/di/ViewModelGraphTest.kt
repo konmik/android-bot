@@ -19,7 +19,6 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
@@ -117,8 +116,8 @@ class ViewModelGraphTest {
 
             val cwd = koin.get<ProjectChats>().select(id).assertSuccess()
             assertEquals("/projects/graph-project", cwd)
-            model<ChatRouteViewModel>(owner, scope, bundleOf("project-folder" to id))
             val composer = model<ChatViewModel>(owner, scope, bundleOf("cwd" to cwd, "project-folder" to id))
+            runCurrent()
             assertEquals(cwd, composer.state.value.history.cwd)
             assertEquals("Graph project", composer.state.value.topBar.title)
             composer.editPrompt("Unsent draft")

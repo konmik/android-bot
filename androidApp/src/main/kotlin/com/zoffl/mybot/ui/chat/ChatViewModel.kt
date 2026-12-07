@@ -16,6 +16,7 @@ import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -23,7 +24,9 @@ import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.RetainedChatDraft
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupReady
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
@@ -47,6 +50,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 data class ChatDraftState(val text: String = "", val attachments: List<ChatImage> = emptyList())
 
@@ -141,8 +145,9 @@ data class BotChatDetails(
 
 data class ChatContextState(
     val routeAccess: ChatRouteAccess = ChatRouteAccess.Unavailable,
+    val isOpeningProject: Boolean = false,
+    val setupRequired: Boolean = false,
     val error: String? = null,
-    val openingError: String? = null,
     val availability: SessionAvailability? = null,
     val pendingPrompt: Boolean = false,
     val scheduledRuns: Int = 0,
@@ -210,32 +215,16 @@ fun ChatUiState.canAttachImage(): Boolean =
         requests.sendsInFlight == 0 && requests.steersInFlight == 0 && requests.clearsInFlight == 0 &&
     requests.stopRequestsInFlight == 0 && context.pendingControl == null && !composer.attachmentMenu.isImporting
 
-data class ChatRouteState(
-    val cwd: String? = null,
-    val isOpeningProject: Boolean = true,
-    val setupRequired: Boolean = false,
-    val error: String? = null,
-)
-
-class ChatRouteViewModel(
-    savedState: SavedStateHandle,
-    routes: ChatRouteRegistry,
-) : ViewModel() {
-    private val route = routes.create(savedState.get<String>("project-folder"), viewModelScope)
-    val state: StateFlow<ChatRouteState> = route.state
-}
-
 private data class ChatObservation(
     val session: ProjectSessionState,
     val projects: ProjectChatsState,
-    val route: ChatRouteState,
     val setupReady: Boolean,
     val timeline: ChatTimelineState? = null,
 )
 
 private fun ChatViewModelState.withObservation(observation: ChatObservation): ChatViewModelState {
-    val (session, projects, route, setupReady, timeline) = observation
-    val cwd = session.cwd
+    val (session, projects, setupReady, timeline) = observation
+    val cwd = history.cwd
     val project = projects.projects.projects.find { it.cwd == cwd }
     val conversation = session.chat
     val confirmedEmptyBot = project?.takeIf { session.hasConfirmedEmptyHistory && it.sessionId == session.id }
@@ -244,9 +233,9 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             ?: EmptyBotHistory(bot, conversation.historyPageRevision, emptyHistoryGeneration + 1)
     }
     val routeAccess = when {
-        route.isOpeningProject -> ChatRouteAccess.Opening
+        context.isOpeningProject -> ChatRouteAccess.Opening
         projects.chat.cwd != cwd -> ChatRouteAccess.Unavailable
-        setupReady && !route.setupRequired -> ChatRouteAccess.Ready
+        setupReady && !context.setupRequired -> ChatRouteAccess.Ready
         else -> ChatRouteAccess.ControlsOnly
     }
     return copy(
@@ -258,7 +247,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
             modelName = conversation.modelName,
         ),
         history = ChatHistoryState(
-            cwd = conversation.cwd,
+            cwd = cwd,
             phase = conversation.phase,
             timeline = timeline ?: history.timeline,
             pageRevision = conversation.historyPageRevision,
@@ -278,7 +267,6 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
         context = context.copy(
             routeAccess = routeAccess,
             error = null,
-            openingError = route.error,
             availability = session.availability,
             pendingPrompt = session.pending,
             scheduledRuns = session.scheduled,
@@ -292,7 +280,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
 
 private fun ChatViewModelState.withContextError(error: String): ChatViewModelState = copy(
     topBar = ChatTopBarState(),
-    history = ChatHistoryState(),
+    history = ChatHistoryState(cwd = history.cwd),
     composer = composer.copy(
         error = null,
         promptRejected = false,
@@ -320,31 +308,31 @@ class ChatViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
     private val setupReadiness: SetupReadiness,
-    private val chatRouteRegistry: ChatRouteRegistry,
+    private val search: StoredWebSearch,
     dictationSessions: DictationSessions,
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
     private val projectStore: ProjectStore,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
-    private val cwd = savedStateHandle.get<String>("cwd")
-    private val draftSession = projectSession().getOrElse { null }
+    val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
     private val dictationSession = dictationSessions.create()
+    private val draftCommands = Mutex()
 
     init {
+        val opening = viewModelScope.launch { openChat() }
         viewModelScope.launch {
-            val (session, route) = chatContext().getOrElse { error ->
-                mutableState.update { it.withContextError(error) }
-                return@launch
-            }
-            val conversation = session.state.map { it.copy(draft = null) }.distinctUntilChanged()
-                .map { it to chatTimeline(it.chat.messages) }
-            combine(conversation, projectChats.state, route.state, setupReadiness.state) { (sessionState, timeline), projectsState, routeState, setup ->
-                ChatObservation(sessionState, projectsState, routeState, setup is SetupReady, timeline)
-            }.collect { observation ->
-                mutableState.update { it.withObservation(observation) }
+            var setupWasReady = false
+            setupReadiness.state.collect { setup ->
+                if (setup is SetupReady) setupWasReady = true
+                else if (setupWasReady || setup is SetupPartial && setup.permissions.missing.isNotEmpty()) {
+                    opening.cancel()
+                    mutableState.update { it.copy(context = it.context.copy(
+                        isOpeningProject = false, setupRequired = true, routeAccess = ChatRouteAccess.ControlsOnly,
+                    )) }
+                }
             }
         }
         viewModelScope.launch {
@@ -373,8 +361,71 @@ class ChatViewModel(
         viewModelScope.launch {
             state.map(ChatUiState::canDictateChatPrompt).distinctUntilChanged().collect(dictationSession::setEnabled)
         }
-        viewModelScope.launch {
-            val session = projectSession().getOrElse { return@launch }
+    }
+
+    private fun initialState(): ChatViewModelState {
+        val savedDraft = ChatPrompt(
+            text = savedStateHandle["prompt"] ?: "",
+            images = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
+                .chunked(2).map { ChatImage(it[0], it[1]) },
+        )
+        val restored = projectSession().getOrElse { null }?.restoreDraft(savedDraft)
+        val prompt = restored?.prompt ?: savedDraft
+        val draft = ChatDraftState(prompt.text, prompt.images)
+        if (prompt != savedDraft) saveDraftSnapshot(draft)
+        val initial = ChatViewModelState(
+            history = ChatHistoryState(cwd = cwd),
+            composer = ChatComposerState(draft = draft),
+            context = ChatContextState(routeAccess = ChatRouteAccess.Opening, isOpeningProject = true),
+            retainedDraft = restored,
+        )
+        return projectSession().map { session ->
+            val sessionState = session.state.value
+            initial.withObservation(ChatObservation(sessionState, projectChats.state.value, setupReadiness.canProceed(),
+                chatTimeline(sessionState.chat.messages)))
+        }.getOrElse { initial }
+    }
+
+    private suspend fun openChat() {
+        try {
+            val searchSettings = search.load()
+            currentCoroutineContext().ensureActive()
+            searchSettings.getOrElse { error ->
+                mutableState.update { it.withContextError(error) }
+                return
+            }
+            setupReadiness.awaitReady()
+            projectChats.select(projectFolder).getOrElse { error ->
+                currentCoroutineContext().ensureActive()
+                mutableState.update { it.withContextError(error) }
+                return
+            }
+            currentCoroutineContext().ensureActive()
+            if (mutableState.value.context.setupRequired) return
+            val session = projectSession().getOrElse { error ->
+                mutableState.update { it.withContextError(error) }
+                return
+            }
+            val draft = mutableState.value.composer.draft
+            val retained = session.restoreDraft(ChatPrompt(draft.text, draft.attachments))
+            showRetainedDraft(retained)
+            mutableState.update { current ->
+                current.copy(context = current.context.copy(isOpeningProject = false)).withObservation(
+                    ChatObservation(session.state.value, projectChats.state.value, setupReadiness.canProceed(),
+                        chatTimeline(session.state.value.chat.messages)),
+                )
+            }
+            viewModelScope.launch { observeSession(session) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            currentCoroutineContext().ensureActive()
+            mutableState.update { it.withContextError(error.message ?: "Could not open the project.") }
+        }
+    }
+
+    private suspend fun observeSession(session: ProjectSession) = coroutineScope {
+        launch {
             var previousRejection: ChatPrompt? = null
             session.state.map { it.draft to it.chat.rejectedPrompt }.distinctUntilChanged().collect { (retained, rejected) ->
                 retained?.let(::showRetainedDraft)
@@ -387,42 +438,22 @@ class ChatViewModel(
                 }
             }
         }
+        val conversation = session.state.map { it.copy(draft = null) }.distinctUntilChanged()
+            .map { it to chatTimeline(it.chat.messages) }
+        combine(conversation, projectChats.state, setupReadiness.state) { (sessionState, timeline), projectsState, setup ->
+            ChatObservation(sessionState, projectsState, setup is SetupReady, timeline)
+        }.collect { observation ->
+            mutableState.update { it.withObservation(observation) }
+        }
     }
 
-    private fun initialState(): ChatViewModelState {
-        val setupReady = setupReadiness.state.value is SetupReady
-        val savedDraft = ChatPrompt(
-            text = savedStateHandle["prompt"] ?: "",
-            images = savedStateHandle.get<ArrayList<String>>("attachments").orEmpty()
-                .chunked(2).map { ChatImage(it[0], it[1]) },
-        )
-        val restored = draftSession?.restoreDraft(savedDraft)
-        val prompt = restored?.prompt ?: savedDraft
-        val draft = ChatDraftState(prompt.text, prompt.images)
-        if (prompt != savedDraft) saveDraftSnapshot(draft)
-        val initial = ChatViewModelState(
-            composer = ChatComposerState(draft = draft),
-            retainedDraft = restored,
-        )
-        return chatContext().map { (session, route) ->
-            val sessionState = session.state.value
-            initial.withObservation(ChatObservation(sessionState, projectChats.state.value, route.state.value, setupReady,
-                chatTimeline(sessionState.chat.messages)))
-        }.getOrElse { initial.withContextError(it) }
-    }
-
-    private fun projectSession(): Result<ProjectSession, String> {
-        val directory = cwd ?: return Result.Failure("The conversation is unavailable.")
-        return projectChats.context(directory)
-    }
-
-    private fun chatContext(): Result<Pair<ProjectSession, DefaultChatRoute>, String> =
-        projectSession().flatMap { session -> chatRouteRegistry[projectFolder].map { session to it } }
+    private fun projectSession(): Result<ProjectSession, String> = projectChats.context(cwd)
 
     private fun commandContext(): Result<Pair<ProjectSession, ChatUiState>, String> {
         val current = mutableState.value
-        return chatContext().map { (session, route) ->
-            val observation = ChatObservation(session.state.value, projectChats.state.value, route.state.value, setupReadiness.canProceed())
+        current.context.error?.let { return Result.Failure(it) }
+        return projectSession().map { session ->
+            val observation = ChatObservation(session.state.value, projectChats.state.value, setupReadiness.canProceed())
             session to current.withObservation(observation)
         }
     }
@@ -588,7 +619,7 @@ class ChatViewModel(
     }
 
     private fun persistDraft(next: ChatDraftState): RetainedChatDraft? {
-        val retained = draftSession?.retainDraft(ChatPrompt(next.text, next.attachments))
+        val retained = projectSession().getOrElse { null }?.retainDraft(ChatPrompt(next.text, next.attachments))
         saveDraftSnapshot(next)
         return retained
     }
@@ -641,18 +672,17 @@ class ChatViewModel(
     }
 
     suspend fun submit(): Boolean {
-        val route = chatRouteRegistry[projectFolder].getOrElse { return false }
         val submitted = mutableState.value.retainedDraft ?: return false
         mutableState.update { it.copy(requests = it.requests.copy(sendsInFlight = it.requests.sendsInFlight + 1)) }
         try {
-            route.acquireDraftCommand()
+            draftCommands.lock()
             try {
                 val (target, current) = commandContext().getOrElse { return false }
                 if (mutableState.value.retainedDraft !== submitted || !current.canSubmitPrompt() || isDictating()) return false
                 mutableState.update { it.copy(requests = it.requests.copy(error = null), draftRecovery = DraftRecovery.Submitted(submitted.prompt)) }
                 return finishDraftSubmission(target.sendDraft(submitted))
             } finally {
-                route.releaseDraftCommand()
+                draftCommands.unlock()
             }
         } finally {
             mutableState.update { it.copy(requests = it.requests.copy(sendsInFlight = it.requests.sendsInFlight - 1)) }
@@ -660,18 +690,17 @@ class ChatViewModel(
     }
 
     suspend fun steer(): Boolean {
-        val route = chatRouteRegistry[projectFolder].getOrElse { return false }
         val submitted = mutableState.value.retainedDraft ?: return false
         mutableState.update { it.copy(requests = it.requests.copy(steersInFlight = it.requests.steersInFlight + 1)) }
         try {
-            route.acquireDraftCommand()
+            draftCommands.lock()
             try {
                 val (target, current) = commandContext().getOrElse { return false }
                 if (mutableState.value.retainedDraft !== submitted || !current.canSteerPrompt() || isDictating()) return false
                 mutableState.update { it.copy(requests = it.requests.copy(error = null), draftRecovery = DraftRecovery.Submitted(submitted.prompt)) }
                 return finishDraftSubmission(target.steerDraft(submitted))
             } finally {
-                route.releaseDraftCommand()
+                draftCommands.unlock()
             }
         } finally {
             mutableState.update { it.copy(requests = it.requests.copy(steersInFlight = it.requests.steersInFlight - 1)) }
@@ -712,11 +741,10 @@ class ChatViewModel(
     fun clearChat() {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             if (isDictating()) return@launch
-            val route = chatRouteRegistry[projectFolder].getOrElse { return@launch }
             val original = mutableState.value.retainedDraft ?: return@launch
             mutableState.update { it.copy(requests = it.requests.copy(clearsInFlight = it.requests.clearsInFlight + 1)) }
             try {
-                route.acquireDraftCommand()
+                draftCommands.lock()
                 try {
                     val (target, current) = commandContext().getOrElse { return@launch }
                     if (!current.canClearConversation() || isDictating()) return@launch
@@ -730,7 +758,7 @@ class ChatViewModel(
                     previous.attachmentWork.pendingCameraPath?.let(cameraCaptures::discard)
                     dictationSession.cancel()
                 } finally {
-                    route.releaseDraftCommand()
+                    draftCommands.unlock()
                 }
             } finally {
                 mutableState.update { it.copy(requests = it.requests.copy(clearsInFlight = it.requests.clearsInFlight - 1)) }

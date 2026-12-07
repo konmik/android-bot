@@ -103,7 +103,7 @@ fun ChatUiState.ChatTopBar(
                 }
             }
         }
-        val banner = context.openingError ?: requests.error ?: context.scheduledRuns.takeIf { it > 0 }
+        val banner = requests.error ?: context.scheduledRuns.takeIf { it > 0 }
             ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
         banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }

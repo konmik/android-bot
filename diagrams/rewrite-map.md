@@ -8,7 +8,7 @@ The graph contains each component and screen. It contains state and control flow
 
 Components inside Android processes are classified into `UI`, `ViewModels`, `Services`, `Stateful`, and `Gateways`, with `Gateways` placed below `Stateful`.
 
-Labels name observed state or state updates, including updates carried through IPC and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows.
+Labels name observed state or state updates, including updates carried through IPC and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows. State consumers must be placed above their state sources.
 
 ```daisymaid
 ---
@@ -59,9 +59,9 @@ daisymaid column
                 Service["PiProcessService"]
             end
 
-            subgraph PiStateful["Stateful"] row align=start
-                Status["PiHostStatusStore"]
+            subgraph PiStateful["Stateful"] column align=start
                 Tracker["PiProcessNotificationTracker"]
+                Status["PiHostStatusStore"]
             end
 
             subgraph PiGateways["Gateways"] row align=start

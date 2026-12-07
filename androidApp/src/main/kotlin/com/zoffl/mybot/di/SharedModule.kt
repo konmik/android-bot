@@ -36,7 +36,6 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.ui.chat.ChatRouteRegistry
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
@@ -66,7 +65,6 @@ fun sharedModule() = module {
     singleOf(::ConversationSessionFactory)
     singleOf(::ProjectSessionRegistry)
     singleOf(::ProjectChats)
-    singleOf(::ChatRouteRegistry)
     singleOf(::ProjectManager)
     singleOf(::CreateProject)
     singleOf(::ProjectCommands)

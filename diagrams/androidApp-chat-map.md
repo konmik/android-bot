@@ -8,7 +8,7 @@ The graph contains each component and screen in the chat flow. It contains state
 
 Components inside the Android app process are classified into `UI`, `ViewModels`, `Stateful`, and `Gateways`, with `Gateways` placed below `Stateful`.
 
-Labels name observed state or state updates, including updates carried through flows, callbacks, and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows.
+Labels name observed state or state updates, including updates carried through flows, callbacks, and stdout. Calls, command arguments, command acknowledgments, model requests and responses, and file access use solid plain arrows. State consumers must be placed above their state sources.
 
 ```daisymaid
 ---
@@ -21,38 +21,39 @@ daisymaid column
         end
 
         subgraph VMLayer["ViewModels"] row align=start
-            ChatRouteVM["ChatRouteViewModel"]
             ChatVM["ChatViewModel"]
         end
 
         subgraph StatefulLayer["Stateful"]
-            row align=start
-                column
-                    WebSearch["StoredWebSearch"]
-                    Readiness["SetupReadiness"]
+            column align=start
+                row align=start
+                    column
+                        Readiness["SetupReadiness"]
+                        WebSearch["StoredWebSearch"]
+                    end
+
+                    column
+                        ProjectChats["ProjectChats"]
+                        SessionReg["ProjectSessionRegistry"]
+                    end
+
+                    Dictation["DictationSession"]
                 end
 
-                column
-                    ChatRouteReg["ChatRouteRegistry"]
-                    DefaultRoute["DefaultChatRoute"]
-                    ProjectRepo["StoredProjectRepository"]
-                end
+                row align=start
+                    column
+                        ProjectRepo["StoredProjectRepository"]
+                    end
 
-                column
-                    ProjectChats["ProjectChats"]
-                    SessionReg["ProjectSessionRegistry"]
-                end
-
-                column
-                    ProjSession["ProjectSession"]
-                    ConvSession["ConversationSession"]
-                    row align=start
-                        ConvLease["ConversationDeviceLease"]
-                        DeviceCtrl["AndroidDeviceControl"]
+                    column
+                        ProjSession["ProjectSession"]
+                        ConvSession["ConversationSession"]
+                        column align=start
+                            ConvLease["ConversationDeviceLease"]
+                            DeviceCtrl["AndroidDeviceControl"]
+                        end
                     end
                 end
-
-                Dictation["DictationSession"]
             end
         end
 
@@ -68,10 +69,12 @@ daisymaid column
                 column
                     PiGateway["PiSessionGateway"]
                     AgentHost["AgentHostGateway"]
+
                     row align=start
                         LinuxProc["LinuxProcesses"]
                         Installer["AgentInstaller"]
                     end
+
                     row align=start
                         ProcGroups["AndroidProcessGroups"]
                         AgentStorageNode["AgentStorage"]
@@ -83,6 +86,7 @@ daisymaid column
                         MicPerm["AndroidMicrophonePermission"]
                         DictationRec["AndroidDictationRecognizer"]
                     end
+
                     row align=start
                         Camera["CameraCaptures"]
                         ChatImages["StoredChatImages"]
@@ -120,21 +124,12 @@ daisymaid column
         end
     end
 
-    ChatRouteVM -.->|"ChatRouteState"| ChatUI
-    ChatRouteVM --> ChatRouteReg
-    ChatVM --> ChatRouteReg
-    DefaultRoute -.->|"ChatRouteState"| ChatRouteVM
-    DefaultRoute --> WebSearch
-    DefaultRoute --> Readiness
-    Readiness -.->|"SetupStatus"| DefaultRoute
-    DefaultRoute --> ProjectChats
-
+    ChatVM --> WebSearch
+    ChatVM --> Readiness
     ChatUI --> ChatVM
     ChatVM -.->|"ChatUiState"| ChatUI
     ChatUI --> Attachments
     ChatUI --> TargetApps
-    DefaultRoute -.->|"ChatRouteState"| ChatVM
-    ChatVM --> DefaultRoute
     Readiness -.->|"SetupStatus"| ChatVM
     ProjectChats -.->|"ProjectChatsState"| ChatVM
     ChatVM --> ProjectChats
@@ -233,9 +228,7 @@ daisymaid column
 | Component | Layer | Responsibility |
 | --- | --- | --- |
 | `ChatScreen` | UI | Renders chat history, empty-bot details, prompt composer, dictation controls, camera/photo picker launchers, and attachment/tool images via Coil and `ChatAttachmentStore`. |
-| `ChatRouteViewModel` | ViewModel | Registers the active `DefaultChatRoute` in `ChatRouteRegistry` and exposes `ChatRouteState` to guard `ChatScreen`. |
-| `ChatViewModel` | ViewModel | Combines `ProjectSession`, `ProjectChats`, `DefaultChatRoute`, `SetupReadiness`, and `DictationSession` into `ChatUiState`; handles prompt submission, steering, stopping, clearing, history pagination, drafts, dictation, and camera captures. |
-| `ChatRouteRegistry` / `DefaultChatRoute` | Stateful | Shares the active route per project folder, loads `StoredWebSearch`, awaits `SetupReadiness`, selects the chat in `ProjectChats`, and coordinates draft-command locking. |
+| `ChatViewModel` | ViewModel | Loads web search settings, awaits setup readiness, selects the project, restores its retained draft, and combines `ProjectSession`, `ProjectChats`, `SetupReadiness`, and `DictationSession` into `ChatUiState`. Handles submit, steer, stop, clear, history, dictation, and camera captures; serializes draft commands with its own mutex. |
 | `DictationSession` | Stateful | Manages offline speech-recognition lifecycle and publishes `DictationState` and `DictationTranscript` to `ChatViewModel`. |
 | `SetupReadiness` / `StoredWebSearch` / `AndroidDeviceControl` | Stateful | Cross-cutting readiness, search configuration, and device control state observed or called by the chat flow. |
 | `StoredProjectRepository` / `ProjectChats` / `ProjectSessionRegistry` / `ProjectSession` | Stateful | Tracks project metadata and session IDs, selected chat, active sessions, drafts, idle unload, image import coordination, and aggregate session state. |
@@ -250,7 +243,6 @@ daisymaid column
 
 - [Chat screen](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt)
 - [Chat view models](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatViewModel.kt)
-- [Chat route](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatRoute.kt)
 - [Dictation session](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/DictationSession.kt)
 - [Chat and project stateful layer](../androidApp/src/main/kotlin/com/zoffl/mybot/stateful/)
 - [Chat and runtime gateways](../androidApp/src/main/kotlin/com/zoffl/mybot/gateway/)

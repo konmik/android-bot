@@ -224,8 +224,7 @@ class AppRecoveryTest {
     fun failedChatDisablesSendingAndPreservesDraftUntilRecovery() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(state.value, sent::add, notice = "Session restored.") }
-        compose.onNodeWithText("Session restored.").assertIsDisplayed()
+        compose.setContent { ChatScreen(state.value, sent::add) }
         compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
         compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Failed, error = "Session stopped.") }
         compose.onNodeWithText("Session stopped.").assertIsDisplayed()

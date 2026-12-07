@@ -41,10 +41,6 @@ import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.ui.chat.DefaultChatRoute
-import com.zoffl.mybot.ui.chat.ChatRouteRegistry
-import com.zoffl.mybot.ui.chat.ChatRouteState
-import com.zoffl.mybot.ui.chat.ChatRouteViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.ui.chat.DictationSessions
@@ -64,7 +60,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.updateAndGet
-import kotlinx.coroutines.sync.Mutex
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
     every { this@mockk.state } returns state
@@ -139,37 +134,28 @@ fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue
 }
 
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
-    chat: Result<StateFlow<ProjectSessionState>, String>, route: Result<StateFlow<ChatRouteState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
+    chat: Result<StateFlow<ProjectSessionState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
-    projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) }): ChatViewModel {
+    projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
+    openingProjects: ProjectChats? = null, search: StoredWebSearch = mockSearch(MutableStateFlow(Readiness.Loading))): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val directory = cwd ?: "/workspace"
-    val projectFolder = "fixture"
+    val projectFolder = directory.takeIf { it != "/workspace" }?.removePrefix("/projects/")
     val conversation = chat.map { mockConversation(it, actions) }
     val projects = mockProjects(sessions) { requestedCwd ->
         check(requestedCwd == directory)
         conversation
     }
-    val draftCommands = Mutex()
-    val routes = mockk<ChatRouteRegistry> {
-        every { this@mockk.get(projectFolder) } returns when (route) {
-            is Result.Failure -> route
-            is Result.Success -> Result.Success(mockk<DefaultChatRoute> {
-                every { state } returns route.value
-                coEvery { acquireDraftCommand() } coAnswers { draftCommands.lock() }
-                every { releaseDraftCommand() } answers { draftCommands.unlock() }
-            })
-        }
+    coEvery { projects.select(projectFolder) } returns chat.map { directory }
+    val setup = mockk<SetupReadiness> {
+        every { state } returns readiness.state
+        every { canProceed() } answers { readiness.canProceed() }
+        coEvery { awaitReady() } returns Unit
     }
-    saved["cwd"] = directory
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, readiness, routes, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
+    return ChatViewModel(saved, openingProjects ?: projects, setup, search, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
         projectStore)
 }
-
-fun fixtureRoute(readiness: SetupReadiness, projectFolder: String?, sessions: ProjectChats, loadSearch: suspend () -> Result<Unit, String>, savedState: SavedStateHandle = SavedStateHandle(), routes: ChatRouteRegistry? = null) =
-    ChatRouteViewModel(savedState.apply { set("project-folder", projectFolder) },
-        routes ?: ChatRouteRegistry(readiness, sessions, mockSearch(MutableStateFlow(Readiness.Loading), loadSearch)))
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {
     val retainedDraft = MutableStateFlow<RetainedChatDraft?>(null)

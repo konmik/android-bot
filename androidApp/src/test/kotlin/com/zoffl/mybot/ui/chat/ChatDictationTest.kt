@@ -60,6 +60,7 @@ class ChatDictationTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
+            runCurrent()
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
@@ -94,6 +95,7 @@ class ChatDictationTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Hello")
+            runCurrent()
             model.setDictationResumed(true)
             model.toggleDictation()
             assertFalse(model.submit())
@@ -127,6 +129,7 @@ class ChatDictationTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
+            runCurrent()
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
@@ -155,6 +158,7 @@ class ChatDictationTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
+            runCurrent()
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
@@ -179,6 +183,7 @@ class ChatDictationTest {
             actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
         try {
+            runCurrent()
             model.setDictationResumed(true)
             model.toggleDictation()
             assertEquals(DictationPhase.Listening, dictation.state.value.phase)

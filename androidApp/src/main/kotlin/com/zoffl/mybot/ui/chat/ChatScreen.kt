@@ -106,35 +106,22 @@ private fun LayoutCoordinates.replyRowBounds(): ReplyRowBounds {
 fun ChatScreen(
     onBack: () -> Unit = {},
     destination: Destination.Chat = Destination.Chat(),
-    routeModel: ChatRouteViewModel = koinViewModel(key = "chat-route-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
+    model: ChatViewModel = koinViewModel(key = "chat-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
 ) {
-    val route by routeModel.state.collectAsState()
-    LifecycleResumeEffect(route.setupRequired) {
-        if (route.setupRequired) onBack()
+    val state by model.state.collectAsState()
+    val context = state.context
+    LifecycleResumeEffect(context.setupRequired) {
+        if (context.setupRequired) onBack()
         onPauseOrDispose { }
     }
-    val cwd = route.cwd
     Box(Modifier.fillMaxSize()) {
-        if (cwd == null && route.error != null) {
-            Column { Text(route.error!!); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (cwd != null) {
-            ProjectChatContent(onBack, cwd, destination.projectFolder)
+        if (context.error != null) {
+            Column { Text(context.error); TextButton(onClick = onBack) { Text("Back") } }
+        } else if (!context.isOpeningProject && !context.setupRequired) {
+            ChatContent(onBack = onBack, chatModel = model)
         }
-        LoadingLayer(route.isOpeningProject && cwd == null, Modifier.matchParentSize())
+        LoadingLayer(context.isOpeningProject, Modifier.matchParentSize())
     }
-}
-
-@Composable
-private fun ProjectChatContent(
-    onBack: () -> Unit,
-    cwd: String,
-    projectFolder: String?,
-    model: ChatViewModel = koinViewModel(key = "chat-composer-$cwd", extras = viewModelArguments {
-        putString("cwd", cwd)
-        putString("project-folder", projectFolder)
-    }),
-) {
-    ChatContent(onBack = onBack, chatModel = model)
 }
 
 @Composable

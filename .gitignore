@@ -18,3 +18,4 @@ __pycache__/
 /info/
 /temp/
 /.qodana/
+/diagrams/*.html

@@ -28,8 +28,7 @@ class ChatDictationTest {
     @Test
     fun microphoneIsBesideSendAndFollowsDraftAvailability() {
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
-        val changingProject = mutableStateOf(false)
-        compose.setContent { ChatScreen(state.value, {}, changingProject = changingProject.value) }
+        compose.setContent { ChatScreen(state.value, {}) }
         val microphone = compose.onNodeWithContentDescription("Dictate")
         val micBounds = microphone.fetchSemanticsNode().boundsInRoot
         val sendBounds = compose.onNodeWithContentDescription("Send").fetchSemanticsNode().boundsInRoot
@@ -40,13 +39,10 @@ class ChatDictationTest {
         microphone.assertIsEnabled()
         compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Responding) }
         microphone.assertIsEnabled()
-        compose.runOnIdle { changingProject.value = true }
+        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Failed) }
         microphone.assertIsNotEnabled()
-        compose.runOnIdle {
-            changingProject.value = false
-            state.value = ChatState(phase = ChatPhase.Failed)
-        }
-        microphone.assertIsNotEnabled()
+        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready) }
+        microphone.assertIsEnabled()
     }
 
     @Test

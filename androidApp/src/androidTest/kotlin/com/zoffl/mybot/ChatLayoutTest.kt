@@ -954,8 +954,8 @@ class ChatLayoutTest {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
-        val notice = "A notice that belongs below the floating controls."
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, notice = notice) }
+        val notice = "1 scheduled task"
+        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, scheduledRuns = 1) }
         val history = compose.onNode(hasScrollToIndexAction())
         val viewport = history.fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot

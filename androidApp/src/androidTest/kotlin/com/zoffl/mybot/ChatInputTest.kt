@@ -33,7 +33,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.chat.ChatContent
-import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.util.Result
@@ -123,7 +122,6 @@ class ChatInputTest {
                 fixtureChat(SavedStateHandle(), "/projects/missing", components.sessions, components.readiness,
                     actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
-                    route = Result.Success(MutableStateFlow(ChatRouteState(isOpeningProject = false))),
                     dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
                     hasMicrophonePermission = { false },
                     importAttachment = { Result.Failure("Images are unavailable.") })
@@ -287,18 +285,18 @@ class ChatInputTest {
     fun unavailableSessionKeepsDraftAndDisablesSubmission() {
         val sent = mutableListOf<String>()
         val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
-        val changingProject = mutableStateOf(false)
-        compose.setContent { ChatScreen(state.value, sent::add, changingProject = changingProject.value) }
+        val sessionSuspended = mutableStateOf(false)
+        compose.setContent { ChatScreen(state.value, sent::add, sessionSuspended = sessionSuspended.value) }
         val editor = compose.onNode(hasSetTextAction())
         val send = compose.onNodeWithContentDescription("Send")
         editor.performTextInput("Keep this draft")
         compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Failed) }
         compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
         send.assertIsNotEnabled()
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready); changingProject.value = true }
-        compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
+        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready); sessionSuspended.value = true }
+        compose.onNodeWithText("Keep this draft").assertIsEnabled()
         send.assertIsNotEnabled()
-        compose.runOnIdle { changingProject.value = false }
+        compose.runOnIdle { sessionSuspended.value = false }
         send.performClick()
         compose.runOnIdle { assertEquals(listOf("Keep this draft"), sent) }
     }

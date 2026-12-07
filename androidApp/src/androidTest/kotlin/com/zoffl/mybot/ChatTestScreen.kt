@@ -29,7 +29,6 @@ import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.ui.chat.DictationSessions
-import com.zoffl.mybot.ui.chat.ChatRouteState
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
@@ -38,7 +37,6 @@ import com.zoffl.mybot.stateful.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)
-    val route = MutableStateFlow(ChatRouteState(isOpeningProject = false))
 }
 
 @Composable
@@ -46,10 +44,10 @@ fun ChatTestScreen(
     state: ChatState,
     onSend: (String) -> Unit,
     onBack: () -> Unit = {},
-    notice: String? = null,
+    scheduledRuns: Int = 0,
     projectName: String? = null,
     attachmentSessionId: String = "fixture",
-    changingProject: Boolean = false,
+    sessionSuspended: Boolean = false,
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     onSteer: suspend (ChatPrompt) -> Boolean = { false },
@@ -65,7 +63,7 @@ fun ChatTestScreen(
     val service = fixture.service
     SideEffect {
         service.update { app }
-        fixture.route.value = ChatRouteState(isOpeningProject = changingProject, error = notice)
+        service.updateSession(cwd, sessionSuspended, scheduledRuns)
     }
     val currentSend by rememberUpdatedState(onSend)
     val currentImages by rememberUpdatedState(onSendImages)
@@ -79,7 +77,7 @@ fun ChatTestScreen(
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
         fixtureChat(createSavedStateHandle(), cwd, service.sessions, service.readiness,
-            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), Result.Success(fixture.route), dictation,
+            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) }, cameraCaptures)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {

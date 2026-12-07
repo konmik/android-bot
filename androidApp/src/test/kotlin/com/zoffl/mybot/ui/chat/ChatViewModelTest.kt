@@ -252,9 +252,8 @@ class ChatViewModelTest {
     @Test
     fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
         val service = steeringComponents()
-        val route = MutableStateFlow(ChatRouteState(cwd = "/projects/first", isOpeningProject = false))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
-            actions = mockChatActions({}, null, {}), route = route)
+            actions = mockChatActions({}, null, {}))
         assertFalse(model.state.value.canSteerDraft())
         model.editPrompt("  ")
         assertFalse(model.state.value.canSteerDraft())
@@ -269,12 +268,6 @@ class ChatViewModelTest {
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, agentBusy = false)) }
         assertFalse(model.state.value.canSteerDraft())
         service.update { it.copy(chat = it.chat.copy(agentBusy = true)) }
-        route.value = route.value.copy(isOpeningProject = true)
-        assertFalse(model.state.value.canSteerDraft())
-        route.value = route.value.copy(isOpeningProject = false, setupRequired = true)
-        assertFalse(model.state.value.canSteerDraft())
-        route.value = route.value.copy(setupRequired = false)
-        assertTrue(model.state.value.canSteerDraft())
         service.update { it.copy(searchSettings = Readiness.NotSetUp) }
         assertFalse(model.state.value.canSteerDraft())
         service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(cwd = "/projects/second")) }
@@ -507,6 +500,8 @@ class ChatViewModelTest {
         try {
             assertEquals("Project name", model.state.value.topBar.title)
             assertEquals(ChatPhase.Ready, model.state.value.history.phase)
+            assertTrue(model.state.value.context.isOpeningProject)
+            runCurrent()
             model.editPrompt("Send once")
             assertTrue(model.submit())
             assertFalse(model.submit())
@@ -776,6 +771,7 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
+            runCurrent()
             model.editPrompt("Keep this draft")
             assertTrue(model.state.value.canSendDraft())
             service.device.value = Readiness.NotSetUp

@@ -1,5 +1,7 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.projects.SessionAvailability
+
 import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
@@ -72,6 +74,12 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
 
     fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
         MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.cwd == cwd) sessions.value.chat else ChatState(cwd = cwd)))
+    }
+
+    fun updateSession(cwd: String, suspended: Boolean, scheduledRuns: Int) {
+        chat(cwd)
+        chats.getValue(cwd).update { it.copy(availability = if (suspended)
+            SessionAvailability.Suspended else SessionAvailability.Open, scheduled = scheduledRuns) }
     }
 
     fun update(transform: (TestComponentState) -> TestComponentState) {

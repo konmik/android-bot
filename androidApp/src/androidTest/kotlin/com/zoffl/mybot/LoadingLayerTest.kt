@@ -1,11 +1,20 @@
 package com.zoffl.mybot
 
+import kotlinx.coroutines.flow.emptyFlow
+
+import com.zoffl.mybot.ui.chat.DictationState
+
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
-import com.zoffl.mybot.fixtures.fixtureRoute
+import com.zoffl.mybot.fixtures.fixtureChat
+import com.zoffl.mybot.fixtures.mockSearch
+import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.ui.chat.ChatViewModel
+import com.zoffl.mybot.ui.chat.DictationSession
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
@@ -68,12 +77,20 @@ class LoadingLayerTest {
         val sessions = mockk<ProjectChats> {
             every { state } returns projectState
             coEvery { select(any()) } coAnswers { awaitCancellation() }
+            every { context(any()) } returns Result.Failure("Not open")
         }
         val background = Color.Magenta
         compose.setContent {
-            val model = viewModel { fixtureRoute(service.readiness, null, sessions, { awaitCancellation() }) }
+            val model = viewModel<ChatViewModel> {
+                fixtureChat(SavedStateHandle(), "/workspace", service.sessions, service.readiness, mockChatActions({}, null, {}),
+                    Result.Failure("Not open"), mockk<DictationSession>(relaxed = true) {
+                        every { state } returns MutableStateFlow(DictationState())
+                        every { transcripts } returns emptyFlow()
+                    }, { false }, { Result.Failure("Unavailable") }, openingProjects = sessions,
+                    search = mockSearch(service.search) { awaitCancellation() })
+            }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
-                ChatScreen(routeModel = model)
+                ChatScreen(model = model)
             }
         }
         compose.onAllNodes(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertCountEquals(1)
