@@ -2,7 +2,6 @@ package com.zoffl.mybot.fixtures
 
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.permissions.AppPermissionState
-import com.zoffl.mybot.stateful.readiness.Readiness
 import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
@@ -97,8 +96,8 @@ fun mockProjectRepository(state: StateFlow<ProjectsState>): StoredProjectReposit
     every { this@mockk.state } returns state
 }
 
-fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, settings: StoredWebSearch, permissions: AppPermissions = mockPermissions()) =
-    MainViewModel(mockProjectRepository(projects), readiness, settings, permissions)
+fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, permissions: AppPermissions = mockPermissions()) =
+    MainViewModel(mockProjectRepository(projects), readiness, permissions)
 
 fun fixtureHome(providers: ProviderModelsClient, device: StateFlow<DeviceState>, settings: BackupSettings, backup: ProjectBackup) =
     SettingsHomeViewModel(providers, mockDeviceControl(device), settings, backup)
@@ -133,11 +132,11 @@ fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue
     }
 }
 
-fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, readiness: SetupReadiness, actions: ProjectSession,
+fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
     projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
-    openingProjects: ProjectChats? = null, search: StoredWebSearch = mockSearch(MutableStateFlow(Readiness.Loading))): ChatViewModel {
+    openingProjects: ProjectChats? = null): ChatViewModel {
     coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
     val directory = cwd ?: "/workspace"
     val projectFolder = directory.takeIf { it != "/workspace" }?.removePrefix("/projects/")
@@ -147,13 +146,8 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
         conversation
     }
     coEvery { projects.select(projectFolder) } returns chat.map { directory }
-    val setup = mockk<SetupReadiness> {
-        every { state } returns readiness.state
-        every { canProceed() } answers { readiness.canProceed() }
-        coEvery { awaitReady() } returns Unit
-    }
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, openingProjects ?: projects, setup, search, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
+    return ChatViewModel(saved, openingProjects ?: projects, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
         projectStore)
 }
 

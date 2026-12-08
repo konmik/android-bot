@@ -81,7 +81,6 @@ import kotlin.math.roundToInt
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.components.ContentReloadProgress
-import androidx.lifecycle.compose.LifecycleResumeEffect
 
 private data class HistoryViewportAnchor(
     val visibleTurnKey: String,
@@ -110,14 +109,10 @@ fun ChatScreen(
 ) {
     val state by model.state.collectAsState()
     val context = state.context
-    LifecycleResumeEffect(context.setupRequired) {
-        if (context.setupRequired) onBack()
-        onPauseOrDispose { }
-    }
     Box(Modifier.fillMaxSize()) {
         if (context.error != null) {
             Column { Text(context.error); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (!context.isOpeningProject && !context.setupRequired) {
+        } else if (!context.isOpeningProject) {
             ChatContent(onBack = onBack, chatModel = model)
         }
         LoadingLayer(context.isOpeningProject, Modifier.matchParentSize())

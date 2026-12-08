@@ -11,7 +11,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.first
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchPreferences
@@ -74,7 +73,4 @@ class SetupReadiness(
 
     fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value) is SetupReady
 
-    suspend fun awaitReady() {
-        combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness).first { it is SetupReady }
-    }
 }

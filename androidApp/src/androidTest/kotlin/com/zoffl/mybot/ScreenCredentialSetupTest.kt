@@ -10,6 +10,7 @@ import androidx.test.espresso.Espresso.closeSoftKeyboard
 
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -206,7 +207,7 @@ class ScreenCredentialSetupTest {
     }
 
     @Test
-    fun notificationWaitsForAllPrerequisitesAndIsHandledOnlyOnce() {
+    fun notificationRequiresReadySetupAndRejectedRequestsAreNotReplayed() {
         var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         var connected by mutableStateOf(false)
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
@@ -226,6 +227,11 @@ class ScreenCredentialSetupTest {
         }
         compose.runOnIdle { assertEquals(0, selections); status = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)) }
         compose.runOnIdle { assertEquals(0, selections); connected = true }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(0, selections)
+            requests.trySend(Destination.Chat(project.folder)).getOrThrow()
+        }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selections); status = Readiness.Partial(CredentialAttention()) }
         compose.onNodeWithText("Message").assertDoesNotExist()
@@ -287,13 +293,17 @@ class ScreenCredentialSetupTest {
 
     @Test
     fun restoredChatAndSendAreBlockedAfterCredentialRemoval() {
-        var status: CredentialStatus = storedScreenCredential()
+        val service = TestComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+            device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
         var selected = 0
         var sent = 0
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
+            DisposableEffect(Unit) {
+                onDispose { service.update { it.copy(credentialStatus = Readiness.NotSetUp) } }
+            }
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = service,
                 onSend = { sent++ },
                 onSelectProject = onSelectProject@{
                     selected++
@@ -303,7 +313,6 @@ class ScreenCredentialSetupTest {
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNode(hasSetTextAction()).performTextInput("Do not send")
-        compose.runOnIdle { status = Readiness.NotSetUp }
         restoration.emulateSavedInstanceStateRestore()
         compose.onNode(hasSetTextAction()).assertDoesNotExist()
         compose.onNodeWithText("Screen unlock required").assertIsDisplayed()

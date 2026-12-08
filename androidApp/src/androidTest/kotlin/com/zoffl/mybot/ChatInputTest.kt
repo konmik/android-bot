@@ -119,7 +119,7 @@ class ChatInputTest {
         val components = TestComponents()
         compose.setContent {
             val model = viewModel<ChatViewModel> {
-                fixtureChat(SavedStateHandle(), "/projects/missing", components.sessions, components.readiness,
+                fixtureChat(SavedStateHandle(), "/projects/missing", components.sessions,
                     actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
                     dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),

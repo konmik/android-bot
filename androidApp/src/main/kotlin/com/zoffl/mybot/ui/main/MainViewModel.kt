@@ -12,13 +12,10 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupStatus
-import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.settings.configuredDefaultModel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
 
 sealed interface PermissionGrant {
     data object Idle : PermissionGrant
@@ -53,17 +50,12 @@ private fun mainState(projects: ProjectsState, setup: SetupStatus, grant: Permis
 class MainViewModel(
     projects: StoredProjectRepository,
     readiness: SetupReadiness,
-    settings: StoredWebSearch,
     private val permissions: AppPermissions,
 ) : ViewModel() {
     private val grant = MutableStateFlow<PermissionGrant>(PermissionGrant.Idle)
     val state = combine(projects.state, readiness.state, grant, ::mainState)
         .stateIn(viewModelScope, SharingStarted.Eagerly,
             mainState(projects.state.value, readiness.state.value, grant.value))
-
-    init {
-        viewModelScope.launch { settings.load().handleFailure { } }
-    }
 
     fun grantPermissions() {
         if (grant.value != PermissionGrant.Idle) return

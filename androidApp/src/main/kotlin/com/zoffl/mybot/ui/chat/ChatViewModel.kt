@@ -23,10 +23,6 @@ import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.RetainedChatDraft
 import com.zoffl.mybot.stateful.projects.SessionAvailability
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import com.zoffl.mybot.stateful.readiness.SetupPartial
-import com.zoffl.mybot.stateful.readiness.SetupReady
-import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
@@ -146,7 +142,6 @@ data class BotChatDetails(
 data class ChatContextState(
     val routeAccess: ChatRouteAccess = ChatRouteAccess.Unavailable,
     val isOpeningProject: Boolean = false,
-    val setupRequired: Boolean = false,
     val error: String? = null,
     val availability: SessionAvailability? = null,
     val pendingPrompt: Boolean = false,
@@ -155,7 +150,7 @@ data class ChatContextState(
     val pendingControl: ChatControl? = null,
 )
 
-enum class ChatRouteAccess { Unavailable, Opening, ControlsOnly, Ready }
+enum class ChatRouteAccess { Unavailable, Opening, Ready }
 
 data class ChatRequestsState(
     val sendsInFlight: Int = 0,
@@ -183,7 +178,7 @@ private fun ChatUiState.canDictateChatPrompt(): Boolean =
         history.phase != ChatPhase.Failed && context.pendingControl != ChatControl.Clear
 
 private fun ChatUiState.canControl(): Boolean =
-    context.routeAccess in setOf(ChatRouteAccess.Ready, ChatRouteAccess.ControlsOnly) &&
+    context.routeAccess == ChatRouteAccess.Ready &&
         context.availability == SessionAvailability.Open && context.pendingControl == null
 
 private fun ChatUiState.canStopConversation(): Boolean = canControl() && history.phase == ChatPhase.Responding
@@ -218,12 +213,11 @@ fun ChatUiState.canAttachImage(): Boolean =
 private data class ChatObservation(
     val session: ProjectSessionState,
     val projects: ProjectChatsState,
-    val setupReady: Boolean,
     val timeline: ChatTimelineState? = null,
 )
 
 private fun ChatViewModelState.withObservation(observation: ChatObservation): ChatViewModelState {
-    val (session, projects, setupReady, timeline) = observation
+    val (session, projects, timeline) = observation
     val cwd = history.cwd
     val project = projects.projects.projects.find { it.cwd == cwd }
     val conversation = session.chat
@@ -235,8 +229,7 @@ private fun ChatViewModelState.withObservation(observation: ChatObservation): Ch
     val routeAccess = when {
         context.isOpeningProject -> ChatRouteAccess.Opening
         projects.chat.cwd != cwd -> ChatRouteAccess.Unavailable
-        setupReady && !context.setupRequired -> ChatRouteAccess.Ready
-        else -> ChatRouteAccess.ControlsOnly
+        else -> ChatRouteAccess.Ready
     }
     return copy(
         topBar = topBar.copy(
@@ -307,8 +300,6 @@ private data class AttachmentWork(
 class ChatViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
-    private val setupReadiness: SetupReadiness,
-    private val search: StoredWebSearch,
     dictationSessions: DictationSessions,
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
@@ -322,19 +313,7 @@ class ChatViewModel(
     private val draftCommands = Mutex()
 
     init {
-        val opening = viewModelScope.launch { openChat() }
-        viewModelScope.launch {
-            var setupWasReady = false
-            setupReadiness.state.collect { setup ->
-                if (setup is SetupReady) setupWasReady = true
-                else if (setupWasReady || setup is SetupPartial && setup.permissions.missing.isNotEmpty()) {
-                    opening.cancel()
-                    mutableState.update { it.copy(context = it.context.copy(
-                        isOpeningProject = false, setupRequired = true, routeAccess = ChatRouteAccess.ControlsOnly,
-                    )) }
-                }
-            }
-        }
+        viewModelScope.launch { openChat() }
         viewModelScope.launch {
             mutableState.map { it.emptyBotHistory }.distinctUntilChanged().collectLatest { emptyHistory ->
                 if (emptyHistory != null) loadBotInstructions(emptyHistory)
@@ -381,27 +360,19 @@ class ChatViewModel(
         )
         return projectSession().map { session ->
             val sessionState = session.state.value
-            initial.withObservation(ChatObservation(sessionState, projectChats.state.value, setupReadiness.canProceed(),
+            initial.withObservation(ChatObservation(sessionState, projectChats.state.value,
                 chatTimeline(sessionState.chat.messages)))
         }.getOrElse { initial }
     }
 
     private suspend fun openChat() {
         try {
-            val searchSettings = search.load()
-            currentCoroutineContext().ensureActive()
-            searchSettings.getOrElse { error ->
-                mutableState.update { it.withContextError(error) }
-                return
-            }
-            setupReadiness.awaitReady()
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
                 mutableState.update { it.withContextError(error) }
                 return
             }
             currentCoroutineContext().ensureActive()
-            if (mutableState.value.context.setupRequired) return
             val session = projectSession().getOrElse { error ->
                 mutableState.update { it.withContextError(error) }
                 return
@@ -411,7 +382,7 @@ class ChatViewModel(
             showRetainedDraft(retained)
             mutableState.update { current ->
                 current.copy(context = current.context.copy(isOpeningProject = false)).withObservation(
-                    ChatObservation(session.state.value, projectChats.state.value, setupReadiness.canProceed(),
+                    ChatObservation(session.state.value, projectChats.state.value,
                         chatTimeline(session.state.value.chat.messages)),
                 )
             }
@@ -440,8 +411,8 @@ class ChatViewModel(
         }
         val conversation = session.state.map { it.copy(draft = null) }.distinctUntilChanged()
             .map { it to chatTimeline(it.chat.messages) }
-        combine(conversation, projectChats.state, setupReadiness.state) { (sessionState, timeline), projectsState, setup ->
-            ChatObservation(sessionState, projectsState, setup is SetupReady, timeline)
+        combine(conversation, projectChats.state) { (sessionState, timeline), projectsState ->
+            ChatObservation(sessionState, projectsState, timeline)
         }.collect { observation ->
             mutableState.update { it.withObservation(observation) }
         }
@@ -453,7 +424,7 @@ class ChatViewModel(
         val current = mutableState.value
         current.context.error?.let { return Result.Failure(it) }
         return projectSession().map { session ->
-            val observation = ChatObservation(session.state.value, projectChats.state.value, setupReadiness.canProceed())
+            val observation = ChatObservation(session.state.value, projectChats.state.value)
             session to current.withObservation(observation)
         }
     }

@@ -76,7 +76,7 @@ fun ChatTestScreen(
     val cameraCaptures = koinInject<CameraCaptures>()
     val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
-        fixtureChat(createSavedStateHandle(), cwd, service.sessions, service.readiness,
+        fixtureChat(createSavedStateHandle(), cwd, service.sessions,
             mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), dictation,
             { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) }, cameraCaptures)
     }

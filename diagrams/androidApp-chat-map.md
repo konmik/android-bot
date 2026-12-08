@@ -1,6 +1,6 @@
 # Android app chat screen architecture
 
-This diagram isolates `ChatScreen` in `:androidApp` and its runtime dependencies down through view models, stateful components, gateways, the PRoot Node.js worker, storage, and external services. Unrelated screens and background subsystems are omitted; cross-cutting stateful boundaries (`SetupReadiness`, `StoredWebSearch`, and `AndroidDeviceControl`) are shown where the chat flow calls or observes them.
+This diagram isolates `ChatScreen` in `:androidApp` and its runtime dependencies down through view models, stateful components, gateways, the PRoot Node.js worker, storage, and external services. Unrelated screens and background subsystems are omitted; cross-cutting stateful boundaries (`SetupReadiness`, `StoredWebSearch`, and `AndroidDeviceControl`) include the app navigation gate that controls chat access.
 
 ## Component graph
 
@@ -17,10 +17,12 @@ theme: dark
 daisymaid column
     subgraph AppProcess["Android app process"]
         subgraph UILayer["UI"]
+            AppNav["App navigation"]
             ChatUI["ChatScreen"]
         end
 
         subgraph VMLayer["ViewModels"] row align=start
+            AppVM["AppViewModel"]
             ChatVM["ChatViewModel"]
         end
 
@@ -124,13 +126,17 @@ daisymaid column
         end
     end
 
-    ChatVM --> WebSearch
-    ChatVM --> Readiness
+    AppNav --> AppVM
+    AppVM -.->|"SetupStatus"| AppNav
+    AppVM --> Readiness
+    Readiness -.->|"SetupStatus"| AppVM
+    AppVM --> WebSearch
+    AppNav --> ChatUI
+    ChatUI --> AppNav
     ChatUI --> ChatVM
     ChatVM -.->|"ChatUiState"| ChatUI
     ChatUI --> Attachments
     ChatUI --> TargetApps
-    Readiness -.->|"SetupStatus"| ChatVM
     ProjectChats -.->|"ProjectChatsState"| ChatVM
     ChatVM --> ProjectChats
     ProjSession -.->|"ProjectSessionState"| ChatVM
@@ -227,10 +233,12 @@ daisymaid column
 
 | Component | Layer | Responsibility |
 | --- | --- | --- |
+| `App` navigation | UI | Checks setup readiness for chat entry, notification requests, and restored destinations. Returns to Home if readiness is lost. |
+| `AppViewModel` | ViewModel | Loads web search settings and exposes setup readiness to app navigation. |
 | `ChatScreen` | UI | Renders chat history, empty-bot details, prompt composer, dictation controls, camera/photo picker launchers, and attachment/tool images via Coil and `ChatAttachmentStore`. |
-| `ChatViewModel` | ViewModel | Loads web search settings, awaits setup readiness, selects the project, restores its retained draft, and combines `ProjectSession`, `ProjectChats`, `SetupReadiness`, and `DictationSession` into `ChatUiState`. Handles submit, steer, stop, clear, history, dictation, and camera captures; serializes draft commands with its own mutex. |
+| `ChatViewModel` | ViewModel | Selects the project, restores its retained draft, and combines `ProjectSession`, `ProjectChats`, and `DictationSession` into `ChatUiState`. Handles submit, steer, stop, clear, history, dictation, and camera captures; serializes draft commands with its own mutex. |
 | `DictationSession` | Stateful | Manages offline speech-recognition lifecycle and publishes `DictationState` and `DictationTranscript` to `ChatViewModel`. |
-| `SetupReadiness` / `StoredWebSearch` / `AndroidDeviceControl` | Stateful | Cross-cutting readiness, search configuration, and device control state observed or called by the chat flow. |
+| `SetupReadiness` / `StoredWebSearch` / `AndroidDeviceControl` | Stateful | Setup readiness for app navigation, search configuration initialized by `AppViewModel`, and device control used by conversation leases. |
 | `StoredProjectRepository` / `ProjectChats` / `ProjectSessionRegistry` / `ProjectSession` | Stateful | Tracks project metadata and session IDs, selected chat, active sessions, drafts, idle unload, image import coordination, and aggregate session state. |
 | `ConversationSession` / `ConversationDeviceLease` | Stateful | Drives a single conversation turn lifecycle over `PiSessionGateway` and tracks per-conversation device control ownership and access state. |
 | `ProjectStore` / `ChatIdentityStore` / `FolderSessionIds` / `SearchEngineCatalogue` | Gateway | Reads project list and `AGENTS.md`, open-chat session UUID, folder-to-session mapping, and bundled search engine definitions. |
@@ -241,6 +249,8 @@ daisymaid column
 
 ## Source entry points
 
+- [App navigation](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/App.kt)
+- [App view model](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/AppViewModel.kt)
 - [Chat screen](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt)
 - [Chat view models](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatViewModel.kt)
 - [Dictation session](../androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/DictationSession.kt)

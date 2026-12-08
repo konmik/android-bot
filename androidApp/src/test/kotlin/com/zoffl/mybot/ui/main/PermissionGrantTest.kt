@@ -54,7 +54,7 @@ class PermissionGrantTest {
     @Before fun prepare() = Dispatchers.setMain(dispatcher)
     @After fun close() { store.clear(); Dispatchers.resetMain() }
 
-    private fun open() = fixtureMain(MutableStateFlow(ProjectsState()), readiness, search, permissions).also { store.put("main", it) }
+    private fun open() = fixtureMain(MutableStateFlow(ProjectsState()), readiness, permissions).also { store.put("main", it) }
 
     @Test fun requestsEveryMissingPermissionOnceAndContinuesAfterDenial() = runTest(dispatcher) {
         val model = open()

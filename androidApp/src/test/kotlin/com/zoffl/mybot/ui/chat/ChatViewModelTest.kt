@@ -162,9 +162,9 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun stopRemainsAvailableBeforeNativeAcceptanceAndAfterSetupBecomesUnavailable() = runTest {
+    fun stopRemainsAvailableBeforeNativeAcceptance() = runTest {
         val service = steeringComponents()
-        service.update { it.copy(chat = it.chat.copy(agentBusy = false), searchSettings = Readiness.NotSetUp) }
+        service.update { it.copy(chat = it.chat.copy(agentBusy = false)) }
         val actions = mutableListOf<ChatControl>()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}, control = { actions.add(it); true }))
@@ -250,7 +250,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun steeringRequiresAReadySetupAndTheSelectedBusyConversation() = runTest {
+    fun steeringRequiresTheSelectedBusyConversation() = runTest {
         val service = steeringComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}))
@@ -268,9 +268,7 @@ class ChatViewModelTest {
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding, agentBusy = false)) }
         assertFalse(model.state.value.canSteerDraft())
         service.update { it.copy(chat = it.chat.copy(agentBusy = true)) }
-        service.update { it.copy(searchSettings = Readiness.NotSetUp) }
-        assertFalse(model.state.value.canSteerDraft())
-        service.update { it.copy(searchSettings = readySearch(), chat = it.chat.copy(cwd = "/projects/second")) }
+        service.update { it.copy(chat = it.chat.copy(cwd = "/projects/second")) }
         assertFalse(model.state.value.canSteerDraft())
         assertEquals("Use a smaller change", model.state.value.composer.draft.text)
     }
@@ -512,14 +510,10 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun submissionAvailabilityChangesWhenOnlySetupChanges() {
+    fun submissionRequiresTheSelectedConversation() {
         val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         model.editPrompt("Ready to send")
-        assertFalse(model.state.value.canSendDraft())
-        service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
-            device = Readiness.Ready(DeviceControlState()),
-            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))) }
         assertTrue(model.state.value.canSendDraft())
         service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/other")) }
         assertFalse(model.state.value.canSendDraft())
@@ -578,15 +572,13 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun loadingHistoryRequiresTheCurrentSetupToBeReady() = runTest {
+    fun loadingHistoryRequiresTheSelectedConversation() = runTest {
         val service = TestComponents(TestComponentState(chat = ChatState(cwd = "/projects/first")))
         var loads = 0
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, { loads++ }))
         model.loadOlder()
-        assertEquals(0, loads)
-        service.update { it.copy(searchSettings = readySearch(), provider = readyProvider(),
-            device = Readiness.Ready(DeviceControlState()),
-            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))) }
+        assertEquals(1, loads)
+        service.update { it.copy(chat = it.chat.copy(cwd = "/projects/other")) }
         model.loadOlder()
         assertEquals(1, loads)
     }
@@ -758,29 +750,4 @@ class ChatViewModelTest {
         assertEquals("/projects/first", model.state.value.history.cwd)
         assertEquals("Keep this draft", model.state.value.composer.draft.text)
     }
-
-    @Test
-    fun commandsRejectSetupLossBeforeSharedReadinessIsPublished() = runTest {
-        val dispatcher = StandardTestDispatcher(testScheduler)
-        Dispatchers.setMain(dispatcher)
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"),
-            searchSettings = readySearch(), provider = readyProvider(), device = Readiness.Ready(DeviceControlState()),
-            credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))), dispatcher)
-        var sent = 0
-        var loads = 0
-        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({ sent++ }, null, { loads++ }))
-        val store = ViewModelStore().apply { put("chat", model) }
-        try {
-            runCurrent()
-            model.editPrompt("Keep this draft")
-            assertTrue(model.state.value.canSendDraft())
-            service.device.value = Readiness.NotSetUp
-            assertTrue(model.state.value.canSendDraft())
-            assertFalse(model.submit())
-            model.loadOlder()
-            assertEquals(0, sent)
-            assertEquals(0, loads)
-        } finally { store.clear() }
-    }
-
 }

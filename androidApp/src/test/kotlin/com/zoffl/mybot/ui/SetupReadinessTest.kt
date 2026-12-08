@@ -100,7 +100,7 @@ class SetupReadinessTest {
     }
 
     @Test
-    fun allObserversShareTheSameReadinessAndWaitForFreshReadyState() = runTest {
+    fun allObserversShareTheSameReadiness() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val first = mutableListOf<Any>()
         val second = mutableListOf<Any>()
@@ -108,38 +108,13 @@ class SetupReadinessTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { fixture.readiness.state.collect { second.add(it) } }
         runCurrent()
         fixture.device.value = Readiness.NotSetUp
-        var entered = false
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            fixture.readiness.awaitReady()
-            entered = true
-        }
-        assertFalse(entered)
         runCurrent()
-        assertFalse(entered)
         assertSame(first.last(), second.last())
         assertIs<SetupPartial>(first.last())
         fixture.device.value = Readiness.Ready(DeviceControlState())
         runCurrent()
-        assertTrue(entered)
         assertSame(first.last(), second.last())
         assertIs<SetupReady>(first.last())
-    }
-
-    @Test
-    fun readinessRecoveryBeforePublishedLossStillReleasesTheWaiter() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler))
-        runCurrent()
-        fixture.device.value = Readiness.NotSetUp
-        var entered = false
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            fixture.readiness.awaitReady()
-            entered = true
-        }
-        assertFalse(entered)
-        fixture.device.value = Readiness.Ready(DeviceControlState())
-        runCurrent()
-        assertTrue(entered)
-        assertIs<SetupReady>(fixture.readiness.state.value)
     }
 
     @Test

@@ -20,6 +20,7 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.readyProvider
+import com.zoffl.mybot.ui.AppViewModel
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.CredentialKind
@@ -65,7 +66,12 @@ class MainViewModelTest {
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }
 
-    private fun open(): MainViewModel = fixtureMain(MutableStateFlow(ProjectsState()), fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())), MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), settings.state, dispatcher), settings).also { store.put("main", it) }
+    private fun open(): MainViewModel {
+        val readiness = fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())),
+            MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), settings.state, dispatcher)
+        store.put("app", AppViewModel(readiness, settings))
+        return fixtureMain(MutableStateFlow(ProjectsState()), readiness).also { store.put("main", it) }
+    }
 
     private fun searchState(main: MainUiState): SearchState = when (val setup = main.setup) {
         is SetupReady -> Readiness.Ready(setup.search)
@@ -79,7 +85,7 @@ class MainViewModelTest {
         val credential = MutableStateFlow(setup.credential)
         val search = MutableStateFlow(setup.search)
         val readiness = fixtureReadiness(provider, device, credential, search, dispatcher)
-        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness, settings).also { store.put("main", it) }
+        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness).also { store.put("main", it) }
         assertFalse(model.state.value.loading)
         fun <R, P> verifyLoading(dependency: MutableStateFlow<Readiness<R, P>>) {
             dependency.value = Readiness.Loading
@@ -100,7 +106,7 @@ class MainViewModelTest {
         val providerState = MutableStateFlow<ProviderState>(Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true))))
         val readiness = fixtureReadiness(providerState, MutableStateFlow(Readiness.NotSetUp),
             MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.NotSetUp), dispatcher)
-        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness, settings).also { store.put("main", it) }
+        val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness).also { store.put("main", it) }
 
         assertTrue(model.state.value.loading)
         assertFalse(model.state.value.showModelSetup)

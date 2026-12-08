@@ -135,7 +135,6 @@ class NotificationNavigationTest {
         val navigationRequests = requests.receiveAsFlow()
         val secondRequest = Destination.Chat(second.folder)
         val recreated = Project("Recreated bot", second.folder, "recreated-session")
-        requests.trySend(Destination.Chat(first.folder)).getOrThrow()
         var projects by mutableStateOf(ProjectsState(bots))
         var catalog by mutableStateOf(ProviderCatalog())
         val selections = mutableListOf<String?>()
@@ -153,6 +152,8 @@ class NotificationNavigationTest {
             )
         }
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.runOnIdle { requests.trySend(Destination.Chat(first.folder)).getOrThrow() }
         compose.onNodeWithText(first.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(first.folder), selections) }

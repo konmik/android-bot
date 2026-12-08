@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import com.zoffl.mybot.ui.main.MainViewModel
+import com.zoffl.mybot.ui.AppViewModel
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
@@ -28,6 +29,7 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
 fun viewModelModule() = module {
+    viewModelOf(::AppViewModel)
     viewModelOf(::MainViewModel)
     viewModelOf(::NewProjectViewModel)
     viewModelOf(::ChatViewModel)

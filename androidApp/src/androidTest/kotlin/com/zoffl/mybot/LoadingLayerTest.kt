@@ -10,7 +10,6 @@ import io.mockk.mockk
 import io.mockk.every
 import io.mockk.coEvery
 import com.zoffl.mybot.fixtures.fixtureChat
-import com.zoffl.mybot.fixtures.mockSearch
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.chat.DictationSession
@@ -82,12 +81,11 @@ class LoadingLayerTest {
         val background = Color.Magenta
         compose.setContent {
             val model = viewModel<ChatViewModel> {
-                fixtureChat(SavedStateHandle(), "/workspace", service.sessions, service.readiness, mockChatActions({}, null, {}),
+                fixtureChat(SavedStateHandle(), "/workspace", service.sessions, mockChatActions({}, null, {}),
                     Result.Failure("Not open"), mockk<DictationSession>(relaxed = true) {
                         every { state } returns MutableStateFlow(DictationState())
                         every { transcripts } returns emptyFlow()
-                    }, { false }, { Result.Failure("Unavailable") }, openingProjects = sessions,
-                    search = mockSearch(service.search) { awaitCancellation() })
+                    }, { false }, { Result.Failure("Unavailable") }, openingProjects = sessions)
             }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(model = model)

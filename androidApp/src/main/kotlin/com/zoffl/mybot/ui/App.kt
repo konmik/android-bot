@@ -6,6 +6,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -32,6 +35,8 @@ import kotlinx.serialization.modules.polymorphic
 import com.zoffl.mybot.ui.chat.ChatScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import com.zoffl.mybot.stateful.readiness.SetupReady
+import org.koin.compose.viewmodel.koinViewModel
 
 private val navigationStateConfiguration = SavedStateConfiguration {
     serializersModule = SerializersModule {
@@ -50,11 +55,20 @@ fun App(
     initialDestination: Destination? = null,
     navigationRequests: Flow<Destination.Chat> = emptyFlow(),
     adbSetupModel: AdbSetupViewModel,
+    model: AppViewModel = koinViewModel(),
 ) {
+    val setup by model.state.collectAsState()
+    val setupReady = setup is SetupReady && model.canOpenChat()
     val backStack = rememberNavBackStack(navigationStateConfiguration,
         *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
+    SideEffect {
+        if (!setupReady && backStack.any { it is Destination.Chat }) {
+            backStack.clear()
+            backStack.add(Destination.Main())
+        }
+    }
     fun openChat(destination: Destination.Chat) {
-        if (destination !in backStack) backStack.add(destination)
+        if (model.canOpenChat() && destination !in backStack) backStack.add(destination)
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(navigationRequests, lifecycleOwner) {
@@ -100,7 +114,7 @@ fun App(
             entry<Destination.Chat>(clazzContentKey = { destination ->
                 destination.projectFolder?.let { "chat-$it" } ?: "chat"
             }) { destination ->
-                ChatScreen(destination = destination, onBack = back)
+                if (setupReady) ChatScreen(destination = destination, onBack = back)
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
                 NewProjectDialog(onCreated = { destination ->
