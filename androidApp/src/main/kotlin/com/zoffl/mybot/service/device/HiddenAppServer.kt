@@ -215,7 +215,7 @@ class HiddenAppServer {
     private fun commandReply(request: JSONObject, operation: String): JSONObject {
         val errorCode = if (operation == "launch") "hidden_launch_failed" else "adb_failed"
         val result = try {
-            input.preservingFocus(request) { execute(request) }
+            execute(request)
         } catch (error: Exception) {
             Result.Failure(nativeFailure(error, errorCode))
         } catch (error: LinkageError) {
@@ -311,7 +311,12 @@ class HiddenAppServer {
         val displayId = target?.state?.value?.displayId ?: 0
         if (operation == "display") return if (target == null) capture.geometry(displayId) else displays.describe(target)
         if (operation == "capture") return capture.capture(target, displayId)
-        val geometry = capture.geometry(displayId).getOrElse { return Result.Failure(it) }
+        val geometry = capture.geometry(displayId).getOrElse { error ->
+            if (error.code == "display_unavailable" && target != null && (operation == "type" || operation == "editor-action")) {
+                displays.guard(target).handleFailure { return Result.Failure(it) }
+            }
+            return Result.Failure(error)
+        }
         if (args != null && args.has("screenWidth") && (args.getInt("screenWidth") != geometry.getInt("screenWidth") || args.getInt("screenHeight") != geometry.getInt("screenHeight") || args.getInt("rotation") != geometry.getInt("rotation"))) return Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
         input.perform(target, displayId, operation, args, geometry).handleFailure { return Result.Failure(it) }
         return Result.Success(JSONObject().put("performed", true))

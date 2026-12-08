@@ -36,24 +36,16 @@ class AdbInputProviderContractTest {
         val recovery = Bundle().apply {
             putString("previous", "example/.Keyboard")
             putString("enabled", "example/.Keyboard:other/.Keyboard")
-            putInt("focusTask", 17)
-            putInt("controlledDisplay", 2)
-            putInt("controlledTask", 20)
         }
         assertFalse(provider.call("prepare", null, recovery).containsKey("error"))
         val saved = provider.call("recovery", null, null)
         assertEquals("example/.Keyboard", saved.getString("previous"))
         assertEquals("example/.Keyboard:other/.Keyboard", saved.getString("enabled"))
-        assertEquals(17, saved.getInt("focusTask"))
-        assertEquals(2, saved.getInt("controlledDisplay"))
-        assertEquals(20, saved.getInt("controlledTask"))
+        assertEquals(setOf("previous", "enabled"), saved.keySet())
         assertFalse(provider.call("clear", null, null).containsKey("error"))
         val cleared = provider.call("recovery", null, null)
         assertEquals("", cleared.getString("previous"))
         assertEquals("", cleared.getString("enabled"))
-        assertEquals(-1, cleared.getInt("focusTask"))
-        assertEquals(-1, cleared.getInt("controlledDisplay"))
-        assertEquals(-1, cleared.getInt("controlledTask"))
     }
 
     @Test

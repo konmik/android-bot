@@ -3,11 +3,9 @@ package com.zoffl.mybot.gateway.device
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
 import androidx.core.net.toUri
@@ -20,7 +18,6 @@ import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.SurfaceControl.Transaction
-import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.stateful.device.HiddenTarget
 
 class HiddenInputController(
@@ -32,31 +29,6 @@ class HiddenInputController(
 ) {
     private val inputMethod = ComponentName(packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString()
     private val inputProvider = "content://${packageName}.adb-input".toUri()
-
-    fun preservingFocus(request: JSONObject, action: () -> Result<JSONObject, DeviceError>): Result<JSONObject, DeviceError> {
-        val operation = request.optString("operation")
-        if (operation != "launch" && operation != "type" && operation != "editor-action") return action()
-        val previous = focusedRoot().getOrElse { return Result.Failure(it) }
-        var restored: Result<Unit, DeviceError> = Result.Success(Unit)
-        val result = try {
-            val performed = action()
-            val target = displays.owned(request.optString("owner"))
-            if (performed is Result.Failure && performed.error.code == "display_unavailable" && target != null) {
-                displays.guard(target).handleFailure { return Result.Failure(it) }
-            }
-            performed
-        } finally {
-            val target = displays.owned(request.optString("owner"))
-            if (previous != null && target != null) {
-                val saved = Bundle()
-                saved.putInt("focusTask", previous.javaClass.getField("taskId").getInt(previous))
-                saved.putInt("controlledDisplay", target.state.value.displayId)
-                saved.putInt("controlledTask", target.state.value.taskId)
-                restored = restoreFocus(saved)
-            }
-        }
-        return if (result is Result.Failure) result else if (restored is Result.Failure) restored else result
-    }
 
     fun perform(target: HiddenTarget?, displayId: Int, operation: String, args: JSONObject?, geometry: JSONObject): Result<Unit, DeviceError> {
         if (operation == "tap" || operation == "long-press" || operation == "swipe") {
@@ -103,17 +75,12 @@ class HiddenInputController(
         } else current
         val enabled = if (deviceInput) "" else command("settings", "get", "secure", "enabled_input_methods").getOrElse { return Result.Failure(it) }.trim()
         val uri = inputProvider
-        val recovery = Bundle()
-        recovery.putString("previous", previous)
-        recovery.putString("enabled", enabled)
-        if (target != null) {
-            val focused = focusedRoot().getOrElse { return Result.Failure(it) }
-                ?: return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
-            recovery.putInt("focusTask", focused.javaClass.getField("taskId").getInt(focused))
-            recovery.putInt("controlledDisplay", displayId)
-            recovery.putInt("controlledTask", target.state.value.taskId)
+        if (!deviceInput) {
+            val recovery = Bundle()
+            recovery.putString("previous", previous)
+            recovery.putString("enabled", enabled)
+            callInputProvider(uri, "prepare", null, recovery).handleFailure { return Result.Failure(it) }
         }
-        callInputProvider(uri, "prepare", null, recovery).handleFailure { return Result.Failure(it) }
         fun enterInput(): Result<Unit, DeviceError> {
             var focusedPackage: String? = null
             for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
@@ -141,13 +108,6 @@ class HiddenInputController(
             request.putLong("afterSession", previousSession)
             if (target != null) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
-                Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedTask", Int::class.javaPrimitiveType).invoke(tasks.service, target.state.value.taskId)
-                val focusDeadline = SystemClock.uptimeMillis() + 2000
-                while (focusedDisplay().getOrElse { return Result.Failure(it) } != displayId && SystemClock.uptimeMillis() < focusDeadline) {
-                    displays.guard(target).handleFailure { return Result.Failure(it) }
-                    Thread.sleep(50)
-                }
-                if (focusedDisplay().getOrElse { return Result.Failure(it) } != displayId) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
                 val before = callInputProvider(uri, "input", null, request)
                 if (before is Result.Failure || before is Result.Success && (before.value == null || before.value.getLong("session", -1) <= previousSession)) {
                     renewInputFocus(target, focusedPackage).handleFailure { return Result.Failure(it) }
@@ -178,16 +138,13 @@ class HiddenInputController(
             }
             return Result.Failure(DeviceError("cancelled", "The input lease expired before the editor was ready."))
         }
-        var restored: Result<Unit, DeviceError>
+        var restored: Result<Unit, DeviceError> = Result.Success(Unit)
         val result = try { enterInput() }
         finally {
             Thread.interrupted()
-            val inputResult = if (!deviceInput) restoreInput(uri, previous, enabled) else Result.Success(Unit)
-            val focusResult = restoreFocus(recovery)
-            restored = when {
-                inputResult is Result.Failure -> inputResult
-                focusResult is Result.Failure -> focusResult
-                else -> callInputProvider(uri, "clear", null, Bundle()).map {}
+            if (!deviceInput) {
+                val inputResult = restoreInput(previous, enabled)
+                restored = if (inputResult is Result.Failure) inputResult else callInputProvider(uri, "clear", null, Bundle()).map {}
             }
         }
         return if (result is Result.Failure) result else if (restored is Result.Failure) restored else result
@@ -236,48 +193,21 @@ class HiddenInputController(
         return Result.Success(Unit)
     }
 
-    fun focusedRoot(): Result<Any?, DeviceError> = captureResult({ error -> DeviceError("focus_unavailable", error.message ?: "focus_unavailable") }) {
-        Class.forName("android.app.IActivityTaskManager").getMethod("getFocusedRootTaskInfo").invoke(tasks.service)
-    }
-
-    private fun focusedDisplay(): Result<Int, DeviceError> {
-        val focused = focusedRoot().getOrElse { return Result.Failure(it) } ?: return Result.Success(-1)
-        return captureResult({ error -> DeviceError("focus_unavailable", error.message ?: "focus_unavailable") }) { focused.javaClass.getField("displayId").getInt(focused) }
-    }
-
-    fun restoreFocus(saved: Bundle): Result<Unit, DeviceError> {
-        val previous = saved.getInt("focusTask", -1)
-        val controlledDisplay = saved.getInt("controlledDisplay", -1)
-        if (previous < 0 || focusedDisplay().getOrElse { return Result.Failure(it) } != controlledDisplay) return Result.Success(Unit)
-        for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
-            if (tasks.displayId(task).getOrElse { return Result.Failure(it) } == controlledDisplay) {
-                if (task.taskId == saved.getInt("controlledTask", -1)) {
-                    captureResult({ error -> DeviceError("focus_unavailable", error.message ?: "focus_unavailable") }) {
-                        Class.forName("android.app.IActivityTaskManager").getMethod("setFocusedRootTask", Int::class.javaPrimitiveType).invoke(tasks.service, previous)
-                    }.handleFailure { return Result.Failure(it) }
-                }
-                return Result.Success(Unit)
-            }
-        }
-        return Result.Success(Unit)
-    }
-
     fun recoverInput(): Result<Unit, DeviceError> {
         val uri = inputProvider
         val saved = callInputProvider(uri, "recovery", null, Bundle()).getOrElse { return Result.Failure(it) } ?: return Result.Success(Unit)
         if (saved.getString("previous", "")!!.isNotEmpty()) {
             if (inputMethod == command("settings", "get", "secure", "default_input_method").getOrElse { return Result.Failure(it) }.trim()) {
-                restoreInput(uri, saved.getString("previous")!!, saved.getString("enabled", "")!!).handleFailure { return Result.Failure(it) }
+                restoreInput(saved.getString("previous")!!, saved.getString("enabled", "")!!).handleFailure { return Result.Failure(it) }
             } else if (!saved.getString("enabled", "")!!.split(":").contains(inputMethod)) {
                 command("ime", "disable", inputMethod).handleFailure { return Result.Failure(it) }
             }
         }
-        restoreFocus(saved).handleFailure { return Result.Failure(it) }
         callInputProvider(uri, "clear", null, Bundle()).handleFailure { return Result.Failure(it) }
         return Result.Success(Unit)
     }
 
-    private fun restoreInput(uri: Uri, previous: String, enabled: String): Result<Unit, DeviceError> {
+    private fun restoreInput(previous: String, enabled: String): Result<Unit, DeviceError> {
         if (previous.isNotEmpty() && previous != "null" && inputMethod == command("settings", "get", "secure", "default_input_method").getOrElse { return Result.Failure(it) }.trim()) {
             command("ime", "set", previous).handleFailure { return Result.Failure(it) }
         }

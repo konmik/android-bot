@@ -55,9 +55,6 @@ class AdbInputProvider(
             recovery.commitChanges("Could not save input recovery.") {
                 putString("previous", extras.getString("previous"))
                 putString("enabled", extras.getString("enabled"))
-                putInt("focusTask", extras.getInt("focusTask", -1))
-                putInt("controlledDisplay", extras.getInt("controlledDisplay", -1))
-                putInt("controlledTask", extras.getInt("controlledTask", -1))
             }.handleFailure { return failure(it) }
             return Bundle()
         }
@@ -69,9 +66,6 @@ class AdbInputProvider(
         if (method == "recovery") return Bundle().apply {
             putString("previous", recovery.getString("previous", ""))
             putString("enabled", recovery.getString("enabled", ""))
-            putInt("focusTask", recovery.getInt("focusTask", -1))
-            putInt("controlledDisplay", recovery.getInt("controlledDisplay", -1))
-            putInt("controlledTask", recovery.getInt("controlledTask", -1))
         }
         if (method != "input" || extras == null) return failure("Invalid input request.")
         return onMainThread { inputSession().apply(extras) }

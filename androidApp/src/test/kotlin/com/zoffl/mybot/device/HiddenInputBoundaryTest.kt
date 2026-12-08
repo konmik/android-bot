@@ -7,9 +7,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.mockk
 import io.mockk.every
-import android.app.ActivityManager
 import android.app.Application
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.InputEvent
@@ -38,7 +36,6 @@ import com.zoffl.mybot.gateway.device.HiddenTasks
 class HiddenInputBoundaryTest {
     @Before
     fun mockNativeInput() {
-        mockNativeStatic("android.app.ActivityTaskManager", "getService") { app.service }
         val type = Class.forName("android.hardware.input.InputManagerGlobal")
         mockkStatic(type.kotlin)
         val getInstance = type.getMethod("getInstance")
@@ -57,125 +54,10 @@ class HiddenInputBoundaryTest {
 
     @After
     fun releaseNativeInputMocks() {
-        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
         unmockkStatic(Class.forName("android.hardware.input.InputManagerGlobal").kotlin)
     }
 
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
-
-    @Test
-    fun returnsTheFocusedNativeTask() = withInput { input ->
-        app.focused = root(7, 4)
-        assertSame(app.focused, input.focusedRoot().assertSuccess())
-    }
-
-    @Test
-    fun returnsNativeFocusQueryFailures() = withInput { input ->
-        app.focusFailure = SecurityException("Native focus query was denied")
-        assertEquals("focus_unavailable", input.focusedRoot().assertFailure().code)
-    }
-
-    @Test
-    fun missingRecoveryDoesNotChangeFocus() = withInput { input ->
-        app.focusFailure = SecurityException("No native query is needed")
-        input.restoreFocus(Bundle()).assertSuccess()
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun restoresThePreviousTaskWhenTheControlledTaskStillHasFocus() = withInput { input ->
-        app.focused = root(41, 4)
-        app.currentTasks = listOf(task(41, 4))
-        input.restoreFocus(recovery()).assertSuccess()
-        assertEquals(listOf(7), app.restored)
-    }
-
-    @Test
-    fun doesNotStealFocusAfterTheUserMovesToAnotherDisplay() = withInput { input ->
-        app.focused = root(9, 0)
-        app.currentTasks = listOf(task(41, 4))
-        input.restoreFocus(recovery()).assertSuccess()
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun doesNotStealFocusFromAnotherTaskOnTheControlledDisplay() = withInput { input ->
-        app.focused = root(9, 4)
-        app.currentTasks = listOf(task(9, 4), task(41, 4))
-        input.restoreFocus(recovery()).assertSuccess()
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun ignoresTasksOnOtherDisplaysWhenRestoringTheControlledTask() = withInput { input ->
-        app.focused = root(41, 4)
-        app.currentTasks = listOf(task(9, 0), task(41, 4))
-        input.restoreFocus(recovery()).assertSuccess()
-        assertEquals(listOf(7), app.restored)
-    }
-
-    @Test
-    fun aClosedControlledTaskDoesNotChangeFocus() = withInput { input ->
-        app.focused = root(41, 4)
-        input.restoreFocus(recovery()).assertSuccess()
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun missingNativeFocusDoesNotRestoreAnUnverifiedTask() = withInput { input ->
-        app.focused = null
-        app.currentTasks = listOf(task(41, 4))
-        input.restoreFocus(recovery()).assertSuccess()
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun aNativeRestoreFailureIsReportedToTheCaller() = withInput { input ->
-        app.focused = root(41, 4)
-        app.currentTasks = listOf(task(41, 4))
-        app.restoreFailure = SecurityException("Native restore was denied")
-        assertEquals("focus_unavailable", input.restoreFocus(recovery()).assertFailure().code)
-    }
-
-    @Test
-    fun nativeTaskQueryFailurePreventsRestoringAnUnverifiedTask() = withInput { input ->
-        app.focused = root(41, 4)
-        app.taskFailure = SecurityException("Native task query was denied")
-        assertEquals("adb_failed", input.restoreFocus(recovery()).assertFailure().code)
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun unrelatedActionsDoNotQueryOrChangeFocus() = withInput { input ->
-        app.focusFailure = SecurityException("No native query is needed")
-        val expected = JSONObject().put("captured", true)
-        assertSame(expected, input.preservingFocus(JSONObject().put("operation", "capture")) {
-            Result.Success(expected)
-        }.assertSuccess())
-        assertTrue(app.restored.isEmpty())
-    }
-
-    @Test
-    fun nativeFocusFailurePreventsAnActionThatCannotSafelyRestoreFocus() = withInput { input ->
-        app.focusFailure = SecurityException("Native focus query was denied")
-        var actions = 0
-        val result = input.preservingFocus(JSONObject().put("operation", "launch")) {
-            actions++
-            Result.Success(JSONObject())
-        }
-        assertEquals("focus_unavailable", result.assertFailure().code)
-        assertEquals(0, actions)
-    }
-
-    @Test
-    fun unavailablePreviousFocusDoesNotReplaceTheActionFailure() = withInput { input ->
-        val expected = DeviceError("hidden_launch_failed", "The target application is unavailable")
-        val result = input.preservingFocus(JSONObject().put("operation", "launch")) {
-            Result.Failure(expected)
-        }
-        assertSame(expected, result.assertFailure())
-        assertTrue(app.restored.isEmpty())
-    }
 
     @Test
     fun coordinatesThatOverflowNativePrecisionAreRejected() = withInput { input ->
@@ -280,25 +162,8 @@ class HiddenInputBoundaryTest {
         assertEquals(1, app.commands.size)
     }
 
-    private fun recovery() = Bundle().apply {
-        putInt("focusTask", 7)
-        putInt("controlledDisplay", 4)
-        putInt("controlledTask", 41)
-    }
-
-    private fun root(id: Int, displayId: Int): Any = Class.forName("android.app.ActivityTaskManager\$RootTaskInfo")
-        .getConstructor().newInstance().apply {
-            javaClass.getField("taskId").setInt(this, id)
-            javaClass.getField("displayId").setInt(this, displayId)
-        }
-
-    private fun task(id: Int, displayId: Int) = ActivityManager.RunningTaskInfo().apply {
-        taskId = id
-        javaClass.getField("displayId").setInt(this, displayId)
-    }
-
     private fun withInput(block: (HiddenInputController) -> Unit) {
-        val tasks = HiddenTasks.create().assertSuccess()
+        val tasks = mockk<HiddenTasks>()
         val executor = Executors.newSingleThreadScheduledExecutor()
         try {
             HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { displays ->
@@ -322,23 +187,6 @@ class HiddenInputBoundaryTest {
             return commandResult
         }
 
-        var focused: Any? = null
-        var focusFailure: RuntimeException? = null
-        var taskFailure: RuntimeException? = null
-        var restoreFailure: RuntimeException? = null
-        var currentTasks = emptyList<ActivityManager.RunningTaskInfo>()
-        val restored = mutableListOf<Int>()
-        val service: Any by lazy {
-            val type = Class.forName("android.app.IActivityTaskManager")
-            mockNativeService(type, setOf("getFocusedRootTaskInfo", "getTasks", "setFocusedRootTask")) { method, arguments ->
-                when (method.name) {
-                    "getFocusedRootTaskInfo" -> { focusFailure?.let { throw it }; focused }
-                    "getTasks" -> { taskFailure?.let { throw it }; currentTasks }
-                    "setFocusedRootTask" -> { restoreFailure?.let { throw it }; restored.add(arguments[0] as Int); null }
-                    else -> throw AssertionError("Unexpected task operation ${method.name}")
-                }
-            }
-        }
     }
 
 }

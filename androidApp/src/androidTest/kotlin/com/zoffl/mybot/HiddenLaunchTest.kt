@@ -56,6 +56,56 @@ class HiddenLaunchTest {
     private val evidence by lazy { File(app.getExternalFilesDir(null), "hidden-launch-proof").apply { mkdirs() } }
 
     @Test
+    fun requestedHiddenTaskStaysVisibleAcrossAppSwitchesAndInput() = runBlocking {
+        automation.serviceInfo = automation.serviceInfo.apply {
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        testDeviceSocketServer().directory().assertSuccess()
+        val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
+        val port = (InstrumentationRegistry.getArguments().getString("adbPort") ?: "5555").toInt()
+        val firstApp = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity")
+        val secondApp = JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity")
+        try {
+            cleanupFixtures()
+            connect(port).assertSuccess()
+            await { testDeviceControl().state.value is Readiness.Ready }
+            val first = success(owner, "intent", firstApp)
+            val displayId = first.getInt("displayId")
+            success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
+
+            val second = success(owner, "intent", secondApp)
+            assertEquals(displayId, second.getInt("displayId"))
+            assertTrue(first.getInt("taskId") != second.getInt("taskId"))
+            success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" } != null }
+            tapHidden(owner, displayId) { it.contentDescription?.toString() == "ADB editor" }
+            success(owner, "type", JSONObject().put("value", "selected app"))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString() == "selected app" }
+            success(owner, "editor-action")
+            await { displayNode(displayId) { it.text?.toString() == "Editor action 3" } != null }
+
+            val returned = success(owner, "intent", firstApp)
+            assertEquals(first.getInt("taskId"), returned.getInt("taskId"))
+            success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" } != null }
+            tapHidden(owner, displayId) { it.contentDescription?.toString() == "Hidden note" }
+            success(owner, "type", JSONObject().put("value", "returned app"))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "Hidden note" }?.text?.toString() == "returned app" }
+
+            assertEquals(second.getInt("taskId"), success(owner, "intent", secondApp).getInt("taskId"))
+            success(owner, "wait", JSONObject().put("idle", true).put("quietMs", 300))
+            await { displayNode(displayId) { it.contentDescription?.toString() == "ADB editor" } != null }
+        } finally {
+            testDeviceControl().unregister(owner)
+            helperCoverage.disconnect().assertSuccess()
+            cleanupFixtures()
+            val cleaned = shell("am start -W -f 0x18000000 -n ${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity --ez cleanup true")
+            assertFalse(cleaned, cleaned.contains("Error:"))
+        }
+    }
+
+    @Test
     fun hiddenControlsPreserveMainScreenAndStopAfterRecentsTakeover() = runBlocking {
         automation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
         automation.serviceInfo = automation.serviceInfo.apply {

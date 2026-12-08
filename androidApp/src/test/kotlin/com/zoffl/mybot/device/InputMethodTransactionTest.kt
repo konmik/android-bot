@@ -1,7 +1,5 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.service.device.AdbInputMethod
-
 import org.junit.After
 import io.mockk.unmockkStatic
 import io.mockk.every
@@ -150,25 +148,51 @@ class InputMethodTransactionTest {
     }
 
     @Test
-    fun typingOnAVirtualDisplayRestoresThePreviousTaskAndGlobalKeyboard() = withTarget { input, target ->
+    fun typingOnAVirtualDisplayRestoresTheGlobalKeyboard() = withTarget { input, target ->
         input.perform(target, target.state.value.displayId, "type", arguments(), JSONObject()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
-        assertEquals(3, app.focusedTask)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertNull(app.recovery)
     }
 
     @Test
-    fun failedFocusRestorationCanBeCompletedByTheNextRecovery() = withTarget { input, target ->
-        app.restoreFocusError = true
-        assertEquals("focus_unavailable", input.perform(target, target.state.value.displayId, "type", arguments(), JSONObject()).assertFailure().code)
-        app.restoreFocusError = false
+    @Config(sdk = [35])
+    fun virtualEditingLeavesPendingGlobalKeyboardRecoveryAvailable() = withTarget { input, target ->
+        val selected = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        app.current = selected
+        app.enabled.add(selected)
+        app.recovery = Bundle().apply {
+            putString("previous", "original/.Keyboard")
+            putString("enabled", "original/.Keyboard")
+        }
+
+        val displayId = target.state.value.displayId
+        input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform(target, displayId, "editor-action", arguments().apply { remove("value") }, JSONObject()).assertSuccess()
+        assertEquals(listOf("A message"), app.entered)
+        assertEquals(1, app.editorActions)
+        assertEquals(selected, app.current)
+
         input.recoverInput().assertSuccess()
-        assertEquals(3, app.focusedTask)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
         assertNull(app.recovery)
+    }
+
+    @Test
+    @Config(sdk = [35])
+    fun virtualEditingSucceedsWhenKeyboardRecoveryCannotBeSavedOrCleared() = withTarget { input, target ->
+        val displayId = target.state.value.displayId
+        for (failingOperation in listOf("prepare", "clear")) {
+            app.failingRecoveryOperation = failingOperation
+            input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
+            input.perform(target, displayId, "editor-action", arguments().apply { remove("value") }, JSONObject()).assertSuccess()
+        }
+        assertEquals(listOf("A message", "A message"), app.entered)
+        assertEquals(2, app.editorActions)
+        assertEquals("original/.Keyboard", app.current)
+        assertEquals(setOf("original/.Keyboard"), app.enabled)
     }
 
     @Test
@@ -251,7 +275,7 @@ class InputMethodTransactionTest {
             "Input transaction", 640, 480, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
         HiddenTarget(display, reader).use { target ->
             target.recordTask(7, selected = true)
-            app.controlledDisplay = target.state.value.displayId
+            app.editorDisplay = target.state.value.displayId
             block(input, target)
         }
     }
@@ -274,32 +298,20 @@ class InputMethodTransactionTest {
         val enabled = linkedSetOf(current)
         var generation = 1L
         var deviceKeyboard = ""
-        var controlledDisplay = 0
-        var focusedTask = 3
+        var editorDisplay = 0
         var recovery: Bundle? = null
+        var failingRecoveryOperation: String? = null
         var editError: String? = null
         var keyboardChosenDuringEdit: String? = null
         var switchError = false
         var restoreError = false
-        var restoreFocusError = false
         val entered = mutableListOf<String>()
+        var editorActions = 0
         val commandFailures = mutableMapOf<List<String>, DeviceError>()
         val tasks: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            mockNativeService(type, setOf("getTasks", "getFocusedRootTaskInfo", "setFocusedTask", "setFocusedRootTask")) { method, itArguments ->
-                when (method.name) {
-                    "getTasks" -> listOf(task(7, controlledDisplay), task(3, 0))
-                    "getFocusedRootTaskInfo" -> Class.forName("android.app.ActivityTaskManager\$RootTaskInfo").getConstructor().newInstance().apply {
-                        javaClass.getField("taskId").setInt(this, focusedTask)
-                        javaClass.getField("displayId").setInt(this, if (focusedTask == 7) controlledDisplay else 0)
-                    }
-                    "setFocusedTask", "setFocusedRootTask" -> {
-                        if (method.name == "setFocusedRootTask" && restoreFocusError) throw SecurityException("Native focus restoration was denied")
-                        focusedTask = itArguments[0] as Int
-                        null
-                    }
-                    else -> throw AssertionError("Unexpected task operation ${method.name}")
-                }
+            mockNativeService(type, setOf("getTasks")) { _, _ ->
+                listOf(task(7, editorDisplay), task(3, 0))
             }
         }
         val manager: Any by lazy {
@@ -352,6 +364,9 @@ class InputMethodTransactionTest {
             val provider = mockNativeService(type, setOf("call")) { method, arguments ->
                 check(method.name == "call")
                 val extras = arguments[4] as Bundle
+                if (arguments[2] == failingRecoveryOperation) {
+                    return@mockNativeService Bundle().apply { putString("error", "recovery_failed") }
+                }
                 when (arguments[2]) {
                     "prepare" -> { recovery = Bundle(extras); Bundle() }
                     "clear" -> { recovery = null; Bundle() }
@@ -361,11 +376,15 @@ class InputMethodTransactionTest {
                         else if (editError != null) Bundle().apply { putString("error", editError) }
                         else {
                             assertEquals("com.example.target", extras.getString("package"))
-                            assertEquals(controlledDisplay, extras.getInt("displayId"))
+                            assertEquals(editorDisplay, extras.getInt("displayId"))
                             assertEquals("owner", extras.getString("inputOwner"))
                             assertEquals("lease", extras.getString("inputLease"))
                             assertEquals(generation, extras.getLong("session"))
-                            entered.add(extras.getString("value")!!)
+                            when (extras.getString("operation")) {
+                                "type" -> entered.add(extras.getString("value")!!)
+                                "editor-action" -> editorActions++
+                                else -> throw AssertionError("Unexpected input operation ${extras.getString("operation")}")
+                            }
                             keyboardChosenDuringEdit?.let { enabled.add(it); current = it }
                             Bundle()
                         }

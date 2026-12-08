@@ -48,10 +48,13 @@ import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowServiceManager
 import org.robolectric.shadows.ShadowSystemClock
+import org.robolectric.util.ReflectionHelpers
 import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.HiddenCapture
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
-import com.zoffl.mybot.gateway.device.HiddenInputController
 import com.zoffl.mybot.gateway.device.HiddenTasks
+import com.zoffl.mybot.service.device.HiddenAppServer
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class)
@@ -415,63 +418,28 @@ class HiddenDisplayLifecycleTest {
     fun failedInputOnAMovedTaskReportsTakeoverAndReleasesTheDisplay() = withController { controller, _, events ->
         controller.launchChecked("first", launchArgs()).assertSuccess()
         val target = checkNotNull(controller.owned("first"))
-        app.focused = focusedTask(7, 0)
-        val input = HiddenInputController(app, HiddenTasks.create().assertSuccess(), controller, "com.example")
-        val result = input.preservingFocus(JSONObject().put("operation", "type").put("owner", "first")) {
+        val capture = mockk<HiddenCapture>()
+        every { capture.geometry(target.state.value.displayId) } answers {
             app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-            Result.Failure(DeviceError("display_unavailable", "The app moved during input"))
+            Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
         }
-        assertEquals("user_takeover", result.assertFailure().code)
+        val server = HiddenAppServer()
+        ReflectionHelpers.setField(server, "displays", controller)
+        ReflectionHelpers.setField(server, "capture", capture)
+        val commandReply = HiddenAppServer::class.java.getDeclaredMethod("commandReply", JSONObject::class.java, String::class.java)
+            .apply { isAccessible = true }
+        val bind = JSONObject().put("operation", "bind-owner").put("owner", "first")
+            .put("args", JSONObject().put("policy", DisplayPolicy.VirtualOnly.name))
+        assertTrue((commandReply.invoke(server, bind, "bind-owner") as JSONObject).getBoolean("ok"))
+
+        val request = JSONObject().put("operation", "type").put("owner", "first")
+        val reply = commandReply.invoke(server, request, "type") as JSONObject
+        assertFalse(reply.getBoolean("ok"))
+        assertEquals("user_takeover", reply.getJSONObject("error").getString("code"))
         assertTrue(target.state.value.released)
         assertNull(controller.owned("first"))
-        assertTrue(app.restored.isEmpty())
         assertEquals("first", events.single().getString("owner"))
     }
-
-    @Test
-    @Config(sdk = [37])
-    fun successfulInputRestoresThePreviouslyFocusedTask() = withController { controller, _, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = checkNotNull(controller.owned("first"))
-        app.focused = focusedTask(7, 0)
-        val input = HiddenInputController(app, HiddenTasks.create().assertSuccess(), controller, "com.example")
-        val response = JSONObject().put("typed", true)
-        val result = input.preservingFocus(JSONObject().put("operation", "type").put("owner", "first")) {
-            app.focused = focusedTask(41, target.state.value.displayId)
-            Result.Success(response)
-        }
-        assertSame(response, result.assertSuccess())
-        assertEquals(listOf(7), app.restored)
-        assertSame(target, controller.owned("first"))
-        assertFalse(target.state.value.released)
-    }
-
-    @Test
-    @Config(sdk = [37])
-    fun focusRestorationFailureDoesNotReplaceAnInputFailure() = withController { controller, _, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = checkNotNull(controller.owned("first"))
-        val input = HiddenInputController(app, HiddenTasks.create().assertSuccess(), controller, "com.example")
-        app.restoreFailure = SecurityException("Focus restoration denied")
-        val inputFailure = DeviceError("input_failed", "The input connection was closed")
-        for (failure in listOf(null, inputFailure)) {
-            app.focused = focusedTask(7, 0)
-            val result = input.preservingFocus(JSONObject().put("operation", "type").put("owner", "first")) {
-                app.focused = focusedTask(41, target.state.value.displayId)
-                if (failure == null) Result.Success(JSONObject()) else Result.Failure(failure)
-            }
-            if (failure == null) assertEquals("focus_unavailable", result.assertFailure().code)
-            else assertSame(inputFailure, result.assertFailure())
-        }
-        assertEquals(listOf(7, 7), app.restored)
-        assertSame(target, controller.owned("first"))
-    }
-
-    private fun focusedTask(id: Int, displayId: Int): Any = Class.forName("android.app.ActivityTaskManager\$RootTaskInfo")
-        .getConstructor().newInstance().apply {
-            javaClass.getField("taskId").setInt(this, id)
-            javaClass.getField("displayId").setInt(this, displayId)
-        }
 
     private fun launchArgs() = JSONObject().put("action", Intent.ACTION_MAIN).put("component", component.flattenToString())
 
@@ -549,9 +517,6 @@ app.notificationFailure?.let { throw it }
     class NativeApplication : Application() {
         var currentTasks = emptyList<ActivityManager.RunningTaskInfo>()
         var queryFailure: RuntimeException? = null
-        var focused: Any? = null
-        var restoreFailure: RuntimeException? = null
-        val restored = mutableListOf<Int>()
         var removeDisplayOnQuery = false
         var notificationFailure: RuntimeException? = null
         var includeUnrelatedTasks = false
@@ -564,25 +529,14 @@ app.notificationFailure?.let { throw it }
         val commands = mutableListOf<List<String>>()
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            mockNativeService(type, setOf("getFocusedRootTaskInfo", "setFocusedRootTask", "getTasks")) { method, arguments ->
-                when (method.name) {
-                    "getFocusedRootTaskInfo" -> focused
-                    "setFocusedRootTask" -> {
-                        restored.add(arguments[0] as Int)
-                        restoreFailure?.let { throw it }
-                        null
-                    }
-                    "getTasks" -> {
-                        queryFailure?.let { throw it }
-                        if (removeDisplayOnQuery) {
-                            removeDisplayOnQuery = false
-                            currentTasks.map { it.javaClass.getField("displayId").getInt(it) }
-                                .filter { it != 0 }.distinct().forEach(ShadowDisplayManager::removeDisplay)
-                        }
-                        currentTasks
-                    }
-                    else -> throw AssertionError("Unexpected task operation ${method.name}")
+            mockNativeService(type, setOf("getTasks")) { _, _ ->
+                queryFailure?.let { throw it }
+                if (removeDisplayOnQuery) {
+                    removeDisplayOnQuery = false
+                    currentTasks.map { it.javaClass.getField("displayId").getInt(it) }
+                        .filter { it != 0 }.distinct().forEach(ShadowDisplayManager::removeDisplay)
                 }
+                currentTasks
             }
         }
     }
