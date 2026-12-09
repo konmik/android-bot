@@ -88,11 +88,11 @@ def podman_machine_lock():
     if not handle:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
-        acquired = kernel.WaitForSingleObject(handle, 60000)
+        acquired = kernel.WaitForSingleObject(handle, 0xFFFFFFFF)
         if acquired == 0xFFFFFFFF:
             raise ctypes.WinError(ctypes.get_last_error())
         if acquired not in (0, 0x80):
-            raise RuntimeError("Timed out waiting for another checkout to prepare the inspection VM.")
+            raise RuntimeError("Could not acquire ownership of the inspection VM.")
         try:
             yield
         finally:
@@ -112,21 +112,18 @@ def prepare_podman(executable):
     probe = (*command, "info", "--format", "json")
     if subprocess.run(probe, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
         return command
-    with podman_machine_lock():
-        if subprocess.run(probe, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0:
-            return command
-        machines = json.loads(run(executable, "machine", "list", "--format", "json",
-                                  stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)
-        if not any(machine["Name"] == "qodana" for machine in machines):
-            run(executable, "machine", "init", "--provider", "hyperv", "--cpus", "4", "--memory", "8192",
-                "--disk-size", "80", "--rootful=false", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
-        machine = json.loads(run(executable, "machine", "inspect", "qodana",
-                                 stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)[0]
-        if machine["State"] == "stopped":
-            run(executable, "machine", "start", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
-        elif machine["State"] != "running":
-            raise RuntimeError(f"Inspection VM qodana is {machine['State']}. Wait for its current operation to finish.")
-        run(*probe, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    machines = json.loads(run(executable, "machine", "list", "--format", "json",
+                              stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)
+    if not any(machine["Name"] == "qodana" for machine in machines):
+        run(executable, "machine", "init", "--provider", "hyperv", "--cpus", "4", "--memory", "8192",
+            "--disk-size", "80", "--rootful=false", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
+    machine = json.loads(run(executable, "machine", "inspect", "qodana",
+                             stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL).stdout)[0]
+    if machine["State"] == "stopped":
+        run(executable, "machine", "start", "--update-connection=false", "qodana", stdin=subprocess.DEVNULL)
+    elif machine["State"] != "running":
+        raise RuntimeError(f"Inspection VM qodana is {machine['State']}. Wait for its current operation to finish.")
+    run(*probe, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     return command
 
 
@@ -257,7 +254,9 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
                 not invocation.get("executionSuccessful", False) for invocation in analysis["invocations"]
             ):
                 raise RuntimeError("Qodana did not complete the inspections successfully.")
-            for result in analysis.get("results", []):
+            findings = analysis.get("results", [])
+            sanity = analysis.get("properties", {}).get("qodana.sanity.results", [])
+            for result in findings + sanity:
                 if result.get("baselineState") == "unchanged":
                     continue
                 level = result.get("level", "warning")
@@ -266,7 +265,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
                     location = result["locations"][0]["physicalLocation"]
                     print(f"{location['artifactLocation']['uri']}:{location['region']['startLine']}: "
                           f"{result['message']['text']}", flush=True)
-        print(f"Inspections: {counts['error']} errors, {counts['warning']} warnings, {counts['note']} notes.")
+        print(f"Inspections: {counts['error']} errors, {counts['warning']} warnings, {counts['note']} notes.", flush=True)
         return 1 if counts["error"] else 0
     finally:
         subprocess.run([*podman, "rm", "--force", container], stdout=subprocess.DEVNULL)
@@ -282,23 +281,22 @@ def main():
     ))
     args = parse_scope(parser)
     root = args.root.resolve()
-    common = Path(run("git", "rev-parse", "--path-format=absolute", "--git-common-dir",
-                      cwd=root, capture_output=True, text=True).stdout.strip()).resolve()
-    cache_key = hashlib.sha256(str(common.parent).encode()).hexdigest()[:12]
+    cache_key = hashlib.sha256(f"{root}\0{args.module or ''}".encode()).hexdigest()[:12]
     output = root / ".qodana/inspections"
     output.mkdir(parents=True, exist_ok=True)
     if args.setup_host and not ctypes.windll.shell32.IsUserAnAdmin():
         raise RuntimeError("Run python android-tooling/checks/check_inspections.py --setup-host "
                            "once from an administrator PowerShell, then sign out and sign back in.")
     executable = acquire_podman(args.podman, root / ".qodana/tools")
-    if args.setup_host:
-        setup_host(executable)
-        return 0
-    podman = prepare_podman(executable)
-    image = prepare_image(podman, args.studio, output)
-    status = inspect(podman, image, root, output, cache_key, args.module, include_tests=True)
-    unused_status = inspect(podman, image, root, output, cache_key, args.module, include_tests=False)
-    return status or unused_status
+    with podman_machine_lock():
+        if args.setup_host:
+            setup_host(executable)
+            return 0
+        podman = prepare_podman(executable)
+        image = prepare_image(podman, args.studio, output)
+        status = inspect(podman, image, root, output, cache_key, args.module, include_tests=True)
+        unused_status = inspect(podman, image, root, output, cache_key, args.module, include_tests=False)
+        return status or unused_status
 
 
 if __name__ == "__main__":

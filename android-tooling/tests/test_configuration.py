@@ -42,6 +42,55 @@ class ConfigurationTest(unittest.TestCase):
             path.write_text(source.replace('class EntryFactory', 'class OtherFactory'), encoding='utf-8')
             self.assertTrue(injection(root))
 
+    def test_repository_factory_check_uses_each_modules_configured_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root, componentFactory='org.example.app.wiring.EntryFactory',
+                      modules={'rewrite': {'componentFactory': 'org.example.rewrite.wiring.RewriteFactory'}})
+            source = ('package org.example.app.wiring\nimport android.app.AppComponentFactory\n'
+                      'import org.koin.mp.KoinPlatform\nclass Service\n'
+                      'class EntryFactory : AppComponentFactory() { override fun instantiateService() = Service(KoinPlatform.getKoin().get()) }')
+            self.source(root, 'wiring/EntryFactory.kt', source)
+            rewrite = source.replace('org.example.app.wiring', 'org.example.rewrite.wiring').replace('EntryFactory', 'RewriteFactory')
+            path = self.source(root, 'wiring/RewriteFactory.kt', rewrite, module='rewrite')
+            self.assertEqual([], injection(root))
+            self.assertEqual([], injection(root, module='rewrite'))
+            path.write_text(rewrite.replace('class RewriteFactory', 'class OtherFactory'), encoding='utf-8')
+            self.assertTrue(any(str(path.relative_to(root)) in error for error in injection(root)))
+            self.assertTrue(injection(root, module='rewrite'))
+
+    def test_repository_result_check_uses_each_modules_configured_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root, resultType='org.example.app.outcomes.Result',
+                      modules={'rewrite': {'resultType': 'org.example.rewrite.outcomes.Result'}})
+            source = ('package org.example.app.outcomes\n'
+                      'fun load(): Result<Int, String> = Result.Success(1)')
+            self.source(root, 'outcomes/Result.kt', source)
+            path = self.source(root, 'outcomes/Result.kt', source.replace('org.example.app', 'org.example.rewrite'), module='rewrite')
+            self.assertEqual([], failures(root))
+            self.assertEqual([], failures(root, module='rewrite'))
+            path.write_text('package org.example.rewrite.outcomes\n'
+                            'fun load(): kotlin.Result<Int> = kotlin.Result.success(1)', encoding='utf-8')
+            self.assertTrue(any('org.example.rewrite.outcomes.Result' in error for error in failures(root)))
+            self.assertTrue(failures(root, module='rewrite'))
+
+    def test_repository_atomic_check_uses_each_modules_configured_owner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            configure(root, atomicWriter='org.example.app.persistence.persistAtomically',
+                      modules={'rewrite': {'atomicWriter': 'org.example.rewrite.persistence.saveAtomically'}})
+            source = ('package org.example.app.persistence\nimport android.util.AtomicFile\n'
+                      'fun AtomicFile.persistAtomically() { val stream = startWrite(); finishWrite(stream); failWrite(stream) }')
+            self.source(root, 'persistence/Writer.kt', source)
+            rewrite = source.replace('org.example.app', 'org.example.rewrite').replace('persistAtomically', 'saveAtomically')
+            path = self.source(root, 'persistence/Writer.kt', rewrite, module='rewrite')
+            self.assertEqual([], failures(root))
+            self.assertEqual([], failures(root, module='rewrite'))
+            path.write_text(rewrite.replace('saveAtomically', 'writeAtomically'), encoding='utf-8')
+            self.assertTrue(any('org.example.rewrite.persistence.saveAtomically' in error for error in failures(root)))
+            self.assertTrue(failures(root, module='rewrite'))
+
     def test_custom_shared_state_and_service_keep_screen_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

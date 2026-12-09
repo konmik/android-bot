@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.adb
 
 import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.mybot.fixtures.mockAdbAuthorizationTimeout
 
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.PairingLifecycle
@@ -114,7 +115,7 @@ class AdbPairingServiceLifecycleTest {
             every { start(any()) } just Runs
         }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, dispatcher)
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), dispatcher)
         val controller = ServiceController.of(AdbPairingService(pairing, setup), Intent())
         try {
             controller.create()
@@ -329,7 +330,7 @@ class AdbPairingServiceLifecycleTest {
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
         val connection = AdbConnection(app, AdbInputLeases(), dispatcher)
         val setup = AndroidAdbSetup(connection, dispatcher)
-        val pairing = AdbPairing(connection, setup, dispatcher)
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), dispatcher)
         return try {
             action(pairing, setup)
         } finally {

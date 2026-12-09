@@ -139,7 +139,7 @@ class AdbConnection(private val context: Context, private val leases: AdbInputLe
             if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") return@async Result.Failure(event["message"]?.jsonPrimitive?.contentOrNull ?: "The Android debugging helper did not start.")
             socket.soTimeout = 0
             runInterruptible {
-                bootstrap.openOutputStream().apply { write(10); flush() }
+                bootstrap.openOutputStream().write(10)
                 try {
                     bootstrap.openInputStream().read()
                     Result.Success(Unit)

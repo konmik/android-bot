@@ -48,20 +48,28 @@ class AppViewModelTest {
         device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.None))), dispatcher)
 
+    @Test fun initialStateReflectsReadinessBeforeCollectionStarts() = runTest(dispatcher) {
+        val components = readyComponents()
+        val model = AppViewModel(components.readiness, mockSearch(components.search))
+        store.put("app", model)
+
+        assertEquals(AppUiState(canOpenChat = true), model.state.value)
+    }
+
     @Test fun sourceReadinessLossBlocksChatBeforeAggregateStateIsPublished() = runTest(dispatcher) {
         val components = readyComponents()
         val model = AppViewModel(components.readiness, mockSearch(components.search))
         store.put("app", model)
         runCurrent()
         assertTrue(model.canOpenChat())
-        assertIs<SetupReady>(model.state.value)
+        assertEquals(AppUiState(canOpenChat = true), model.state.value)
 
         components.device.value = Readiness.NotSetUp
 
-        assertIs<SetupReady>(model.state.value)
+        assertEquals(AppUiState(canOpenChat = true), model.state.value)
         assertFalse(model.canOpenChat())
         runCurrent()
-        assertFalse(model.state.value is SetupReady)
+        assertEquals(AppUiState(), model.state.value)
     }
 
     @Test fun rootLoadsPersistedSearchWithoutAHomeOrChatViewModel() = runTest(dispatcher) {
@@ -77,7 +85,8 @@ class AppViewModelTest {
 
         runCurrent()
 
-        assertEquals("fixture", assertIs<SetupReady>(model.state.value).search.defaultEngine)
+        assertEquals("fixture", assertIs<SetupReady>(readiness.state.value).search.defaultEngine)
+        assertEquals(AppUiState(canOpenChat = true), model.state.value)
         assertTrue(model.canOpenChat())
     }
 }

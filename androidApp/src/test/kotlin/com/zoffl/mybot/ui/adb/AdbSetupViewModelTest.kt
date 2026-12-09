@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.adb
 
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
 
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -36,6 +37,21 @@ class AdbSetupViewModelTest {
 
     @After
     fun tearDown() = Dispatchers.resetMain()
+
+    @Test
+    fun aConnectedDeviceRemainsIncompleteUntilAuthorizationTimeoutIsDisabled() = runTest(dispatcher) {
+        val service = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
+        val timeout = MutableStateFlow(AdbAuthorizationTimeoutState())
+        val model = fixtureAdb(SavedStateHandle(), service, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")), timeout)
+        assertEquals(AdbSetupConnection.TimeoutRequired, model.state.value.connection)
+        runCurrent()
+        timeout.value = AdbAuthorizationTimeoutState(disabled = true)
+        runCurrent()
+        assertEquals(AdbSetupConnection.Connected, model.state.value.connection)
+        timeout.value = AdbAuthorizationTimeoutState()
+        runCurrent()
+        assertEquals(AdbSetupConnection.TimeoutRequired, model.state.value.connection)
+    }
 
     @Test
     fun permissionFailuresRemainVisibleAfterRecreationUntilPairingStarts() = runTest(dispatcher) {

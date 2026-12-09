@@ -20,11 +20,6 @@ android {
     testOptions { unitTests.includeAndroidResources = true }
     testCoverage { jacocoVersion = rootProject.jacoco.toolVersion }
 }
-tasks.matching { it.name in ['compileDebugKotlin', 'compileSlowKotlin', 'compileReleaseKotlin'] }.configureEach {
-    incremental = false
-    inputs.property('incrementalCompilation', false)
-}
-
 tasks.withType(Test).configureEach {
     jvmArgs(
         '--add-opens=java.base/java.lang=ALL-UNNAMED',

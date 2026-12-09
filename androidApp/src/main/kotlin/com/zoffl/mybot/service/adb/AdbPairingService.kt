@@ -46,7 +46,11 @@ class AdbPairingService(
                 if (status.lifecycle is PairingLifecycle.Finished) stopSelf()
                 else {
                     notifications.notify(NOTIFICATION, notification(status))
-                    if (status.lifecycle is PairingLifecycle.Waiting) pairing.expireWaitingSession(status.lifecycle.replyToken)
+                    when (val lifecycle = status.lifecycle) {
+                        is PairingLifecycle.Waiting -> pairing.expireWaitingSession(lifecycle.replyToken)
+                        is PairingLifecycle.DisablingTimeout -> pairing.expireWaitingSession(lifecycle.replyToken)
+                        else -> Unit
+                    }
                 }
             }
         }
@@ -66,8 +70,9 @@ class AdbPairingService(
                 attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
                     pairing.start()
                     previous?.join()
-                    startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                    if (pairing.state.value.lifecycle !is PairingLifecycle.Finished) {
+                        startActivity(developerOptionsIntent())
+                    }
                 }
             }
             CANCEL -> if (lifecycle is PairingLifecycle.Active && replyToken == lifecycle.replyToken) {
@@ -103,14 +108,29 @@ class AdbPairingService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        if (status.lifecycle is PairingLifecycle.Waiting) {
-            builder.addAction(Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
-                .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
-                .build())
+        when (status.lifecycle) {
+            is PairingLifecycle.Waiting -> {
+                builder.addAction(Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
+                    .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
+                    .build())
+            }
+            is PairingLifecycle.DisablingTimeout -> {
+                val settingsIntent = PendingIntent.getActivity(
+                    this,
+                    1,
+                    developerOptionsIntent(),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+                builder.addAction(Notification.Action.Builder(null, "Open Developer options", settingsIntent).build())
+            }
+            else -> Unit
         }
         builder.addAction(Notification.Action.Builder(null, "Cancel", actionIntent(CANCEL, false)).build())
         return builder.build()
     }
+
+    private fun developerOptionsIntent(): Intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
     override fun onBind(intent: Intent): IBinder? = null
 

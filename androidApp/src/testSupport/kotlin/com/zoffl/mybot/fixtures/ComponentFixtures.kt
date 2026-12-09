@@ -23,6 +23,10 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.PairingStatus
@@ -56,6 +60,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.updateAndGet
@@ -104,14 +109,25 @@ fun fixtureHome(providers: ProviderModelsClient, device: StateFlow<DeviceState>,
 
 fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))
 
-fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, setup: StateFlow<AdbSetupState>, pairing: StateFlow<PairingStatus>): AdbSetupViewModel {
+fun mockAdbAuthorizationTimeout(state: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))): AdbAuthorizationTimeout = mockk {
+    every { this@mockk.state } returns state
+    coEvery { refresh() } just Runs
+    coEvery { observe() } coAnswers { awaitCancellation() }
+}
+
+fun mockAdbConnection(state: StateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState())): AdbConnection = mockk {
+    every { this@mockk.state } returns state
+}
+
+fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, setup: StateFlow<AdbSetupState>, pairing: StateFlow<PairingStatus>,
+    timeout: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))): AdbSetupViewModel {
     val owner = mockk<AndroidAdbSetup> {
         every { state } returns setup
     }
     val statuses = mockk<AdbPairing> {
         every { state } returns pairing
     }
-    return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses)
+    return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses, mockAdbAuthorizationTimeout(timeout))
 }
 
 fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =

@@ -55,7 +55,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 
-enum class AdbSetupConnection { Connected, Waiting, Disconnected }
+enum class AdbSetupConnection { Connected, TimeoutRequired, Waiting, Disconnected }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdbSetupScreen(
@@ -84,23 +84,39 @@ fun AdbSetupScreen(
             )
         },
         bottomBar = {
-            if (connection != AdbSetupConnection.Connected) {
-                Column(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.End,
-                ) {
-                    if (missingPermission != null) {
-                        Text(status, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+            when (connection) {
+                AdbSetupConnection.Connected -> Unit
+                AdbSetupConnection.TimeoutRequired -> {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        Button(onClick = {
+                            settings.launch(
+                                Intent(AndroidSettings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                            )
+                        }) { Text("Open Developer options") }
                     }
-                    if (missingPermission == AdbPairingPermission.Notifications) {
-                        TextButton(onClick = {
-                            settings.launch(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName))
-                        }) { Text("Open notification settings") }
+                }
+                AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> {
+                    Column(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.End,
+                    ) {
+                        if (missingPermission != null) {
+                            Text(status, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                        }
+                        if (missingPermission == AdbPairingPermission.Notifications) {
+                            TextButton(onClick = {
+                                settings.launch(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName))
+                            }) { Text("Open notification settings") }
+                        }
+                        Button(onClick = onStartPairing) { Text("Start pairing") }
                     }
-                    Button(onClick = onStartPairing) { Text("Start pairing") }
                 }
             }
         },
@@ -115,14 +131,28 @@ fun AdbSetupScreen(
                     SettingsRow(
                         title = when (connection) {
                             AdbSetupConnection.Connected -> "Connected"
+                            AdbSetupConnection.TimeoutRequired -> "Authorization timeout enabled"
                             AdbSetupConnection.Waiting -> "Waiting for Wireless debugging"
                             AdbSetupConnection.Disconnected -> "Disconnected"
                         },
-                        icon = if (connection == AdbSetupConnection.Connected) Icons.Outlined.Check else Icons.Outlined.Settings,
-                        iconContainerColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.primaryContainer
-                            else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        iconColor = if (connection == AdbSetupConnection.Connected) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        summary = if (connection == AdbSetupConnection.TimeoutRequired) {
+                            "Connected. Turn on Disable adb authorization timeout in Developer options."
+                        } else "",
+                        icon = when (connection) {
+                            AdbSetupConnection.Connected -> Icons.Outlined.Check
+                            AdbSetupConnection.TimeoutRequired -> Icons.Outlined.Warning
+                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> Icons.Outlined.Settings
+                        },
+                        iconContainerColor = when (connection) {
+                            AdbSetupConnection.Connected -> MaterialTheme.colorScheme.primaryContainer
+                            AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
+                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                        iconColor = when (connection) {
+                            AdbSetupConnection.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
+                            AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
+                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -140,12 +170,18 @@ fun AdbSetupScreen(
                         )
                         PairingStep(
                             3,
+                            "Disable authorization timeout",
+                            "In Developer options, turn on Disable adb authorization timeout so Android does not revoke pairing after seven days.",
+                            completed = state.timeoutDisabled,
+                        )
+                        PairingStep(
+                            4,
                             "Show the pairing code",
                             "Turn on Wireless debugging and tap Allow if asked. Tap Wireless debugging to open its settings, " +
                                 "then tap Pair device with pairing code.",
                         )
                         PairingStep(
-                            4,
+                            5,
                             "Send the code from the notification",
                             "Note the six-digit code and leave the dialog open. Swipe down from the top of the screen and expand the " +
                                 "Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.",
@@ -183,11 +219,26 @@ fun AdbSetupScreen(
 }
 
 @Composable
-private fun PairingStep(number: Int, title: String, summary: String) {
+private fun PairingStep(number: Int, title: String, summary: String, completed: Boolean = false) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = RoundedCornerShape(4.dp)) {
         Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
-                Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            Box(
+                Modifier.size(28.dp).background(
+                    if (completed) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.secondaryContainer,
+                    CircleShape,
+                ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (completed) {
+                    Icon(
+                        Icons.Outlined.Check,
+                        contentDescription = "Completed",
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    )
+                } else {
+                    Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)

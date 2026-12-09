@@ -169,7 +169,7 @@ function assignPorts(
     }
     const sides =
       edge.from === edge.to
-        ? { sourceSide: "right" as const, targetSide: "right" as const }
+        ? { sourceSide: "right" as const, targetSide: "bottom" as const }
         : choosePortSides(source.rect, target.rect);
 
     const sx = rectCenterX(source.rect);
@@ -307,7 +307,7 @@ function routeConnections(
     router.setRoutingParameter(avoid.RoutingParameter.segmentPenalty, 40);
     router.setRoutingParameter(avoid.RoutingParameter.crossingPenalty, 250);
     router.setRoutingParameter(avoid.RoutingParameter.fixedSharedPathPenalty, 10000);
-    router.setRoutingOption(avoid.RoutingOption.nudgeOrthogonalSegmentsConnectedToShapes, false);
+    router.setRoutingOption(avoid.RoutingOption.nudgeOrthogonalSegmentsConnectedToShapes, true);
     router.setRoutingOption(avoid.RoutingOption.nudgeOrthogonalTouchingColinearSegments, true);
     router.setRoutingOption(avoid.RoutingOption.nudgeSharedPathsWithCommonEndPoint, true);
     router.setRoutingOption(avoid.RoutingOption.penaliseOrthogonalSharedPathsAtConnEnds, true);

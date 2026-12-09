@@ -306,7 +306,7 @@ class ChatViewModel(
     private val projectStore: ProjectStore,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
-    val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
+    private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val mutableState = MutableStateFlow(initialState())
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
     private val dictationSession = dictationSessions.create()

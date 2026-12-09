@@ -10,7 +10,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -76,17 +75,22 @@ class AdbReconnectTest {
                 }
             }
             helperCoverage.connect(port, instrumentation.uiAutomation).assertSuccess()
-            assertTrue(testAdbConnection().state.value.connected)
+            val originalConnection = testAdbConnection().state.value
+            assertTrue(originalConnection.connected)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')
             assertTrue(command.toString(), command.contains(helper))
             helperCoverage.captureBeforeExit()
             shell("kill $original")
             withTimeout(30_000) {
-                while (!testAdbConnection().state.value.connected || helperPids().none { it != original }) delay(100)
+                testAdbConnection().state.first {
+                    it.connected && it.generation > originalConnection.generation
+                }
             }
             helperCoverage.attachAfterReconnect()
-            assertEquals(1, helperPids().size)
+            val replacement = helperPids()
+            assertEquals(1, replacement.size)
+            assertTrue(replacement.single() != original)
             assertTrue(testAdbSetup().state.value.enabled)
         } finally {
             helperCoverage.disconnect().assertSuccess()

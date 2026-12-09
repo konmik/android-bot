@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
 import com.zoffl.mybot.gateway.chat.CameraCaptures
@@ -36,6 +37,7 @@ fun deviceModule() = module {
     singleOf(::HiddenApps)
     singleOf(::AndroidDeviceControl)
     singleOf(::DeviceOwnerPolicies)
+    singleOf(::AdbAuthorizationTimeout)
     singleOf(::AdbPairing)
 
     singleOf(::ScreenshotFrames)

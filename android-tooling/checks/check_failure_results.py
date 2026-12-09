@@ -168,12 +168,17 @@ def annotations(items):
 
 def check(root, *, module=None):
     config = load(root, 'resultType', 'atomicWriter', module=module)
-    result = config['resultType']
-    writer_package, writer_name = config['atomicWriter'].rsplit('.', 1)
-    symbols = SYMBOLS | {result}
+    module_configs = {
+        name: load(root, 'resultType', 'atomicWriter', module=name)
+        for name in config.get('modules', {})
+    } if module is None else {}
     errors = []
     sources = source_files(root, module, include_tests=False)
     for path in sources:
+        path_config = module_configs.get(path.relative_to(root).parts[0], config)
+        result = path_config['resultType']
+        writer_package, writer_name = path_config['atomicWriter'].rsplit('.', 1)
+        symbols = SYMBOLS | {result}
         text, items, matching, package, imports, ignored = source_model(path)
         for index, (value, _) in enumerate(items):
             if value == 'typealias' and index + 2 < len(items):
@@ -330,7 +335,7 @@ def check(root, *, module=None):
             if (call or reference) and leaf in {'startWrite', 'finishWrite', 'failWrite'}:
                 method = owner(index)
                 if method is None or method[0] not in atomic_owners:
-                    report(index, f'Use {config["atomicWriter"]} so one owner commits or rolls back each AtomicFile write.')
+                    report(index, f'Use {path_config["atomicWriter"]} so one owner commits or rolls back each AtomicFile write.')
             if call and leaf == 'close' and end + 1 < len(items) and items[end][0] == '(':
                 argument = end + 1
                 thrown, _ = qualified(items, argument)

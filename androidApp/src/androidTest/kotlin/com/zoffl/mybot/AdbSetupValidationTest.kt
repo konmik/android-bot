@@ -51,6 +51,7 @@ class AdbSetupValidationTest {
     }
     private val notifications get() = app.getSystemService(NotificationManager::class.java)
     private val helperCoverage = HiddenHelperCoverageRule()
+    private val timeout = AdbAuthorizationTimeoutRule()
     private val disconnected = object : ExternalResource() {
         override fun before() {
             app.stopService(Intent(app, AdbPairingService::class.java))
@@ -78,7 +79,7 @@ class AdbSetupValidationTest {
     }
 
     @get:Rule
-    val rules: RuleChain = RuleChain.outerRule(helperCoverage).around(disconnected).around(compose)
+    val rules: RuleChain = RuleChain.outerRule(timeout).around(helperCoverage).around(disconnected).around(compose)
 
     @Before
     fun openSetup() {
@@ -169,6 +170,33 @@ class AdbSetupValidationTest {
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertTrue(testAdbConnection().state.value.connected)
         assertEquals("Connected. Device control is ready.", testAdbPairing().state.value.message)
+    }
+
+    @Test
+    fun aConnectedDeviceWaitsForTheAuthorizationTimeoutSettingAndTracksLaterChanges() {
+        timeout.set("604800000")
+        compose.waitUntil(5_000) { !testAdbAuthorizationTimeout().state.value.disabled }
+        compose.onNodeWithText("Disable authorization timeout").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Start pairing").performClick()
+        awaitPairingNotification()
+        val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
+        runBlocking { helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)).assertSuccess() }
+        compose.onNodeWithText("Authorization timeout enabled").assertIsDisplayed()
+        compose.onNodeWithText("Open Developer options").assertIsDisplayed().performClick()
+        Intents.intended(hasAction(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS), Intents.times(2))
+        compose.waitUntil(5_000) {
+            pairingNotification()?.actions?.map { it.title.toString() } == listOf("Open Developer options", "Cancel")
+        }
+        assertTrue(testAdbConnection().state.value.connected)
+        timeout.set("0")
+        compose.waitUntil(5_000) { pairingNotification() == null }
+        compose.onNodeWithText("Connected").assertIsDisplayed()
+        compose.onNodeWithText("Open Developer options").assertDoesNotExist()
+        assertEquals("Connected. Device control is ready.", testAdbPairing().state.value.message)
+        timeout.set("604800000")
+        compose.waitUntil(5_000) { !testAdbAuthorizationTimeout().state.value.disabled }
+        compose.onNodeWithText("Authorization timeout enabled").assertIsDisplayed()
+        assertTrue(testAdbConnection().state.value.connected)
     }
 
     @Test

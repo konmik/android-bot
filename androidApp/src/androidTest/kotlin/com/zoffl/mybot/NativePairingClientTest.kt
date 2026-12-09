@@ -13,6 +13,7 @@ import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbPairing
@@ -41,6 +42,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runners.model.MultipleFailureException
 import org.koin.mp.KoinPlatform
@@ -51,6 +53,9 @@ import kotlin.time.Duration.Companion.seconds
 
 @LargeTest
 class NativePairingClientTest {
+    @get:Rule
+    val timeout = AdbAuthorizationTimeoutRule()
+
     @Test
     fun aCancelledHandshakeCanRetryPairingWithTheSameIdentityAndConnect(): Unit = runBlocking {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -70,7 +75,7 @@ class NativePairingClientTest {
         }
         val connection = AdbConnection(isolated, AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, Dispatchers.IO)
-        val pairing = AdbPairing(connection, setup, Dispatchers.IO)
+        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(app, Dispatchers.IO), Dispatchers.IO)
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()

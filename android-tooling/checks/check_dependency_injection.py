@@ -132,7 +132,10 @@ def activity_bodies(items, matching, imports):
 
 def check(root, *, module=None):
     config = load(root, 'componentFactory', module=module)
-    factory_package, factory_name = config['componentFactory'].rsplit('.', 1)
+    module_configs = {
+        name: load(root, 'componentFactory', module=name)
+        for name in config.get('modules', {})
+    } if module is None else {}
     sources = source_files(root, module, include_tests=False)
     classes = set()
     for source in sources:
@@ -140,6 +143,8 @@ def check(root, *, module=None):
         classes.update(items[index + 1][0] for index, item in enumerate(items[:-1]) if item[0] == 'class')
     errors = []
     for source in sources:
+        path_config = module_configs.get(source.relative_to(root).parts[0], config)
+        factory_package, factory_name = path_config['componentFactory'].rsplit('.', 1)
         text = source.read_text(encoding='utf-8')
         items = list(tokens(text))
         matching = pairs(items)

@@ -181,7 +181,7 @@ class SettingsMutationContractsTest {
         val pairing = MutableStateFlow(PairingStatus(""))
         val model = fixtureAdb(saved, device, setup, pairing)
         store.put("adb", model)
-        assertEquals(AdbSetupUiState(), model.state.value)
+        assertEquals(AdbSetupUiState(timeoutDisabled = true), model.state.value)
         var notifications = false
         var starts = 0
         model.bind(AdbSetupActions({ notifications }, { true }, { starts++ }))

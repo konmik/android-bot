@@ -123,7 +123,9 @@ test("chat diagram reduces crossings, separates shared lanes, and keeps arrows c
   const routed = routeDiagram(doc, layoutDiagram(doc));
   const paths = createConnectionPaths(routed.edges.map((edge) => ({ ...edge.def, points: edge.points })), doc.config.cornerRadius);
   const flattened = paths.map((path) => flattenPath(path.path));
-  assert.equal(paths.length, 94);
+  assert.ok(doc.edges.length > 0);
+  assert.deepEqual(routed.edges.map((edge) => edge.def), doc.edges);
+  assert.equal(paths.length, doc.edges.length);
   let crossings = 0;
   let overlaps = 0;
   let totalLength = 0;

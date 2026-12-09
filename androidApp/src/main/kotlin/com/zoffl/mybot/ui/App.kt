@@ -35,7 +35,6 @@ import kotlinx.serialization.modules.polymorphic
 import com.zoffl.mybot.ui.chat.ChatScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
-import com.zoffl.mybot.stateful.readiness.SetupReady
 import org.koin.compose.viewmodel.koinViewModel
 
 private val navigationStateConfiguration = SavedStateConfiguration {
@@ -58,7 +57,7 @@ fun App(
     model: AppViewModel = koinViewModel(),
 ) {
     val setup by model.state.collectAsState()
-    val setupReady = setup is SetupReady && model.canOpenChat()
+    val setupReady = setup.canOpenChat && model.canOpenChat()
     val backStack = rememberNavBackStack(navigationStateConfiguration,
         *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
     SideEffect {
