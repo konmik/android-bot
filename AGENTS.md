@@ -46,6 +46,11 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
 Follow `${env:SHARED_SKILLS}/android-architecture/spec`.
 
+## Spec
+
+- `spec` - folder containing feature requirements and spec, check if when refactoring to not delete necessary code by mistake
+- `diagrams` - folder containing a visual representation of component connections (only check it when the user is explicitly asking to)
+
 ## Tests
 
 - Use MockK mocks instead of handwritten test doubles.
