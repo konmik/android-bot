@@ -38,6 +38,7 @@ private const val NOTIFICATION_ID = 1
 private const val CLIENT_LINE_BUFFER_CAPACITY = 256
 private const val SERVICE_STOPPED_ERROR = "The Pi process stopped."
 private const val CLIENT_BUFFER_OVERFLOW_ERROR = "Too many pending messages for the Pi process."
+private const val CLIENT_DETACHED = 0
 
 @Serializable
 private data class ActivityBusyPayload(val busy: Boolean = false)
@@ -57,7 +58,7 @@ class PiProcessService(
 ) : Service() {
     private val scope = CoroutineScope(Job() + dispatchers.main)
     private val clientWriteMutex = Mutex()
-    private val attachments = Channel<Messenger>(Channel.CONFLATED)
+    private val clientUpdates = Channel<Message>(CLIENT_LINE_BUFFER_CAPACITY)
     private val incomingLines = Channel<String>(CLIENT_LINE_BUFFER_CAPACITY)
     private val overflowError = AtomicReference<String?>(null)
     private val assembler = PiLineAssembler()
@@ -74,7 +75,7 @@ class PiProcessService(
         super.onCreate()
         hostStatus.resetForStart()
         createNotificationChannel()
-        startForegroundNotification()
+        startForegroundNotification(PiNotificationActivity.Starting)
         hostProcess.start()
         scope.launch { notificationTracker.trackNotificationVisibility() }
         scope.launch { observeNotificationState() }
@@ -84,8 +85,8 @@ class PiProcessService(
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        hostStatus.recordActivity()
-        startForegroundNotification()
+        startForegroundNotification(piNotificationActivity(hostStatus.state.value))
+        if (notificationTracker.state.value is PiNotificationState.Hidden) stopForegroundNotification()
         if (hostStatus.state.value.phase is PiHostPhase.Unavailable) {
             stopForegroundNotification()
             stopSelf()
@@ -95,11 +96,16 @@ class PiProcessService(
 
     override fun onBind(intent: Intent?): IBinder = serverMessenger.binder
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        enqueueClientUpdate(Message.obtain(null, CLIENT_DETACHED))
+        return false
+    }
+
     override fun onDestroy() {
         if (hostStatus.tryMarkUnavailable(SERVICE_STOPPED_ERROR)) {
             closeChannelsAndNotifyClient(SERVICE_STOPPED_ERROR)
         } else {
-            attachments.close()
+            clientUpdates.close()
             incomingLines.close()
         }
         hostProcess.requestStop()
@@ -111,28 +117,38 @@ class PiProcessService(
     private suspend fun observeNotificationState() {
         notificationTracker.state.collect { state ->
             when (state) {
-                PiNotificationState.Visible -> startForegroundNotification()
+                is PiNotificationState.Visible -> startForegroundNotification(state.activity)
                 PiNotificationState.Hidden -> stopForegroundNotification()
             }
         }
     }
 
     private suspend fun acceptClients() {
-        for (replyTo in attachments) {
-            val active = clientWriteMutex.withLock { attachLocked(replyTo) }
-            if (active) hostStatus.recordActivity()
+        for (update in clientUpdates) {
+            clientWriteMutex.withLock {
+                when (update.what) {
+                    IPC_MSG_ATTACH -> update.replyTo?.let { attachLocked(it, update.data.getBoolean(IPC_KEY_APP_VISIBLE)) }
+                    IPC_MSG_APP_VISIBILITY -> update.replyTo?.let { source ->
+                        if (source.binder == client?.binder) hostStatus.setAppVisible(update.data.getBoolean(IPC_KEY_APP_VISIBLE))
+                    }
+                    CLIENT_DETACHED -> {
+                        client = null
+                        hostStatus.setAppVisible(false)
+                    }
+                }
+            }
         }
     }
 
-    private fun attachLocked(replyTo: Messenger): Boolean {
+    private fun attachLocked(replyTo: Messenger, appVisible: Boolean) {
         val phase = hostStatus.state.value.phase
         if (phase is PiHostPhase.Unavailable) {
             sendUnavailable(replyTo, phase.error)
-            return false
+            return
         }
         client = replyTo
         if (phase is PiHostPhase.Ready && sendReady(replyTo) is Result.Failure) client = null
-        return true
+        hostStatus.setAppVisible(appVisible && client != null)
     }
 
     private suspend fun forwardClientLines() {
@@ -141,7 +157,6 @@ class PiProcessService(
                 overflowError.get()?.let { markHostUnavailable(it) }
                 return
             }
-            if (isClientActivity(line)) hostStatus.recordActivity()
             val written = hostProcess.writeLine(line)
             if (written is Result.Failure) {
                 markHostUnavailable(written.error)
@@ -175,7 +190,10 @@ class PiProcessService(
         clientWriteMutex.withLock {
             if (hostStatus.state.value.phase is PiHostPhase.Unavailable) return@withLock
             val target = client ?: return@withLock
-            if (send(target) is Result.Failure) client = null
+            if (send(target) is Result.Failure) {
+                client = null
+                hostStatus.setAppVisible(false)
+            }
         }
     }
 
@@ -197,7 +215,7 @@ class PiProcessService(
     }
 
     private fun closeChannelsAndNotifyClient(error: String) {
-        attachments.close()
+        clientUpdates.close()
         incomingLines.close()
         CoroutineScope(Job() + dispatchers.io).launch { notifyClientUnavailable(error) }
     }
@@ -212,10 +230,7 @@ class PiProcessService(
 
     private fun recordHostLineActivity(line: String) {
         val header = decodeActivityHeader(line) ?: return
-        when (header.type) {
-            "session" -> recordSessionBusyHeader(header)
-            "message" -> hostStatus.recordActivity()
-        }
+        if (header.type == "session") recordSessionBusyHeader(header)
     }
 
     private fun recordSessionBusyHeader(header: ActivityHeader) {
@@ -228,10 +243,16 @@ class PiProcessService(
         when (message.what) {
             IPC_MSG_ATTACH -> {
                 assembler.clear()
-                message.replyTo?.let { attachments.trySend(it) }
+                enqueueClientUpdate(Message.obtain(message))
             }
+            IPC_MSG_APP_VISIBILITY -> enqueueClientUpdate(Message.obtain(message))
             IPC_MSG_LINE -> enqueueClientLine(message)
         }
+    }
+
+    private fun enqueueClientUpdate(message: Message) {
+        val sent = clientUpdates.trySend(message)
+        if (sent.isFailure && !sent.isClosed) failAndStopService(CLIENT_BUFFER_OVERFLOW_ERROR)
     }
 
     private fun enqueueClientLine(message: Message) {
@@ -253,19 +274,19 @@ class PiProcessService(
         )
     }
 
-    private fun startForegroundNotification() {
-        if (foreground) return
+    private fun startForegroundNotification(activity: PiNotificationActivity) {
         val started = captureResult("Could not start foreground notification.") {
-            runStartForeground()
+            if (foreground) getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, buildNotification(activity))
+            else runStartForeground(activity)
         }
         if (started is Result.Failure) failAndStopService(started.error)
     }
 
-    private fun runStartForeground() {
+    private fun runStartForeground(activity: PiNotificationActivity) {
         try {
             startForeground(
                 NOTIFICATION_ID,
-                buildNotification(),
+                buildNotification(activity),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
             )
             foreground = true
@@ -279,7 +300,7 @@ class PiProcessService(
         foreground = false
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(activity: PiNotificationActivity): Notification {
         val intent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -289,21 +310,21 @@ class PiProcessService(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val textResource = when (activity) {
+            PiNotificationActivity.Starting -> R.string.pi_process_notification_starting
+            PiNotificationActivity.Working -> R.string.pi_process_notification_working
+            PiNotificationActivity.Idle -> R.string.pi_process_notification_idle
+        }
         return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setSmallIcon(AndroidR.drawable.stat_notify_chat)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(getString(R.string.pi_process_notification_text))
+            .setContentText(getString(textResource))
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
-}
-
-private fun isClientActivity(line: String): Boolean {
-    val header = decodeActivityHeader(line) ?: return false
-    return header.type != "close_session"
 }
 
 private fun decodeActivityHeader(line: String): ActivityHeader? =

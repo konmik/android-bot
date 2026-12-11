@@ -15,6 +15,7 @@
         tools:replace="android:appComponentFactory">
         <activity
             android:name=".MainActivity"
+            tools:ignore="Instantiatable"
             android:exported="true"
             android:theme="@style/AppStartingTheme"
             android:windowSoftInputMode="adjustResize">

@@ -11,8 +11,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.zoffl.mybot.app.ui.AppNavigation
 import com.zoffl.mybot.app.ui.theme.systemColorScheme
+import com.zoffl.mybot.app.gateway.pi.PiServiceConnection
 
-class MainActivity : ComponentActivity() {
+class MainActivity(private val connection: PiServiceConnection) : ComponentActivity() {
     private val requestNotificationsPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
@@ -28,6 +29,16 @@ class MainActivity : ComponentActivity() {
                 AppNavigation()
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        connection.setAppVisible(true)
+    }
+
+    override fun onStop() {
+        connection.setAppVisible(false)
+        super.onStop()
     }
 
     private fun requestNotificationsIfNeeded() {

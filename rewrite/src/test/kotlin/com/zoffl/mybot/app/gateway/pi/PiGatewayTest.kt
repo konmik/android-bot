@@ -513,7 +513,7 @@ class PiGatewayTest {
         runCurrent()
         writeFailConn.onServiceDisconnected(ComponentName("com.zoffl.mybot.app", "Pi"))
         runCurrent()
-        assertEquals(Result.Failure("The Pi process stopped."), writeFailGateway.startPrompt("/projects/a", "hi"))
+        assertEquals(Result.Failure("Could not write to Pi."), writeFailGateway.startPrompt("/projects/a", "hi"))
     }
 
     @Test

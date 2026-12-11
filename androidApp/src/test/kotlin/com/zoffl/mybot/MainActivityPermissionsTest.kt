@@ -16,6 +16,7 @@ import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -53,6 +55,23 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainActivityPermissionsTest {
+    @Test
+    fun activityLifecyclePublishesWhetherTheAppIsVisible() = runTest {
+        activity { controller ->
+            val visibility = GlobalContext.get().get<AppVisibility>()
+            assertFalse(visibility.state.value.visible)
+            controller.start().resume()
+            runCurrent()
+            assertTrue(visibility.state.value.visible)
+            controller.pause().stop()
+            runCurrent()
+            assertFalse(visibility.state.value.visible)
+            controller.start().resume()
+            runCurrent()
+            assertTrue(visibility.state.value.visible)
+        }
+    }
+
     @get:Rule val storage = ExternalStorageAccessRule()
 
     @Test
@@ -138,7 +157,7 @@ class MainActivityPermissionsTest {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>(), container.koin.get()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

@@ -4,11 +4,13 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import com.zoffl.mybot.app.gateway.pi.PiServiceConnection
 import com.zoffl.mybot.app.stateful.ProjectStore
 import com.zoffl.mybot.app.stateful.ProjectsState
 import com.zoffl.mybot.app.ui.projects.ProjectsViewModel
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,6 +32,8 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class MainActivityTest {
+    private val connection = mockk<PiServiceConnection>(relaxed = true)
+
     @Before
     fun setUp() {
         val projects = MutableStateFlow<ProjectsState>(ProjectsState.Ready(emptyList()))
@@ -56,7 +60,7 @@ class MainActivityTest {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-        val controller = ActivityController.of(MainActivity(), Intent()).create()
+        val controller = ActivityController.of(MainActivity(connection), Intent()).create()
         val request = shadowOf(controller.get()).lastRequestedPermission
 
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), request.requestedPermissions.toList())
@@ -64,16 +68,27 @@ class MainActivityTest {
     }
 
     @Test
+    fun publishesActivityVisibilityToThePiServiceConnection() {
+        val controller = ActivityController.of(MainActivity(connection), Intent()).create().start().resume()
+        verify(exactly = 1) { connection.setAppVisible(true) }
+        controller.pause().stop()
+        verify(exactly = 1) { connection.setAppVisible(false) }
+        controller.start().resume()
+        verify(exactly = 2) { connection.setAppVisible(true) }
+        controller.pause().stop().destroy()
+    }
+
+    @Test
     fun skipsNotificationPermissionRequestWhenAlreadyGrantedOrRecreated() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
 
-        val grantedController = ActivityController.of(MainActivity(), Intent()).create()
+        val grantedController = ActivityController.of(MainActivity(connection), Intent()).create()
         assertNull(shadowOf(grantedController.get()).lastRequestedPermission)
         grantedController.destroy()
 
         shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
-        val recreatedController = ActivityController.of(MainActivity(), Intent()).create(Bundle())
+        val recreatedController = ActivityController.of(MainActivity(connection), Intent()).create(Bundle())
         assertNull(shadowOf(recreatedController.get()).lastRequestedPermission)
         recreatedController.destroy()
     }

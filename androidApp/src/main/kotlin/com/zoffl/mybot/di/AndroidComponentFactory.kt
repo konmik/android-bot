@@ -25,7 +25,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     }
 
     override fun instantiateActivity(cl: ClassLoader, className: String, intent: Intent?): Activity = when (className) {
-        MainActivity::class.java.name -> MainActivity(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
+        MainActivity::class.java.name -> MainActivity(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
         else -> super.instantiateActivity(cl, className, intent)
     }
 
@@ -33,7 +33,7 @@ class AndroidComponentFactory : AppComponentFactory() {
         SessionService::class.java.name -> SessionService(
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
             KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
-            KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
         )
         AdbInputMethod::class.java.name -> AdbInputMethod(KoinPlatform.getKoin().get())
         AdbPairingService::class.java.name -> AdbPairingService(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())

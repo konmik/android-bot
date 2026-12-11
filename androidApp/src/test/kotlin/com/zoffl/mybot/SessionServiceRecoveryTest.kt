@@ -23,9 +23,13 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
@@ -35,6 +39,8 @@ import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -46,6 +52,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -65,6 +72,8 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34, 37])
@@ -93,7 +102,7 @@ class SessionServiceRecoveryTest {
     }
 
     @Test
-    fun idleAutoConnectKeepsForegroundAndRestartsWithoutAnActivity() = runTest {
+    fun idleAutoConnectRestartsWithoutAnActivity() = runTest {
         service(true) { controller, setup, device, _, _ ->
             val service = controller.get()
             val manager = service.getSystemService(NotificationManager::class.java)
@@ -111,8 +120,9 @@ class SessionServiceRecoveryTest {
     }
 
     @Test
-    fun changingAutoConnectRefreshesTheRestartPolicyBeforeForegroundIsRemoved() = runTest {
-        service(false) { controller, setup, _, _, _ ->
+    fun changingAutoConnectRefreshesTheRestartPolicyBeforeTheIdleNotificationExpires() = runTest {
+        val visibility = AppVisibility().apply { setVisible(true) }
+        service(false, visibility = visibility) { controller, setup, _, _, _ ->
             val service = controller.get()
             val manager = service.getSystemService(NotificationManager::class.java)
             assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(), 0, 1))
@@ -121,7 +131,7 @@ class SessionServiceRecoveryTest {
             runCurrent()
             val enabled = shadowOf(service).nextStartedService
             assertEquals(SessionService::class.java.name, enabled.component?.className)
-            assertNotNull(shadowOf(manager).getNotification(1))
+            assertNull(shadowOf(manager).getNotification(1))
             assertEquals(Service.START_STICKY, service.onStartCommand(enabled, 0, 2))
             setup.value = AdbSetupState(enabled = false)
             runCurrent()
@@ -129,6 +139,348 @@ class SessionServiceRecoveryTest {
             assertEquals(SessionService::class.java.name, disabled.component?.className)
             assertEquals(Service.START_NOT_STICKY, service.onStartCommand(disabled, 0, 3))
             assertNull(shadowOf(manager).getNotification(1))
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(shadowOf(manager).getNotification(1))
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertNull(shadowOf(manager).getNotification(1))
+        }
+    }
+
+    @Test
+    fun idleAutoConnectHidesOnlyAfterFiveBackgroundMinutesAndKeepsTheServiceAvailable() = runTest {
+        service(true) { controller, setup, _, _, _ ->
+            val service = controller.get()
+            val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
+            advanceTimeBy(299999.milliseconds)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(1.milliseconds)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            assertTrue(service.state.value.available)
+            assertFalse(shadowOf(service).isStoppedBySelf)
+            assertTrue(setup.value.enabled)
+        }
+    }
+
+    @Test
+    fun idleAdbReconnectionAlsoHidesAfterFiveMinutes() = runTest {
+        service(true) { controller, _, device, _, _ ->
+            val service = controller.get()
+            val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
+            device.value = Readiness.Partial(DeviceControlSetupState())
+            runCurrent()
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun idleConnectionChangesDoNotRestartTheTimeoutOrRestoreAHiddenNotification() = runTest {
+        service(true) { controller, _, device, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            device.value = Readiness.Partial(DeviceControlSetupState())
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            device.value = Readiness.Ready(DeviceControlState())
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun returningToTheAppHidesTheNotificationAndRestartsTheNextBackgroundTimeout() = runTest {
+        val visibility = AppVisibility()
+        service(true, visibility = visibility) { controller, _, _, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(true)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            visibility.setVisible(true)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            advanceTimeBy(2.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(299999.milliseconds)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(1.milliseconds)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun aBriefAppVisitRestartsTheBackgroundGrace() = runTest {
+        val visibility = AppVisibility()
+        service(true, visibility = visibility) { controller, _, _, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(true)
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            visibility.setVisible(false)
+            runCurrent()
+            advanceTimeBy(59999.milliseconds)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(1.milliseconds)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun theIdleVisibleAppHidesItsNotificationWithoutAdb() = runTest {
+        val visibility = AppVisibility().apply { setVisible(true) }
+        service(false, visibility = visibility) { controller, _, _, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            visibility.setVisible(true)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun visibleAppKeepsTheNotificationHiddenDuringAnyWorkAndHidesItImmediatelyOnReturn() = runTest {
+        val visibility = AppVisibility().apply { setVisible(true) }
+        val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState(phase = ChatPhase.Ready)))
+        val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+        service(true, visibility = visibility, projectState = projects, providerState = providers) { controller, _, device, _, _ ->
+            val service = controller.get()
+            val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
+            for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding, ChatPhase.Finishing)) {
+                projects.value = projects.value.copy(lifecycle = phase)
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+                advanceTimeBy(10.minutes)
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+            }
+            projects.value = projects.value.copy(lifecycle = null)
+            for (state in listOf(
+                Readiness.Loading,
+                Readiness.Partial(ProviderSetupState(working = true)),
+                Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true)),
+            )) {
+                providers.value = state
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+            }
+            providers.value = Readiness.NotSetUp
+            for (state in listOf(
+                Readiness.Ready(DeviceControlState(active = true)),
+                Readiness.Partial(DeviceControlSetupState(active = true)),
+            )) {
+                device.value = state
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+            }
+            visibility.setVisible(false)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            visibility.setVisible(true)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            advanceTimeBy(10.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            assertTrue(service.state.value.available)
+        }
+    }
+
+    @Test
+    fun notificationTextDescribesTheCurrentWorkAndIdleGracePeriod() = runTest {
+        val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState(phase = ChatPhase.Ready)))
+        val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+        service(false, projectState = projects, providerState = providers) { controller, setup, device, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            fun text() = notifications.getNotification(1).extras.getCharSequence("android.text").toString()
+            assertEquals("Pi is idle. Waiting for new work.", text())
+            projects.value = projects.value.copy(lifecycle = ChatPhase.Starting)
+            runCurrent()
+            assertEquals("Starting Pi.", text())
+            for (phase in listOf(ChatPhase.Responding, ChatPhase.Finishing)) {
+                projects.value = projects.value.copy(lifecycle = phase)
+                runCurrent()
+                assertEquals("Pi is working. Tap to return to chat.", text())
+            }
+            projects.value = projects.value.copy(lifecycle = null)
+            runCurrent()
+            assertEquals("Pi is idle. Waiting for new work.", text())
+            providers.value = Readiness.Loading
+            runCurrent()
+            assertEquals("Loading model settings.", text())
+            providers.value = Readiness.Partial(ProviderSetupState(working = true))
+            runCurrent()
+            assertEquals("Updating model settings.", text())
+            providers.value = Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true))
+            runCurrent()
+            assertEquals("Updating model settings.", text())
+            providers.value = Readiness.NotSetUp
+            device.value = Readiness.Ready(DeviceControlState(active = true))
+            runCurrent()
+            assertEquals("Controlling your device.", text())
+            device.value = Readiness.Ready(DeviceControlState())
+            setup.value = AdbSetupState(enabled = true)
+            runCurrent()
+            assertEquals("Pi is idle. Device control is ready.", text())
+            device.value = Readiness.Partial(DeviceControlSetupState())
+            runCurrent()
+            assertEquals("Pi is idle. Restoring device control.", text())
+            setup.value = AdbSetupState()
+            runCurrent()
+            assertEquals("Pi is idle. Waiting for new work.", text())
+        }
+    }
+
+    @Test
+    fun anyProjectWorkCancelsTheTimeoutAndRestoresAHiddenNotification() = runTest {
+        val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState(phase = ChatPhase.Ready)))
+        service(false, projectState = projects) { controller, _, _, _, _ ->
+            val service = controller.get()
+            val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
+            for (phase in listOf(ChatPhase.Starting, ChatPhase.Responding, ChatPhase.Finishing)) {
+                projects.value = projects.value.copy(lifecycle = phase)
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+                advanceTimeBy(10.minutes)
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+            }
+            projects.value = projects.value.copy(lifecycle = null)
+            runCurrent()
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            projects.value = projects.value.copy(lifecycle = ChatPhase.Responding)
+            runCurrent()
+            advanceTimeBy(2.minutes)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+            projects.value = projects.value.copy(lifecycle = null)
+            runCurrent()
+            advanceTimeBy(5.minutes)
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            projects.value = projects.value.copy(lifecycle = ChatPhase.Responding)
+            runCurrent()
+            assertNotNull(notifications.getNotification(1))
+        }
+    }
+
+    @Test
+    fun providerWorkAndLoadingKeepTheNotificationUntilFiveMinutesAfterTheyFinish() = runTest {
+        val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+        service(false, providerState = providers) { controller, _, _, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            val working = listOf(
+                Readiness.Loading,
+                Readiness.Partial(ProviderSetupState(working = true)),
+                Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true)),
+            )
+            for (state in working) {
+                providers.value = state
+                runCurrent()
+                advanceTimeBy(10.minutes)
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+                providers.value = Readiness.NotSetUp
+                runCurrent()
+                advanceTimeBy(4.minutes)
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+                advanceTimeBy(1.minutes)
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+            }
+        }
+    }
+
+    @Test
+    fun activeDeviceControlRestoresTheNotificationAndPreventsHiding() = runTest {
+        service(true) { controller, _, device, _, _ ->
+            val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
+            val working = listOf(
+                Readiness.Ready(DeviceControlState(active = true)),
+                Readiness.Partial(DeviceControlSetupState(active = true)),
+            )
+            for (state in working) {
+                advanceTimeBy(5.minutes)
+                runCurrent()
+                assertNull(notifications.getNotification(1))
+                device.value = state
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+                advanceTimeBy(10.minutes)
+                runCurrent()
+                assertNotNull(notifications.getNotification(1))
+                device.value = Readiness.Ready(DeviceControlState())
+                runCurrent()
+            }
+        }
+    }
+
+    @Test
+    fun destroyingTheServiceCancelsNotificationTrackingAndItsIdleTimeout() = runTest {
+        val visibility = AppVisibility()
+        service(true, visibility = visibility) { controller, _, device, _, _ ->
+            val service = controller.get()
+            val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
+            advanceTimeBy(4.minutes)
+            runCurrent()
+            controller.destroy()
+            assertNull(notifications.getNotification(1))
+            advanceTimeBy(10.minutes)
+            visibility.setVisible(true)
+            device.value = Readiness.Ready(DeviceControlState(active = true))
+            runCurrent()
+            assertNull(notifications.getNotification(1))
+            assertFalse(service.state.value.available)
         }
     }
 
@@ -216,7 +568,7 @@ class SessionServiceRecoveryTest {
         val credentials = mockk<ScreenCredentials> { coEvery { initialize() } returns Unit }
         val setupState = MutableStateFlow(AdbSetupState())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, dispatcher), Intent())
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, dispatcher, AppVisibility()), Intent())
         var originalDestroyed = false
         var recreated: ServiceController<SessionService>? = null
         try {
@@ -233,7 +585,7 @@ class SessionServiceRecoveryTest {
             verify(exactly = 1) { host.release("service") }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chats.state.value.chat.messages.single().text)
-            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, dispatcher), Intent())
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, dispatcher, AppVisibility()), Intent())
             recreated.create()
             runCurrent()
             chats.providerContext().assertSuccess()
@@ -250,13 +602,14 @@ class SessionServiceRecoveryTest {
 
     private suspend fun TestScope.service(
         enabled: Boolean,
+        visibility: AppVisibility = AppVisibility(),
+        projectState: MutableStateFlow<ProjectChatsState> = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState())),
+        providerState: MutableStateFlow<ProviderState> = MutableStateFlow<ProviderState>(Readiness.NotSetUp),
         action: suspend (ServiceController<SessionService>, MutableStateFlow<AdbSetupState>, MutableStateFlow<DeviceState>, AndroidDeviceControl, AndroidAdbSetup) -> Unit,
     ) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val setupState = MutableStateFlow(AdbSetupState(enabled = enabled))
         val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
-        val providerState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
-        val projectState = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState()))
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
         val device = mockk<AndroidDeviceControl> {
             every { state } returns deviceState
@@ -276,13 +629,13 @@ class SessionServiceRecoveryTest {
             coEvery { retain() } returns Result.Success("service")
             every { release(any()) } returns Unit
         }
-        val controller = ServiceController.of(SessionService(projects, providers, credentials, device, setup, host, UnconfinedTestDispatcher(testScheduler)), Intent())
+        val controller = ServiceController.of(SessionService(projects, providers, credentials, device, setup, host, UnconfinedTestDispatcher(testScheduler), visibility), Intent())
         try {
             controller.create()
             runCurrent()
             action(controller, setupState, deviceState, device, setup)
         } finally {
-            controller.destroy()
+            if (controller.get().state.value.available) controller.destroy()
             runCurrent()
             Dispatchers.resetMain()
         }

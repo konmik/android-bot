@@ -1,9 +1,12 @@
 <resources>
     <string name="session_channel_name">%1$s session</string>
-    <string name="session_starting">Starting %1$s</string>
-    <string name="session_running">%1$s is running. Tap to return to chat.</string>
-    <string name="device_control_active">%1$s is controlling your device.</string>
-    <string name="device_control_connected">%1$s device control is ready.</string>
-    <string name="device_control_connecting">Restoring %1$s device control.</string>
+    <string name="session_starting">Starting Pi.</string>
+    <string name="session_running">Pi is working. Tap to return to chat.</string>
+    <string name="session_loading_providers">Loading model settings.</string>
+    <string name="session_updating_providers">Updating model settings.</string>
+    <string name="session_idle">Pi is idle. Waiting for new work.</string>
+    <string name="device_control_active">Controlling your device.</string>
+    <string name="device_control_connected">Pi is idle. Device control is ready.</string>
+    <string name="device_control_connecting">Pi is idle. Restoring device control.</string>
     <string name="device_control_stop">Stop</string>
 </resources>

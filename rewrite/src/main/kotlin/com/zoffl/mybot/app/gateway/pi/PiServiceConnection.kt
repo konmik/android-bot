@@ -22,7 +22,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapNotNull
@@ -46,11 +46,16 @@ private sealed interface ConnectionStatus {
     data class Unavailable(val error: String) : ConnectionStatus
 }
 
+private data class ClientConnectionState(
+    val status: ConnectionStatus = ConnectionStatus.Connecting,
+    val appVisible: Boolean = false,
+)
+
 class PiServiceConnection(
     private val app: Application,
     private val dispatchers: AppDispatchers,
 ) {
-    private val statusState = MutableStateFlow<ConnectionStatus>(ConnectionStatus.Connecting)
+    private val statusState = MutableStateFlow(ClientConnectionState())
     private val incomingChannel = Channel<String>(INCOMING_BUFFER_CAPACITY)
     private val writeMutex = Mutex()
     private val serverMessenger = AtomicReference<Messenger?>(null)
@@ -65,29 +70,34 @@ class PiServiceConnection(
 
     init {
         scope.launch { runConnection() }
+        scope.launch { synchronizeAppVisibility() }
+    }
+
+    fun setAppVisible(visible: Boolean) {
+        statusState.update { it.copy(appVisible = visible) }
     }
 
     fun observeLines(): Flow<String> = flow {
         for (line in incomingChannel) {
-            if (statusState.value is ConnectionStatus.Unavailable) break
+            if (statusState.value.status is ConnectionStatus.Unavailable) break
             emit(line)
         }
     }
 
     suspend fun awaitReady(): Result<Unit, String> = statusState.mapNotNull { current ->
-        when (current) {
+        when (val status = current.status) {
             ConnectionStatus.Ready -> Result.Success(Unit)
-            is ConnectionStatus.Unavailable -> Result.Failure(current.error)
+            is ConnectionStatus.Unavailable -> Result.Failure(status.error)
             ConnectionStatus.Connecting, ConnectionStatus.Attached -> null
         }
     }.first()
 
     suspend fun awaitUnavailable(): String =
-        statusState.filterIsInstance<ConnectionStatus.Unavailable>().first().error
+        statusState.mapNotNull { it.status as? ConnectionStatus.Unavailable }.first().error
 
     suspend fun sendRawLine(line: String): Result<Unit, String> = withContext(dispatchers.io) {
         writeMutex.withLock {
-            val current = statusState.value
+            val current = statusState.value.status
             if (current is ConnectionStatus.Unavailable) {
                 return@withLock Result.Failure(current.error)
             }
@@ -170,11 +180,24 @@ class PiServiceConnection(
     }
 
     private suspend fun attachToRemote(remote: Messenger): Result<Unit, String> = writeMutex.withLock {
-        val sent = sendAttach(remote, clientMessenger)
+        val sent = sendAttach(remote, clientMessenger, statusState.value.appVisible)
         if (sent is Result.Failure) return@withLock sent
         serverMessenger.set(remote)
-        statusState.update { if (it == ConnectionStatus.Connecting) ConnectionStatus.Attached else it }
+        statusState.update { if (it.status == ConnectionStatus.Connecting) it.copy(status = ConnectionStatus.Attached) else it }
         Result.Success(Unit)
+    }
+
+    private suspend fun synchronizeAppVisibility() {
+        statusState.mapNotNull { current ->
+            current.appVisible.takeIf { current.status == ConnectionStatus.Attached || current.status == ConnectionStatus.Ready }
+        }.distinctUntilChanged().collect { visible ->
+            writeMutex.withLock {
+                val remote = serverMessenger.get() ?: return@withLock
+                if (sendAppVisibility(remote, clientMessenger, visible) is Result.Failure) {
+                    markUnavailable(WRITE_FAILED_ERROR)
+                }
+            }
+        }
     }
 
     private fun handleServiceMessage(message: Message) {
@@ -186,7 +209,7 @@ class PiServiceConnection(
     }
 
     private fun markReady() {
-        statusState.update { if (it is ConnectionStatus.Unavailable) it else ConnectionStatus.Ready }
+        statusState.update { if (it.status is ConnectionStatus.Unavailable) it else it.copy(status = ConnectionStatus.Ready) }
     }
 
     private fun enqueueIncomingLine(message: Message) {
@@ -197,7 +220,7 @@ class PiServiceConnection(
 
     private fun markUnavailable(error: String) {
         statusState.update { current ->
-            if (current is ConnectionStatus.Unavailable) current else ConnectionStatus.Unavailable(error)
+            if (current.status is ConnectionStatus.Unavailable) current else current.copy(status = ConnectionStatus.Unavailable(error))
         }
         serverMessenger.set(null)
         incomingChannel.close()

@@ -1,6 +1,7 @@
 package com.zoffl.mybot.app.gateway.pi
 
 import android.app.Application
+import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
@@ -19,6 +20,7 @@ import io.mockk.mockk
 import io.mockk.runs
 import io.mockk.verify
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,7 +48,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = Application::class)
 class PiProcessServiceTest {
     @Test
-    fun showsForegroundNotificationHidesAfterInactivityAndRestoresOnActivity() = withService { harness ->
+    fun notificationShowsActualStartupWorkAndIdleAndKeepsTheHostAfterExpiry() = withService { harness ->
         val service = harness.service
         val notifications = service.getSystemService(NotificationManager::class.java)
         val channel = notifications.getNotificationChannel("pi_process")
@@ -53,18 +56,16 @@ class PiProcessServiceTest {
         assertEquals(NotificationManager.IMPORTANCE_LOW, channel.importance)
         assertNotNull(shadowOf(service).lastForegroundNotification)
         assertFalse(shadowOf(service).isForegroundStopped)
+        assertEquals("Starting Pi", notificationText(service))
 
         harness.ready.value = Result.Success(Unit)
         runCurrent()
+        assertEquals("Pi is idle. Waiting for new work.", notificationText(service))
         advanceTimeBy(BuildConfig.PI_PROCESS_INACTIVITY_TIMEOUT_SECONDS.seconds)
         runCurrent()
         assertTrue(shadowOf(service).isForegroundStopped)
 
         assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(), 0, 1))
-        runCurrent()
-        assertFalse(shadowOf(service).isForegroundStopped)
-
-        advanceTimeBy(BuildConfig.PI_PROCESS_INACTIVITY_TIMEOUT_SECONDS.seconds)
         runCurrent()
         assertTrue(shadowOf(service).isForegroundStopped)
 
@@ -75,7 +76,120 @@ class PiProcessServiceTest {
         )
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
+        assertTrue(shadowOf(service).isForegroundStopped)
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":true}}""").getOrThrow()
+        runCurrent()
         assertFalse(shadowOf(service).isForegroundStopped)
+        assertEquals("Pi is working", notificationText(service))
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertFalse(shadowOf(service).isForegroundStopped)
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":false}}""").getOrThrow()
+        runCurrent()
+        assertEquals("Pi is idle. Waiting for new work.", notificationText(service))
+        advanceTimeBy(5.minutes)
+        runCurrent()
+        assertNull(notificationText(service))
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        verify(exactly = 0) { harness.hostProcess.requestStop() }
+    }
+
+    @Test
+    fun appVisibilityHidesEvenDuringWorkAndBackgroundRestoresCurrentStatus() = withService { harness ->
+        val service = harness.service
+        val server = Messenger(service.onBind(Intent()))
+        val client = captureClient(mutableListOf())
+        sendAttach(server, client, appVisible = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertTrue(shadowOf(service).isForegroundStopped)
+        harness.ready.value = Result.Success(Unit)
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":true}}""").getOrThrow()
+        runCurrent()
+        assertNull(notificationText(service))
+        advanceTimeBy(10.minutes)
+        runCurrent()
+        assertNull(notificationText(service))
+
+        sendAppVisibility(server, client, appVisible = false)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertEquals("Pi is working", notificationText(service))
+        sendAppVisibility(server, client, appVisible = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertNull(notificationText(service))
+        service.onStartCommand(Intent(), 0, 2)
+        assertTrue(shadowOf(service).isForegroundStopped)
+        runCurrent()
+        assertNull(notificationText(service))
+    }
+
+    @Test
+    fun latestVisibilityAfterAttachmentIsAppliedAndOldClientsCannotChangeIt() = withService { harness ->
+        harness.ready.value = Result.Success(Unit)
+        runCurrent()
+        val service = harness.service
+        val server = Messenger(service.onBind(Intent()))
+        val first = captureClient(mutableListOf())
+        sendAttach(server, first, appVisible = true)
+        sendAppVisibility(server, first, appVisible = false)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertEquals("Pi is idle. Waiting for new work.", notificationText(service))
+
+        val next = captureClient(mutableListOf())
+        sendAttach(server, next, appVisible = false)
+        sendAppVisibility(server, first, appVisible = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertEquals("Pi is idle. Waiting for new work.", notificationText(service))
+        assertTrue(harness.written.isEmpty())
+    }
+
+    @Test
+    fun unbindingClearsVisibleStateAndKeepsBackgroundWorkProtected() = withService { harness ->
+        harness.ready.value = Result.Success(Unit)
+        runCurrent()
+        val service = harness.service
+        val server = Messenger(service.onBind(Intent()))
+        sendAttach(server, captureClient(mutableListOf()), appVisible = true)
+        shadowOf(Looper.getMainLooper()).idle()
+        runCurrent()
+        assertNull(notificationText(service))
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":true}}""").getOrThrow()
+        runCurrent()
+        assertNull(notificationText(service))
+
+        assertFalse(service.onUnbind(Intent()))
+        runCurrent()
+        assertEquals("Pi is working", notificationText(service))
+        assertFalse(shadowOf(service).isStoppedBySelf)
+        verify(exactly = 0) { harness.hostProcess.requestStop() }
+    }
+
+    @Test
+    fun idleQueriesAndSnapshotsDoNotPostponeExpiryOrRestoreTheNotification() = withService { harness ->
+        harness.ready.value = Result.Success(Unit)
+        runCurrent()
+        val service = harness.service
+        val server = Messenger(service.onBind(Intent()))
+        advanceTimeBy(4.minutes)
+        runCurrent()
+        sendLine(server, """{"id":"state","type":"get_state","cwd":"/projects/a/chat"}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":false}}""").getOrThrow()
+        runCurrent()
+        advanceTimeBy(1.minutes)
+        runCurrent()
+        assertNull(notificationText(service))
+
+        sendLine(server, """{"id":"close","type":"close_session","cwd":"/projects/a/chat"}""")
+        shadowOf(Looper.getMainLooper()).idle()
+        harness.hostOutput.trySend("""{"type":"message","text":"idle update"}""").getOrThrow()
+        harness.hostOutput.trySend("""{"type":"session","cwd":"/projects/a/chat","data":{"busy":false}}""").getOrThrow()
+        runCurrent()
+        assertNull(notificationText(service))
     }
 
     @Test
@@ -84,7 +198,7 @@ class PiProcessServiceTest {
         val received = mutableListOf<String>()
         val client = captureClient(received)
 
-        assertEquals(Result.Success(Unit), sendAttach(server, client))
+        assertEquals(Result.Success(Unit), sendAttach(server, client, appVisible = false))
         server.send(Message.obtain(null, 999))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
@@ -125,19 +239,21 @@ class PiProcessServiceTest {
                 if (firstSends > 1) throw DeadObjectException()
             }
         }
-        assertEquals(Result.Success(Unit), sendAttach(server, deadClient))
+        assertEquals(Result.Success(Unit), sendAttach(server, deadClient, appVisible = true))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         assertEquals(1, firstSends)
+        assertTrue(shadowOf(harness.service).isForegroundStopped)
 
         harness.hostOutput.trySend("""{"type":"message","text":"drops-dead-client"}""").getOrThrow()
         runCurrent()
         verify(exactly = 0) { harness.hostProcess.requestStop() }
         assertFalse(shadowOf(harness.service).isStoppedBySelf)
+        assertFalse(shadowOf(harness.service).isForegroundStopped)
 
         val reconnected = mutableListOf<String>()
         val nextClient = captureClient(reconnected)
-        assertEquals(Result.Success(Unit), sendAttach(server, nextClient))
+        assertEquals(Result.Success(Unit), sendAttach(server, nextClient, appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         shadowOf(Looper.getMainLooper()).idle()
@@ -156,7 +272,7 @@ class PiProcessServiceTest {
     fun notifiesClientStopsForegroundAndStopsSelfWhenStartupFails() = withService { harness ->
         val server = Messenger(harness.service.onBind(Intent()))
         val received = mutableListOf<String>()
-        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received)))
+        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received), appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
 
@@ -172,7 +288,7 @@ class PiProcessServiceTest {
         assertTrue(shadowOf(harness.service).isForegroundStopped)
 
         val lateMessages = mutableListOf<String>()
-        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(lateMessages)))
+        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(lateMessages), appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         shadowOf(Looper.getMainLooper()).idle()
@@ -186,7 +302,7 @@ class PiProcessServiceTest {
 
         val server = Messenger(harness.service.onBind(Intent()))
         val received = mutableListOf<String>()
-        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received)))
+        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received), appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         shadowOf(Looper.getMainLooper()).idle()
@@ -207,7 +323,7 @@ class PiProcessServiceTest {
 
         val server = Messenger(harness.service.onBind(Intent()))
         val received = mutableListOf<String>()
-        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received)))
+        assertEquals(Result.Success(Unit), sendAttach(server, captureClient(received), appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         shadowOf(Looper.getMainLooper()).idle()
@@ -247,7 +363,7 @@ class PiProcessServiceTest {
 
             val server = Messenger(runningHarness.service.onBind(Intent()))
             val received = mutableListOf<String>()
-            sendAttach(server, captureClient(received))
+            sendAttach(server, captureClient(received), appVisible = false)
             shadowOf(Looper.getMainLooper()).idle()
             runCurrent()
             shadowOf(Looper.getMainLooper()).idle()
@@ -260,6 +376,10 @@ class PiProcessServiceTest {
             runningHarness.destroy()
         }
     }
+
+    private fun notificationText(service: PiProcessService): String? =
+        shadowOf(service.getSystemService(NotificationManager::class.java)).getNotification(1)
+            ?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
     private fun captureClient(received: MutableList<String>): Messenger {
         val assembler = PiLineAssembler()

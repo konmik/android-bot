@@ -8,6 +8,8 @@ import com.zoffl.mybot.app.gateway.pi.PiHostProcess
 import com.zoffl.mybot.app.gateway.pi.PiHostStatusStore
 import com.zoffl.mybot.app.gateway.pi.PiProcessNotificationTracker
 import com.zoffl.mybot.app.gateway.pi.PiProcessService
+import com.zoffl.mybot.app.gateway.pi.PiServiceConnection
+import com.zoffl.mybot.app.MainActivity
 import com.zoffl.mybot.app.util.AppDispatchers
 import io.mockk.mockk
 import org.junit.After
@@ -41,6 +43,7 @@ class AndroidComponentFactoryTest {
         val hostStatus = PiHostStatusStore()
         val tracker = PiProcessNotificationTracker(hostStatus)
         val dispatchers = AppDispatchers()
+        val connection = mockk<PiServiceConnection>(relaxed = true)
         startKoin {
             modules(
                 module {
@@ -52,6 +55,7 @@ class AndroidComponentFactoryTest {
         KoinPlatform.getKoin().declare(hostStatus)
         KoinPlatform.getKoin().declare(tracker)
         KoinPlatform.getKoin().declare(dispatchers)
+        KoinPlatform.getKoin().declare(connection)
 
         val factory = AndroidComponentFactory()
         val loader = javaClass.classLoader!!
@@ -61,5 +65,6 @@ class AndroidComponentFactoryTest {
         assertTrue(firstService is PiProcessService)
         assertNotSame(firstService, secondService)
         assertTrue(factory.instantiateService(loader, PlainTestService::class.java.name, Intent()) is PlainTestService)
+        assertTrue(factory.instantiateActivity(loader, MainActivity::class.java.name, Intent()) is MainActivity)
     }
 }

@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -43,6 +44,7 @@ import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 
 fun sharedModule() = module {
     includes(coroutineModule())
+    singleOf(::AppVisibility)
     singleOf(::AgentStorage)
     singleOf(::AgentInstaller)
     singleOf(::AndroidProcessGroups)

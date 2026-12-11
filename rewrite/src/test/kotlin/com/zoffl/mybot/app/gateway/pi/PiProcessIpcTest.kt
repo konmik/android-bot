@@ -11,6 +11,8 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -61,16 +63,21 @@ class PiProcessIpcTest {
         )
         val reply = Messenger(Handler(Looper.getMainLooper()) { true })
 
-        assertEquals(Result.Success(Unit), sendAttach(target, reply))
+        assertEquals(Result.Success(Unit), sendAttach(target, reply, appVisible = true))
         assertEquals(Result.Success(Unit), sendReady(target))
         assertEquals(Result.Success(Unit), sendUnavailable(target, "Host stopped."))
+        assertEquals(Result.Success(Unit), sendAppVisibility(target, reply, appVisible = false))
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(IPC_MSG_ATTACH, received[0].what)
         assertEquals(reply, received[0].replyTo)
+        assertTrue(received[0].data.getBoolean(IPC_KEY_APP_VISIBLE))
         assertEquals(IPC_MSG_READY, received[1].what)
         assertEquals(IPC_MSG_UNAVAILABLE, received[2].what)
         assertEquals("Host stopped.", received[2].data.getString(IPC_KEY_ERROR))
+        assertEquals(IPC_MSG_APP_VISIBILITY, received[3].what)
+        assertEquals(reply, received[3].replyTo)
+        assertFalse(received[3].data.getBoolean(IPC_KEY_APP_VISIBLE))
 
         val broken = mockk<Messenger> {
             every { send(any()) } throws DeadObjectException()
@@ -78,6 +85,7 @@ class PiProcessIpcTest {
         assertEquals(Result.Failure("Could not send message to the Pi process."), sendLine(broken, "ping"))
         assertEquals(Result.Failure("Could not send message to the Pi process."), sendReady(broken))
         assertEquals(Result.Failure("Could not send message to the Pi process."), sendUnavailable(broken, "err"))
-        assertEquals(Result.Failure("Could not send message to the Pi process."), sendAttach(broken, reply))
+        assertEquals(Result.Failure("Could not send message to the Pi process."), sendAttach(broken, reply, appVisible = true))
+        assertEquals(Result.Failure("Could not send message to the Pi process."), sendAppVisibility(broken, reply, appVisible = true))
     }
 }

@@ -8,16 +8,21 @@ import com.zoffl.mybot.app.util.captureResult
 
 const val IPC_MSG_ATTACH = 1
 const val IPC_MSG_LINE = 2
+const val IPC_MSG_APP_VISIBILITY = 3
 const val IPC_MSG_READY = 10
 const val IPC_MSG_UNAVAILABLE = 11
 const val IPC_KEY_ERROR = "error"
+const val IPC_KEY_APP_VISIBLE = "app_visible"
 private const val KEY_CHUNK = "chunk"
 private const val KEY_FINAL = "final"
 private const val CHUNK_SIZE = 32_768
 private const val SEND_FAILED_ERROR = "Could not send message to the Pi process."
 
-fun sendAttach(messenger: Messenger, replyTo: Messenger): Result<Unit, String> =
-    sendControl(messenger, IPC_MSG_ATTACH, replyTo = replyTo)
+fun sendAttach(messenger: Messenger, replyTo: Messenger, appVisible: Boolean): Result<Unit, String> =
+    sendControl(messenger, IPC_MSG_ATTACH, replyTo = replyTo, appVisible = appVisible)
+
+fun sendAppVisibility(messenger: Messenger, replyTo: Messenger, appVisible: Boolean): Result<Unit, String> =
+    sendControl(messenger, IPC_MSG_APP_VISIBILITY, replyTo = replyTo, appVisible = appVisible)
 
 fun sendReady(messenger: Messenger): Result<Unit, String> =
     sendControl(messenger, IPC_MSG_READY)
@@ -47,10 +52,14 @@ private fun sendControl(
     what: Int,
     error: String? = null,
     replyTo: Messenger? = null,
+    appVisible: Boolean? = null,
 ): Result<Unit, String> = captureResult(SEND_FAILED_ERROR) {
     val frame = Message.obtain(null, what)
     frame.replyTo = replyTo
-    if (error != null) frame.data = Bundle().apply { putString(IPC_KEY_ERROR, error) }
+    frame.data = Bundle().apply {
+        if (error != null) putString(IPC_KEY_ERROR, error)
+        if (appVisible != null) putBoolean(IPC_KEY_APP_VISIBLE, appVisible)
+    }
     messenger.send(frame)
 }
 
