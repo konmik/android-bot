@@ -30,7 +30,10 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.notifications.UserNotifications
+import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -43,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -67,7 +71,7 @@ class NotificationNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val manager = context.getSystemService(NotificationManager::class.java)
-    private val notifications = KoinPlatform.getKoin().get<UserNotifications>()
+    private val router = KoinPlatform.getKoin().get<DeviceCommandRouter>()
     private val tags = mutableListOf<String>()
     private val first = Project("First bot", "first", "first-session")
     private val second = Project("Second bot", "second", "second-session")
@@ -204,17 +208,24 @@ class NotificationNavigationTest {
     }
 
     @Test
-    fun unknownFoldersNamesAndMalformedBotsDoNotPost() {
-        for ((bot, code) in listOf(
-            JsonPrimitive("missing-folder") to "unknown_bot",
-            JsonPrimitive(first.name) to "unknown_bot",
-            JsonPrimitive(" ") to "invalid_argument",
-            JsonPrimitive(3) to "invalid_argument",
-        )) {
-            val id = UUID.randomUUID().toString()
-            val error = notifications.post(id, buildJsonObject { put("title", "Question"); put("body", "Reply?"); put("bot", bot) }).assertFailure()
-            assertEquals(code, error.code)
-            assertTrue(manager.activeNotifications.none { it.tag == "assistant-$id" })
+    fun unknownFoldersNamesAndMalformedBotsDoNotPost() = runBlocking {
+        val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
+        try {
+            for ((bot, code) in listOf(
+                JsonPrimitive("missing-folder") to "unknown_bot",
+                JsonPrimitive(first.name) to "unknown_bot",
+                JsonPrimitive(" ") to "invalid_argument",
+                JsonPrimitive(3) to "invalid_argument",
+            )) {
+                val id = UUID.randomUUID().toString()
+                val error = router.execute(DeviceRequest(id, owner, "notification", buildJsonObject {
+                    put("title", "Question"); put("body", "Reply?"); put("bot", bot)
+                })).assertFailure()
+                assertEquals(code, error.code)
+                assertTrue(manager.activeNotifications.none { it.tag == "assistant-$id" })
+            }
+        } finally {
+            testDeviceControl().unregister(owner).join()
         }
     }
 
@@ -279,17 +290,22 @@ class NotificationNavigationTest {
         compose.runOnIdle { assertEquals(listOf(first.folder), selections) }
     }
 
-    private fun post(bot: String?, cwd: String? = null): Notification {
+    private fun post(bot: String?, cwd: String? = null): Notification = runBlocking {
         val id = UUID.randomUUID().toString()
         val tag = "assistant-$id"
         tags += tag
-        notifications.post(id, buildJsonObject {
-            put("title", "Question")
-            put("body", "Reply?")
-            bot?.let { put("bot", it) }
-        }, cwd).assertSuccess()
+        val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly, cwd)
+        try {
+            router.execute(DeviceRequest(id, owner, "notification", buildJsonObject {
+                put("title", "Question")
+                put("body", "Reply?")
+                bot?.let { put("bot", it) }
+            })).assertSuccess()
+        } finally {
+            testDeviceControl().unregister(owner).join()
+        }
         compose.waitUntil(5000) { manager.activeNotifications.any { it.tag == tag } }
-        return manager.activeNotifications.first { it.tag == tag }.notification
+        manager.activeNotifications.first { it.tag == tag }.notification
     }
 
     private fun saveBots(projects: List<Project>) {

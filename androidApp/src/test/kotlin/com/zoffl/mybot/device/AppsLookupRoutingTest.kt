@@ -10,6 +10,7 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceOwnerContext
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.util.Result
 import io.mockk.Called
@@ -69,17 +70,17 @@ class AppsLookupRoutingTest {
     fun routerAuthenticatesLookupAndLeavesDeviceControlUntouched() = runTest {
         val device = mockk<AndroidDeviceControl>()
         val apps = mockk<HiddenApps>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), device, apps)
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), device, apps)
         val query = buildJsonObject { put("query", "Waterfox") }
         val result = buildJsonObject {}
-        every { device.displayPolicy("owner") } returns Result.Success(DisplayPolicy.VirtualOnly)
+        every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))
         coEvery { apps.lookup("owner", query) } returns Result.Success(result)
 
         assertEquals(result, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertSuccess())
         coVerify(exactly = 1) { apps.lookup("owner", query) }
         coVerify(exactly = 0) { device.execute(any()) }
         val error = DeviceError("invalid_owner", "Conversation closed")
-        every { device.displayPolicy("owner") } returns Result.Failure(error)
+        every { device.ownerContext("owner") } returns Result.Failure(error)
         assertEquals(error, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertFailure())
         coVerify(exactly = 1) { apps.lookup(any(), any()) }
     }

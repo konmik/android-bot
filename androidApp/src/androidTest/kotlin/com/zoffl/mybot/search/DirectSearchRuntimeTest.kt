@@ -74,7 +74,7 @@ class DirectSearchRuntimeTest {
             val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
+            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
             socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
                 AgentInstaller(app, storage), device, AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
