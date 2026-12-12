@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 3 | Join | Project command router and device command router | Merge project command handling into the device command router. | Project command handling is a small stateless adapter with one caller and duplicates validation. |
 | 4 | Split | Agent host gateway | Separate shared process transport from conversation and provider protocols, and move device lease release out of it. | It mixes two protocols and reaches up into stateful device control, splitting lease ownership across two layers. |
 | 5 | Split | Backup settings | Split into a stateless backup file gateway and a stateful backup settings component. | Gateways must not publish state, and this component mixes file access with published state. |
 | 6 | Join | Project backup and settings home view model | Move the backup workflow out of backup gateways into the settings home view model. | Project backup does no direct file or network access and is only called by the settings home view model, which owns its screen orchestration. |

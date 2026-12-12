@@ -15,7 +15,6 @@ import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
@@ -28,8 +27,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -46,7 +43,6 @@ class AgentIdentifierBoundaryTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val dependencies = GlobalContext.get()
-        val commands = dependencies.get<ProjectCommands>()
         val projects = dependencies.get<ProjectManager>()
         val repository = dependencies.get<StoredProjectRepository>()
         val storage = dependencies.get<AgentStorage>()
@@ -65,10 +61,7 @@ class AgentIdentifierBoundaryTest {
         }
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         testDeviceSocketServer().status().assertSuccess()
-        commands.command(buildJsonObject {
-            put("operation", "create"); put("name", title); put("folder", folder)
-        }).assertSuccess()
-        val project = projects.state.value.projects.single { it.folder == folder }
+        val project = projects.createUnselected(title, folder).assertSuccess()
         var owner: String? = null
 
         try {

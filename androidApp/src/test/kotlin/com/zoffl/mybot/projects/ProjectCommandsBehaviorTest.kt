@@ -53,9 +53,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.service.projects.ProjectCommands
+import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectManager
@@ -119,9 +121,9 @@ class ProjectCommandsBehaviorTest {
     fun commandsCreateListAndDeleteProjectsWithoutOpeningTheirChat() = runTest {
         Fixture(testScheduler).use { fixture ->
             runCurrent()
-            val created = fixture.commands.command(buildJsonObject {
+            val created = fixture.projectCommand(buildJsonObject {
                 put("operation", "create"); put("name", " Notes "); put("folder", " notes ")
-            }).assertSuccess().getValue("project").jsonObject
+            }).assertSuccess().jsonObject.getValue("project").jsonObject
             val id = created.getValue("id").jsonPrimitive.content
             assertEquals("Notes", created.getValue("name").jsonPrimitive.content)
             assertEquals("notes", created.getValue("folder").jsonPrimitive.content)
@@ -152,7 +154,7 @@ class ProjectCommandsBehaviorTest {
                 JsonArray(emptyList()), JsonObject(emptyMap()))
             for (value in invalid) {
                 for ((operation, field) in listOf("create" to "name", "create" to "folder", "delete" to "id")) {
-                    val result = fixture.commands.command(buildJsonObject {
+                    val result = fixture.projectCommand(buildJsonObject {
                         put("operation", operation)
                         if (operation == "create") {
                             if (field != "name") put("name", "Notes")
@@ -162,7 +164,7 @@ class ProjectCommandsBehaviorTest {
                     }).assertFailure()
                     assertEquals("invalid_arguments", result.code)
                 }
-                val result = fixture.commands.command(buildJsonObject {
+                val result = fixture.projectCommand(buildJsonObject {
                     if (value != null) put("operation", value)
                 }).assertFailure()
                 assertEquals("invalid_arguments", result.code)
@@ -181,7 +183,7 @@ class ProjectCommandsBehaviorTest {
             for (args in listOf(buildJsonObject { put("operation", "rename") },
                 buildJsonObject { put("operation", "delete"); put("id", "missing-project") },
                 buildJsonObject { put("operation", "delete"); put("id", project.name) })) {
-                assertEquals("invalid_arguments", fixture.commands.command(args).assertFailure().code)
+                assertEquals("invalid_arguments", fixture.projectCommand(args).assertFailure().code)
             }
             assertEquals(listOf(project), fixture.repository.state.value.projects)
             assertTrue(marker.isFile)
@@ -195,7 +197,7 @@ class ProjectCommandsBehaviorTest {
             runCurrent()
             val existing = fixture.repository.create("Notes", "notes").assertSuccess()
             for ((name, folder) in listOf("" to "empty-name", "Unsafe" to "../outside", "Again" to "notes")) {
-                assertEquals("invalid_arguments", fixture.commands.command(buildJsonObject {
+                assertEquals("invalid_arguments", fixture.projectCommand(buildJsonObject {
                     put("operation", "create"); put("name", name); put("folder", folder)
                 }).assertFailure().code)
             }
@@ -300,7 +302,8 @@ class ProjectCommandsBehaviorTest {
         val repository: StoredProjectRepository
         val sessions: ProjectChats
         val manager: ProjectManager
-        val commands: ProjectCommands
+        private val router: DeviceCommandRouter
+        private val owner: String
         val cancelledDirectories = mutableListOf<String>()
         var cancelFailure: String? = null
 
@@ -315,14 +318,18 @@ class ProjectCommandsBehaviorTest {
                 cancelledDirectories.add(cwd)
                 cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
             } })
-            commands = ProjectCommands(manager)
+            owner = device.register(DisplayPolicy.VirtualOnly)
+            router = DeviceCommandRouter(mockk(), mockk(), store, manager, mockk(), device, mockk())
         }
 
+        suspend fun projectCommand(arguments: JsonObject) =
+            router.execute(DeviceRequest("project-command", owner, "projects", arguments))
+
         suspend fun command(operation: String, vararg arguments: Pair<String, JsonElement>): JsonObject =
-            commands.command(buildJsonObject {
+            projectCommand(buildJsonObject {
                 put("operation", operation)
                 arguments.forEach { (key, value) -> put(key, value) }
-            }).assertSuccess()
+            }).assertSuccess().jsonObject
 
         fun marker(project: Project) = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
 

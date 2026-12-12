@@ -24,7 +24,6 @@ import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.projects.ProjectManager
-import com.zoffl.mybot.service.projects.ProjectCommands
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.gateway.settings.BackupSettings
@@ -69,7 +68,6 @@ fun sharedModule() = module {
     singleOf(::ProjectChats)
     singleOf(::ProjectManager)
     singleOf(::CreateProject)
-    singleOf(::ProjectCommands)
     singleOf(::ProjectBackup)
     singleOf(::AndroidScheduleAlarms)
     singleOf(::ScheduleTasks)
