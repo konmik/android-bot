@@ -1,7 +1,7 @@
 package com.zoffl.mybot.service.device
 
-import android.content.Context
 import android.util.Log
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -12,7 +12,6 @@ import android.net.LocalSocketAddress
 import android.os.Process
 import android.system.Os
 import java.io.ByteArrayOutputStream
-import java.io.File
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
@@ -30,30 +29,34 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DeviceResponse
 
-class DeviceSocketServer(private val ioDispatcher: CoroutineDispatcher) {
+class DeviceSocketServer(
+    private val storage: AgentStorage,
+    private val router: DeviceCommandRouter,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
     private val json = Json { explicitNulls = false }
-    @Volatile private var startup: Result<File, String> = Result.Failure("Device control has not started.")
+    @Volatile private var startup: Result<Unit, String> = Result.Failure("Device control has not started.")
 
-    fun directory(): Result<File, String> = startup
+    fun status(): Result<Unit, String> = startup
 
     @Synchronized
-    fun start(context: Context, router: DeviceCommandRouter): Result<File, String> {
-        val result = bind(context, router)
+    fun start(): Result<Unit, String> {
+        val result = bind()
         startup = result
         return result
     }
 
-    private fun bind(context: Context, router: DeviceCommandRouter): Result<File, String> {
-        val directory = File(context.filesDir, "device-control")
+    private fun bind(): Result<Unit, String> {
+        val directory = storage.deviceControl
         if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not create the device control socket directory.")
         try {
             Os.chmod(directory.absolutePath, 448)
             if (listener == null) {
-                val path = File(directory, "control.sock")
+                val path = storage.deviceControlSocket
                 if (path.exists() && !path.delete()) return Result.Failure("Could not replace the device control socket.")
                 val socket = LocalSocket()
                 var bound = false
@@ -64,18 +67,18 @@ class DeviceSocketServer(private val ioDispatcher: CoroutineDispatcher) {
                     boundSocket = socket
                     listener = server
                     bound = true
-                    scope.launch { accept(server, router) }
+                    scope.launch { accept(server) }
                 } finally {
                     if (!bound) captureResult("Could not close device socket.") { socket.close() }.handleFailure { Log.w("DeviceSocketServer", it) }
                 }
             }
-            return Result.Success(directory)
+            return Result.Success(Unit)
         } catch (error: Exception) {
             return Result.Failure(error.message ?: "Could not start the device control socket.")
         }
     }
 
-    private fun accept(server: LocalServerSocket, router: DeviceCommandRouter) {
+    private fun accept(server: LocalServerSocket) {
         while (true) {
             val socket = try { server.accept() } catch (_: Exception) { return }
             if (clients.incrementAndGet() > 32) {
@@ -84,12 +87,12 @@ class DeviceSocketServer(private val ioDispatcher: CoroutineDispatcher) {
                 continue
             }
             scope.launch {
-                try { serve(socket, router) } finally { clients.decrementAndGet(); socket.close() }
+                try { serve(socket) } finally { clients.decrementAndGet(); socket.close() }
             }
         }
     }
 
-    private suspend fun serve(socket: LocalSocket, router: DeviceCommandRouter) = coroutineScope {
+    private suspend fun serve(socket: LocalSocket) = coroutineScope {
         if (socket.peerCredentials.uid != Process.myUid()) return@coroutineScope
         var id = ""
         try {

@@ -98,7 +98,7 @@ class AdbDeviceControlTest {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceSocketServer().directory().assertSuccess()
+            testDeviceSocketServer().status().assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, automation).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }

@@ -15,6 +15,7 @@ import android.content.ContextWrapper
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.system.Os
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import java.io.IOException
@@ -61,9 +62,15 @@ class DeviceSocketStartupBoundaryTest {
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Test
+    fun reportsNotStartedBeforeStart() = withServer { server, _ ->
+        assertEquals("Device control has not started.", server.status().assertFailure())
+    }
+
+    @Test
     fun anExistingFileCannotBecomeTheSocketDirectory() = withServer { server, context ->
         File(context.filesDir, "device-control").writeText("owned file")
-        assertEquals("Could not create the device control socket directory.", server.start(context, mockk()).assertFailure())
+        assertEquals("Could not create the device control socket directory.", server.start().assertFailure())
+        assertEquals("Could not create the device control socket directory.", server.status().assertFailure())
         assertTrue(app.boundPaths.isEmpty())
     }
 
@@ -71,7 +78,7 @@ class DeviceSocketStartupBoundaryTest {
     fun aNonemptyDirectoryCannotBeReplacedWithTheSocket() = withServer { server, context ->
         val directory = File(context.filesDir, "device-control/control.sock").apply { mkdirs() }
         File(directory, "owned").writeText("preserve")
-        assertEquals("Could not replace the device control socket.", server.start(context, mockk()).assertFailure())
+        assertEquals("Could not replace the device control socket.", server.start().assertFailure())
         assertEquals("preserve", File(directory, "owned").readText())
         assertTrue(app.boundPaths.isEmpty())
     }
@@ -80,7 +87,7 @@ class DeviceSocketStartupBoundaryTest {
     fun aNativeBindingFailureClosesTheAttemptAndAllowsAnotherAttempt() = withServer { server, context ->
         for (message in listOf("Address already in use", null)) {
             app.bindFailure = IOException(message)
-            assertEquals(message ?: "Could not start the device control socket.", server.start(context, mockk()).assertFailure())
+            assertEquals(message ?: "Could not start the device control socket.", server.start().assertFailure())
         }
         assertEquals(2, app.closed)
         assertEquals(listOf(File(context.filesDir, "device-control/control.sock").absolutePath,
@@ -91,15 +98,15 @@ class DeviceSocketStartupBoundaryTest {
     fun anOldSocketPathIsRemovedBeforeBindingAnotherListener() = withServer { server, context ->
         val directory = File(context.filesDir, "device-control").apply { mkdirs() }
         val socket = File(directory, "control.sock").apply { writeText("stale socket path") }
-        assertEquals("Address already in use", server.start(context, mockk()).assertFailure())
+        assertEquals("Address already in use", server.start().assertFailure())
         assertEquals(false, socket.exists())
         assertEquals(1, app.closed)
     }
 
     @Test
-    fun socketCloseFailureDoesNotReplaceTheOriginalBindingError() = withServer { server, context ->
+    fun socketCloseFailureDoesNotReplaceTheOriginalBindingError() = withServer { server, _ ->
         app.closeFailure = IOException("Close failed")
-        assertEquals("Address already in use", server.start(context, mockk()).assertFailure())
+        assertEquals("Address already in use", server.start().assertFailure())
         assertEquals(1, app.closed)
     }
 
@@ -109,7 +116,7 @@ class DeviceSocketStartupBoundaryTest {
             every { filesDir } returns root
         }
         val dispatcher = StandardTestDispatcher()
-        try { block(DeviceSocketServer(dispatcher), context) }
+        try { block(DeviceSocketServer(AgentStorage(context), mockk(), dispatcher), context) }
         finally { check(root.deleteRecursively()) }
     }
 

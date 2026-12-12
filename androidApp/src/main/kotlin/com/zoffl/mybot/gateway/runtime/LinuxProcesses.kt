@@ -2,7 +2,6 @@ package com.zoffl.mybot.gateway.runtime
 
 import android.app.Application
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -20,7 +19,6 @@ class LinuxProcesses(
     private val storage: AgentStorage,
     private val installer: AgentInstaller,
     private val device: AndroidDeviceControl,
-    private val socket: DeviceSocketServer,
     private val groups: AndroidProcessGroups,
     private val ioDispatcher: CoroutineDispatcher,
 ) : LinuxProcessIO by groups {
@@ -61,7 +59,10 @@ class LinuxProcesses(
                     "-b", "/dev", "-b", "/proc", "-b", "/sys")
                 args += listOf("-b", "/:/$HOST_MOUNT_DIRECTORY", "-b", "${storage.workspace}:/workspace", "-b", "${storage.projects}:/projects",
                     "-b", "${storage.home}:/root", "-b", "${storage.temporary}:/tmp", "-b", "${storage.sessions}:/sessions")
-                val bridge = socket.directory().getOrElse { return@withContext Result.Failure(it) }
+                val bridge = storage.deviceControl
+                if (!bridge.isDirectory || !storage.deviceControlSocket.exists() || storage.deviceControlSocket.isDirectory) {
+                    return@withContext Result.Failure("Device control has not started.")
+                }
                 args += listOf("-b", "${bridge.absolutePath}:/device-control")
                 environment["PHONE_SOCKET"] = "/device-control/control.sock"
                 if (program is Program.Shell) {

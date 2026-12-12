@@ -74,10 +74,10 @@ class DirectSearchRuntimeTest {
             val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(Dispatchers.IO)
-            socket.start(app, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), device, mockk())).assertSuccess()
+            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
+            socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
-                AgentInstaller(app, storage), device, socket, AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+                AgentInstaller(app, storage), device, AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"

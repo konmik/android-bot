@@ -26,7 +26,7 @@ class AgentTimezoneRuntimeTest {
         val original = TimeZone.getDefault()
         val root = installer.prepare().assertSuccess()
         val utc = File(root, "usr/share/zoneinfo/Etc/UTC").readBytes()
-        testDeviceSocketServer().directory().assertSuccess()
+        testDeviceSocketServer().status().assertSuccess()
         try {
             for ((zone, expected) in listOf(
                 "Asia/Kathmandu" to "Asia/Kathmandu\n+0545\n+0545\n-345",

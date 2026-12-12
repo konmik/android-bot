@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 1 | Split | Device socket server | Move the socket folder path out of the socket server service so Linux processes do not depend on a service root. | Gateways must not depend on services, and the current setup hides a dependency cycle through scheduled shell tasks. |
 | 2 | Split | User notifications gateway | Move command parsing and project lookup into the device command router, leaving only Android notification posting. | A gateway should own one external capability, not command routing or project lookup. |
 | 3 | Join | Project command router and device command router | Merge project command handling into the device command router. | Project command handling is a small stateless adapter with one caller and duplicates validation. |
 | 4 | Split | Agent host gateway | Separate shared process transport from conversation and provider protocols, and move device lease release out of it. | It mixes two protocols and reaches up into stateful device control, splitting lease ownership across two layers. |

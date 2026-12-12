@@ -10,6 +10,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.gateway.backup.ProjectBackup
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -92,6 +94,8 @@ class ViewModelGraphTest {
                 information.state.value.appVersion)
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
             assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
+            assertSame(koin.get<DeviceSocketServer>(), koin.get<DeviceSocketServer>())
+            assertSame(koin.get<LinuxProcesses>(), koin.get<LinuxProcesses>())
         }
     }
 

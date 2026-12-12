@@ -5,9 +5,9 @@ import android.util.Log
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.util.handleFailure
 
-class DeviceRuntime(application: Application, server: DeviceSocketServer, router: DeviceCommandRouter, setup: AndroidAdbSetup) {
+class DeviceRuntime(application: Application, server: DeviceSocketServer, setup: AndroidAdbSetup) {
     init {
         setup.start(application)
-        server.start(application, router).handleFailure { Log.w("DeviceRuntime", it) }
+        server.start().handleFailure { Log.w("DeviceRuntime", it) }
     }
 }

@@ -28,7 +28,7 @@ suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: AgentWorkerId): 
 fun linuxProcesses(app: Application): LinuxProcesses {
     val storage = AgentStorage(app)
     return LinuxProcesses(app, storage, AgentInstaller(app, storage),
-        GlobalContext.get().get(), GlobalContext.get().get(), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+        GlobalContext.get().get(), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
 }
 
 suspend fun runGuestCommand(processes: LinuxProcesses, cwd: String, owner: String, command: String, timeout: Long): String =

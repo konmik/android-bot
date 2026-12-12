@@ -64,7 +64,7 @@ class AgentIdentifierBoundaryTest {
                 .filterIsInstance<MainActivity>().forEach(initialActivities::add)
         }
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
-        testDeviceSocketServer().directory().assertSuccess()
+        testDeviceSocketServer().status().assertSuccess()
         commands.command(buildJsonObject {
             put("operation", "create"); put("name", title); put("folder", folder)
         }).assertSuccess()
