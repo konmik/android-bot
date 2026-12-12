@@ -34,7 +34,8 @@ import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionMessage
@@ -530,8 +531,8 @@ class SessionServiceRecoveryTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val app = RuntimeEnvironment.getApplication()
         val storage = AgentStorage(app)
-        val workers = mutableMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
-        val owners = mutableMapOf<AgentWorkerId, String>()
+        val workers = mutableMapOf<AgentSessionId, Channel<Result<SessionEvent, String>>>()
+        val owners = mutableMapOf<AgentSessionId, String>()
         val device = DeviceTestOwners(dispatcher).deviceControl
         val history = SessionResponseData(
             messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", text = "Saved response")), id = "saved")),
@@ -542,18 +543,18 @@ class SessionServiceRecoveryTest {
         val host = mockk<AgentHostGateway> {
             coEvery { retain() } returns Result.Success("service")
             every { release(any()) } returns Unit
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
-                val id = AgentWorkerId("worker-${workers.size}")
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                val id = AgentSessionId("worker-${workers.size}")
                 val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
                 workers[id] = events
                 owners[id] = thirdArg()
                 check(events.trySend(Result.Success(SessionEvent(type = "snapshot", data = history))).isSuccess)
                 Result.Success(id)
             }
-            every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().encodeSessionFrames() }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
             coEvery { awaitClosed(any()) } coAnswers {
-                owners.remove(firstArg<AgentWorkerId>())?.let { device.unregister(it).join() }
+                owners.remove(firstArg<AgentSessionId>())
                 Result.Success(Unit)
             }
         }

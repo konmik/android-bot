@@ -1,6 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 
-import com.zoffl.mybot.gateway.runtime.SessionWorkerClosure
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -36,7 +36,8 @@ class ConversationDeviceLease(
     location: SessionLocation,
     dispatcher: CoroutineDispatcher,
 ) {
-    private val owner = deviceControl.register(location.origin.displayPolicy, location.cwd)
+    private val displayPolicy: DisplayPolicy = location.origin.displayPolicy
+    private val owner = deviceControl.register(displayPolicy, location.cwd)
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
     private var closure: Result<Unit, String>? = null
@@ -61,14 +62,12 @@ class ConversationDeviceLease(
         }
     }
 
-    suspend fun close(worker: SessionWorkerClosure): Result<Unit, String> = withContext(NonCancellable) {
+    suspend fun close(sessionResult: Result<Unit, String>): Result<Unit, String> = withContext(NonCancellable) {
         gate.withLock {
             closure?.let { return@withLock it }
             phase.value = ConversationDeviceLeasePhase.Closing
-            val result = when (worker) {
-                SessionWorkerClosure.NotOpened -> captureResult("Could not release device control.") { deviceControl.unregister(owner).join() }
-                is SessionWorkerClosure.Closed -> worker.result
-            }
+            val released = captureResult("Could not release device control.") { deviceControl.unregister(owner).join() }
+            val result = if (sessionResult is Result.Failure) sessionResult else released
             closure = result
             phase.value = ConversationDeviceLeasePhase.Closed
             state.first { it.phase == ConversationDeviceLeasePhase.Closed }
@@ -77,6 +76,8 @@ class ConversationDeviceLease(
         }
     }
 
-    fun workerOwner(): Result<String, String> = if (phase.value == ConversationDeviceLeasePhase.Closing || phase.value == ConversationDeviceLeasePhase.Closed)
+    fun displayPolicy(): DisplayPolicy = displayPolicy
+
+    fun sessionOwner(): Result<String, String> = if (phase.value == ConversationDeviceLeasePhase.Closing || phase.value == ConversationDeviceLeasePhase.Closed)
         Result.Failure("Device control is closed.") else Result.Success(owner)
 }

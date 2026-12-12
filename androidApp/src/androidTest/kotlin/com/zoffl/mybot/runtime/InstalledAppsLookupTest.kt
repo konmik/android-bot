@@ -82,7 +82,7 @@ class InstalledAppsLookupTest {
                 }, { projectTrusted: true });
                 const phone = createPhoneExtension({ Type, defineExtension, defineTool, hook, GenerationTask,
                   request, displayPolicy: 'VirtualOnly' });
-                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, thinking, extensions: [phone] });
+                const durable = await openConversation({ cwd: '/workspace', sessionDir: process.env.PI_CODING_AGENT_DIR, settings, modelRuntime: models, thinking, extensions: [phone] });
                 const commands = new ConversationCommands(durable, new SessionImages(process.env.PI_CODING_AGENT_DIR), models,
                   () => {}, error => { throw error; }, thinking);
                 let apps;

@@ -1,12 +1,11 @@
 import { test, mock } from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { registerHooks } from "node:module";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { settingsWorker } from "../../scripts/runtime/environment/settings.mjs";
+import { createSettingsSession } from "../../scripts/runtime/environment/settings.mjs";
 
 function deferred() {
   let resolve;
@@ -92,8 +91,6 @@ async function fixture() {
     },
   });
   const api = await import("@earendil-works/pi-coding-agent");
-  const input = new EventEmitter();
-  input.resume = () => {};
   const events = [];
   const waiters = new Set();
   const waitFor = read => new Promise(resolve => {
@@ -106,11 +103,12 @@ async function fixture() {
     waiters.add(check);
     check();
   });
+  let session;
   try {
-    await settingsWorker(input, (event, redact) => {
+    session = await createSettingsSession((event, redact) => {
       events.push(redact ? JSON.parse(redact(event)) : event);
       for (const check of waiters) check();
-    }, { ...api, thinking: state.thinking });
+    }, { ...api, cwd: "/workspace", thinking: state.thinking });
   } catch (error) {
     hook.deregister();
     if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
@@ -119,19 +117,18 @@ async function fixture() {
     await rm(directory, { recursive: true, force: true });
     throw error;
   }
-  input.emit("line", JSON.stringify({ type: "initialize", cwd: "/workspace" }));
   let sequence = 0;
   const command = (type, fields = {}) => {
     const id = fields.id ?? String(++sequence);
-    input.emit("line", JSON.stringify({ type, id, ...fields }));
+    void session.command({ type, id, ...fields });
     return waitFor(() => events.find(event => event.type === "response" && event.id === id));
   };
   return {
     state, events, command, waitFor,
-    dispatch(type, fields = {}) { input.emit("line", JSON.stringify({ type, ...fields })); },
+    dispatch(type, fields = {}) { void session.command({ type, ...fields }); },
     async close() {
       try {
-        await command("cancel_refresh");
+        await session.close();
       } finally {
         hook.deregister();
         if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;

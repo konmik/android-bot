@@ -56,7 +56,7 @@ function promptExtension(loader) {
   });
 }
 
-export async function openConversation({ cwd, settings, modelRuntime, thinking, extensions, onReport }) {
+export async function openConversation({ cwd, sessionDir, shellEnv, settings, modelRuntime, thinking, extensions, onReport }) {
   function agentConfiguration(selected) {
     return {
       ...(selected ? { model: { provider: selected.provider, modelId: selected.id } } : {}),
@@ -83,12 +83,12 @@ export async function openConversation({ cwd, settings, modelRuntime, thinking, 
   }
 
   const context = BACKGROUND_CONTEXT;
-  const root = join(process.env.PI_CODING_AGENT_DIR, "experimental", "durable-sessions", createHash("sha256").update(cwd).digest("hex").slice(0, 24));
+  const root = join(sessionDir, "experimental", "durable-sessions", createHash("sha256").update(cwd).digest("hex").slice(0, 24));
   await mkdir(root, { recursive: true });
   const existing = (await readdir(root, { withFileTypes: true })).filter(entry => entry.isDirectory() && /^\d{13}-[0-9a-f-]{36}$/.test(entry.name)).map(entry => entry.name).sort();
   const directory = join(root, existing.at(-1) ?? `${Date.now()}-${randomUUID()}`);
   await mkdir(directory, { recursive: true });
-  const loader = new DefaultResourceLoader({ cwd, agentDir: process.env.PI_CODING_AGENT_DIR, settingsManager: settings, noExtensions: true });
+  const loader = new DefaultResourceLoader({ cwd, agentDir: sessionDir, settingsManager: settings, noExtensions: true });
   await loader.reload();
   const registry = createRegistry();
   const installed = [CodingTools, promptExtension(loader), subagentExtension(), ...extensions];
@@ -102,7 +102,7 @@ export async function openConversation({ cwd, settings, modelRuntime, thinking, 
       models: modelRuntime, registry, onReport,
       env: ({ cwd: current }) => {
         const directory = current ?? cwd;
-        if (!environments.has(directory)) environments.set(directory, new NodeExecutionEnv({ cwd: directory }));
+        if (!environments.has(directory)) environments.set(directory, new NodeExecutionEnv({ cwd: directory, shellEnv }));
         return environments.get(directory);
       },
       settings: {

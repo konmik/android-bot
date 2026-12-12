@@ -1,9 +1,15 @@
 package com.zoffl.mybot.gateway.settings
 
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.primitive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -112,4 +118,23 @@ fun encodeProviderCommand(command: ProviderCommand): JsonObject = when (command)
         put("promptId", command.promptId)
         put("value", command.answer)
     }
+}
+
+class ProviderHostGateway(private val host: AgentHostGateway) {
+    suspend fun open(id: String, cwd: String, owner: String, displayPolicy: DisplayPolicy): Result<AgentSessionId, String> =
+        host.open(id, cwd, owner, displayPolicy, settings = true)
+
+    fun send(id: AgentSessionId, command: ProviderCommand): Result<Unit, String> =
+        host.send(id, encodeProviderCommand(command))
+
+    fun events(id: AgentSessionId): Flow<Result<ProviderEvent, String>> = host.events(id).mapNotNull { frame ->
+        when (val result = frame.flatMap(::decodeProviderEvent)) {
+            is Result.Failure -> result
+            is Result.Success -> result.value?.let { Result.Success(it) }
+        }
+    }
+
+    fun close(id: AgentSessionId) = host.close(id)
+
+    suspend fun awaitClosed(id: AgentSessionId): Result<Unit, String> = host.awaitClosed(id)
 }

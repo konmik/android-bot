@@ -59,7 +59,7 @@ async function main() {
   mkdirSync(output, { recursive: true });
     const result = await build({
       absWorkingDir: project,
-      entryPoints: ["host.mjs", "settings-worker.mjs", "worker.mjs"].map(name => join(project, "scripts/runtime/environment", name)),
+      entryPoints: [join(project, "scripts/runtime/environment/host.mjs")],
       outdir: output,
       outExtension: { ".js": ".mjs" },
       entryNames: "[name]",
@@ -110,7 +110,7 @@ async function main() {
       if (contents.includes("source-resolver") || /new URL\(\s*(["'])[^"']+\.ts\1/.test(contents)) throw new Error("Runtime bundle retains a TypeScript loader or worker: " + path);
     }
   writeFileSync(join(output, "bundles.json"), JSON.stringify({ packages: packages.map(entry => ({ name: entry.metadata.name, directory: entry.guest })), build: result.metafile }));
-  console.log("Prepared host, settings and conversation JavaScript bundles.");
+  console.log("Prepared host JavaScript bundle.");
 }
 
 await main();

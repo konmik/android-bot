@@ -150,7 +150,7 @@ class ClearDefaultModelTest {
         const saved = SettingsManager.create(directory, directory, { projectTrusted: true });
         await setDefaultModel(saved, models, { provider: 'fixture', modelId: 'original' }, thinking);
         const settings = SettingsManager.create(directory, directory, { projectTrusted: true });
-        const durable = await openConversation({ cwd: directory, settings, modelRuntime: models, thinking, extensions: [] });
+        const durable = await openConversation({ cwd: directory, sessionDir: directory, settings, modelRuntime: models, thinking, extensions: [] });
         const events = [];
         const commands = new ConversationCommands(durable, new SessionImages(directory), models, event => events.push(event), error => { throw error; }, thinking);
         const input = createInterface({ input: process.stdin, crlfDelay: Infinity });

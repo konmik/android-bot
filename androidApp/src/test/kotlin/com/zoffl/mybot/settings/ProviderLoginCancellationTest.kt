@@ -3,13 +3,13 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.gateway.settings.encodeProviderCommand
 import kotlinx.coroutines.flow.receiveAsFlow
 import com.zoffl.mybot.fixtures.decodeProviderFrames
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import io.mockk.*
 import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.Closeable
@@ -138,16 +138,14 @@ class ProviderLoginCancellationTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                val owner = thirdArg<String>()
-                val worker = AgentWorkerId("provider")
-                every { providerEvents(worker) } returns events.receiveAsFlow().decodeProviderFrames()
-                every { sendProvider(worker, any()) } answers {
+            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                val worker = AgentSessionId("provider")
+                every { events(worker) } returns events.receiveAsFlow().decodeProviderFrames()
+                every { send(worker, any()) } answers {
                     check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
                     Result.Success(Unit)
                 }
                 every { close(worker) } answers {
-                    deviceControl.unregister(owner)
                     events.close()
                     Unit
                 }

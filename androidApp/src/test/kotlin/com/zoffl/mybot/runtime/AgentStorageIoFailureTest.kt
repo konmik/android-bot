@@ -32,11 +32,11 @@ class AgentStorageIoFailureTest {
         val sessionId = UUID.randomUUID().toString()
         check(storage.projects.mkdirs())
         workspace.writeText("workspace blocker")
-        storage.prepareWorker(sessionId, File("notes")).assertFailure()
+        storage.prepareSession(sessionId, File("notes")).assertFailure()
         assertFalse(File(storage.sessions, sessionId).exists())
 
         check(workspace.delete())
-        storage.prepareWorker(sessionId, File("notes")).assertSuccess()
+        storage.prepareSession(sessionId, File("notes")).assertSuccess()
         assertTrue(workspace.isDirectory)
         assertTrue(File(storage.sessions, sessionId).isDirectory)
     }

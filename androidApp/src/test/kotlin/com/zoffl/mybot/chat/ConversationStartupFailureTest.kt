@@ -37,7 +37,7 @@ class ConversationStartupFailureTest {
             val session = conversationSession(deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
 val registered = arg<String>(2)
 owner = registered
                 throw IllegalStateException(message)
@@ -63,7 +63,7 @@ owner = registered
         val session = conversationSession(deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
 val registered = arg<String>(2)
 owner = registered
             released.await()
@@ -93,7 +93,7 @@ owner = registered
             val session = conversationSession(deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
 val registered = arg<String>(2)
 owner.complete(registered)
                 if (cancelled) throw CancellationException("factory cancelled")

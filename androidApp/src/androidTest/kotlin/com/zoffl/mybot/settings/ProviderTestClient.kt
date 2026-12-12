@@ -19,7 +19,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import java.io.Closeable
@@ -29,7 +29,7 @@ class ProviderTestClient(
     waitForIdle: suspend (Long) -> Unit = { delay(it) },
     deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
-    host: AgentHostGateway,
+    host: ProviderHostGateway,
 ) : Closeable {
     private val catalogs = ProviderCatalogRepository()
     val worker = ProviderWorker(catalogs, deviceControl, ioDispatcher, host, mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = waitForIdle; wait(900_000) } },

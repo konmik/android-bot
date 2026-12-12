@@ -4,7 +4,7 @@ import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -230,25 +230,24 @@ class ProjectSessionRegistryTest {
 
     private fun registry(
         scheduler: TestCoroutineScheduler,
-        closeWorker: suspend (AgentWorkerId) -> Result<Unit, String> = { Result.Success(Unit) },
+        closeWorker: suspend (AgentSessionId) -> Result<Unit, String> = { Result.Success(Unit) },
     ): ProjectSessionRegistry {
         val dispatcher = StandardTestDispatcher(scheduler)
         val device = DeviceTestOwners(dispatcher).deviceControl
-        val owners = mutableMapOf<AgentWorkerId, String>()
+        val owners = mutableMapOf<AgentSessionId, String>()
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
-                val worker = AgentWorkerId(firstArg())
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                val worker = AgentSessionId(firstArg())
                 owners[worker] = thirdArg()
                 Result.Success(worker)
             }
-            every { sendConversation(any(), any()) } returns Result.Success(Unit)
-            every { conversationEvents(any()) } returns flow { awaitCancellation() }
+            every { send(any(), any()) } returns Result.Success(Unit)
+            every { events(any()) } returns flow { awaitCancellation() }
             every { close(any()) } just Runs
             coEvery { awaitClosed(any()) } coAnswers {
-                val worker = firstArg<AgentWorkerId>()
-                val result = closeWorker(worker)
-                owners.remove(worker)?.let { device.unregister(it).join() }
-                result
+                val worker = firstArg<AgentSessionId>()
+                owners.remove(worker)
+                closeWorker(worker)
             }
         }
         return ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())

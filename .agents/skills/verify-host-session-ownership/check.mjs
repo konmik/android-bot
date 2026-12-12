@@ -13,35 +13,6 @@ const sessionIds = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-
 const maxStarts = 2;
 let active;
 
-class Worker extends EventEmitter {
-  constructor(url, options) {
-    super();
-    this.id = active.workers.length;
-    this.session = sessionIds.indexOf(options.env.PI_CODING_AGENT_DIR.slice("/sessions/".length));
-    assert.ok(this.session >= 0, "Review changed worker session directory.");
-    this.live = true;
-    this.startedAfterShutdown = active.closed;
-    this.ended = false;
-    this.terminated = false;
-    this.commandsAfterClose = false;
-    this.closeRequests = 0;
-    this.stdout = new EventEmitter();
-    this.stderr = new EventEmitter();
-    this.stdin = new EventEmitter();
-    this.stdin.write = () => {
-      if (this.ended) this.commandsAfterClose = true;
-      return true;
-    };
-    this.stdin.end = () => { this.ended = true; this.closeRequests++; };
-    active.workers.push(this);
-  }
-
-  terminate() {
-    this.terminated = true;
-    return Promise.resolve(0);
-  }
-}
-
 class SessionMap extends Map {
   constructor(...args) {
     super(...args);
@@ -53,20 +24,12 @@ const context = createContext({
   URL,
   Map: SessionMap,
   process: { env: {}, argv: [], on() {} },
-  setTimeout(callback, delay) {
-    assert.equal(delay, 5000);
-    const timer = { callback, pending: true };
-    active.timers.push(timer);
-    return timer;
-  },
-  clearTimeout(timer) { if (timer) timer.pending = false; },
 });
 
 const imports = {
-  "node:worker_threads": { Worker },
   "node:readline": {
     createInterface({ input }) {
-      if (input !== active.input) return input;
+      assert.equal(input, active.input);
       const lines = new EventEmitter();
       lines.close = () => {
         if (active.closed) return;
@@ -78,6 +41,7 @@ const imports = {
     },
   },
   "node:url": { pathToFileURL },
+  "./redact.mjs": { redact: value => JSON.stringify(value) },
 };
 
 const module = new SourceTextModule(source, {
@@ -94,23 +58,56 @@ await module.link(specifier => {
 });
 await module.evaluate();
 
+function openSession({ sessionId, send, fail }) {
+  const index = sessionIds.indexOf(sessionId);
+  assert.ok(index >= 0, "Review changed session ID.");
+  const instance = {
+    id: active.handles.length,
+    session: index,
+    live: true,
+    startedAfterShutdown: active.closed,
+    closing: false,
+    commandsAfterClose: false,
+    closeRequests: 0,
+    send,
+    fail,
+    closeGate: null,
+  };
+  active.handles.push(instance);
+  return {
+    command() {
+      if (instance.closing) instance.commandsAfterClose = true;
+    },
+    close() {
+      instance.closing = true;
+      instance.closeRequests++;
+      if (!instance.closeGate) instance.closeGate = Promise.withResolvers();
+      return instance.closeGate.promise;
+    },
+  };
+}
+
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+}
+
 async function setup() {
-  active = { input: {}, closed: false, finished: false, workers: [], timers: [], sessions: null };
+  active = { input: {}, closed: false, finished: false, handles: [], sessions: null };
   const run = active;
   run.host = module.namespace.createHost({
     input: run.input,
     output: { write() { return true; } },
-    errors: { write() { return true; } },
+    openSession,
   });
   run.host.finished.then(() => { run.finished = true; });
-  await Promise.resolve();
+  await flushMicrotasks();
   return run;
 }
 
 function choices(run) {
   const actions = [];
   for (let session = 0; session < sessionIds.length; session++) {
-    if (run.workers.filter(worker => worker.session === session).length < maxStarts) {
+    if (run.handles.filter(handle => handle.session === session).length < maxStarts) {
       actions.push(["open", session], ["open-settings", session]);
     }
     actions.push(["close", session], ["command", session]);
@@ -118,10 +115,13 @@ function choices(run) {
   if (!run.closed) {
     actions.push(["host-close"], ["eof"]);
   }
-  for (const worker of run.workers.filter(worker => worker.live)) {
-    actions.push(["exit", worker.id], ["error", worker.id], ["invalid-output", worker.id], ["fatal-output", worker.id], ["output", worker.id]);
+  for (const handle of run.handles.filter(handle => handle.live)) {
+    if (handle.closing) {
+      actions.push(["close-done", handle.id], ["close-fail", handle.id]);
+    } else {
+      actions.push(["fail", handle.id], ["fatal-output", handle.id], ["output", handle.id]);
+    }
   }
-  run.timers.forEach((timer, id) => { if (timer.pending) actions.push(["timeout", id]); });
   return actions;
 }
 
@@ -133,29 +133,34 @@ async function step(run, [type, id]) {
       deviceOwner: `owner-${id}`, displayPolicy: "VirtualOnly", settings, command: { type: "prompt", message: "hello" } }));
   } else if (type === "eof") run.lines.close();
   else if (type === "host-close") run.host.close();
-  else if (type === "timeout") {
-    run.timers[id].pending = false;
-    run.timers[id].callback();
-  } else {
-    const worker = run.workers[id];
-    if (type === "exit") {
-      worker.live = false;
-      worker.emit("exit", 0);
-    } else if (type === "error") worker.emit("error", new Error("worker failure"));
-    else worker.stdout.emit("line", type === "invalid-output" ? "{" : JSON.stringify({ type: type === "fatal-output" ? "fatal" : "ready" }));
+  else {
+    const handle = run.handles[id];
+    if (type === "close-done") {
+      handle.live = false;
+      handle.closeGate.resolve();
+    } else if (type === "close-fail") {
+      handle.live = false;
+      handle.closeGate.reject(new Error("close failure"));
+    } else if (type === "fail") {
+      handle.fail("session failure");
+    } else if (type === "fatal-output") {
+      handle.send({ type: "fatal", error: "fatal output" });
+    } else if (type === "output") {
+      handle.send({ type: "ready" });
+    }
   }
-  await Promise.resolve();
+  await flushMicrotasks();
 }
 
 function invariant(run) {
   for (let session = 0; session < sessionIds.length; session++) {
-    assert.ok(run.workers.filter(worker => worker.live && worker.session === session).length <= 1,
-      `Two live workers own conversation ${session + 1}`);
+    assert.ok(run.handles.filter(handle => handle.live && handle.session === session).length <= 1,
+      `Two live sessions own conversation ${session + 1}`);
   }
-  for (const worker of run.workers) {
-    assert.equal(worker.startedAfterShutdown, false, `Worker ${worker.id + 1} started after host shutdown`);
-    assert.equal(worker.commandsAfterClose, false, `Commands reached closing worker ${worker.id + 1}`);
-    assert.ok(worker.closeRequests <= 1, `Worker ${worker.id + 1} received duplicate close requests`);
+  for (const handle of run.handles) {
+    assert.equal(handle.startedAfterShutdown, false, `Session ${handle.id + 1} started after host shutdown`);
+    assert.equal(handle.commandsAfterClose, false, `Commands reached closing session ${handle.id + 1}`);
+    assert.ok(handle.closeRequests <= 1, `Session ${handle.id + 1} received duplicate close requests`);
   }
 }
 
@@ -163,20 +168,17 @@ function key(run) {
   return JSON.stringify({
     closed: run.closed,
     finished: run.finished,
-    workers: run.workers.map(worker => [worker.session, worker.live, worker.ended, worker.terminated, worker.commandsAfterClose, worker.closeRequests]),
-    sessions: [...run.sessions].map(([id, entry]) => [id, entry.worker.id, entry.state,
-      entry.timeout ? run.timers.indexOf(entry.timeout) : -1]),
-    timers: run.timers.map(timer => timer.pending),
+    handles: run.handles.map(handle => [handle.session, handle.live, handle.closing, handle.commandsAfterClose, handle.closeRequests]),
+    sessions: [...run.sessions].map(([id, entry]) => [id, entry.phase, entry.fatalReported]),
   });
 }
 
 function describe([type, id]) {
-  if (type === "open-settings") return `open settings worker for conversation ${id + 1}`;
+  if (type === "open-settings") return `open settings session for conversation ${id + 1}`;
   if (type === "open" || type === "close" || type === "command") return `${type} conversation ${id + 1}`;
   if (type === "eof") return "host input ends";
   if (type === "host-close") return "host.close() runs";
-  if (type === "timeout") return `close timeout ${id + 1} fires`;
-  return `worker ${id + 1}: ${type}`;
+  return `session ${id + 1}: ${type}`;
 }
 
 const queue = [[]];
@@ -193,8 +195,8 @@ try {
     const state = key(run);
     if (visited.has(state)) continue;
     visited.add(state);
-    reachedFourStarts ||= run.workers.length === 4;
-    reachedBothLive ||= sessionIds.every((_, session) => run.workers.some(worker => worker.session === session && worker.live));
+    reachedFourStarts ||= run.handles.length === 4;
+    reachedBothLive ||= sessionIds.every((_, session) => run.handles.some(handle => handle.session === session && handle.live));
     for (const action of choices(run)) {
       const branch = await setup();
       for (const previous of path) await step(branch, previous);
@@ -209,9 +211,9 @@ try {
       if (!visited.has(key(branch))) queue.push([...path, action]);
     }
   }
-  assert.ok(reachedFourStarts, "Exploration did not reach both worker starts for both conversations.");
+  assert.ok(reachedFourStarts, "Exploration did not reach both session starts for both conversations.");
   assert.ok(reachedBothLive, "Exploration did not reach two different conversations running together.");
-  process.stdout.write(`PASS: exclusive conversation ownership, no starts after host shutdown, no commands after close, idempotent close; ${visited.size} states, ${transitions} transitions; two conversations, two worker starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
+  process.stdout.write(`PASS: exclusive conversation ownership, no starts after host shutdown, no commands after close, idempotent close; ${visited.size} states, ${transitions} transitions; two conversations, two session starts each; ${((performance.now() - started) / 1000).toFixed(2)}s\n`);
 } catch (error) {
   if (!process.exitCode) throw error;
 }

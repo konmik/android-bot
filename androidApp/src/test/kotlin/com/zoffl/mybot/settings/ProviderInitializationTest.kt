@@ -17,7 +17,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.util.appJson
 import java.io.Closeable
 import java.util.concurrent.atomic.AtomicInteger
@@ -59,7 +59,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -123,8 +123,8 @@ class ProviderInitializationTest {
         val worker = ProviderWorker(catalogs,
             testDeviceControl(dispatcher),
             dispatcher,
-            mockk<AgentHostGateway> {
-            coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+            mockk<ProviderHostGateway> {
+            coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
 
                 connections++; Result.Failure("Gateway unavailable")
             }
@@ -925,13 +925,12 @@ class ProviderInitializationTest {
             waitForIdle,
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>()
+            host = mockk<ProviderHostGateway> {
+                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
                     connections.incrementAndGet()
                     var resourceClosed = false
-                    every { providerEvents(any()) } returns events.receiveAsFlow().decodeProviderFrames()
-                    every { sendProvider(any(), any()) } answers {
+                    every { events(any()) } returns events.receiveAsFlow().decodeProviderFrames()
+                    every { send(any(), any()) } answers {
                         val frame = encodeProviderCommand(secondArg())
                         val type = frame["type"]?.jsonPrimitive?.content
                         if (type == "login") loginId = frame.getValue("id").jsonPrimitive.content
@@ -944,12 +943,11 @@ class ProviderInitializationTest {
                             resourceClosed = true
                             closures.incrementAndGet()
                             events.close()
-                            deviceControl.unregister(owner)
                         }
                         Unit
                     }
                     coEvery { awaitClosed(any()) } returns Result.Success(Unit)
-                    Result.Success(AgentWorkerId("provider"))
+                    Result.Success(AgentSessionId("provider"))
                 }
             })
 

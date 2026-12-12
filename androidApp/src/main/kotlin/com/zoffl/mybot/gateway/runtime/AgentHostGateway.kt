@@ -1,10 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.gateway.settings.ProviderEvent
-import com.zoffl.mybot.gateway.settings.ProviderCommand
-import com.zoffl.mybot.gateway.settings.decodeProviderEvent
-import com.zoffl.mybot.gateway.settings.encodeProviderCommand
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -25,8 +21,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -35,20 +29,9 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-class AgentWorkerId(val value: String)
+class AgentSessionId(val value: String)
 
-private enum class WorkerPhase { Running, Closing, Releasing }
-private enum class WorkerSignal { Close, Exit, Deadline }
-private enum class WorkerAction { SendClose, ReleaseDevice, StopHost }
-
-private data class WorkerTransition(val phase: WorkerPhase, val action: WorkerAction? = null)
-
-private fun transition(phase: WorkerPhase, signal: WorkerSignal): WorkerTransition = when {
-    signal == WorkerSignal.Exit && phase != WorkerPhase.Releasing -> WorkerTransition(WorkerPhase.Releasing, WorkerAction.ReleaseDevice)
-    signal == WorkerSignal.Close && phase == WorkerPhase.Running -> WorkerTransition(WorkerPhase.Closing, WorkerAction.SendClose)
-    signal == WorkerSignal.Deadline && phase == WorkerPhase.Closing -> WorkerTransition(phase, WorkerAction.StopHost)
-    else -> WorkerTransition(phase)
-}
+private enum class SessionPhase { Running, Closing, Closed }
 
 @Serializable
 private data class HostEnvelope(val sessionId: String, val event: JsonObject)
@@ -56,7 +39,6 @@ private data class HostEnvelope(val sessionId: String, val event: JsonObject)
 class AgentHostGateway(
     private val processes: LinuxProcesses,
     private val storage: AgentStorage,
-    private val device: AndroidDeviceControl,
     private val dispatcher: CoroutineDispatcher,
 ) {
     private class Host(val process: LinuxProcessId, dispatcher: CoroutineDispatcher) {
@@ -68,23 +50,23 @@ class AgentHostGateway(
         var failure: String? = null
     }
 
-    private class Worker(val host: Host, val session: String, val owner: String, val settings: Boolean) {
+    private class Session(val host: Host, val sessionId: String, val settings: Boolean) {
         val events = Channel<JsonObject>(64)
         val closed = CompletableDeferred<Result<Unit, String>>()
-        var phase = WorkerPhase.Running
+        var phase = SessionPhase.Running
         var deadline: Job? = null
         var failure: String? = null
     }
 
     private sealed interface Open {
-        data class Admitted(val id: AgentWorkerId) : Open
-        data class Waiting(val worker: Worker) : Open
+        data class Admitted(val id: AgentSessionId) : Open
+        data class Waiting(val session: Session) : Open
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val lock = Any()
-    private val reservations = mutableMapOf<String, Worker>()
-    private val workers = WeakHashMap<AgentWorkerId, Worker>()
+    private val reservations = mutableMapOf<String, Session>()
+    private val sessions = WeakHashMap<AgentSessionId, Session>()
     private val retentions = mutableSetOf<String>()
     private var current: Host? = null
     private var starting: CompletableDeferred<Result<Unit, String>>? = null
@@ -105,36 +87,34 @@ class AgentHostGateway(
         sessionId: String,
         cwd: String,
         owner: String,
+        displayPolicy: DisplayPolicy,
         settings: Boolean = false,
         directory: File? = null,
-    ): Result<AgentWorkerId, String> {
-        val policy = device.displayPolicy(owner).getOrElse { return Result.Failure(it.message) }
-        withContext(dispatcher) { storage.prepareWorker(sessionId, directory) }.getOrElse { return Result.Failure(it) }
+    ): Result<AgentSessionId, String> {
+        withContext(dispatcher) { storage.prepareSession(sessionId, directory) }.getOrElse { return Result.Failure(it) }
         val command = buildJsonObject {
             put("type", "open")
             put("sessionId", sessionId)
             put("cwd", cwd)
             put("settings", settings)
             put("deviceOwner", owner)
-            put("displayPolicy", policy.name)
+            put("displayPolicy", displayPolicy.name)
         }
         while (true) {
             val booking = admit { host ->
                 val previous = reservations[sessionId]
                 when {
-                    previous != null && previous.phase == WorkerPhase.Running && previous.host.stopping == null ->
+                    previous != null && previous.phase == SessionPhase.Running && previous.host.stopping == null ->
                         Result.Failure("The conversation is already open.")
                     previous != null -> Result.Success(Open.Waiting(previous))
                     else -> {
-                        val id = AgentWorkerId(UUID.randomUUID().toString())
-                        val worker = Worker(host, sessionId, owner, settings)
-                        reservations[sessionId] = worker
-                        workers[id] = worker
-                        if (enqueue(host, command)) Result.Success(Open.Admitted(id))
+                        if (!enqueue(host, command)) Result.Failure("The agent host command queue is full.")
                         else {
-                            reservations.remove(sessionId)
-                            workers.remove(id)
-                            Result.Failure("The agent host command queue is full.")
+                            val id = AgentSessionId(UUID.randomUUID().toString())
+                            val session = Session(host, sessionId, settings)
+                            reservations[sessionId] = session
+                            sessions[id] = session
+                            Result.Success(Open.Admitted(id))
                         }
                     }
                 }
@@ -142,72 +122,49 @@ class AgentHostGateway(
             when (booking) {
                 is Open.Admitted -> return Result.Success(booking.id)
                 is Open.Waiting -> {
-                    val released = booking.worker.closed.await()
-                    if (released is Result.Failure && synchronized(lock) { reservations[sessionId] === booking.worker }) return released
+                    val released = booking.session.closed.await()
+                    if (released is Result.Failure && synchronized(lock) { reservations[sessionId] === booking.session }) return released
                 }
             }
         }
     }
 
-    fun sendConversation(id: AgentWorkerId, command: SessionCommand): Result<Unit, String> =
-        send(id, appJson.encodeToJsonElement(SessionCommand.serializer(), command) as JsonObject, settings = false)
-
-    fun sendProvider(id: AgentWorkerId, command: ProviderCommand): Result<Unit, String> =
-        send(id, encodeProviderCommand(command), settings = true)
-
-    private fun send(id: AgentWorkerId, command: JsonObject, settings: Boolean): Result<Unit, String> = synchronized(lock) {
-        val worker = workers[id]
-        if (worker == null || worker.settings != settings || worker.phase != WorkerPhase.Running || worker.host.stopping != null) {
+    fun send(id: AgentSessionId, command: JsonObject): Result<Unit, String> = synchronized(lock) {
+        val session = sessions[id]
+        if (session == null || session.phase != SessionPhase.Running || session.host.stopping != null) {
             return Result.Failure("The session is closed.")
         }
-        val queued = enqueue(worker.host, buildJsonObject {
+        val queued = enqueue(session.host, buildJsonObject {
             put("type", "command")
-            put("sessionId", worker.session)
+            put("sessionId", session.sessionId)
             put("command", command)
         })
         if (queued) Result.Success(Unit) else Result.Failure("The agent host command queue is full.")
     }
 
-    private fun enqueue(host: Host, command: JsonObject, closingWorker: Boolean = false): Boolean {
-        if (!closingWorker && host.queued >= 64) return false
+    private fun enqueue(host: Host, command: JsonObject, closingSession: Boolean = false): Boolean {
+        if (!closingSession && host.queued >= 64) return false
         host.queued++
         if (host.commands.trySend(command).isSuccess) return true
         host.queued--
         return false
     }
 
-    fun conversationEvents(id: AgentWorkerId): Flow<Result<SessionEvent, String>> = events(id, false).map {
-        when (it) {
-            is Result.Failure -> it
-            is Result.Success -> decodeSessionEvent(it.value)
-        }
-    }
-
-    fun providerEvents(id: AgentWorkerId): Flow<Result<ProviderEvent, String>> = events(id, true).mapNotNull { frame ->
-        when (frame) {
-            is Result.Failure -> frame
-            is Result.Success -> when (val event = decodeProviderEvent(frame.value)) {
-                is Result.Failure -> event
-                is Result.Success -> event.value?.let { Result.Success(it) }
-            }
-        }
-    }
-
-    private fun events(id: AgentWorkerId, settings: Boolean): Flow<Result<JsonObject, String>> {
-        val worker = synchronized(lock) { workers[id]?.takeIf { it.settings == settings } }
+    fun events(id: AgentSessionId): Flow<Result<JsonObject, String>> {
+        val session = synchronized(lock) { sessions[id] }
             ?: return flowOf(Result.Failure("The session is closed."))
         return flow {
-            for (event in worker.events) emit(Result.Success(event))
-            synchronized(lock) { worker.failure }?.let { emit(Result.Failure(it)) }
+            for (event in session.events) emit(Result.Success(event))
+            synchronized(lock) { session.failure }?.let { emit(Result.Failure(it)) }
         }
     }
 
-    fun close(id: AgentWorkerId) {
-        synchronized(lock) { workers[id]?.let { dispatch(it, WorkerSignal.Close) } }
+    fun close(id: AgentSessionId) {
+        synchronized(lock) { sessions[id]?.let(::beginClose) }
     }
 
-    suspend fun awaitClosed(id: AgentWorkerId): Result<Unit, String> =
-        synchronized(lock) { workers[id]?.closed }?.await() ?: Result.Failure("Unknown worker.")
+    suspend fun awaitClosed(id: AgentSessionId): Result<Unit, String> =
+        synchronized(lock) { sessions[id]?.closed }?.await() ?: Result.Failure("Unknown session.")
 
     private suspend fun <T> admit(book: (Host) -> Result<T, String>): Result<T, String> {
         while (true) {
@@ -292,69 +249,63 @@ class AgentHostGateway(
                         return@launch
                     }
                 synchronized(lock) {
-                    val worker = reservations[frame.sessionId]
-                    if (worker != null && worker.host === host && host.stopping == null) receive(worker, frame.event)
+                    val session = reservations[frame.sessionId]
+                    if (session != null && session.host === host && host.stopping == null) receive(session, frame.event)
                 }
             }
         }
     }
 
-    private fun receive(worker: Worker, event: JsonObject) {
-        if (worker.phase == WorkerPhase.Releasing) return
+    private fun receive(session: Session, event: JsonObject) {
+        if (session.phase == SessionPhase.Closed) return
         when ((event["type"] as? JsonPrimitive)?.content) {
             "ready" -> Unit
-            "closed" -> dispatch(worker, WorkerSignal.Exit)
+            "closed" -> completeClose(session)
             "fatal" -> {
                 val message = (event["error"] as? JsonPrimitive)?.content
-                    ?: if (worker.settings) "Provider settings stopped." else "The agent session stopped."
-                reportFailure(worker, message)
-                dispatch(worker, WorkerSignal.Close)
+                    ?: if (session.settings) "Provider settings stopped." else "The agent session stopped."
+                reportFailure(session, message)
+                beginClose(session)
             }
-            else -> if (worker.phase == WorkerPhase.Running && worker.events.trySend(event).isFailure) {
-                reportFailure(worker, "The worker event queue is full.")
-                dispatch(worker, WorkerSignal.Close)
+            else -> if (session.phase == SessionPhase.Running && session.events.trySend(event).isFailure) {
+                reportFailure(session, "The session event queue is full.")
+                beginClose(session)
             }
         }
     }
 
-    private fun reportFailure(worker: Worker, message: String) {
-        if (worker.failure != null) return
-        worker.failure = message
-        worker.events.close()
+    private fun reportFailure(session: Session, message: String) {
+        if (session.failure != null) return
+        session.failure = message
+        session.events.close()
     }
 
-    private fun dispatch(worker: Worker, signal: WorkerSignal) {
-        val next = transition(worker.phase, signal)
-        worker.phase = next.phase
-        when (next.action) {
-            WorkerAction.SendClose -> if (worker.host.stopping == null) {
-                worker.deadline = scope.launch {
-                    delay(10_000)
-                    synchronized(lock) { dispatch(worker, WorkerSignal.Deadline) }
-                }
-                val command = buildJsonObject { put("type", "close"); put("sessionId", worker.session) }
-                if (!enqueue(worker.host, command, closingWorker = true)) stopHost(worker.host, "Could not close the worker.")
+    private fun beginClose(session: Session) {
+        if (session.phase != SessionPhase.Running) return
+        session.phase = SessionPhase.Closing
+        if (session.host.stopping != null) return
+        session.deadline = scope.launch {
+            delay(10_000)
+            synchronized(lock) {
+                if (session.phase == SessionPhase.Closing) stopHost(session.host, "The agent session did not close in time.")
             }
-            WorkerAction.ReleaseDevice -> {
-                worker.deadline?.cancel()
-                worker.events.close()
-                val hostFailure = worker.host.failure
-                scope.launch {
-                    val released = captureResult("Could not release device control.") { device.unregister(worker.owner).join() }
-                    synchronized(lock) {
-                        if (released is Result.Success) reservations.remove(worker.session, worker)
-                        worker.closed.complete(hostFailure?.let { Result.Failure(it) } ?: released)
-                        stopIfIdle(worker.host)
-                    }
-                }
-            }
-            WorkerAction.StopHost -> stopHost(worker.host, "The agent worker did not exit in time.")
-            null -> Unit
         }
+        val command = buildJsonObject { put("type", "close"); put("sessionId", session.sessionId) }
+        if (!enqueue(session.host, command, closingSession = true)) stopHost(session.host, "Could not close the session.")
+    }
+
+    private fun completeClose(session: Session) {
+        if (session.phase == SessionPhase.Closed) return
+        session.phase = SessionPhase.Closed
+        session.deadline?.cancel()
+        session.events.close()
+        reservations.remove(session.sessionId, session)
+        session.closed.complete(session.host.failure?.let { Result.Failure(it) } ?: Result.Success(Unit))
+        stopIfIdle(session.host)
     }
 
     private fun stopIfIdle(host: Host) {
-        if (retentions.isEmpty() && reservations.values.none { it.host === host && it.phase != WorkerPhase.Releasing }) stopHost(host, null)
+        if (retentions.isEmpty() && reservations.values.none { it.host === host && it.phase != SessionPhase.Closed }) stopHost(host, null)
     }
 
     private fun stopHost(host: Host, message: String?) {
@@ -363,7 +314,7 @@ class AgentHostGateway(
         host.stopping = stopped
         host.failure = message?.let { if (host.diagnostics.isBlank()) it else "$it\n${host.diagnostics.trim()}" }
         host.failure?.let { error ->
-            reservations.values.filter { it.host === host && it.phase != WorkerPhase.Releasing }.forEach {
+            reservations.values.filter { it.host === host && it.phase != SessionPhase.Closed }.forEach {
                 reportFailure(it, error)
             }
         }
@@ -380,14 +331,14 @@ class AgentHostGateway(
         scope.launch {
             val released = processes.release(host.process)
             synchronized(lock) {
-                val workers = reservations.values.filter { it.host === host && it.phase != WorkerPhase.Releasing }
+                val active = reservations.values.filter { it.host === host && it.phase != SessionPhase.Closed }
                 when (released) {
                     is Result.Success -> {
                         current = null
-                        workers.forEach { dispatch(it, WorkerSignal.Exit) }
+                        active.forEach(::completeClose)
                         if (host.failure != null && retentions.isNotEmpty()) recoverRetention()
                     }
-                    is Result.Failure -> workers.forEach { it.closed.complete(released) }
+                    is Result.Failure -> active.forEach { it.closed.complete(released) }
                 }
                 stopped.complete(released)
             }

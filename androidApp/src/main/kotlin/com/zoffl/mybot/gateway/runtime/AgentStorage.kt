@@ -20,7 +20,7 @@ class AgentStorage(context: Context) {
     val deviceControl = File(files, "device-control")
     val deviceControlSocket = File(deviceControl, "control.sock")
 
-    fun prepareWorker(sessionId: String, directory: File?): Result<Unit, String> {
+    fun prepareSession(sessionId: String, directory: File?): Result<Unit, String> {
         if (!sessionId.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
             return Result.Failure("Invalid conversation ID.")
         }

@@ -53,9 +53,10 @@ async function saveCredential(runtime, { providerId, method, credential }) {
   }
 }
 
-export async function settingsWorker(input, send, { ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics, thinking }) {
+export async function createSettingsSession(send, { cwd, ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics, thinking }) {
   const runtime = await createModelRuntime({ ModelRuntime, readStoredCredential });
-  let settings;
+  let settings = SettingsManager.create(cwd, "/credentials");
+  await initializeDefaultModel(settings, runtime, thinking);
   let context = {};
   let refreshing;
   let revalidating;
@@ -65,9 +66,10 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
   let revision = 0;
   let login;
   let draft;
+  let closed = false;
   const logins = new Map();
   let sequence = 0;
-  const emit = event => send(event, login?.redact ?? runtime.serializeEvent);
+  const emit = event => { if (!closed) send(event, login?.redact ?? runtime.serializeEvent); };
   const response = (command, data, error) => {
     if (command.id !== undefined) emit({ type: "response", id: command.id, success: !error, data, error });
   };
@@ -120,22 +122,14 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
     });
     void publish(selectedSettings, selectedContext);
   }
-  let initialized = Promise.resolve();
-  input.on("line", async line => {
-    const command = JSON.parse(line);
+  async function handleCommand(command) {
+    if (closed) return;
     let attempt;
     try {
       if (command.type === "login") {
         attempt = new AuthenticationAttempt(runtime.serializeEvent);
         logins.set(command.id, attempt);
       }
-      if (command.type === "initialize") {
-        settings = SettingsManager.create(command.cwd, "/credentials");
-        initialized = initializeDefaultModel(settings, runtime, thinking);
-        await initialized;
-        return;
-      }
-      if (command.type !== "auth_response" && command.type !== "cancel_auth") await initialized;
       const selectedContext = command.context ?? context;
       const selectedSettings = command.context ? SettingsManager.create(selectedContext.cwd, "/credentials") : settings;
       if (command.type === "auth_response") {
@@ -152,7 +146,7 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         if (login) throw new Error("Authentication is already running.");
         login = attempt;
         const emitAuth = event => {
-          if (login === attempt) send({ ...event, requestId: command.id }, attempt.redact);
+          if (!closed && login === attempt) send({ ...event, requestId: command.id }, attempt.redact);
         };
         await stopRefresh();
         attempt.controller.signal.throwIfAborted();
@@ -248,7 +242,7 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         await operate(() => setModelEffort(selectedSettings, runtime, command.model, command.level, thinking));
         await publish(selectedSettings, selectedContext);
         response(command, await snapshot(selectedSettings, selectedContext));
-      } else if (command.type === "close") process.exit(0);
+      }
     } catch (error) {
       response(command, undefined, command.type === "login" ? `Could not authenticate ${runtime.getProvider(command.provider)?.name ?? command.provider}: ${error.message}` : error.message);
     } finally {
@@ -258,7 +252,17 @@ export async function settingsWorker(input, send, { ModelRuntime, readStoredCred
         if (login === attempt) login = undefined;
       }
     }
-  });
-  send({ type: "ready" });
-  input.resume();
+  }
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    for (const attempt of logins.values()) attempt.controller.abort();
+    await stopRefresh();
+    await login?.finished;
+    await operations;
+  }
+
+  emit({ type: "ready" });
+  return { command: handleCommand, close };
 }

@@ -4,7 +4,8 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
+import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
@@ -98,19 +99,16 @@ class ConversationProtocolFailureTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val device = DeviceTestOwners(dispatcher).deviceControl
         val release = CompletableDeferred<Unit>()
-        val worker = AgentWorkerId("late-worker")
+        val worker = AgentSessionId("late-worker")
         var owner = ""
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 withContext(NonCancellable) { release.await() }
                 Result.Success(worker)
             }
             every { close(worker) } returns Unit
-            coEvery { awaitClosed(worker) } coAnswers {
-                device.unregister(owner).join()
-                Result.Success(Unit)
-            }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
         try {
@@ -124,8 +122,8 @@ class ConversationProtocolFailureTest {
             session.awaitClosed().assertSuccess()
             assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
             verify(exactly = 1) { host.close(worker) }
-            verify(exactly = 0) { host.conversationEvents(any()) }
-            verify(exactly = 0) { host.sendConversation(any(), any()) }
+            verify(exactly = 0) { host.events(any()) }
+            verify(exactly = 0) { host.send(any(), any()) }
             session.send("Rejected after close").assertFailure()
         } finally {
             release.complete(Unit)
@@ -140,16 +138,15 @@ class ConversationProtocolFailureTest {
     ) {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private var owner = ""
-        private val worker = AgentWorkerId("worker")
+        private val worker = AgentSessionId("worker")
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 Result.Success(worker)
             }
-            every { conversationEvents(worker) } returns events
+            every { events(worker) } returns events.encodeSessionFrames()
             every { close(worker) } returns Unit
             coEvery { awaitClosed(worker) } coAnswers {
-                device.unregister(owner).join()
                 closureFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
             }
         }

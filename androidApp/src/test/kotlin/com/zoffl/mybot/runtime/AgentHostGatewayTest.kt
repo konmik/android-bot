@@ -3,27 +3,24 @@ package com.zoffl.mybot.runtime
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.settings.ProviderCommand
 import com.zoffl.mybot.gateway.settings.ProviderEvent
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
@@ -46,46 +43,45 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AgentHostGatewayTest {
     @Test
-    fun routesConversationAndProviderCommandsToTheirOwnWorkers() = runTest {
+    fun routesTransportAndProviderFramesToTheirOwnWorkers() = runTest {
         val host = Host(StandardTestDispatcher(testScheduler))
+        val providerGateway = ProviderHostGateway(host.gateway)
         val retained = host.gateway.retain().assertSuccess()
         val chat = host.open("chat")
-        val provider = host.open("provider", settings = true)
+        val provider = providerGateway.open("provider", "/workspace", "provider", DisplayPolicy.VirtualOnly).assertSuccess()
         runCurrent()
-        host.gateway.open("chat", "/workspace", "duplicate").assertFailure()
-        val command = SessionCommand(id = "history", type = "get_state")
+        host.gateway.open("chat", "/workspace", "duplicate", DisplayPolicy.VirtualOnly).assertFailure()
+        val command = buildJsonObject { put("id", "history"); put("type", "get_state") }
         val cancel = ProviderCommand.CancelAuthentication("login")
-        host.gateway.sendConversation(chat, command).assertSuccess()
-        host.gateway.sendProvider(provider, cancel).assertSuccess()
-        host.gateway.sendConversation(provider, command).assertFailure()
-        host.gateway.sendProvider(chat, cancel).assertFailure()
-        host.gateway.conversationEvents(provider).first().assertFailure()
-        host.gateway.providerEvents(AgentWorkerId("unknown")).first().assertFailure()
+        host.gateway.send(chat, command).assertSuccess()
+        providerGateway.send(provider, cancel).assertSuccess()
+        providerGateway.events(AgentSessionId("unknown")).first().assertFailure()
         runCurrent()
         assertEquals(listOf("chat", "provider", "chat", "provider"), host.commands.map { it.getValue("sessionId").jsonPrimitive.content })
+        assertEquals("VirtualOnly", host.commands.first().getValue("displayPolicy").jsonPrimitive.content)
 
         host.event("unrelated", "fatal")
         host.event("chat", "ready")
         host.event("chat", "response") {
-            put("id", command.id)
-            put("command", command.type)
+            put("id", "history")
+            put("command", "get_state")
             put("success", true)
         }
         host.event("provider", "ignored")
         host.event("provider", "catalog")
         host.event("provider", "response") { put("id", "query"); put("success", false) }
-        assertEquals(command.id, host.gateway.conversationEvents(chat).first().assertSuccess().id)
-        host.gateway.providerEvents(provider).first().assertFailure()
-        assertTrue(host.gateway.providerEvents(provider).first().assertSuccess() is ProviderEvent.Reply)
+        assertEquals("history", host.gateway.events(chat).first().assertSuccess().getValue("id").jsonPrimitive.content)
+        providerGateway.events(provider).first().assertFailure()
+        assertTrue(providerGateway.events(provider).first().assertSuccess() is ProviderEvent.Reply)
 
         host.gateway.close(chat)
         host.gateway.close(chat)
-        host.gateway.sendConversation(chat, command).assertFailure()
+        host.gateway.send(chat, command).assertFailure()
         host.event("chat", "closed")
         host.event("provider", "closed")
         runCurrent()
         host.gateway.awaitClosed(chat).assertSuccess()
-        host.gateway.awaitClosed(provider).assertSuccess()
+        providerGateway.awaitClosed(provider).assertSuccess()
         coVerify(exactly = 0) { host.processes.release(any()) }
         host.gateway.release(retained)
         host.gateway.release(retained)
@@ -94,27 +90,22 @@ class AgentHostGatewayTest {
     }
 
     @Test
-    fun aReplacementWaitsForDeviceCleanupAfterTheOldWorkerExits() = runTest {
+    fun aReplacementWaitsForTheOldWorkerToExit() = runTest {
         val host = Host(StandardTestDispatcher(testScheduler))
         val retained = host.gateway.retain().assertSuccess()
         val first = host.open("chat")
-        val cleanup = Job()
-        every { host.device.unregister("chat") } returns cleanup
         host.gateway.close(first)
-        val replacement = async { host.gateway.open("chat", "/workspace", "replacement") }
-        runCurrent()
-        host.event("chat", "closed")
-        host.event("chat", "fatal")
+        val replacement = async { host.gateway.open("chat", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
         runCurrent()
         assertFalse(replacement.isCompleted)
-        cleanup.complete()
+        host.event("chat", "closed")
+        host.event("chat", "fatal")
         runCurrent()
         host.gateway.awaitClosed(first).assertSuccess()
         val second = replacement.await().assertSuccess()
         host.event("chat", "closed")
         runCurrent()
         host.gateway.awaitClosed(second).assertSuccess()
-        verify(exactly = 1) { host.device.unregister("replacement") }
         host.gateway.release(retained)
         runCurrent()
     }
@@ -129,10 +120,10 @@ class AgentHostGatewayTest {
         }
         val chat = host.open("chat")
         runCurrent()
-        val command = SessionCommand(id = "request", type = "get_state")
-        repeat(64) { host.gateway.sendConversation(chat, command).assertSuccess() }
-        host.gateway.sendConversation(chat, command).assertFailure()
-        host.gateway.open("second", "/workspace", "second").assertFailure()
+        val command = buildJsonObject { put("id", "request"); put("type", "get_state") }
+        repeat(64) { host.gateway.send(chat, command).assertSuccess() }
+        host.gateway.send(chat, command).assertFailure()
+        host.gateway.open("second", "/workspace", "second", DisplayPolicy.VirtualOnly).assertFailure()
         host.gateway.close(chat)
         writer.complete(Unit)
         runCurrent()
@@ -157,8 +148,8 @@ class AgentHostGatewayTest {
         runCurrent()
         val failure = host.gateway.awaitClosed(chat).assertFailure()
         assertEquals(failure, host.gateway.awaitClosed(provider).assertFailure())
-        assertEquals(failure, host.gateway.conversationEvents(chat).first().assertFailure())
-        assertEquals(failure, host.gateway.providerEvents(provider).first().assertFailure())
+        assertEquals(failure, host.gateway.events(chat).first().assertFailure())
+        assertEquals(failure, host.gateway.events(provider).first().assertFailure())
         assertTrue(failure.contains("worker exit timed out"))
         coVerify(exactly = 1) { host.processes.release(host.process) }
     }
@@ -170,14 +161,14 @@ class AgentHostGatewayTest {
         val provider = host.open("provider", settings = true)
         repeat(65) { host.event("chat", "unconsumed") }
         runCurrent()
-        val overflow = host.gateway.conversationEvents(chat).toList().last().assertFailure()
+        val overflow = host.gateway.events(chat).toList().last().assertFailure()
         assertTrue(overflow.isNotBlank())
-        host.gateway.sendProvider(provider, ProviderCommand.CancelAuthentication("login")).assertSuccess()
+        host.gateway.send(provider, buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") }).assertSuccess()
         host.event("provider", "fatal")
         host.event("provider", "fatal") { put("error", "second failure") }
         host.event("provider", "ignored")
         runCurrent()
-        val failure = host.gateway.providerEvents(provider).first().assertFailure()
+        val failure = host.gateway.events(provider).first().assertFailure()
         assertTrue(failure != "second failure")
         host.event("chat", "closed")
         host.event("provider", "closed")
@@ -194,13 +185,11 @@ class AgentHostGatewayTest {
         host.output.send(Result.Success("{invalid"))
         runCurrent()
         assertEquals("release failed", host.gateway.awaitClosed(chat).assertFailure())
-        verify(exactly = 0) { host.device.unregister("chat") }
 
         coEvery { host.processes.release(host.process) } returns Result.Success(Unit)
-        val replacement = async { host.gateway.open("replacement", "/workspace", "replacement") }
+        val replacement = async { host.gateway.open("replacement", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
         runCurrent()
         val worker = replacement.await().assertSuccess()
-        verify(exactly = 1) { host.device.unregister("chat") }
         host.event("replacement", "closed")
         runCurrent()
         host.gateway.awaitClosed(worker).assertSuccess()
@@ -214,14 +203,14 @@ class AgentHostGatewayTest {
             startup.await()
             throw IllegalStateException()
         }
-        val first = async { host.gateway.open("chat", "/workspace", "chat") }
-        val second = async { host.gateway.open("provider", "/workspace", "provider", settings = true) }
+        val first = async { host.gateway.open("chat", "/workspace", "chat", DisplayPolicy.VirtualOnly) }
+        val second = async { host.gateway.open("provider", "/workspace", "provider", DisplayPolicy.VirtualOnly, settings = true) }
         runCurrent()
         startup.complete(Unit)
         runCurrent()
         assertEquals(first.await().assertFailure(), second.await().assertFailure())
         coVerify(exactly = 1) { host.processes.openHost() }
-        host.gateway.awaitClosed(AgentWorkerId("unknown")).assertFailure()
+        host.gateway.awaitClosed(AgentSessionId("unknown")).assertFailure()
 
         coEvery { host.processes.openHost() } returns Result.Success(host.process)
         val worker = host.open("chat")
@@ -255,7 +244,7 @@ class AgentHostGatewayTest {
     }
 
     @Test
-    fun aPipeFailureEndsTheActiveWorkerAndReleasesItsDevice() = runTest {
+    fun aPipeFailureEndsTheActiveWorkerAndReleasesTheHostProcess() = runTest {
         for (stream in listOf("command", "output", "diagnostics")) {
             val host = Host(StandardTestDispatcher(testScheduler))
             val chat = host.open("chat")
@@ -264,16 +253,15 @@ class AgentHostGatewayTest {
             when (stream) {
                 "command" -> {
                     coEvery { host.processes.send(host.process, any(), false) } returns Result.Failure(failure)
-                    host.gateway.sendConversation(chat, SessionCommand(id = "history", type = "get_state")).assertSuccess()
+                    host.gateway.send(chat, buildJsonObject { put("id", "history"); put("type", "get_state") }).assertSuccess()
                 }
                 "output" -> host.output.send(Result.Failure(failure))
                 else -> host.diagnostics.send(Result.Failure(failure))
             }
             runCurrent()
-            assertEquals(failure, host.gateway.conversationEvents(chat).first().assertFailure())
+            assertEquals(failure, host.gateway.events(chat).first().assertFailure())
             assertEquals(failure, host.gateway.awaitClosed(chat).assertFailure())
             coVerify(exactly = 1) { host.processes.release(host.process) }
-            verify(exactly = 1) { host.device.unregister("chat") }
         }
     }
 
@@ -289,17 +277,13 @@ class AgentHostGatewayTest {
             coEvery { send(process, any(), false) } coAnswers { recordCommand(secondArg()) }
             coEvery { release(process) } returns Result.Success(Unit)
         }
-        val device = mockk<AndroidDeviceControl> {
-            every { displayPolicy(any()) } returns Result.Success(DisplayPolicy.VirtualOnly)
-            every { unregister(any()) } answers { Job().apply { complete() } }
-        }
         private val storage = mockk<AgentStorage> {
-            every { prepareWorker(any(), any()) } returns Result.Success(Unit)
+            every { prepareSession(any(), any()) } returns Result.Success(Unit)
         }
-        val gateway = AgentHostGateway(processes, storage, device, dispatcher)
+        val gateway = AgentHostGateway(processes, storage, dispatcher)
 
         suspend fun open(id: String, settings: Boolean = false) =
-            gateway.open(id, "/workspace", id, settings).assertSuccess()
+            gateway.open(id, "/workspace", id, DisplayPolicy.VirtualOnly, settings).assertSuccess()
 
         fun recordCommand(line: String): Result<Unit, String> {
             commands.add(appJson.parseToJsonElement(line).jsonObject)

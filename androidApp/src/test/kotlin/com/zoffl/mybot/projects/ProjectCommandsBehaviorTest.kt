@@ -12,7 +12,7 @@ import com.zoffl.mybot.util.captureResult
 
 import android.content.Context
 
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import io.mockk.*
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import android.app.Application
@@ -296,7 +296,7 @@ class ProjectCommandsBehaviorTest {
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
+            coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
         val repository: StoredProjectRepository

@@ -12,7 +12,7 @@ import android.app.Application
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
 import java.io.Closeable
@@ -44,7 +44,7 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 
 @RunWith(RobolectricTestRunner::class)
@@ -211,17 +211,17 @@ class ProviderProtocolFailureTest {
         val worker = ProviderWorker(catalogs,
             deviceControl,
             dispatcher,
-            mockk<AgentHostGateway> {
-                coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
+            mockk<ProviderHostGateway> {
+                coEvery { open(any(), any(), any(), any()) } coAnswers {
                     val registered = thirdArg<String>()
                     connections++
                     owner = registered
-                    val worker = AgentWorkerId("provider")
-                    every { providerEvents(worker) } returns flow {
+                    val worker = AgentSessionId("provider")
+                    every { events(worker) } returns flow {
                         for (event in events) emit(appJson.parseToJsonElement(event).jsonObject)
                         readerFailure?.let { throw it }
                     }.decodeProviderFrames()
-                    every { sendProvider(worker, any()) } answers {
+                    every { send(worker, any()) } answers {
                         if (writeFailure != null) Result.Failure(writeFailure?.message ?: "Provider settings stopped.")
                         else {
                             check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
@@ -231,7 +231,6 @@ class ProviderProtocolFailureTest {
                     every { close(worker) } answers {
                         closures++
                         events.close()
-                        deviceControl.unregister(registered)
                         Unit
                     }
                     coEvery { awaitClosed(worker) } returns Result.Success(Unit)

@@ -54,7 +54,7 @@ let commands;
 let commandId = 0;
 
 async function open() {
-  durable = await openConversation({ cwd, settings, modelRuntime: models, thinking, extensions: [inspection], onReport: report => reports.push(report) });
+  durable = await openConversation({ cwd, sessionDir: process.env.PI_CODING_AGENT_DIR, settings, modelRuntime: models, thinking, extensions: [inspection], onReport: report => reports.push(report) });
   commands = new ConversationCommands(durable, new SessionImages(directory), models, response => responses.push(response), error => failures.push(error), thinking);
   await durable.resume();
 }

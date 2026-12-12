@@ -6,7 +6,10 @@ import com.zoffl.mybot.fixtures.conversationSession
 
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.util.appJson
+import kotlinx.serialization.json.decodeFromJsonElement
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
@@ -131,19 +134,16 @@ class ConversationSessionTransitionsTest {
             every { finish(any()) } returns cleanup
             every { unregister(any()) } returns released
         }
-        private val worker = AgentWorkerId("worker")
+        private val worker = AgentSessionId("worker")
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { conversationEvents(worker) } returns events.receiveAsFlow()
-            every { sendConversation(worker, any()) } answers {
-                sent.add(secondArg())
+            coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns events.receiveAsFlow().encodeSessionFrames()
+            every { send(worker, any()) } answers {
+                sent.add(appJson.decodeFromJsonElement(secondArg()))
                 Result.Success(Unit)
             }
             every { close(worker) } answers { events.close(); Unit }
-            coEvery { awaitClosed(worker) } coAnswers {
-                device.unregister("owner").join()
-                Result.Success(Unit)
-            }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
         val session = conversationSession(deviceControl = device, host = host,
             ioDispatcher = StandardTestDispatcher(scheduler))

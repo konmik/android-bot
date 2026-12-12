@@ -4,7 +4,7 @@ package com.zoffl.mybot.settings
 
 
 import kotlinx.coroutines.flow.flow
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import io.mockk.*
 import com.zoffl.mybot.testDeviceControl
 import android.app.Application
@@ -12,7 +12,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.async
@@ -48,7 +48,7 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
                 val registered = thirdArg<String>()
                 owner = registered
             throw cancellation
@@ -74,7 +74,7 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
                 val owner = thirdArg<String>()
                 owners.add(owner)
             Result.Failure("unavailable")
@@ -102,15 +102,14 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
                 val registered = thirdArg<String>()
                 owner = registered
                 release.await()
-                val worker = AgentWorkerId("provider")
-                every { providerEvents(worker) } returns flow { readers++ }
+                val worker = AgentSessionId("provider")
+                every { events(worker) } returns flow { readers++ }
                 every { close(worker) } answers {
                     closures++
-                    deviceControl.unregister(registered)
                     Unit
                 }
                 coEvery { awaitClosed(worker) } returns Result.Success(Unit)
@@ -146,16 +145,15 @@ class ProviderConnectionFailureTest {
             } },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<AgentHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any(), any()) } coAnswers {
+            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
                 val registered = thirdArg<String>()
                 attempts++
                 owner = registered
                 if (attempts == 1) {
                     release.await()
-                    val worker = AgentWorkerId("provider")
+                    val worker = AgentSessionId("provider")
                     every { close(worker) } answers {
                         closures++
-                        deviceControl.unregister(registered)
                         Unit
                     }
                     coEvery { awaitClosed(worker) } returns Result.Success(Unit)

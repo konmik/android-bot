@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 
@@ -27,7 +28,7 @@ class AgentEnvironmentFailureTest {
         }
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
-                runBlocking { agentEnvironment(app).open(id, "/workspace", "owner") }.assertFailure()
+                runBlocking { agentEnvironment(app).open(id, "/workspace", "owner", DisplayPolicy.VirtualOnly) }.assertFailure()
             }
             assertFalse(File(directory, "linux").exists())
         } finally {

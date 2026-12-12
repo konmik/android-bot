@@ -47,7 +47,7 @@ private fun ConversationState.afterEvent(event: SessionEvent): ConversationState
     if (event.isFatal) return beginClosing(event.error ?: "The agent session stopped.")
     val operation = event.operation
     val controlReply = operation?.control != null
-    if (controlReply && (controlId != event.id || chat.pendingControl != operation?.control)) return this
+    if (controlReply && (controlId != event.id || chat.pendingControl != operation.control)) return this
     val controlSucceeded = controlReply && event.success
     val observation = submission?.takeUnless { controlSucceeded }?.observe(chat, event)
     val received = observation?.chat ?: chat.receive(event)
@@ -95,8 +95,8 @@ class ConversationSession(
     }
 
     fun start(directory: File?, savedId: String, cwd: String) {
-        val owner = device.workerOwner().getOrElse { fail(it); gateway.close(); return }
-        gateway.start(directory, savedId, cwd, owner)
+        val owner = device.sessionOwner().getOrElse { fail(it); gateway.close(); return }
+        gateway.start(directory, savedId, cwd, owner, device.displayPolicy())
     }
 
     private suspend fun awaitPublished() {

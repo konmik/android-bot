@@ -42,11 +42,11 @@ class ProcessMonitorTest {
         }
         try {
             process(1, "2048", "com.zoffl.mybot")
-            process(2, "512", "/native/libproot_exec.so", "/usr/local/bin/node", "/opt/mybot/worker.mjs")
-            process(3, "4096", "/usr/local/bin/node", "--import", "resolver.ts", "/opt/mybot/worker.mjs")
+            process(2, "512", "/native/libproot_exec.so", "/usr/local/bin/node", "/opt/mybot/host.mjs")
+            process(3, "4096", "/usr/local/bin/node", "--import", "resolver.ts", "/opt/mybot/host.mjs")
             process(4, "1024", "/native/libproot_exec.so")
             process(5, "2048", "/usr/local/bin/node", "/workspace/server.mjs")
-            process(6, "4096", "/bin/bash", "-c", "node /opt/mybot/worker.mjs")
+            process(6, "4096", "/bin/bash", "-c", "node /opt/mybot/host.mjs")
             process(8, "128", "/usr/bin/unknown-command")
             process(9, "256", "com.zoffl.mybot:service")
             val snapshot = ProcessMonitor(Dispatchers.IO).load(proc, appPid = 1)
@@ -89,7 +89,7 @@ class ProcessMonitorTest {
         try {
             for (padding in listOf(509, 510, 511, 512, 1023)) {
                 File(app, "status").writeText("x".repeat(padding - 1) + "\nVmRSS:" + " ".repeat(1500) + "2048 kB")
-                File(node, "cmdline").writeText("/" + "x".repeat(padding) + "/node\u0000" + "x".repeat(1500) + "\u0000/opt/mybot/worker.mjs\u0000")
+                File(node, "cmdline").writeText("/" + "x".repeat(padding) + "/node\u0000" + "x".repeat(1500) + "\u0000/opt/mybot/host.mjs\u0000")
                 assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Resident(4096)), monitor.load(proc, appPid = 1))
             }
             for (rss in listOf("", "2048", "2048 k", "2048 kB extra", "-1 kB", "9223372036854775808 kB")) {
@@ -99,11 +99,10 @@ class ProcessMonitorTest {
             File(app, "status").writeText("VmRSS: 9223372036854775807 kB")
             assertEquals(RamReading.Resident(Long.MAX_VALUE), monitor.load(proc, appPid = 1).app)
             for (arguments in listOf(
-                "node\u0000/opt/mybot/worker.mjs.extra\u0000",
                 "node\u0000/opt/mybot/host.mjs.extra\u0000",
-                "node\u0000prefix/opt/mybot/worker.mjs\u0000",
-                "node\u0000/opt/mybot/worker.mjs",
-                "node-extra\u0000/opt/mybot/worker.mjs\u0000",
+                "node\u0000prefix/opt/mybot/host.mjs\u0000",
+                "node\u0000/opt/mybot/host.mjs",
+                "node-extra\u0000/opt/mybot/host.mjs\u0000",
                 "libproot_exec.so-extra\u0000",
                 "",
                 "unknown-command",

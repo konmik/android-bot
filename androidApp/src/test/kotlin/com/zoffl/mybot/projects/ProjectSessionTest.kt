@@ -5,7 +5,10 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentWorkerId
+import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.util.appJson
+import kotlinx.serialization.json.decodeFromJsonElement
+import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.runtime.SessionCommand
 import com.zoffl.mybot.gateway.runtime.SessionContent
 import com.zoffl.mybot.gateway.runtime.SessionEvent
@@ -536,24 +539,24 @@ class ProjectSessionTest {
         var holdClearReply = false
         var onCommandDispatched: (String) -> Unit = {}
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val workers = linkedMapOf<AgentWorkerId, Channel<Result<SessionEvent, String>>>()
-        private val owners = mutableMapOf<AgentWorkerId, String>()
+        private val workers = linkedMapOf<AgentSessionId, Channel<Result<SessionEvent, String>>>()
+        private val owners = mutableMapOf<AgentSessionId, String>()
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any()) } coAnswers {
-                policies.add(device.displayPolicy(thirdArg()).assertSuccess())
-                val worker = AgentWorkerId("worker-${workers.size}")
+            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                policies.add(arg(3))
+                val worker = AgentSessionId("worker-${workers.size}")
                 workers[worker] = Channel(Channel.UNLIMITED)
                 owners[worker] = thirdArg()
                 if (finishStartupAutomatically) event(SessionEvent(type = "snapshot", data = idle), worker)
                 Result.Success(worker)
             }
-            every { conversationEvents(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
-            every { sendConversation(any(), any()) } answers {
-                val command = secondArg<SessionCommand>()
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().encodeSessionFrames() }
+            every { send(any(), any()) } answers {
+                val command = appJson.decodeFromJsonElement<SessionCommand>(secondArg())
                 requests.add(command)
                 if (command.type == failedCommand) return@answers Result.Failure("Could not send ${command.type}")
-                val worker = firstArg<AgentWorkerId>()
+                val worker = firstArg<AgentSessionId>()
                 when (command.type) {
                     "clear" -> if (!holdClearReply) {
                         event(SessionEvent(type = "snapshot", data = idle), worker)
@@ -569,7 +572,7 @@ class ProjectSessionTest {
             }
             every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
             coEvery { awaitClosed(any()) } coAnswers {
-                owners.remove(firstArg<AgentWorkerId>())?.let { device.unregister(it).join() }
+                owners.remove(firstArg<AgentSessionId>())
                 closeResult
             }
         }
@@ -579,14 +582,14 @@ class ProjectSessionTest {
 
         fun reply(type: String) = respond(workers.keys.last(), requests.last { it.type == type })
 
-        private fun respond(worker: AgentWorkerId, command: SessionCommand, data: SessionResponseData? = null) =
+        private fun respond(worker: AgentSessionId, command: SessionCommand, data: SessionResponseData? = null) =
             event(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = data), worker)
 
         fun fail(message: String) {
             check(workers.values.last().trySend(Result.Failure(message)).isSuccess)
         }
 
-        fun event(frame: SessionEvent, worker: AgentWorkerId = workers.keys.last()) {
+        fun event(frame: SessionEvent, worker: AgentSessionId = workers.keys.last()) {
             check(workers.getValue(worker).trySend(Result.Success(frame)).isSuccess)
         }
     }

@@ -38,6 +38,7 @@ import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.ScreenStatus
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 
@@ -72,6 +73,7 @@ fun sharedModule() = module {
     singleOf(::AndroidScheduleAlarms)
     singleOf(::ScheduleTasks)
     singleOf(::ProviderCatalogRepository)
+    singleOf(::ProviderHostGateway)
     singleOf(::ProviderIdleTimeout)
     singleOf(::ProviderWorker)
     singleOf(::ProviderCatalogCommands)

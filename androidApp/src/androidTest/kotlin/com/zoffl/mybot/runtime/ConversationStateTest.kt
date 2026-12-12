@@ -45,7 +45,7 @@ class ConversationStateTest {
                   defaultProvider: model.provider, defaultModel: model.id,
                   retry: { enabled: false }, compaction: { enabled: false },
                 }, { projectTrusted: true });
-                const durable = await openConversation({ cwd: '/workspace', settings, modelRuntime: models, thinking, extensions: [] });
+                const durable = await openConversation({ cwd: '/workspace', sessionDir: process.env.PI_CODING_AGENT_DIR, settings, modelRuntime: models, thinking, extensions: [] });
                 const events = [];
                 const failures = [];
                 const commands = new ConversationCommands(durable, new SessionImages(process.env.PI_CODING_AGENT_DIR), models,

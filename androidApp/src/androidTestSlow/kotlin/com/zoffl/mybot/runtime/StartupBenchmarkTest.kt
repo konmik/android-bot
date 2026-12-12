@@ -41,7 +41,7 @@ class StartupBenchmarkTest {
         val dependencies = GlobalContext.get()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
         val storage = dependencies.get<AgentStorage>()
-        val host = AgentHostGateway(dependencies.get<LinuxProcesses>(), storage, deviceControl, Dispatchers.IO)
+        val host = AgentHostGateway(dependencies.get<LinuxProcesses>(), storage, Dispatchers.IO)
         val samples = JSONArray()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {

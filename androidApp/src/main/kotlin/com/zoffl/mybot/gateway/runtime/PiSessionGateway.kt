@@ -1,8 +1,11 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -20,11 +23,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-sealed interface SessionWorkerClosure {
-    data object NotOpened : SessionWorkerClosure
-    data class Closed(val result: Result<Unit, String>) : SessionWorkerClosure
-}
+import kotlinx.serialization.json.JsonObject
 
 class PiSessionGateway(private val host: AgentHostGateway, dispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -39,16 +38,16 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
 
     private val pending = mutableMapOf<String, Request>()
     private var sequence = 0L
-    private var worker: AgentWorkerId? = null
+    private var session: AgentSessionId? = null
     private var run: Job? = null
     private var startupDeadline: Job? = null
     private var closing = false
-    private var closure: SessionWorkerClosure = SessionWorkerClosure.NotOpened
+    private var closure: Result<Unit, String> = Result.Success(Unit)
 
-    fun start(directory: File?, savedId: String, cwd: String, owner: String) {
+    fun start(directory: File?, savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy) {
         synchronized(lock) {
             if (closing || run != null) return
-            val job = scope.launch(start = CoroutineStart.LAZY) { serve(directory, savedId, cwd, owner) }
+            val job = scope.launch(start = CoroutineStart.LAZY) { serve(directory, savedId, cwd, owner, displayPolicy) }
             run = job
             startupDeadline = scope.launch {
                 delay(60_000)
@@ -60,23 +59,24 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         }
     }
 
-    private suspend fun serve(directory: File?, savedId: String, cwd: String, owner: String) {
-        var acquired: AgentWorkerId? = null
+    private suspend fun serve(directory: File?, savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy) {
+        var acquired: AgentSessionId? = null
         try {
-            val opened = host.open(savedId, cwd, owner, directory = directory).getOrElse {
+            val opened = host.open(savedId, cwd, owner, displayPolicy, directory = directory).getOrElse {
                 synchronized(lock) { stop(it) }
                 return
             }
             acquired = opened
             synchronized(lock) {
                 if (closing) return
-                worker = opened
+                session = opened
             }
-            host.conversationEvents(opened).collect { frame ->
+            host.events(opened).collect { frame ->
+                val decoded = frame.flatMap(::decodeSessionEvent)
                 synchronized(lock) {
-                    if (!closing) when (frame) {
-                        is Result.Failure -> stop(frame.error)
-                        is Result.Success -> receive(frame.value)
+                    if (!closing) when (decoded) {
+                        is Result.Failure -> stop(decoded.error)
+                        is Result.Success -> receive(decoded.value)
                     }
                 }
             }
@@ -96,7 +96,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
                 } catch (error: Exception) {
                     Result.Failure(error.message ?: "Could not close the agent session.")
                 }
-                synchronized(lock) { closure = SessionWorkerClosure.Closed(result) }
+                synchronized(lock) { closure = result }
             }
         }
     }
@@ -119,7 +119,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     }
 
     private fun enqueue(timeout: String? = null, command: (String) -> SessionCommand): Result<String, String> {
-        val active = worker ?: return Result.Failure("The session is closed.")
+        val active = session ?: return Result.Failure("The session is closed.")
         val request = command((++sequence).toString())
         val expected = Request(request.type)
         pending[request.id] = expected
@@ -127,7 +127,8 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
             delay(60_000)
             synchronized(lock) { if (pending[request.id] === expected) stop(timeout) }
         }
-        host.sendConversation(active, request).getOrElse {
+        val payload = appJson.encodeToJsonElement(SessionCommand.serializer(), request) as JsonObject
+        host.send(active, payload).getOrElse {
             pending.remove(request.id)?.deadline?.cancel()
             return Result.Failure(it)
         }
@@ -157,7 +158,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     private fun stop(error: String?) {
         if (closing) return
         closing = true
-        worker = null
+        session = null
         pending.clear()
         failure = error
         received.close()
@@ -168,7 +169,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         synchronized(lock) { stop(null) }
     }
 
-    suspend fun awaitClosed(): SessionWorkerClosure {
+    suspend fun awaitClosed(): Result<Unit, String> {
         scope.coroutineContext.job.join()
         return synchronized(lock) { closure }
     }
