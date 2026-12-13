@@ -5,7 +5,7 @@ import coil3.decode.DataSource
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import com.zoffl.mybot.gateway.chat.StoredChatImages
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.ui.chat.chatImageRequest
 import kotlinx.coroutines.Dispatchers
 
@@ -24,7 +24,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
 
 class ChatImagesTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -35,8 +34,7 @@ class ChatImagesTest {
             Triple("avif", "image/avif", "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHDAAAAKAACAAAAAQAAAa4AAAAVAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABFbWRhdBIACgUYDP/YVDIKFAAMMQABfuuP8BIACgkYDP/aICGg0IAyGRTHh4ZlAgggnlAAAAA63EF+Ykjlby/+M6A="),
             Triple("img", "image/x-ico", "AAABAAEAEBAAAAAAIABdAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAACRJREFUeJxj5BKRY6AEMFGke9QAMGBioBAwjRrAMBoGDJSHAQA4UwBcoIkqsAAAAABJRU5ErkJggg=="),
         )
-        val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         val session = "image-test-${System.nanoTime()}"
         for ((extension, mime, encoded) in fixtures) {
             val source = File.createTempFile("transparent-", ".$extension", context.cacheDir)
@@ -46,7 +44,7 @@ class ChatImagesTest {
                 val image = images.import(session, Uri.fromFile(source)).assertSuccess()
                 assertEquals(mime, image.mimeType)
                 assertTrue(image.path.endsWith(".$extension"))
-                assertArrayEquals(original, attachments.file(image).assertSuccess().readBytes())
+                assertArrayEquals(original, images.resolveFile(image).assertSuccess().readBytes())
             } finally { source.delete() }
         }
     }
@@ -54,7 +52,7 @@ class ChatImagesTest {
     @Test
     fun oversizedStillImagesFailWithoutSavingAnAttachment() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
+        val images = StoredChatImages(context, Dispatchers.IO)
         for ((extension, format) in listOf("png" to Bitmap.CompressFormat.PNG, "webp" to Bitmap.CompressFormat.WEBP_LOSSLESS)) {
             val source = File.createTempFile("oversized-", ".$extension", context.cacheDir)
             val bitmap = Bitmap.createBitmap(4097, 4096, Bitmap.Config.ARGB_8888)
@@ -77,7 +75,7 @@ class ChatImagesTest {
     @Test
     fun imagePresentationsHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("display-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -88,7 +86,7 @@ class ChatImagesTest {
                 bitmap.recycle()
             }
             try {
-                val image = attachments.save(session, source, "png", "image/png").assertSuccess()
+                val image = images.save(session, source, "png", "image/png").assertSuccess()
                 for ((fullSize, maxDimension) in listOf(true to 1536, false to 512)) {
                     val decoded = loadImage(image, fullSize).image
                     assertEquals(minOf(width, maxDimension), decoded.width)
@@ -103,8 +101,7 @@ class ChatImagesTest {
     @Test
     fun opaquePngBecomesJpegWithAspectRatioAndNoUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("opaque-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -114,7 +111,7 @@ class ChatImagesTest {
             try {
                 val image = images.import(session, Uri.fromFile(source)).assertSuccess()
                 assertEquals("image/jpeg", image.mimeType)
-                val decoded = BitmapFactory.decodeFile(attachments.file(image).assertSuccess().path)
+                val decoded = BitmapFactory.decodeFile(images.resolveFile(image).assertSuccess().path)
                 assertEquals(minOf(width, 1536), decoded.width)
                 assertEquals(minOf(width, 1536) / 2, decoded.height)
                 decoded.recycle()
@@ -127,8 +124,7 @@ class ChatImagesTest {
     @Test
     fun transparentPngAndAnimatedGifKeepTheirOriginalBytes() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         val png = File.createTempFile("alpha-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(1600, 10, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
@@ -145,7 +141,7 @@ class ChatImagesTest {
             for ((source, mime) in listOf(png to "image/png", gif to "image/gif", apng to "image/png", webp to "image/webp")) {
                 val image = images.import(session, Uri.fromFile(source)).assertSuccess()
                 assertEquals(mime, image.mimeType)
-                assertArrayEquals(source.readBytes(), attachments.file(image).assertSuccess().readBytes())
+                assertArrayEquals(source.readBytes(), images.resolveFile(image).assertSuccess().readBytes())
             }
         } finally {
             png.delete()
@@ -157,8 +153,7 @@ class ChatImagesTest {
 
     @Test
     fun finalImageSurvivesAnotherFailedImportAndPreviewUsesMemory() = runBlocking {
-        val images = StoredChatImages(context, ioDispatcher = Dispatchers.IO)
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         val session = "image-test-${System.nanoTime()}"
         val source = File.createTempFile("cache-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)
@@ -168,7 +163,7 @@ class ChatImagesTest {
         try {
             val image = images.import(session, Uri.fromFile(source)).assertSuccess()
             assertEquals(image, images.import(session, Uri.fromFile(source)).assertSuccess())
-            val finalFile = attachments.file(image).assertSuccess()
+            val finalFile = images.resolveFile(image).assertSuccess()
             val preview = loadImage(image)
             val cached = loadImage(image)
             assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)

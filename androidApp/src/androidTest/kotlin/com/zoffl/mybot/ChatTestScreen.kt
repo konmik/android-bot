@@ -15,7 +15,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.StoredChatImages
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.Project

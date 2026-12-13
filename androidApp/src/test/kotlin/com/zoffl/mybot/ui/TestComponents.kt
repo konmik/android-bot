@@ -16,7 +16,7 @@ import com.zoffl.mybot.fixtures.fixtureReadiness
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import android.net.Uri
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.chat.ChatState

@@ -1,4 +1,5 @@
 package com.zoffl.mybot.stateful.chat
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.settings.ModelRef
 import kotlinx.serialization.Serializable
 
@@ -25,8 +26,6 @@ sealed interface PiActivity {
 }
 
 enum class ChatRole { User, Assistant, Tool }
-
-data class ChatImage(val path: String, val mimeType: String)
 
 data class ChatPrompt(val text: String, val images: List<ChatImage>)
 

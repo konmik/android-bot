@@ -43,7 +43,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.cancelAndJoin
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ConversationSession
 

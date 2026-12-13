@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.chat
 
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.RetainedChatDraft
 import com.zoffl.mybot.util.Result

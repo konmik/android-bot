@@ -9,8 +9,8 @@ import com.zoffl.mybot.di.deviceRuntimeModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.di.sharedModule
-import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -27,12 +27,12 @@ class MyBotApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: Context): ImageLoader {
-        val attachments = ChatAttachmentStore(context)
+        val images = StoredChatImages(context, Dispatchers.IO)
         return ImageLoader.Builder(context)
             .interceptorCoroutineContext(Dispatchers.IO)
             .components {
                 add(Mapper<ChatImage, File> { image, _ ->
-                    attachments.file(image).getOrElse { return@Mapper null }
+                    images.resolveFile(image).getOrElse { return@Mapper null }
                 })
             }
             .build()

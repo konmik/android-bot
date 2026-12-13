@@ -16,18 +16,19 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.StoredChatImages
+import kotlinx.coroutines.Dispatchers
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 class ChatAttachmentStoreContractTest {
     @get:Rule val temporary = TemporaryFolder()
 
-    private fun store(root: File): ChatAttachmentStore = ChatAttachmentStore(spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
+    private fun store(root: File): StoredChatImages = StoredChatImages(spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
         every { filesDir } returns File(root, "files")
         every { cacheDir } returns File(root, "cache")
-    })
+    }, Dispatchers.IO)
 
     @Test
     fun invalidOrBlockedAttachmentDestinationsPreserveThePendingImage() {
@@ -46,7 +47,7 @@ class ChatAttachmentStoreContractTest {
         val store = store(root)
         val first = File(root, "first").apply { writeText("image content") }
         val saved = store.save("current", first, "png", "image/png").assertSuccess()
-        val existing = store.file(saved).assertSuccess()
+        val existing = store.resolveFile(saved).assertSuccess()
         assertTrue(existing.setLastModified(1000))
         val second = File(root, "second").apply { writeText("image content") }
         assertEquals(saved, store.save("current", second, "png", "image/png").assertSuccess())
@@ -61,7 +62,7 @@ class ChatAttachmentStoreContractTest {
         val store = store(root)
         val original = File(root, "original").apply { writeText("image content") }
         val image = store.save("current", original, "png", "image/png").assertSuccess()
-        val destination = store.file(image).assertSuccess()
+        val destination = store.resolveFile(image).assertSuccess()
         assertTrue(destination.delete())
         assertTrue(destination.mkdir())
         val pending = File(root, "pending").apply { writeText("image content") }
@@ -75,13 +76,13 @@ class ChatAttachmentStoreContractTest {
         val root = temporary.newFolder()
         val store = store(root)
         val hash = "a".repeat(64)
-        assertEquals(File(root, "cache/run-images/$hash"), store.file(ChatImage("/run-images/$hash", "image/png")).assertSuccess())
+        assertEquals(File(root, "cache/run-images/$hash"), store.resolveFile(ChatImage("/run-images/$hash", "image/png")).assertSuccess())
         for (path in listOf("/run-images/", "/run-images/" + "a".repeat(63), "/run-images/" + "A".repeat(64),
             "/run-images/../outside", "/outside.png", "/sessions/../../outside", "/sessions/..")) {
-            assertEquals(path, "Invalid image path.", store.file(ChatImage(path, "image/png")).assertFailure())
+            assertEquals(path, "Invalid image path.", store.resolveFile(ChatImage(path, "image/png")).assertFailure())
         }
         assertEquals(File(root, "files/linux/data/sessions/current/attachments/image.png").canonicalFile,
-            store.file(ChatImage("/sessions/current/attachments/image.png", "image/png")).assertSuccess())
+            store.resolveFile(ChatImage("/sessions/current/attachments/image.png", "image/png")).assertSuccess())
     }
 
     @Test

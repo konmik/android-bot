@@ -28,7 +28,7 @@ import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -45,7 +45,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import com.zoffl.mybot.gateway.chat.ChatAttachmentStore
+import com.zoffl.mybot.gateway.chat.StoredChatImages
+import kotlinx.coroutines.Dispatchers
 import android.net.Uri
 import android.graphics.BitmapFactory
 
@@ -116,7 +117,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(ChatAttachmentStore(context).file(sent[1].second.single()).assertSuccess().isFile)
+                assertTrue(StoredChatImages(context, Dispatchers.IO).resolveFile(sent[1].second.single()).assertSuccess().isFile)
             }
         } finally {
             resolver.delete(uri, null, null)
@@ -178,7 +179,7 @@ class ChatAttachmentsTest {
             assertTrue("The reply must remain fully visible after attaching a photo", reply.boundsInRoot.height >= reply.size.height - 1f)
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = ChatAttachmentStore(context).file(sent.single()).assertSuccess()
+                val file = StoredChatImages(context, Dispatchers.IO).resolveFile(sent.single()).assertSuccess()
                 assertTrue(file.isFile)
                 val decoded = BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)
