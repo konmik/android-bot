@@ -21,6 +21,7 @@ import org.junit.rules.TemporaryFolder
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.projects.selected
 
 class ProjectValidationTest {
     private val base = InstrumentationRegistry.getInstrumentation().targetContext

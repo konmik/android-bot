@@ -22,6 +22,7 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.TestApp as App

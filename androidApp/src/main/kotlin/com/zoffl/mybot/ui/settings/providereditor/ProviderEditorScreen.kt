@@ -143,6 +143,7 @@ fun ProviderEditorScreen(
 
     fun submitKey() {
         if (!canConnect) return
+        selectedMethodId = method.id
         actionError = null
         when (visiblePrompt) {
             is ProviderKeyPrompt.Prepared -> {
@@ -258,6 +259,7 @@ fun ProviderEditorScreen(
                                     onEdit = { keyAnswer = it },
                                     onSubmit = ::submitKey,
                                     onChoose = { promptId, optionId ->
+                                        selectedMethodId = currentMethod.id
                                         when (visiblePrompt) {
                                             is ProviderKeyPrompt.Prepared -> scope.launch {
                                                 model.connectApiKey(PreparedAuthAnswer(activeOrPreparedPrompt, optionId))

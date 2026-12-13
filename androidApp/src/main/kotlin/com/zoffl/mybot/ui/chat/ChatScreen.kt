@@ -46,7 +46,6 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import org.koin.compose.viewmodel.koinViewModel
@@ -159,14 +158,11 @@ fun ChatContent(
     var attachmentError by remember(cwd) { mutableStateOf<String?>(null) }
     var importGeneration by remember(cwd) { mutableStateOf(0L) }
     var clearGeneration by rememberSaveable(cwd) { mutableStateOf(0) }
-    var pendingCameraPath by rememberSaveable(cwd) { mutableStateOf<String?>(null) }
     var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
-    val currentPendingCameraPath by rememberUpdatedState(pendingCameraPath)
     val activity = LocalActivity.current
     DisposableEffect(chatModel, cwd, activity) {
         onDispose {
             if (activity?.isChangingConfigurations != true) {
-                currentPendingCameraPath?.let(chatModel::discardCameraCapture)
                 chatModel.cancelDictation()
             }
         }
@@ -295,10 +291,6 @@ fun ChatContent(
                                     clearGeneration++
                                     importGeneration++
                                     attachmentError = null
-                                    pendingCameraPath?.let { path ->
-                                        pendingCameraPath = null
-                                        chatModel.discardCameraCapture(path)
-                                    }
                                 }
                                 is Result.Failure -> requestError = result.error
                             }
@@ -363,9 +355,7 @@ fun ChatContent(
                     cwd = cwd,
                     enabled = attachEnabled,
                     clearGeneration = clearGeneration,
-                    pendingCameraPath = pendingCameraPath,
                     error = attachmentError,
-                    onPendingCameraPathChange = { pendingCameraPath = it },
                     onCreateCameraCapture = chatModel::createCameraCapture,
                     onDiscardCameraCapture = chatModel::discardCameraCapture,
                     onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },

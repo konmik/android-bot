@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureProviderSelection
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod

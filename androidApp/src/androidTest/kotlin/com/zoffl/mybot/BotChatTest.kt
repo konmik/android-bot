@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.cwd
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
 import org.junit.Assert.assertEquals

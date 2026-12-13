@@ -16,6 +16,7 @@ import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog

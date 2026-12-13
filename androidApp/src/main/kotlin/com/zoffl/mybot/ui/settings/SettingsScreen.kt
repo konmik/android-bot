@@ -16,6 +16,7 @@ import androidx.navigation3.scene.DialogSceneStrategy
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import com.zoffl.mybot.ui.navigationMotion
+import com.zoffl.mybot.ui.transition
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen

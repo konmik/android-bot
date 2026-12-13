@@ -17,6 +17,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
@@ -94,6 +95,7 @@ class BottomActionSpacingTest {
         val source = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
         val model = mockk<ScreenCredentialViewModel>(relaxed = true) { every { state } returns source }
         open { ScreenCredentialScreen(model) }
+        compose.onNodeWithText("there is no PIN or password").performClick()
         assertScrollableActionGap("Save")
     }
 

@@ -16,6 +16,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.projects.selected
 
 class ProjectStoreTest {
     @Test

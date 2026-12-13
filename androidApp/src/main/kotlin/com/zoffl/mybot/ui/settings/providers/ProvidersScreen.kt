@@ -32,6 +32,7 @@ import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage

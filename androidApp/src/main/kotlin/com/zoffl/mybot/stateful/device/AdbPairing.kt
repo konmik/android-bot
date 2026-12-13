@@ -249,14 +249,23 @@ enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 sealed interface PairingLifecycle {
     data object Ready : PairingLifecycle
-    sealed interface Active : PairingLifecycle { val replyToken: String }
-    data class CheckingTimeout(override val replyToken: String) : Active
-    data class Waiting(override val replyToken: String) : Active
-    data class Pairing(override val replyToken: String) : Active
-    data class Connecting(override val replyToken: String) : Active
-    data class DisablingTimeout(override val replyToken: String) : Active
+    sealed interface Active : PairingLifecycle
+    data class CheckingTimeout(val replyToken: String) : Active
+    data class Waiting(val replyToken: String) : Active
+    data class Pairing(val replyToken: String) : Active
+    data class Connecting(val replyToken: String) : Active
+    data class DisablingTimeout(val replyToken: String) : Active
     data object Finished : PairingLifecycle
 }
+
+val PairingLifecycle.Active.replyToken: String
+    get() = when (this) {
+        is PairingLifecycle.CheckingTimeout -> replyToken
+        is PairingLifecycle.Waiting -> replyToken
+        is PairingLifecycle.Pairing -> replyToken
+        is PairingLifecycle.Connecting -> replyToken
+        is PairingLifecycle.DisablingTimeout -> replyToken
+    }
 
 data class PairingStatus(
     val message: String,

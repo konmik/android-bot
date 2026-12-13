@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog

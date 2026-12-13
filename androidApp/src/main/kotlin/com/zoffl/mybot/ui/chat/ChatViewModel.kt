@@ -17,6 +17,7 @@ import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.cwd
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
@@ -28,19 +29,16 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class ChatUiState(
@@ -193,7 +191,6 @@ private fun chatUiState(
     )
 }
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModel(
     savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
@@ -205,34 +202,40 @@ class ChatViewModel(
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val initialSession = projectChats.context(cwd).getOrElse { null }
-    private val opening = MutableStateFlow<ChatOpening>(ChatOpening.Loading(initialSession))
-    val state: StateFlow<ChatUiState> = opening.flatMapLatest { stage ->
-        when (stage) {
-            is ChatOpening.Failed -> flowOf(errorState(cwd, stage.error))
-            is ChatOpening.Loading -> stage.session?.let { observeSession(it, isOpeningProject = true) }
-                ?: flowOf(openingState(cwd))
-            is ChatOpening.Ready -> observeSession(stage.session, isOpeningProject = false)
-        }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, initialUiState(initialSession))
+    private var opening: ChatOpening = ChatOpening.Loading(initialSession)
+    private var sessionObserver: Job? = null
+    private val mutableState = MutableStateFlow(initialUiState(initialSession))
+    val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
 
     init {
+        initialSession?.let { startObserving(it, isOpeningProject = true) }
         viewModelScope.launch { openChat() }
         viewModelScope.launch {
             state.map(ChatUiState::canDictate).distinctUntilChanged().collect(dictation::setEnabled)
         }
     }
 
-    private fun initialUiState(session: ProjectSession?): ChatUiState = session?.let {
-        val sessionState = it.state.value
-        chatUiState(
+    private fun snapshot(session: ProjectSession, isOpeningProject: Boolean): ChatUiState {
+        val sessionState = session.state.value
+        return chatUiState(
             cwd = cwd,
             session = sessionState,
             timeline = chatTimeline(sessionState.chat.messages),
             projects = projectChats.state.value,
             dictation = dictation.state.value,
-            isOpeningProject = true,
+            isOpeningProject = isOpeningProject,
         )
-    } ?: openingState(cwd)
+    }
+
+    private fun initialUiState(session: ProjectSession?): ChatUiState =
+        session?.let { snapshot(it, isOpeningProject = true) } ?: openingState(cwd)
+
+    private fun startObserving(session: ProjectSession, isOpeningProject: Boolean) {
+        sessionObserver?.cancel()
+        sessionObserver = viewModelScope.launch {
+            observeSession(session, isOpeningProject).collect { mutableState.value = it }
+        }
+    }
 
     private fun observeSession(session: ProjectSession, isOpeningProject: Boolean): Flow<ChatUiState> {
         val conversation = session.state.map { it to chatTimeline(it.chat.messages) }
@@ -241,35 +244,44 @@ class ChatViewModel(
         }
     }
 
+    private fun failOpening(error: String) {
+        sessionObserver?.cancel()
+        sessionObserver = null
+        opening = ChatOpening.Failed(error)
+        mutableState.value = errorState(cwd, error)
+    }
+
     private suspend fun openChat() {
         try {
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
-                opening.value = ChatOpening.Failed(error)
+                failOpening(error)
                 return
             }
             currentCoroutineContext().ensureActive()
             val session = projectChats.context(cwd).getOrElse { error ->
-                opening.value = ChatOpening.Failed(error)
+                failOpening(error)
                 return
             }
-            opening.value = ChatOpening.Ready(session)
+            opening = ChatOpening.Ready(session)
+            mutableState.value = snapshot(session, isOpeningProject = false)
+            startObserving(session, isOpeningProject = false)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            opening.value = ChatOpening.Failed(error.message ?: "Could not open the project.")
+            failOpening(error.message ?: "Could not open the project.")
         }
     }
 
-    private fun activeSession(): Result<ProjectSession, String> = when (val stage = opening.value) {
+    private fun activeSession(): Result<ProjectSession, String> = when (val stage = opening) {
         is ChatOpening.Failed -> Result.Failure(stage.error)
         is ChatOpening.Ready -> Result.Success(stage.session)
         is ChatOpening.Loading -> stage.session?.let { Result.Success(it) } ?: projectChats.context(cwd)
     }
 
     private fun commandContext(): Result<Pair<ProjectSession, ChatUiState>, String> {
-        val stage = opening.value
+        val stage = opening
         if (stage is ChatOpening.Failed) return Result.Failure(stage.error)
         val session = activeSession().getOrElse { return Result.Failure(it) }
         val snapshot = chatUiState(

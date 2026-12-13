@@ -39,11 +39,11 @@ private data class NativePairingProgress(
     val terminated: Boolean = false,
     val keysPublished: Boolean = false,
     val succeeded: Boolean = false,
-) {
-    fun endpoint(): NativePairingEndpoint? = code?.takeIf { it.matches(Regex("[0-9]{6}")) }
-        ?.takeIf { pairingPort in 1..65535 && connectionPort in 1..65535 }
-        ?.let { NativePairingEndpoint(it, pairingPort, connectionPort) }
-}
+)
+
+private fun NativePairingProgress.endpoint(): NativePairingEndpoint? = code?.takeIf { it.matches(Regex("[0-9]{6}")) }
+    ?.takeIf { pairingPort in 1..65535 && connectionPort in 1..65535 }
+    ?.let { NativePairingEndpoint(it, pairingPort, connectionPort) }
 
 suspend fun <T> withNativePairingServer(
     context: Context,

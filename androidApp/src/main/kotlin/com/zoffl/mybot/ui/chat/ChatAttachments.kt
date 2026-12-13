@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import android.net.Uri
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -15,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -33,9 +35,7 @@ fun ImageAttachmentMenu(
     cwd: String?,
     enabled: Boolean,
     clearGeneration: Int,
-    pendingCameraPath: String?,
     error: String?,
-    onPendingCameraPathChange: (String?) -> Unit,
     onCreateCameraCapture: () -> Result<PreparedCameraCapture, String>,
     onDiscardCameraCapture: (String) -> Unit,
     onImportPickedImage: (Uri) -> Unit,
@@ -45,22 +45,37 @@ fun ImageAttachmentMenu(
     var menuExpanded by remember { mutableStateOf(false) }
     var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }
     var pickerLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
+    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
     val currentClearGeneration by rememberUpdatedState(clearGeneration)
-    val currentPendingCameraPath by rememberUpdatedState(pendingCameraPath)
-    val currentOnPendingCameraPathChange by rememberUpdatedState(onPendingCameraPathChange)
     val currentOnDiscardCameraCapture by rememberUpdatedState(onDiscardCameraCapture)
     val currentOnImportPickedImage by rememberUpdatedState(onImportPickedImage)
     val currentOnImportCameraCapture by rememberUpdatedState(onImportCameraCapture)
+    val activity = LocalActivity.current
+
+    DisposableEffect(cwd, activity) {
+        onDispose {
+            if (activity?.isChangingConfigurations != true) {
+                pendingCameraPath?.let { path ->
+                    pendingCameraPath = null
+                    cameraLaunchGeneration = -1
+                    currentOnDiscardCameraCapture(path)
+                }
+            }
+        }
+    }
 
     SideEffect {
         if (awaitingImagePickerResult && pickerLaunchGeneration != clearGeneration) {
             awaitingImagePickerResult = false
             pickerLaunchGeneration = -1
         }
-        if (pendingCameraPath != null && cameraLaunchGeneration != clearGeneration) {
-            onPendingCameraPathChange(null)
-            cameraLaunchGeneration = -1
+        if (cameraLaunchGeneration != clearGeneration) {
+            pendingCameraPath?.let { stalePath ->
+                pendingCameraPath = null
+                cameraLaunchGeneration = -1
+                onDiscardCameraCapture(stalePath)
+            }
         }
     }
 
@@ -74,9 +89,9 @@ fun ImageAttachmentMenu(
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
-        val outputPath = currentPendingCameraPath
+        val outputPath = pendingCameraPath
         val launchGeneration = cameraLaunchGeneration
-        currentOnPendingCameraPathChange(null)
+        pendingCameraPath = null
         cameraLaunchGeneration = -1
         if (outputPath != null) {
             if (photoTaken && launchGeneration == currentClearGeneration) currentOnImportCameraCapture(outputPath)
@@ -111,12 +126,12 @@ fun ImageAttachmentMenu(
                         return@DropdownMenuItem
                     }
                 }
-                onPendingCameraPathChange(capture.path)
+                pendingCameraPath = capture.path
                 cameraLaunchGeneration = clearGeneration
                 try {
                     cameraLauncher.launch(capture.uri)
                 } catch (failure: Exception) {
-                    onPendingCameraPathChange(null)
+                    pendingCameraPath = null
                     cameraLaunchGeneration = -1
                     onDiscardCameraCapture(capture.path)
                     onError(failure.message ?: "Could not open the camera.")

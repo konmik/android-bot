@@ -2,15 +2,14 @@ package com.zoffl.mybot.gateway.settings
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Required
-import kotlinx.serialization.Transient
 
 @Serializable
 data class ModelRef(val provider: String, val modelId: String)
 
 @Serializable
-data class AvailableModel(val provider: String, val modelId: String, val name: String) {
-    @Transient val ref: ModelRef = ModelRef(provider, modelId)
-}
+data class AvailableModel(val provider: String, val modelId: String, val name: String)
+
+val AvailableModel.ref: ModelRef get() = ModelRef(provider, modelId)
 
 @Serializable
 data class ModelEffort(val model: ModelRef, val supportedLevels: List<String>, val level: String)

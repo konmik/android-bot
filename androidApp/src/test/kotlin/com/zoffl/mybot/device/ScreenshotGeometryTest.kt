@@ -6,6 +6,7 @@ import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.device.ScreenshotGeometry
+import com.zoffl.mybot.gateway.device.point
 
 class ScreenshotGeometryTest {
     @Test

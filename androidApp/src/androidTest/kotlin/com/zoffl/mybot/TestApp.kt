@@ -33,6 +33,7 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.cwd
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
@@ -94,6 +95,7 @@ import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication

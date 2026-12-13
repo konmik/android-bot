@@ -16,14 +16,14 @@ import androidx.compose.ui.res.integerResource
 import com.zoffl.mybot.R
 import kotlin.math.abs
 
-data class NavigationMotion(val durationMillis: Int, val shortDurationMillis: Int, val distance: Float) {
-    fun transition(layoutDirection: LayoutDirection, pop: Boolean = false): ContentTransform {
-        val direction = if ((layoutDirection == LayoutDirection.Ltr) != pop) 1 else -1
-        return (fadeIn(tween(durationMillis, delayMillis = shortDurationMillis, easing = LinearOutSlowInEasing)) +
-            slideInHorizontally(tween(durationMillis, delayMillis = shortDurationMillis, easing = LinearOutSlowInEasing)) { (direction * it * distance).toInt() }) togetherWith
-            (fadeOut(tween(shortDurationMillis, easing = FastOutLinearInEasing)) +
-                slideOutHorizontally(tween(durationMillis)) { (-direction * it * distance).toInt() })
-    }
+data class NavigationMotion(val durationMillis: Int, val shortDurationMillis: Int, val distance: Float)
+
+fun NavigationMotion.transition(layoutDirection: LayoutDirection, pop: Boolean = false): ContentTransform {
+    val direction = if ((layoutDirection == LayoutDirection.Ltr) != pop) 1 else -1
+    return (fadeIn(tween(durationMillis, delayMillis = shortDurationMillis, easing = LinearOutSlowInEasing)) +
+        slideInHorizontally(tween(durationMillis, delayMillis = shortDurationMillis, easing = LinearOutSlowInEasing)) { (direction * it * distance).toInt() }) togetherWith
+        (fadeOut(tween(shortDurationMillis, easing = FastOutLinearInEasing)) +
+            slideOutHorizontally(tween(durationMillis)) { (-direction * it * distance).toInt() })
 }
 
 @Composable

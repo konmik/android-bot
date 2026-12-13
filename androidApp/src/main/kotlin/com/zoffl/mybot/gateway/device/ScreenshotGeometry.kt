@@ -10,13 +10,13 @@ data class ScreenshotGeometry(
     val screenHeight: Int,
     val imageWidth: Int,
     val imageHeight: Int,
-) {
-    fun point(x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
-        if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= imageWidth || y >= imageHeight) {
-            return Result.Failure(DeviceError("invalid_arguments", "Coordinates are outside the screenshot"))
-        }
-        return Result.Success(x * screenWidth / imageWidth to y * screenHeight / imageHeight)
+)
+
+fun ScreenshotGeometry.point(x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
+    if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= imageWidth || y >= imageHeight) {
+        return Result.Failure(DeviceError("invalid_arguments", "Coordinates are outside the screenshot"))
     }
+    return Result.Success(x * screenWidth / imageWidth to y * screenHeight / imageHeight)
 }
 
 class ScreenshotFrames {

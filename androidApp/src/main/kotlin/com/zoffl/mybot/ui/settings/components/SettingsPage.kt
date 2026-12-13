@@ -32,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.title
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

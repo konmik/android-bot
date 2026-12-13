@@ -56,6 +56,7 @@ import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.title
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.launch

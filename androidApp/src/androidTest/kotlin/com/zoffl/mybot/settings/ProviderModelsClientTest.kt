@@ -149,7 +149,7 @@ class ProviderModelsClientTest {
                 client.state.first { it is Readiness.Partial && it.state.working }
                 assertTrue(assertPartial(client).working)
                 val command = transport.command()
-                advanceTimeBy(100_000)
+                advanceTimeBy(10_000)
                 runCurrent()
                 assertFalse(transport.closed.isCompleted)
                 transport.respond(command, ProviderCatalog())

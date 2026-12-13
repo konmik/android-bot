@@ -19,6 +19,7 @@ import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.cwd
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
 import kotlinx.coroutines.flow.MutableStateFlow

@@ -10,6 +10,7 @@ import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.device.AdbPairingLauncher
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.result.assertFailure

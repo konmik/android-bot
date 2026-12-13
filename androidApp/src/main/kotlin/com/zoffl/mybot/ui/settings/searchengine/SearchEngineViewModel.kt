@@ -16,10 +16,9 @@ import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -83,13 +82,16 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     private val engineId = savedState.get<String>("engine-id")!!
     private val adding = savedState.get<Boolean>("adding")!!
     private val loaded = MutableStateFlow(SearchEngineLoadState())
-    val state: StateFlow<SearchEngineUiState> = combine(settings.state, loaded, ::project)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, project(settings.state.value, loaded.value))
+    private val mutableState = MutableStateFlow(project(settings.state.value, loaded.value))
+    val state: StateFlow<SearchEngineUiState> = mutableState.asStateFlow()
 
     private fun project(source: SearchState, current: SearchEngineLoadState) =
         searchEngineState(source, current, engineId, adding)
 
     init {
+        viewModelScope.launch {
+            combine(settings.state, loaded, ::project).collect { mutableState.value = it }
+        }
         viewModelScope.launch {
             val result = captureResult({ error ->
                 (error as? IllegalArgumentException)?.message ?: "Could not load search engine settings."
@@ -144,5 +146,6 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
 
     override fun onCleared() {
         loaded.update { it.copy(savedKey = "") }
+        mutableState.update { it.copy(savedKey = "") }
     }
 }
