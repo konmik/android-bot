@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 7 | Join | Backup temp files and backup archive | Merge temporary file creation and cleanup into the backup archive gateway. | Backup temp files is a tiny wrapper with one caller, while the archive gateway already manages temp files. |
 | 8 | Join | Chat attachment store and chat images | Merge both into one chat media gateway that owns its own image reference data. | Both manage the same stored chat images and currently depend upward on stateful chat types. |
 | 9 | Join | System monitor, process monitor, and disk monitor | Remove the thin system monitor wrapper by combining RAM and disk monitoring cleanly, leaving app version separate. | The system monitor is a tiny single-screen wrapper, while app version is a separate capability and stays its own gateway. |
 | 10 | Reclassify | Hidden display pool and hidden target | Move from stateful components into device gateways. | Neither publishes state to the app; both are internal helper-process handles owning native Android display resources. |

@@ -8,7 +8,6 @@ import com.zoffl.mybot.stateful.readiness.SetupReadiness
 
 import com.jcraft.jsch.JSch
 import com.zoffl.mybot.gateway.backup.BackupArchive
-import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -57,7 +56,6 @@ fun sharedModule() = module {
     singleOf(::StoredWebSearch)
     singleOf(::JSch)
     singleOf(::BackupArchive)
-    singleOf(::BackupFiles)
     singleOf(::BackupSftp)
     singleOf(::ScreenCredentials)
     singleOf(::ScreenStatus)

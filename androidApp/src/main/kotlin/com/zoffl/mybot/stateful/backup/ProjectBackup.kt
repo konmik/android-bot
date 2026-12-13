@@ -1,7 +1,6 @@
 package com.zoffl.mybot.stateful.backup
 
 import com.zoffl.mybot.gateway.backup.BackupArchive
-import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.validationError
@@ -12,14 +11,12 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.withContext
 
 sealed interface ProjectBackupState {
     data object Idle : ProjectBackupState
@@ -31,10 +28,8 @@ sealed interface ProjectBackupState {
 class ProjectBackup(
     private val settings: BackupSettings,
     private val sessions: ProjectSessionRegistry,
-    private val files: BackupFiles,
     private val archive: BackupArchive,
     private val sftp: BackupSftp,
-    private val ioDispatcher: CoroutineDispatcher,
 ) {
     private val mutableState = MutableStateFlow<ProjectBackupState>(ProjectBackupState.Idle)
     val state: StateFlow<ProjectBackupState> = mutableState.asStateFlow()
@@ -64,21 +59,20 @@ class ProjectBackup(
         }
     }
 
-    private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> = withContext(ioDispatcher) {
-        connection.validationError()?.let { return@withContext Result.Failure(it) }
-        val temporary = files.create().getOrElse { return@withContext Result.Failure(it) }
+    private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
+        connection.validationError()?.let { return Result.Failure(it) }
+        val reservation = sessions.reserveBackup().getOrElse { return Result.Failure(it) }
+        val file = try {
+            archive.create()
+        } finally {
+            sessions.releaseBackup(reservation)
+        }.getOrElse { return Result.Failure(it) }
         val cleanup: Result<Unit, String>
         val uploaded = try {
-            val reservation = sessions.reserveBackup().getOrElse { return@withContext Result.Failure(it) }
-            val captured = try {
-                archive.write(temporary)
-            } finally {
-                sessions.releaseBackup(reservation)
-            }
-            captured.flatMap { sftp.upload(connection, temporary) }
+            sftp.upload(connection, file)
         } finally {
-            cleanup = files.remove(temporary)
+            cleanup = archive.remove(file)
         }
-        uploaded.flatMap { cleanup.map { temporary.name } }
+        return uploaded.flatMap { cleanup.map { file.name } }
     }
 }

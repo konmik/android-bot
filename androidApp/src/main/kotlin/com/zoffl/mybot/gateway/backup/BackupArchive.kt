@@ -9,7 +9,9 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.map
 import java.io.File
 import java.io.OutputStream
 import java.nio.file.Files
@@ -22,6 +24,7 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -39,15 +42,21 @@ class BackupArchive(
     private val storage: AgentStorage,
     private val projects: ProjectStore,
     private val identities: ChatIdentityStore,
-    private val dispatcher: CoroutineDispatcher,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    suspend fun write(output: File): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun create(): Result<File, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not create the backup archive." }) {
-            stage(output)
+            createArchive()
         }.getOrElse { Result.Failure(it) }
     }
 
-    private suspend fun stage(output: File): Result<Unit, String> {
+    suspend fun remove(file: File): Result<Unit, String> = withContext(NonCancellable + ioDispatcher) {
+        captureResult("Could not remove the backup file.") {
+            Files.deleteIfExists(file.toPath())
+        }.map { }
+    }
+
+    private suspend fun createArchive(): Result<File, String> {
         val records = projects.saved().getOrElse { return Result.Failure(it) }
         val defaultId = identities.saved().getOrElse { return Result.Failure(it) }
         if (records.projects.any { !safeName(it.folder) } || records.selectedFolder?.let { !safeName(it) } == true) {
@@ -62,35 +71,42 @@ class BackupArchive(
         if (root != linux.resolve("data") || listOf(files, linux, root).any { attributes(it)?.isDirectory == false }) {
             return Result.Failure("Invalid backup source directory.")
         }
-        if (output.parentFile != app.cacheDir || attributes(app.cacheDir.toPath())?.isDirectory != true ||
-            attributes(output.toPath())?.isRegularFile != true) return Result.Failure("Invalid archive destination.")
+        if (attributes(app.cacheDir.toPath())?.isDirectory != true) return Result.Failure("Invalid archive destination.")
 
         val scratch = Files.createTempDirectory(app.cacheDir.toPath(), "backup-stage-")
-        return finishWith({
-            Files.newDirectoryStream(scratch).use { entries -> entries.forEach { Files.delete(it) } }
-            Files.delete(scratch)
-        }) {
-            val staged = scratch.resolve("archive.zip")
-            val metadata = BackupMetadata(records.projects, records.selectedFolder, defaultId)
-            val archive = ZipOutputStream(Files.newOutputStream(staged).buffered())
-            val written = finishWith(archive::close) contents@{
-                archive.putNextEntry(ZipEntry("projects.json"))
-                archive.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
-                archive.closeEntry()
-                for (name in listOf("sessions", "projects", "workspace")) {
-                    val directory = root.resolve(name)
-                    val attrs = attributes(directory)
-                    if (attrs != null && !attrs.isDirectory) return@contents Result.Failure("Invalid backup source directory.")
-                    val result = writeDirectory(directory, name, attrs != null, archive, scratch)
-                    if (result is Result.Failure) return@contents result
+        var output: File? = null
+        var published = false
+        return try {
+            finishWith({
+                Files.newDirectoryStream(scratch).use { entries -> entries.forEach { Files.delete(it) } }
+                Files.delete(scratch)
+            }) {
+                val staged = scratch.resolve("archive.zip")
+                val metadata = BackupMetadata(records.projects, records.selectedFolder, defaultId)
+                val archive = ZipOutputStream(Files.newOutputStream(staged).buffered())
+                val written = finishWith(archive::close) contents@{
+                    archive.putNextEntry(ZipEntry("projects.json"))
+                    archive.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
+                    archive.closeEntry()
+                    for (name in listOf("sessions", "projects", "workspace")) {
+                        val directory = root.resolve(name)
+                        val attrs = attributes(directory)
+                        if (attrs != null && !attrs.isDirectory) return@contents Result.Failure("Invalid backup source directory.")
+                        val result = writeDirectory(directory, name, attrs != null, archive, scratch)
+                        if (result is Result.Failure) return@contents result
+                    }
+                    Result.Success(Unit)
                 }
-                Result.Success(Unit)
-            }
-            if (written is Result.Failure) written else {
-                currentCoroutineContext().ensureActive()
-                Files.move(staged, output.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-                Result.Success(Unit)
-            }
+                if (written is Result.Failure) written else {
+                    currentCoroutineContext().ensureActive()
+                    val target = File.createTempFile("backup-", ".zip", app.cacheDir)
+                    output = target
+                    Files.move(staged, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                    Result.Success(target)
+                }
+            }.also { if (it is Result.Success) published = true }
+        } finally {
+            if (!published) output?.let { Files.deleteIfExists(it.toPath()) }
         }
     }
 
@@ -158,14 +174,14 @@ class BackupArchive(
         return Result.Success(Unit)
     }
 
-    private inline fun finishWith(cleanup: () -> Unit, action: () -> Result<Unit, String>): Result<Unit, String> {
+    private inline fun <T> finishWith(cleanup: () -> Unit, action: () -> Result<T, String>): Result<T, String> {
         val finished: Result<Unit, String>
         val result = try {
             action()
         } finally {
             finished = captureResult({ it.message ?: "Could not finish the backup archive." }, cleanup)
         }
-        return if (result is Result.Failure) result else finished
+        return result.flatMap { value -> finished.map { value } }
     }
 
     private fun isDatabase(file: Path): Boolean = Files.newInputStream(file, NOFOLLOW_LINKS).use { input ->

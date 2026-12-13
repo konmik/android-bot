@@ -40,14 +40,15 @@ class BackupArchiveRuntimeTest {
             File(project, "auth.json").writeText("ordinary project file")
             File(fixture.storage.workspace, "notes.txt").writeText("workspace notes")
             val source = File(chat, "messages.db")
-            SQLiteDatabase.openOrCreateDatabase(source, null).use { database ->
+            val output = SQLiteDatabase.openOrCreateDatabase(source, null).use { database ->
                 assertTrue(database.enableWriteAheadLogging())
                 database.execSQL("CREATE TABLE message (body TEXT NOT NULL)")
                 database.execSQL("INSERT INTO message VALUES ('saved conversation')")
-                fixture.archive.write(fixture.output).assertSuccess()
+                val created = fixture.archive.create().assertSuccess()
                 assertMessage(database)
+                created
             }
-            ZipFile(fixture.output).use { zip ->
+            ZipFile(output).use { zip ->
                 assertEquals("workspace notes", zip.text("workspace/notes.txt"))
                 assertEquals("attachment bytes", zip.text("sessions/conversation/attachment.png"))
                 assertEquals("ordinary project file", zip.text("projects/example/auth.json"))
@@ -68,14 +69,13 @@ class BackupArchiveRuntimeTest {
     }
 
     @Test
-    fun aLinkedSourcePreservesTheExistingDestination() = runBlocking {
+    fun aLinkedSourceLeavesNoArchiveBehind() = runBlocking {
         val fixture = Fixture()
         try {
             val target = File(fixture.storage.workspace, "notes.txt").apply { writeText("workspace notes") }
             Os.symlink(target.path, File(fixture.storage.workspace, "alias.txt").path)
-            fixture.archive.write(fixture.output).assertFailure()
-            assertEquals("previous destination", fixture.output.readText())
-            assertEquals(setOf(fixture.output.name), fixture.cache.list().orEmpty().toSet())
+            fixture.archive.create().assertFailure()
+            assertEquals(emptySet<String>(), fixture.cache.list().orEmpty().toSet())
         } finally {
             fixture.root.deleteRecursively()
         }
@@ -100,7 +100,6 @@ class BackupArchiveRuntimeTest {
             every { filesDir } returns files
         }
         val storage = AgentStorage(app)
-        val output = File(cache, "backup.zip").apply { writeText("previous destination") }
         private val projects = mockk<ProjectStore> {
             every { saved() } returns Result.Success(ProjectsState(listOf(Project("Example", "example")), "example"))
         }

@@ -11,7 +11,6 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.gateway.backup.BackupArchive
-import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.stateful.projects.BackupReservation
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
@@ -114,17 +113,13 @@ fun fixtureHome(
     providers: ProviderModelsClient,
     device: StateFlow<DeviceState>,
     settings: BackupSettings,
-    dispatcher: CoroutineDispatcher,
     sessions: ProjectSessionRegistry = mockk {
         every { reserveBackup() } returns Result.Success(BackupReservation())
         coEvery { releaseBackup(any()) } just Runs
     },
-    files: BackupFiles = mockk {
-        every { create() } returns Result.Success(File("backup.zip"))
-        every { remove(any()) } returns Result.Success(Unit)
-    },
     archive: BackupArchive = mockk {
-        coEvery { write(any()) } returns Result.Success(Unit)
+        coEvery { create() } returns Result.Success(File("backup.zip"))
+        coEvery { remove(any()) } returns Result.Success(Unit)
     },
     sftp: BackupSftp = mockk {
         coEvery { upload(any(), any()) } returns Result.Success(Unit)
@@ -133,7 +128,7 @@ fun fixtureHome(
     providers,
     mockDeviceControl(device),
     settings,
-    ProjectBackup(settings, sessions, files, archive, sftp, dispatcher),
+    ProjectBackup(settings, sessions, archive, sftp),
 )
 
 fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))

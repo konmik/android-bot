@@ -28,7 +28,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.gateway.backup.BackupArchive
-import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
@@ -211,12 +210,11 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun credentialSettings(): ScreenCredentials = credentials
     private fun backupSettings(): BackupSettings = backup
     private fun systemMonitor(): DeviceSystemMonitor = monitor
-    private fun backupFiles() = mockk<BackupFiles> {
+    private fun backupArchive() = mockk<BackupArchive> {
         var created = 0
-        every { create() } answers { Result.Success(File("backup-${++created}.zip")) }
-        every { remove(any()) } returns Result.Success(Unit)
+        coEvery { create() } coAnswers { Result.Success(File("backup-${++created}.zip")) }
+        coEvery { remove(any()) } returns Result.Success(Unit)
     }
-    private fun backupArchive() = mockk<BackupArchive> { coEvery { write(any()) } returns Result.Success(Unit) }
     private fun backupSftp() = mockk<BackupSftp> { coEvery { upload(any(), any()) } coAnswers { actions.backup() } }
     private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
@@ -259,7 +257,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
         singleOf(::systemMonitor)
-        singleOf(::backupFiles)
         singleOf(::backupArchive)
         singleOf(::backupSftp)
         singleOf(::projectCreator)
