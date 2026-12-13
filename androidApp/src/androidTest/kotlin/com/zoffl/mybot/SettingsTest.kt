@@ -1191,7 +1191,7 @@ class SettingsTest {
     }
 
     @Test
-    fun remountingConnectionKeepsTheRetainedViewModelsUnfinishedEdit() {
+    fun remountingConnectionDiscardsUnsavedEditsAndKeepsLoadedConnection() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
         val store = mockk<BackupSettings> {
             coEvery { load() } returns Result.Success(original)
@@ -1209,9 +1209,6 @@ class SettingsTest {
         }
         openBackupField("Backup host").performTextReplacement("unfinished.example.com")
         restoration.emulateSavedInstanceStateRestore()
-        compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(
-            SemanticsProperties.InputText, AnnotatedString("unfinished.example.com")))
-        compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
         assertBackupField("Backup host", original.host)
     }
 

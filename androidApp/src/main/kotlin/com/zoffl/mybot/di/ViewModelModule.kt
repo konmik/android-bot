@@ -19,7 +19,6 @@ import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
-import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
 
@@ -39,7 +38,7 @@ fun viewModelModule() = module {
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProviderSelectionViewModel)
     viewModelOf(::ProviderEditorViewModel)
-    viewModelOf<ScreenCredentialViewModel, ScreenCredentials>(::ScreenCredentialViewModel)
+    viewModelOf(::ScreenCredentialViewModel)
     viewModelOf(::SearchViewModel)
     viewModelOf(::SearchCatalogueViewModel)
     viewModelOf(::SearchEngineViewModel)

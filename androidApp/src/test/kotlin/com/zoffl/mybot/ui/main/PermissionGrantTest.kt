@@ -23,9 +23,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
@@ -46,10 +46,14 @@ class PermissionGrantTest {
         }
     }
     private val search = mockSearch(MutableStateFlow(readySearch()))
-    private val readiness = fixtureReadiness(MutableStateFlow(readyProvider()),
+    private val readiness = fixtureReadiness(
+        MutableStateFlow(readyProvider()),
         MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())),
         MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))),
-        search.state, dispatcher, permissions)
+        search.state,
+        dispatcher,
+        permissions,
+    )
 
     @Before fun prepare() = Dispatchers.setMain(dispatcher)
     @After fun close() { store.clear(); Dispatchers.resetMain() }
@@ -58,58 +62,46 @@ class PermissionGrantTest {
 
     @Test fun requestsEveryMissingPermissionOnceAndContinuesAfterDenial() = runTest(dispatcher) {
         val model = open()
-        model.grantPermissions()
-        runCurrent()
-        val expectedOrder = listOf(AppPermission.Notifications, AppPermission.Microphone,
-            AppPermission.LocalNetwork, AppPermission.ExactAlarms, AppPermission.AllFilesAccess)
+        val missing = model.refreshPermissions()
+        var grant = nextPermissionGrant(missing, missing)
+        val expectedOrder = listOf(
+            AppPermission.Notifications,
+            AppPermission.Microphone,
+            AppPermission.LocalNetwork,
+            AppPermission.ExactAlarms,
+            AppPermission.AllFilesAccess,
+        )
         for (permission in expectedOrder) {
-            assertEquals(permission, assertIs<PermissionGrant.Launch>(model.state.value.grant).permission)
-            model.permissionLaunched()
+            val launch = assertIs<PermissionGrant.Launch>(grant)
+            assertEquals(permission, launch.permission)
+            model.markPermissionRequested(permission)
             runCurrent()
-            assertEquals(permission, assertIs<PermissionGrant.AwaitingResult>(model.state.value.grant).permission)
-            model.grantPermissions()
-            runCurrent()
-            assertIs<PermissionGrant.AwaitingResult>(model.state.value.grant)
-            model.permissionFinished()
-            runCurrent()
+            grant = nextPermissionGrant(launch.remaining, model.refreshPermissions())
         }
-        assertEquals(PermissionGrant.Idle, model.state.value.grant)
+        assertEquals(PermissionGrant.Idle, grant)
         assertEquals(expectedOrder, model.state.value.permissions.missing)
+        assertEquals(expectedOrder.toSet(), model.state.value.permissions.requested)
         assertFalse(readiness.canProceed())
     }
 
     @Test fun actualGrantsUnblockSetupAndSkipPermissionsGrantedElsewhere() = runTest(dispatcher) {
         val model = open()
         assertIs<SetupPartial>(model.state.value.setup)
-        model.grantPermissions()
-        runCurrent()
-        model.permissionLaunched()
+        val missing = model.refreshPermissions()
+        val first = assertIs<PermissionGrant.Launch>(nextPermissionGrant(missing, missing))
+        model.markPermissionRequested(first.permission)
         access.value = AppPermissionState(listOf(AppPermission.ExactAlarms))
-        model.permissionFinished()
-        runCurrent()
-        assertEquals(AppPermission.ExactAlarms, assertIs<PermissionGrant.Launch>(model.state.value.grant).permission)
-        model.permissionLaunched()
+        val second = assertIs<PermissionGrant.Launch>(nextPermissionGrant(first.remaining, model.refreshPermissions()))
+        assertEquals(AppPermission.ExactAlarms, second.permission)
+        model.markPermissionRequested(second.permission)
         access.value = AppPermissionState(emptyList())
-        model.permissionFinished()
+        assertEquals(PermissionGrant.Idle, nextPermissionGrant(second.remaining, model.refreshPermissions()))
         runCurrent()
-        assertEquals(PermissionGrant.Idle, model.state.value.grant)
         assertIs<SetupReady>(model.state.value.setup)
         assertTrue(readiness.canProceed())
         access.value = AppPermissionState(listOf(AppPermission.Microphone))
         runCurrent()
         assertIs<SetupPartial>(model.state.value.setup)
         assertFalse(readiness.canProceed())
-    }
-
-    @Test fun requestingPermissionsWhileAwaitingAResultDoesNotRelaunchTheDialog() = runTest(dispatcher) {
-        val model = open()
-        model.grantPermissions()
-        model.permissionLaunched()
-        model.grantPermissions()
-        runCurrent()
-        assertIs<PermissionGrant.AwaitingResult>(model.state.value.grant)
-        model.permissionLaunched()
-        runCurrent()
-        assertIs<PermissionGrant.AwaitingResult>(model.state.value.grant)
     }
 }

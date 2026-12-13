@@ -1,13 +1,5 @@
 package com.zoffl.mybot.ui.settings.providers
 
-import com.zoffl.mybot.ui.settings.SettingsDestination
-
-import com.zoffl.mybot.ui.settings.components.SettingsPage
-
-import org.koin.compose.viewmodel.koinViewModel
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,8 +18,11 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,9 +31,14 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.ui.settings.components.SettingsCategory
-import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.ui.settings.components.SettingsPage
+import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.util.handleFailure
+import kotlinx.coroutines.launch
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun ProvidersScreen(
@@ -47,6 +47,9 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    var effortSaving by remember { mutableStateOf(false) }
+    var effortError by remember(state.effort?.model) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val catalog = state.catalog
     val refreshing = catalog?.refreshing == true
     val enabled = !refreshing
@@ -75,14 +78,27 @@ fun ProvidersScreen(
                             onClick = onDefaultModel,
                         )
                         state.effort?.let { effort ->
-                            EffortSelector(effort, enabled = enabled && !state.effortSaving) { level ->
-                                model.selectEffort(effort.model, level)
+                            EffortSelector(effort, enabled = enabled && !effortSaving) { level ->
+                                if (effortSaving) return@EffortSelector
+                                effortSaving = true
+                                effortError = null
+                                scope.launch {
+                                    try {
+                                        model.selectEffort(effort.model, level).handleFailure { effortError = it }
+                                    } finally {
+                                        effortSaving = false
+                                    }
+                                }
                             }
                         }
                     }
-                    state.effortError?.let {
-                        Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error)
+                    effortError?.let {
+                        Text(
+                            it,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
                 SettingsCategory("Providers") {
@@ -104,8 +120,12 @@ fun ProvidersScreen(
             ContentReloadProgress(refreshing)
         }
         catalog.selectionError?.let {
-            Text(it, modifier = Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error)
+            Text(
+                it,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
     }
 }
@@ -131,8 +151,11 @@ private fun EffortSelector(effort: ModelEffort, enabled: Boolean, onSelect: (Str
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(selected = selected, onClick = null)
-                        Text(level.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface)
+                        Text(
+                            level.replaceFirstChar { it.uppercase() },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
                     }
                 }
             }

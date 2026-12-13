@@ -43,7 +43,7 @@ class WebSearchRecoveryTest {
             every { assets } returns bundledAssets
             every { noBackupFilesDir } returns directory.root
         }
-        val catalogue = SearchEngineCatalogue(app)
+        val catalogue = SearchEngineCatalogue(app, dispatcher)
         val search = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)
         search.saveEngine("braveapi", "saved-key", true).assertSuccess()
         val reopened = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)

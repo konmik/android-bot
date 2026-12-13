@@ -1,62 +1,69 @@
 package com.zoffl.mybot.ui.settings
 
-import io.mockk.mockk
-import io.mockk.every
-import io.mockk.coEvery
-
-import com.zoffl.mybot.fixtures.fixtureProviderAuth
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
-
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
-import com.zoffl.mybot.ui.settings.backupconnection.BackupField
+import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
-import kotlinx.coroutines.*
-import kotlinx.coroutines.test.*
-import org.junit.Assert.*
-import org.junit.Test
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsPageViewModelTest {
     @Test
-    fun writeExceptionsKeepTheBackupDraftRecoverableForRetry() = test { store ->
+    fun writeExceptionsReturnFailureAndAllowRetry() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
+        val updated = saved.copy(host = "replacement.example")
         var writeFailure = true
         var written: BackupConnection? = null
         val persistence = mockk<BackupSettings> {
             coEvery { load() } returns Result.Success(saved)
-            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); if (writeFailure) throw IllegalStateException("Write unavailable")
+            coEvery { save(any()) } coAnswers {
+                val value: BackupConnection = arg(0)
+                if (writeFailure) throw IllegalStateException("Write unavailable")
                 written = value
-                return@coAnswers Result.Success(Unit) }
+                Result.Success(Unit)
+            }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model)
         runCurrent()
-        model.edit(BackupField.Host)
-        model.change("replacement.example")
-        model.confirm()
-        model.save()
-        runCurrent()
-        assertFalse(model.state.value.saving)
-        assertFalse(model.state.value.saved)
-        assertEquals(saved.copy(host = "replacement.example"), model.state.value.draft)
-        assertEquals("Could not save the backup settings. Try again.", model.state.value.error)
+        assertEquals(saved, model.state.value.connection)
+        assertEquals("Could not save the backup settings. Try again.", model.save(updated).assertFailure())
         assertNull(written)
         writeFailure = false
-        model.save()
-        runCurrent()
-        assertTrue(model.state.value.saved)
-        assertFalse(model.state.value.saving)
-        assertNull(model.state.value.error)
-        assertEquals(saved.copy(host = "replacement.example"), written)
+        assertEquals(updated, model.save(updated).assertSuccess())
+        assertEquals(updated, written)
+        assertEquals(updated, model.state.value.connection)
     }
 
     private class InteractionScenario {
@@ -80,56 +87,40 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun cancellingAnEditorKeepsTheConnectionAndConfirmChangesOnlyItsField() = test { store ->
-        val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
-        val persistence = mockk<BackupSettings> {
-            coEvery { load() } coAnswers {  Result.Success(saved) }
-            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); Result.Success(Unit) }
-        }
-        val model = BackupConnectionViewModel(persistence)
-        store.put("backup", model); runCurrent()
-        model.edit(BackupField.Host); model.change("discarded.example"); model.cancel(); model.confirm()
-        assertEquals(saved, model.state.value.draft)
-        model.edit(BackupField.Host); model.change("replacement.example"); model.confirm()
-        assertEquals(saved.copy(host = "replacement.example"), model.state.value.draft)
-        assertNull(model.state.value.editing)
-        val second = BackupConnectionViewModel(persistence)
-        store.put("second", second); runCurrent()
-        assertEquals(saved, second.state.value.draft)
-    }
-
-    @Test
-    fun backupSavePublishesCompletionOnlyAfterItsOwnStorageCompletes() = test { store ->
+    fun backupSaveCompletesOnlyAfterStorageCompletes() = test { store ->
         val saved = BackupConnection("original.example", "22", "user", "secret", "/backups")
         val completion = CompletableDeferred<Unit>()
         var written: BackupConnection? = null
         val persistence = mockk<BackupSettings> {
-            coEvery { load() } coAnswers {  Result.Success(saved) }
-            coEvery { save(any()) } coAnswers { val value: BackupConnection = arg(0); completion.await(); written = value; return@coAnswers Result.Success(Unit) }
+            coEvery { load() } coAnswers { Result.Success(saved) }
+            coEvery { save(any()) } coAnswers {
+                val value: BackupConnection = arg(0)
+                completion.await()
+                written = value
+                Result.Success(Unit)
+            }
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
-        model.save(); runCurrent()
-        assertTrue(model.state.value.saving); assertFalse(model.state.value.saved)
-        completion.complete(Unit); runCurrent()
-        assertEquals(saved, written); assertTrue(model.state.value.saved); assertFalse(model.state.value.saving)
+        val saving = async { model.save(saved) }
+        runCurrent()
+        assertFalse(saving.isCompleted)
+        completion.complete(Unit)
+        assertEquals(saved, saving.await().assertSuccess())
+        assertEquals(saved, written)
     }
 
     @Test
-    fun failedBackupReadsCannotExposeOrSaveAnEmptyDraft() = test { store ->
-        var writes = 0
+    fun failedBackupReadsPublishErrorWithoutConnection() = test { store ->
         val persistence = mockk<BackupSettings> {
             coEvery { load() } returns Result.Failure("Read failed")
-            coEvery { save(any()) } coAnswers { writes++; Result.Success(Unit) }
+            coEvery { save(any()) } returns Result.Success(Unit)
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
-        assertNull(model.state.value.draft)
+        assertNull(model.state.value.connection)
         assertFalse(model.state.value.loading)
         assertNotNull(model.state.value.error)
-        model.edit(BackupField.Host); model.save(); runCurrent()
-        assertNull(model.state.value.editing)
-        assertEquals(0, writes)
     }
 
     @Test
@@ -180,8 +171,14 @@ class SettingsPageViewModelTest {
     fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
         var logins = 0
         val session = ProviderScenario().apply { loginAction = { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth",
-            savedState = SavedStateHandle(mapOf("started" to true)))
+        val model = fixtureProviderAuth(
+            session.mock,
+            session.authentication,
+            InteractionScenario().mock,
+            "test",
+            "oauth",
+            savedState = SavedStateHandle(mapOf("started" to true)),
+        )
         store.put("auth", model); model.signIn(); runCurrent()
         assertEquals(0, logins)
         assertEquals("Sign-in was interrupted. Go back and try again.", model.state.value.error)

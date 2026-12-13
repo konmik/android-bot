@@ -68,7 +68,7 @@ class DirectSearchRuntimeTest {
                   ]}});
                 };
             """.trimIndent())
-            val catalogue = SearchEngineCatalogue(app)
+            val catalogue = SearchEngineCatalogue(app, Dispatchers.IO)
             val providers = catalogue.load()
             assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
             assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })

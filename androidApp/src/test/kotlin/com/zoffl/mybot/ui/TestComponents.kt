@@ -108,5 +108,5 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     cameraCaptures: CameraCaptures = CameraCaptures(mockk())) =
     fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures)
 
-fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, projects: ProjectChats) =
-    NewProjectViewModel(saved, components.readiness, projects)
+fun createNewProjectViewModel(components: TestComponents, projects: ProjectChats) =
+    NewProjectViewModel(components.readiness, projects)

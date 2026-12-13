@@ -76,11 +76,8 @@ class ViewModelGraphTest {
             assertSame(main, model<MainViewModel>(owner, scope))
             assertSame(credential, model<ScreenCredentialViewModel>(owner, scope))
             assertSame(koin.get<AndroidDeviceControl>().state, device.state)
-            draft.editProjectName("Stored draft")
-            draft.editProjectFolder("stored-draft")
             assertSame(draft, model<NewProjectViewModel>(owner, scope))
-            assertEquals("Stored draft", model<NewProjectViewModel>(owner, scope).state.value.projectName)
-            assertEquals("stored-draft", draft.state.value.projectFolder)
+            assertEquals(true, draft.state.value.setupRequired)
 
             val connection = BackupConnection("backup.example", "2222", "user", "secret", "/backups")
             koin.get<BackupSettings>().save(connection).assertSuccess()
@@ -109,7 +106,7 @@ class ViewModelGraphTest {
             assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
-            assertEquals(null, selection.query().method)
+            assertEquals(true, selection.state.value.loading)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
             assertEquals(true, authentication.state.value.finished)

@@ -26,6 +26,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.zoffl.mybot.ui.Destination
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -53,7 +56,18 @@ fun MainScreen(
 ) {
     val state by model.state.collectAsState()
     val loading = state.loading
-    PermissionRequests(state, model)
+    var grant by remember { mutableStateOf<PermissionGrant>(PermissionGrant.Idle) }
+    PermissionRequests(
+        grant = grant,
+        permissions = state.permissions,
+        onLaunched = { current ->
+            grant = PermissionGrant.AwaitingResult(current.permission, current.remaining)
+            model.markPermissionRequested(current.permission)
+        },
+        onFinished = { remaining ->
+            grant = nextPermissionGrant(remaining, model.refreshPermissions())
+        },
+    )
     Scaffold(
         topBar = {
             TopAppBar(
@@ -77,8 +91,18 @@ fun MainScreen(
         Box(Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets)) {
             LazyColumn(contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (state.permissions.missing.isNotEmpty()) {
-                    item { GrantPermissionsCard(model::grantPermissions, state.grant == PermissionGrant.Idle,
-                        Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                    item {
+                        GrantPermissionsCard(
+                            onGrant = {
+                                if (grant == PermissionGrant.Idle) {
+                                    val missing = model.refreshPermissions()
+                                    grant = nextPermissionGrant(missing, missing)
+                                }
+                            },
+                            enabled = grant == PermissionGrant.Idle,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
                 }
                 when (val current = state.setup) {
                     is SetupReady -> {

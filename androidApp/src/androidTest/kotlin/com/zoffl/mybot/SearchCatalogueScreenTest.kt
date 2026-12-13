@@ -61,7 +61,7 @@ class SearchCatalogueScreenTest {
         val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(catalogue))
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
-        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
         val selected = mutableListOf<SettingsDestination.SearchEditor>()
         compose.setContent { MaterialTheme { SearchCatalogueScreen({ selected.add(it) }, model) } }
@@ -95,7 +95,7 @@ class SearchCatalogueScreenTest {
         val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
         val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(catalogue))
-        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
         compose.waitUntil { !model.state.value.busy }
@@ -106,9 +106,7 @@ class SearchCatalogueScreenTest {
         compose.onNodeWithContentDescription("Search engines").performTextReplacement("Optional")
         closeSoftKeyboard()
         compose.onNodeWithText("Could not load search engines.").assertIsDisplayed()
-        compose.runOnIdle {
-            assertEquals("Optional", model.state.value.query)
-        }
+        compose.onNodeWithText("Optional").assertIsDisplayed()
     }
 
     @Test fun initialLoadKeepsSearchAndPublishedEnginesVisible() {
@@ -123,7 +121,7 @@ class SearchCatalogueScreenTest {
                 Result.Success(Unit)
             }
         }
-        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
+        val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
 

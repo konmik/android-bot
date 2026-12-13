@@ -169,7 +169,7 @@ fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionV
 fun fixtureSearchEngine(settings: StoredWebSearch, engineId: String, adding: Boolean) = SearchEngineViewModel(settings, SavedStateHandle(mapOf("engine-id" to engineId, "adding" to adding)))
 
 fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue = mockk {
-    every { load() } returns providers
+    coEvery { load() } returns providers
     every { find(any()) } answers {
         val id = firstArg<String>()
         providers.firstOrNull { it.id == id }

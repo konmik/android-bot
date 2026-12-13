@@ -1,231 +1,109 @@
 package com.zoffl.mybot.ui.settings
 
-import io.mockk.every
-
-
-import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
-
 import android.app.Application
-
-import io.mockk.mockk
-import io.mockk.coEvery
-
+import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
-import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.search.engines
-import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
-import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
-import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import com.zoffl.mybot.ui.settings.search.SearchViewModel
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.ui.settings.search.SearchScreenState
+import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
-import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
-import com.zoffl.mybot.ui.settings.searchengine.busy
-import com.zoffl.mybot.ui.settings.searchengine.hasChanges
-import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import java.io.File
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.awaitCancellation
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchEngineViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
-    private val catalogue = listOf(SearchEngine("free", "Free", false, false), SearchEngine("keyed", "Keyed", true, true),
-        SearchEngine("optional", "Optional", true, false))
-    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
-            fixtureSearchCatalogue(catalogue)) }
+    private val catalogue = listOf(
+        SearchEngine("free", "Free", false, false),
+        SearchEngine("keyed", "Keyed", true, true),
+        SearchEngine("optional", "Optional", true, false),
+    )
+    private val search by lazy {
+        StoredWebSearch(
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
+            fixtureSearchCatalogue(catalogue),
+        )
+    }
 
-    @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {
+    @Test fun componentChangesUpdateEngineMetadataWithoutReplacingLoadedDefaults() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         try {
             search.saveEngine("free", "", true).assertSuccess()
             val model = fixtureSearchEngine(search, "keyed", true)
             store.put("editor", model)
-            model.state.first { !it.busy }
-            model.editKey("unsaved draft")
-            model.selectDefault(true)
+            model.state.first { !it.loading }
 
             search.saveEngine("optional", "stored elsewhere", true).assertSuccess()
 
             val updated = model.state.first { it.defaultEngine == "optional" }
             assertEquals(setOf("free", "optional"), updated.engineIds)
-            assertEquals("unsaved draft", updated.apiKey)
             assertEquals("", updated.savedKey)
-            assertTrue(updated.useAsDefault)
             assertFalse(updated.savedDefault)
-            assertTrue(updated.hasChanges)
 
             search.deleteEngine("optional").assertSuccess()
 
             val removed = model.state.first { it.defaultEngine == "free" && it.engineIds == setOf("free") }
-            assertEquals("unsaved draft", removed.apiKey)
-            assertTrue(removed.useAsDefault)
-            assertEquals(SearchEnginePhase.Editing, removed.phase)
+            assertFalse(removed.loading)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun backCanLeaveWhileSettingsAreLoading() = runTest(dispatcher) {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        val requested = CompletableDeferred<Unit>()
-        val loading = MutableStateFlow<SearchState>(Readiness.Loading)
-        val pending = mockk<StoredWebSearch> {
-            every { state } returns loading
-            coEvery { load() } coAnswers {
-                requested.complete(Unit)
-                awaitCancellation()
-            }
-        }
-        try {
-            val model = fixtureSearchEngine(pending, "keyed", true)
-            store.put("loading-editor", model)
-            requested.await()
-            var back = 0
-            model.requestBack { back++ }
-            assertEquals(1, back)
-            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            assertEquals(SearchEnginePhase.Loading, model.state.value.phase)
-        } finally {
-            store.clear()
-            runCurrent()
-            Dispatchers.resetMain()
-        }
-    }
-
-    @Test fun backCannotLeaveAnUnfinishedSave() = runTest(dispatcher) {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val model = fixtureSearchEngine(search, "keyed", true)
-            store.put("saving-editor", model)
-            model.state.first { !it.busy }
-            model.editKey("new-key")
-            model.save()
-            var back = 0
-            model.requestBack { back++ }
-            assertEquals(0, back)
-            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            assertEquals(SearchEnginePhase.Saving, model.state.first { it.phase == SearchEnginePhase.Saving }.phase)
-            model.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test fun savedKeyIsEditableButDiscardAndFailedSavePreserveStoredKey() = runTest(dispatcher) {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            search.saveEngine("keyed", "original", true).assertSuccess()
-            val model = fixtureSearchEngine(search, "keyed", false)
-            store.put("editor", model)
-            model.state.first { !it.busy }
-            assertEquals("original", model.state.value.apiKey)
-            assertFalse(model.state.value.keyVisible)
-            model.editKey("discarded")
-            var back = 0
-            model.requestBack { back++ }
-            runCurrent()
-            assertEquals(SearchEngineDialog.Discard, model.state.value.dialog)
-            assertEquals(0, back)
-            model.dismissDialog()
-            runCurrent()
-            assertEquals("discarded", model.state.value.apiKey)
-            File(directory.root, "search.json.tmp").mkdir()
-            model.save()
-            model.state.first { !it.busy && it.message != null }
-            assertEquals("original", search.readApiKey("keyed").assertSuccess())
-            assertEquals("discarded", model.state.value.apiKey)
-            assertEquals("Could not save search engine settings.", model.state.value.message)
-            model.discard { back++ }
-            runCurrent()
-            assertEquals(1, back)
-            assertEquals("", model.state.value.apiKey)
-            assertEquals("original", search.readApiKey("keyed").assertSuccess())
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test fun savePublishesDefaultAndKeyTogetherAndDeleteNeedsConfirmation() = runTest(dispatcher) {
+    @Test fun failedSavePreservesStoredKeyAndSaveAndDeletePersistChanges() = runTest(dispatcher) {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
             search.saveEngine("free", "", true).assertSuccess()
-            val model = fixtureSearchEngine(search, "keyed", true)
-            store.put("addition", model)
-            model.state.first { !it.busy }
-            model.editKey("new-key")
-            model.selectDefault(true)
-            model.save()
-            model.state.first { it.phase == SearchEnginePhase.Completed }
+            search.saveEngine("keyed", "original", false).assertSuccess()
+            val model = fixtureSearchEngine(search, "keyed", false)
+            store.put("editor", model)
+            model.state.first { !it.loading }
+            assertEquals("original", model.state.value.savedKey)
+
+            File(directory.root, "search.json.tmp").mkdir()
+            assertEquals("Could not save search engine settings.", model.save("discarded", false).assertFailure())
+            assertEquals("original", search.readApiKey("keyed").assertSuccess())
+            File(directory.root, "search.json.tmp").delete()
+
+            model.save("new-key", true).assertSuccess()
             assertEquals("keyed", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
-            assertEquals("", model.state.value.apiKey)
+            assertEquals("", model.state.first { it.savedKey == "" }.savedKey)
+
             val edit = fixtureSearchEngine(search, "keyed", false)
             store.put("edit", edit)
-            edit.state.first { !it.busy }
-            edit.delete()
-            assertEquals(SearchEnginePhase.Editing, edit.state.value.phase)
-            search.load().assertSuccess()
-            assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
-            edit.requestDelete()
-            runCurrent()
-            assertEquals(SearchEngineDialog.Delete("Keyed"), edit.state.value.dialog)
-            edit.dismissDialog()
-            search.load().assertSuccess()
-            assertTrue("keyed" in assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.engines)
-            edit.requestDelete()
-            edit.delete()
-            edit.state.first { it.phase == SearchEnginePhase.Completed }
+            edit.state.first { !it.loading }
+            edit.delete().assertSuccess()
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("", search.readApiKey("keyed").assertSuccess())
-        } finally { store.clear(); Dispatchers.resetMain() }
-    }
-
-    @Test fun completedSaveRemainsAvailableUntilTheResumedHostConsumesIt() = runTest(dispatcher) {
-        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val store = ViewModelStore()
-        try {
-            val model = fixtureSearchEngine(search, "keyed", true)
-            store.put("retained-editor", model)
-            model.state.first { !it.busy }
-            model.editKey("retained-key")
-            model.save()
-            model.state.first { it.phase == SearchEnginePhase.Completed }
-            assertEquals("retained-key", search.readApiKey("keyed").assertSuccess())
-            assertEquals("", model.state.value.apiKey)
-            assertEquals("", model.state.value.savedKey)
-            assertEquals(SearchEnginePhase.Completed, model.state.value.phase)
-            model.consumeCompletion()
-            runCurrent()
-            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
-            model.consumeCompletion()
-            runCurrent()
-            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -237,13 +115,13 @@ class SearchEngineViewModelTest {
             store.put("list", list)
             val loaded = list.state.first { it is SearchScreenState.Loaded }
             assertTrue(assertIs<SearchScreenState.Loaded>(loaded).engines.isEmpty())
-            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
+            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker", picker)
             picker.state.first { !it.busy }
             store.clear()
             val reenteredList = SearchViewModel(search)
             store.put("list-again", reenteredList)
-            val reenteredPicker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
+            val reenteredPicker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker-again", reenteredPicker)
             assertTrue(reenteredList.state.value is SearchScreenState.Loaded)
             val pickerState = reenteredPicker.state.first { !it.busy }
@@ -258,7 +136,7 @@ class SearchEngineViewModelTest {
             File(directory.root, "search.json").writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             search.saveEngine("keyed", "", true).assertFailure()
             assertEquals(listOf(catalogue.first()), assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.settings.providers)
-            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
+            val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker", picker)
             assertEquals(catalogue.drop(1), picker.state.first { !it.busy }.engines)
         } finally { store.clear(); Dispatchers.resetMain() }
@@ -270,11 +148,9 @@ class SearchEngineViewModelTest {
         try {
             val model = fixtureSearchEngine(search, "removed", false)
             store.put("editor", model)
-            model.state.first { !it.busy }
-            assertEquals("This search engine is unavailable.", model.state.value.message)
-            model.save()
-            runCurrent()
-            assertEquals(SearchEnginePhase.Editing, model.state.value.phase)
+            model.state.first { !it.loading }
+            assertEquals("This search engine is unavailable.", model.state.value.loadError)
+            model.save("any", false).assertFailure()
             assertNull(model.state.value.engine)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -287,20 +163,20 @@ class SearchEngineViewModelTest {
         try {
             val model = fixtureSearchEngine(search, "free", false)
             store.put("editor", model)
-            model.state.first { !it.busy }
-            assertNotNull(model.state.value.message)
+            model.state.first { !it.loading }
+            assertNotNull(model.state.value.loadError)
             assertNull(model.state.value.engine)
             settings.writeText("""{"engines":["free"],"apiKeys":{},"defaultEngine":"free"}""")
             val reopened = fixtureSearchEngine(search, "free", false)
             store.put("editor", reopened)
-            val ready = reopened.state.first { !it.busy }
+            val ready = reopened.state.first { !it.loading }
             assertEquals("free", ready.engine?.id)
-            assertEquals("", ready.apiKey)
+            assertEquals("", ready.savedKey)
             assertTrue(ready.savedDefault)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
-    @Test fun loadingBlocksEditsAndDeletionButDoesNotRetainAHiddenKey() = runTest(dispatcher) {
+    @Test fun loadingBlocksSaveAndDelete() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val loading = MutableStateFlow<SearchState>(Readiness.Loading)
@@ -311,44 +187,26 @@ class SearchEngineViewModelTest {
         try {
             val model = fixtureSearchEngine(source, "keyed", false)
             store.put("editor", model)
-            runCurrent()
-            model.editKey("ignored")
-            model.selectDefault(true)
-            model.requestDelete()
-            model.delete()
-            assertEquals("", model.state.value.apiKey)
-            assertEquals(SearchEngineDialog.None, model.state.value.dialog)
-            model.revealKey()
-            runCurrent()
-            assertTrue(model.state.value.keyVisible)
-            model.revealKey()
-            runCurrent()
-            assertFalse(model.state.value.keyVisible)
+            model.save("ignored", true).assertFailure()
+            model.delete().assertFailure()
+            assertTrue(model.state.value.loading)
         } finally {
             store.clear()
-            runCurrent()
             Dispatchers.resetMain()
         }
     }
 
-    @Test fun cataloguePickerKeepsTheSettingsErrorWhenFiltering() = runTest(dispatcher) {
+    @Test fun cataloguePickerReportsErrorWhenSettingsAreUnreadable() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val settings = File(directory.root, "search.json")
         settings.writeText("invalid JSON")
         try {
-            val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), dispatcher)
+            val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker", model)
             model.state.first { !it.busy }
-            assertEquals("Could not load search engines.", model.state.value.message)
-            settings.writeText("{}")
-            model.editQuery("optional")
-            runCurrent()
-            assertEquals("optional", model.state.value.query)
             assertEquals("Could not load search engines.", model.state.value.message)
             assertFalse(model.state.value.busy)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
-
-
 }

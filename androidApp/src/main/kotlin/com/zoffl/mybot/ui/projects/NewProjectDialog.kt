@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.projects
 
-import org.koin.compose.viewmodel.koinViewModel
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,46 +14,97 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
-import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.ui.Destination
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun NewProjectDialog(onCreated: (Destination.Chat) -> Unit, onUnavailable: () -> Unit,
-    model: NewProjectViewModel = koinViewModel()) {
+fun NewProjectDialog(
+    onCreated: (Destination.Chat) -> Unit,
+    onUnavailable: () -> Unit,
+    model: NewProjectViewModel = koinViewModel(),
+) {
     val ui by model.state.collectAsState()
-    val saving = ui.saving
+    var projectName by rememberSaveable { mutableStateOf("") }
+    var projectFolder by rememberSaveable { mutableStateOf("") }
+    var projectError by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var createJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val canCreateProject = projectName.isNotBlank() && projectFolder.isNotBlank()
+
+    LaunchedEffect(ui.setupRequired) {
+        if (ui.setupRequired) createJob?.cancel()
+    }
     LifecycleResumeEffect(ui.setupRequired) {
         if (ui.setupRequired) onUnavailable()
         onPauseOrDispose { }
     }
-    LifecycleResumeEffect(ui.createdProjectFolder) {
-        ui.createdProjectFolder?.let { onCreated(Destination.Chat(it)) }
-        onPauseOrDispose { }
-    }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh, tonalElevation = 6.dp) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+    ) {
         Box {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("New project", style = MaterialTheme.typography.headlineSmall)
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(ui.projectName, model::editProjectName, label = { Text("Project name") },
-                        singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(ui.projectFolder, model::editProjectFolder, label = { Text("Folder name") },
-                        singleLine = true, enabled = !saving, modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("Created in the app\u2019s projects folder.") })
-                    ui.projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                    OutlinedTextField(
+                        projectName,
+                        { projectName = it },
+                        label = { Text("Project name") },
+                        singleLine = true,
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        projectFolder,
+                        { projectFolder = it; projectError = null },
+                        label = { Text("Folder name") },
+                        singleLine = true,
+                        enabled = !saving,
+                        modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("Created in the app\u2019s projects folder.") },
+                    )
+                    projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
-                    TextButton(onClick = model::create, enabled = !saving && ui.canCreateProject) { Text("Create") }
+                    TextButton(
+                        onClick = {
+                            if (saving || ui.setupRequired || !canCreateProject) return@TextButton
+                            saving = true
+                            projectError = null
+                            createJob = scope.launch {
+                                try {
+                                    when (val result = model.create(projectName, projectFolder)) {
+                                        is Result.Success -> onCreated(Destination.Chat(result.value))
+                                        is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error
+                                    }
+                                } finally {
+                                    saving = false
+                                    createJob = null
+                                }
+                            }
+                        },
+                        enabled = !saving && canCreateProject,
+                    ) { Text("Create") }
                 }
             }
             LoadingLayer(saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)

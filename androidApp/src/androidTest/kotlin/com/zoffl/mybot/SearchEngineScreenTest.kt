@@ -42,9 +42,7 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
-import com.zoffl.mybot.ui.settings.searchengine.busy
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
-import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -81,7 +79,7 @@ class SearchEngineScreenTest {
                     model = model)
             }
         }
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { !model.state.value.loading }
         return model
     }
 
@@ -97,7 +95,7 @@ class SearchEngineScreenTest {
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
         }
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { !model.state.value.loading }
         compose.onNodeWithText("Optional").assertIsDisplayed()
         compose.onNodeWithText("Your first engine will be selected as the default.").assertIsDisplayed()
         compose.onNodeWithText("Save").performClick()
@@ -120,7 +118,7 @@ class SearchEngineScreenTest {
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
         }
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { !model.state.value.loading }
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("This removes the engine and its saved API key. You will need to add an engine before searching again.").assertIsDisplayed()
         pressBack()
@@ -204,39 +202,20 @@ class SearchEngineScreenTest {
         assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
     }
 
-    @Test fun completedSaveNavigatesOnlyFromTheResumedRestoredScreen() {
+    @Test fun savingFromTheEditorNavigatesOnceAndPersistsTheKey() {
         runBlocking { search.saveEngine("keyed engine", "saved-key", true).assertSuccess() }
         val model = fixtureSearchEngine(search, destination.engineId, destination.adding)
         store.put("retained-editor", model)
-        val owner = object : LifecycleOwner {
-            val registry = LifecycleRegistry(this)
-            override val lifecycle: Lifecycle get() = registry
-        }
-        val oldSaved = AtomicInteger()
-        var restored = false
-        compose.runOnUiThread { owner.registry.currentState = Lifecycle.State.RESUMED }
         restoration.setContent {
-            val onSaved: () -> Unit = if (restored) ({ saved.incrementAndGet() }) else ({ oldSaved.incrementAndGet() })
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
-                MaterialTheme {
-                    SearchEngineScreen(destination, {}, onSaved, model = model)
-                }
+            MaterialTheme {
+                SearchEngineScreen(destination, {}, { saved.incrementAndGet() }, model = model)
             }
         }
-        compose.waitUntil { !model.state.value.busy }
-        compose.runOnIdle {
-            owner.registry.currentState = Lifecycle.State.CREATED
-            model.editKey("retained-key")
-            model.save()
-        }
-        compose.waitUntil { model.state.value.phase == SearchEnginePhase.Completed }
-        assertEquals(0, oldSaved.get())
-        compose.runOnIdle { restored = true }
-        restoration.emulateSavedInstanceStateRestore()
-        assertEquals(0, saved.get())
-        compose.runOnIdle { owner.registry.currentState = Lifecycle.State.RESUMED }
+        compose.waitUntil { !model.state.value.loading }
+        compose.onNodeWithText("API key").performTextReplacement("retained-key")
+        closeSoftKeyboard()
+        compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals(0, oldSaved.get())
         assertEquals("retained-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         restoration.emulateSavedInstanceStateRestore()
         compose.runOnIdle { assertEquals(1, saved.get()) }

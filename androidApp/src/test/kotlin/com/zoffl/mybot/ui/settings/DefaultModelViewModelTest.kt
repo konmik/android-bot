@@ -11,15 +11,16 @@ import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultModelViewModelTest {
@@ -32,7 +33,9 @@ class DefaultModelViewModelTest {
             val effort = ModelEffort(first.ref, listOf("low", "high"), "low")
             val catalog = ProviderCatalog(
                 providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
-                models = listOf(first, second), defaultModel = first.ref, modelEffort = effort,
+                models = listOf(first, second),
+                defaultModel = first.ref,
+                modelEffort = effort,
             )
             val found = CompletableDeferred<ProviderCatalog>()
             val session = ProviderScenario().apply {
@@ -41,9 +44,11 @@ class DefaultModelViewModelTest {
             }
             val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
+            val initial = launch { model.observeModels() }
             runCurrent()
+            initial.cancel()
 
-            model.editSearch("Second")
+            val search = launch { model.observeModels("Second", "all") }
             runCurrent()
             assertTrue(model.state.value.loading)
 
@@ -53,9 +58,9 @@ class DefaultModelViewModelTest {
             runCurrent()
 
             assertFalse(model.state.value.loading)
-            assertEquals("Second", model.state.value.search)
             assertEquals(listOf(second), model.state.value.catalog?.models)
             assertEquals(listOf(ProviderQuery(), ProviderQuery(modelSearch = "Second", scope = "all")), session.queries)
+            search.cancel()
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

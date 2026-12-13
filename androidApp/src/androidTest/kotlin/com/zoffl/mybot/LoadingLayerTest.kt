@@ -41,6 +41,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
@@ -112,12 +113,14 @@ class LoadingLayerTest {
         val projects = mockk<ProjectChats> { coEvery { create(any(), any()) } coAnswers { awaitCancellation() } }
         compose.setContent {
             val model = viewModel {
-                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.readiness, projects)
+                NewProjectViewModel(service.readiness, projects)
             }
             MaterialTheme(colorScheme = colorScheme) {
                 NewProjectDialog({}, {}, model = model)
             }
         }
+        compose.onNodeWithText("Project name").performTextInput("Example")
+        compose.onNodeWithText("Folder name").performTextInput("example")
         val dialog = compose.onRoot().captureToImage().toPixelMap()
         val background = dialog[dialog.width / 2, 1]
         assertEquals(colorScheme.surfaceContainerHigh, background)

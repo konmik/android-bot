@@ -40,7 +40,7 @@ class SearchSetupCardTest {
     private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
     private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
-            SearchEngineCatalogue(InstrumentationRegistry.getInstrumentation().targetContext)) }
+            SearchEngineCatalogue(InstrumentationRegistry.getInstrumentation().targetContext, Dispatchers.IO)) }
     private fun open() {
         compose.setContent { App(components = service, search = search, onSend = {}) }
         compose.waitUntil {

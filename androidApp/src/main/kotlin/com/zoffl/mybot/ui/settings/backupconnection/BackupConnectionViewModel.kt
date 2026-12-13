@@ -1,21 +1,21 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.handleFailure
-
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.normalized
 import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.settings.BackupSettings
-import kotlinx.coroutines.CancellationException
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
 enum class BackupField(val label: String, val keyboardType: KeyboardType) {
     Host("Backup host", KeyboardType.Uri),
@@ -41,59 +41,42 @@ enum class BackupField(val label: String, val keyboardType: KeyboardType) {
     }
 }
 
-data class BackupFieldEdit(val field: BackupField, val value: String)
-
 data class BackupConnectionUiState(
-    val editing: BackupFieldEdit? = null,
-    val draft: BackupConnection? = null,
+    val connection: BackupConnection? = null,
     val loading: Boolean = true,
-    val saving: Boolean = false,
-    val saved: Boolean = false,
     val error: String? = null,
 )
 
 class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel() {
     private val mutableState = MutableStateFlow(BackupConnectionUiState())
     val state = mutableState.asStateFlow()
-    private var ui: BackupConnectionUiState
-        get() = state.value
-        set(value) { mutableState.value = value }
 
     init {
         viewModelScope.launch {
             val result = store.load()
             currentCoroutineContext().ensureActive()
-            ui = when (result) {
-                is Result.Success -> ui.copy(draft = result.value, loading = false)
-                is Result.Failure -> ui.copy(error = "Could not load the backup settings.", loading = false)
+            mutableState.update { current ->
+                when (result) {
+                    is Result.Success -> current.copy(connection = result.value, loading = false)
+                    is Result.Failure -> current.copy(error = "Could not load the backup settings.", loading = false)
+                }
             }
         }
     }
 
-    fun edit(field: BackupField) {
-        val draft = ui.draft ?: return
-        if (!ui.loading && !ui.saving) ui = ui.copy(editing = BackupFieldEdit(field, field.read(draft)))
-    }
-    fun change(value: String) { ui = ui.copy(editing = ui.editing?.copy(value = value)) }
-    fun cancel() { ui = ui.copy(editing = null) }
-    fun confirm() {
-        val edit = ui.editing ?: return
-        val draft = ui.draft ?: return
-        ui = ui.copy(draft = edit.field.update(draft, edit.value), editing = null, error = null)
-    }
-
-    fun save() {
-        if (ui.loading || ui.saving || ui.saved) return
-        val connection = (ui.draft ?: return).normalized()
-        val error = connection.validationError()
-        ui = ui.copy(error = error)
-        if (error != null) return
-        ui = ui.copy(saving = true)
-        viewModelScope.launch {
-            try { store.save(connection).handleFailure { ui = ui.copy(error = "Could not save the backup settings. Try again."); return@launch }; currentCoroutineContext().ensureActive(); ui = ui.copy(draft = connection, saved = true) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { ui = ui.copy(error = "Could not save the backup settings. Try again.") }
-            finally { ui = ui.copy(saving = false) }
+    suspend fun save(draft: BackupConnection): Result<BackupConnection, String> {
+        val connection = draft.normalized()
+        connection.validationError()?.let { return Result.Failure(it) }
+        val result = captureResult("Could not save the backup settings. Try again.") {
+            store.save(connection)
+        }.flatMap { saved ->
+            when (saved) {
+                is Result.Success -> Result.Success(connection)
+                is Result.Failure -> Result.Failure("Could not save the backup settings. Try again.")
+            }
         }
+        currentCoroutineContext().ensureActive()
+        if (result is Result.Success) mutableState.update { it.copy(connection = connection) }
+        return result
     }
 }

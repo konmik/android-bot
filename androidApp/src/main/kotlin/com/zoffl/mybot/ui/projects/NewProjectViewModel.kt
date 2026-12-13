@@ -1,90 +1,38 @@
 package com.zoffl.mybot.ui.projects
 
-import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import com.zoffl.mybot.util.getOrElse
-
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.stateIn
 
-data class NewProjectUiState(
-    val projectName: String = "",
-    val projectFolder: String = "",
-    val projectError: String? = null,
-    val saving: Boolean = false,
-    val setupRequired: Boolean = false,
-    val createdProjectFolder: String? = null,
-)
-
-val NewProjectUiState.canCreateProject: Boolean
-    get() = projectName.isNotBlank() && projectFolder.isNotBlank()
+data class NewProjectUiState(val setupRequired: Boolean = false)
 
 class NewProjectViewModel(
-    private val savedState: SavedStateHandle,
     private val readiness: SetupReadiness,
     private val projects: ProjectChats,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(NewProjectUiState(
-        projectName = savedState["project-name"] ?: "",
-        projectFolder = savedState["project-folder"] ?: "",
-    ))
-    val state = mutableState.asStateFlow()
-    private var job: Job? = null
+    val state: StateFlow<NewProjectUiState> = readiness.state
+        .map { NewProjectUiState(setupRequired = it !is SetupReady) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, NewProjectUiState(setupRequired = readiness.state.value !is SetupReady))
 
-    init {
-        viewModelScope.launch {
-            readiness.state.map { it is SetupReady }.distinctUntilChanged().collect { ready ->
-                if (!ready) {
-                    job?.cancel()
-                    update(state.value.copy(setupRequired = true, createdProjectFolder = null))
-                }
-            }
-        }
-    }
-
-    private fun update(value: NewProjectUiState) {
-        mutableState.value = value
-        savedState["project-name"] = value.projectName
-        savedState["project-folder"] = value.projectFolder
-    }
-
-    fun editProjectName(value: String) = update(state.value.copy(projectName = value))
-    fun editProjectFolder(value: String) = update(state.value.copy(projectFolder = value, projectError = null))
-
-    fun create() {
-        val draft = state.value
-        if (!draft.canCreateProject || draft.saving || draft.setupRequired || !readiness.canProceed()) return
-        update(draft.copy(saving = true, projectError = null))
-        job = viewModelScope.launch {
-            try {
-                val project = projects.create(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
-                currentCoroutineContext().ensureActive()
-                if (readiness.canProceed()) {
-                    update(NewProjectUiState(createdProjectFolder = project.folder))
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                update(state.value.copy(projectError = error.message ?: "Could not create the project."))
-            } finally {
-                update(state.value.copy(saving = false))
-                job = null
-            }
-        }
-    }
-
-    override fun onCleared() {
-        job?.cancel()
+    suspend fun create(name: String, folder: String): Result<String, String> {
+        if (name.isBlank() || folder.isBlank() || !readiness.canProceed()) return Result.Failure("")
+        val result = captureResult({ it.message ?: "Could not create the project." }) {
+            projects.create(name, folder)
+        }.flatMap { it }
+        currentCoroutineContext().ensureActive()
+        if (!readiness.canProceed()) return Result.Failure("")
+        return result.map { it.folder }
     }
 }
