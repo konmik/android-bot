@@ -15,7 +15,7 @@ import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.stateful.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPrompt

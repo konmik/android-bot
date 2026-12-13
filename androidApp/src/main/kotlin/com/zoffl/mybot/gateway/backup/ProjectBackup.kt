@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.backup
 
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
@@ -10,7 +11,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 class ProjectBackup(
-    private val settings: BackupSettings,
+    private val store: BackupSettingsStore,
     private val sessions: ProjectSessionRegistry,
     private val files: BackupFiles,
     private val archive: BackupArchive,
@@ -18,7 +19,7 @@ class ProjectBackup(
     private val dispatcher: CoroutineDispatcher,
 ) {
     suspend fun run(): Result<String, String> = withContext(dispatcher) {
-        val connection = settings.load().getOrElse { return@withContext Result.Failure(it) }
+        val connection = store.read().getOrElse { return@withContext Result.Failure(it) }
         connection.validationError()?.let { return@withContext Result.Failure(it) }
         val temporary = files.create().getOrElse { return@withContext Result.Failure(it) }
         val cleanup: Result<Unit, String>

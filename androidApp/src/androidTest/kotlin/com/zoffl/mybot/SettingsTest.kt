@@ -78,7 +78,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import android.content.ClipboardManager
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import androidx.compose.material3.MaterialTheme

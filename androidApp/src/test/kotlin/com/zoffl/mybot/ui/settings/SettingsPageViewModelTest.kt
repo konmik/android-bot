@@ -20,7 +20,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 

@@ -16,8 +16,8 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.BackupSettings
-import com.zoffl.mybot.gateway.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation

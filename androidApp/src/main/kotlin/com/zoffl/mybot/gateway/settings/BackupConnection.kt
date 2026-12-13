@@ -6,15 +6,16 @@ data class BackupConnection(
     val username: String = "",
     val password: String = "",
     val folder: String = "/",
-) {
-    fun normalized() = copy(host = host.trim(), port = port.trim(), username = username.trim(), folder = folder.trim())
+)
 
-    fun validationError(): String? = when {
-        host.isBlank() || host.any { it.isWhitespace() || it.isISOControl() } || host.contains('/') -> "Enter a valid backup host."
-        port.toIntOrNull() !in 1..65535 -> "Enter a backup port between 1 and 65535."
-        username.isBlank() || username.any { it.isISOControl() } -> "Enter a backup username."
-        password.isBlank() -> "Enter a backup password."
-        !folder.startsWith('/') || folder.any { it.isISOControl() } || ".." in folder.split('/') -> "Enter an absolute backup folder starting with /."
-        else -> null
-    }
+fun BackupConnection.normalized(): BackupConnection =
+    copy(host = host.trim(), port = port.trim(), username = username.trim(), folder = folder.trim())
+
+fun BackupConnection.validationError(): String? = when {
+    host.isBlank() || host.any { it.isWhitespace() || it.isISOControl() } || host.contains('/') -> "Enter a valid backup host."
+    port.toIntOrNull() !in 1..65535 -> "Enter a backup port between 1 and 65535."
+    username.isBlank() || username.any { it.isISOControl() } -> "Enter a backup username."
+    password.isBlank() -> "Enter a backup password."
+    !folder.startsWith('/') || folder.any { it.isISOControl() } || ".." in folder.split('/') -> "Enter an absolute backup folder starting with /."
+    else -> null
 }

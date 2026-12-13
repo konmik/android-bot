@@ -8,8 +8,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
-import com.zoffl.mybot.gateway.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.readiness.Readiness

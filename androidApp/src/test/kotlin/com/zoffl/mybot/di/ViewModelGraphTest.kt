@@ -19,7 +19,7 @@ import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel

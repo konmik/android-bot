@@ -1,35 +1,34 @@
 package com.zoffl.mybot.settings
 
-import android.util.AtomicFile
-
-import kotlinx.coroutines.Dispatchers
-
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
-
+import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import io.mockk.every
+import io.mockk.mockk
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
 
 class BackupSettingsTest {
     @Test
     fun savesAcrossOwnersAndRejectsInvalidChanges() = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
+        val app = mockk<Application> { every { noBackupFilesDir } returns directory }
         try {
-            val settings = BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
+            val settings = BackupSettings(BackupSettingsStore(app, Dispatchers.IO))
             assertEquals(BackupConnection(), settings.load().assertSuccess())
             assertEquals(BackupConnection(), settings.state.value.connection)
             assertEquals("22", settings.load().assertSuccess().port)
             val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups")
             settings.save(connection).assertSuccess()
             assertEquals(connection, settings.state.value.connection)
-            assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
+            assertEquals(connection, BackupSettings(BackupSettingsStore(app, Dispatchers.IO)).load().assertSuccess())
             for (invalid in listOf(
                 connection.copy(host = ""),
                 connection.copy(port = "0"),
@@ -41,7 +40,7 @@ class BackupSettingsTest {
             )) {
                 settings.save(invalid).assertFailure()
                 assertEquals(connection, settings.state.value.connection)
-                assertEquals(connection, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
+                assertEquals(connection, BackupSettings(BackupSettingsStore(app, Dispatchers.IO)).load().assertSuccess())
             }
         } finally {
             directory.deleteRecursively()
@@ -51,10 +50,11 @@ class BackupSettingsTest {
     @Test
     fun malformedSettingsAreReported(): Unit = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
+        val app = mockk<Application> { every { noBackupFilesDir } returns directory }
         try {
             directory.mkdirs()
             File(directory, "backup-connection.json").writeText("malformed")
-            val settings = BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
+            val settings = BackupSettings(BackupSettingsStore(app, Dispatchers.IO))
             assertEquals(settings.load().assertFailure(), settings.state.value.error)
         } finally {
             directory.deleteRecursively()

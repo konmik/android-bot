@@ -1,16 +1,24 @@
 package com.zoffl.mybot.settings
 
-import io.mockk.*
 import android.app.Application
 import android.util.AtomicFile
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import io.mockk.EqMatcher
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -19,46 +27,67 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.settings.BackupSettings
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class BackupSettingsReadFailureTest {
     @get:Rule val directory = TemporaryFolder()
 
+    @After
+    fun restoreAtomicFile() {
+        unmockkConstructor(AtomicFile::class)
+    }
+
     @Test
     fun aNativeReadFailurePreservesTheSavedDestinationAndAllowsRetry() = runTest {
         val file = savedFile()
         val bytes = file.readBytes()
-        val source = spyk(AtomicFile(file)) {
-            every { openRead() } throws IOException("Storage temporarily unavailable")
-        }
-        val settings = BackupSettings(source, StandardTestDispatcher(testScheduler))
+        mockkConstructor(AtomicFile::class)
+        every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
+        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
         assertEquals("Could not load the backup settings.", settings.load().assertFailure())
+        assertEquals(BackupSettingsState(error = "Could not load the backup settings."), settings.state.value)
         assertEquals(bytes.toList(), file.readBytes().toList())
-        every { source.openRead() } answers { callOriginal() }
-        assertEquals("backup.example.test", settings.load().assertSuccess().host)
+        every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } answers { callOriginal() }
+        val loaded = settings.load().assertSuccess()
+        assertEquals("backup.example.test", loaded.host)
+        assertEquals(BackupSettingsState(connection = loaded), settings.state.value)
+    }
+
+    @Test
+    fun aLaterReadFailureKeepsThePreviouslyPublishedConnection() = runTest {
+        val file = savedFile()
+        mockkConstructor(AtomicFile::class)
+        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
+        val loaded = settings.load().assertSuccess()
+        every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
+        val error = settings.load().assertFailure()
+        assertEquals(BackupSettingsState(connection = loaded, error = error), settings.state.value)
+        val replacement = BackupConnection(" next.example.test ", " 2222 ", " next-user ", " secret ", " /next ")
+        settings.save(replacement).assertSuccess()
+        assertEquals(BackupSettingsState(connection = BackupConnection("next.example.test", "2222", "next-user", " secret ", "/next")), settings.state.value)
     }
 
     @Test
     fun cancellationRemainsCancellationAndDoesNotPoisonTheNextRead() = runTest {
+        val file = savedFile()
         val cancelled = CancellationException("Owner closed")
-        val source = spyk(AtomicFile(savedFile())) {
-            every { openRead() } throws cancelled
-        }
-        val settings = BackupSettings(source, StandardTestDispatcher(testScheduler))
+        mockkConstructor(AtomicFile::class)
+        every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws cancelled
+        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
         try {
             settings.load().assertSuccess()
             fail("A cancelled read must remain cancelled")
         } catch (actual: CancellationException) {
             assertEquals(cancelled.message, actual.message)
         }
-        every { source.openRead() } answers { callOriginal() }
+        every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } answers { callOriginal() }
         assertEquals("backup-user", settings.load().assertSuccess().username)
     }
 
-    private fun savedFile() = File(directory.root, "backup.json").apply {
+    private fun app() = mockk<Application> { every { noBackupFilesDir } returns directory.root }
+
+    private fun savedFile() = File(directory.root, "backup-connection.json").apply {
         writeText("""{"host":"backup.example.test","port":"22","username":"backup-user","password":"secret","folder":"/archives"}""")
     }
-
 }

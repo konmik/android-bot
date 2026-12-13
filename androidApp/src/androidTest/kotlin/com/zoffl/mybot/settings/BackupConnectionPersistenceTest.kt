@@ -1,15 +1,17 @@
 package com.zoffl.mybot.settings
 
-import android.util.AtomicFile
-
-import kotlinx.coroutines.Dispatchers
-
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
+import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import io.mockk.every
+import io.mockk.mockk
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -17,8 +19,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
 
 class BackupConnectionPersistenceTest {
     @get:Rule
@@ -26,24 +26,28 @@ class BackupConnectionPersistenceTest {
 
     private val saved = BackupConnection("backup.example.com", "22", "user", " secret ", "/archives")
 
+    private fun app(directory: File = temporary.root) = mockk<Application> {
+        every { noBackupFilesDir } returns directory
+    }
+
     @Test
     fun savingTrimsConnectionFieldsButPreservesThePasswordExactly() = runBlocking {
-        BackupSettings(AtomicFile(File(temporary.root, "backup-connection.json")), ioDispatcher = Dispatchers.IO).save(BackupConnection(" backup.example.com ", " 22 ", " user ", " secret ", " /archives ")).assertSuccess()
+        BackupSettingsStore(app(), Dispatchers.IO).write(BackupConnection(" backup.example.com ", " 22 ", " user ", " secret ", " /archives ")).assertSuccess()
 
-        assertEquals(saved, BackupSettings(AtomicFile(File(temporary.root, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
+        assertEquals(saved, BackupSettingsStore(app(), Dispatchers.IO).read().assertSuccess())
     }
 
     @Test
     fun invalidConnectionChangesNeverReplaceTheSavedDestination() = runBlocking {
-        val settings = BackupSettings(AtomicFile(File(temporary.root, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
-        settings.save(saved).assertSuccess()
+        val settings = BackupSettingsStore(app(), Dispatchers.IO)
+        settings.write(saved).assertSuccess()
         for (invalid in listOf(
             saved.copy(host = "bad host"), saved.copy(host = "bad/host"), saved.copy(host = "bad\u0000host"),
             saved.copy(username = "user\u0000name"), saved.copy(folder = "/bad\u0000folder"), saved.copy(password = " \n"),
         )) {
-            settings.save(invalid).assertFailure()
+            settings.write(invalid).assertFailure()
 
-            assertEquals(saved, BackupSettings(AtomicFile(File(temporary.root, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
+            assertEquals(saved, BackupSettingsStore(app(), Dispatchers.IO).read().assertSuccess())
         }
     }
 
@@ -53,7 +57,7 @@ class BackupConnectionPersistenceTest {
         val content = """{"host":"backup.example.com","port":"0","username":"user","password":"secret","folder":"/"}"""
         file.writeText(content)
 
-        BackupSettings(AtomicFile(File(temporary.root, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertFailure()
+        BackupSettingsStore(app(), Dispatchers.IO).read().assertFailure()
 
         assertEquals(content, file.readText())
     }
@@ -61,20 +65,25 @@ class BackupConnectionPersistenceTest {
     @Test
     fun interruptedSavesPreserveTheDestinationAndAllowANewSave() = runBlocking {
         val directory = temporary.root
-        val settings = BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO)
-        settings.save(saved).assertSuccess()
+        val settings = BackupSettingsStore(app(directory), Dispatchers.IO)
+        settings.write(saved).assertSuccess()
         val file = File(directory, "backup-connection.json")
         val committed = file.readText()
         val storage = FailingSettingsWrite(file)
         val replacement = saved.copy(host = "replacement.example.com")
 
-        BackupSettings(storage.atomicFile, ioDispatcher = Dispatchers.IO).save(replacement).assertFailure()
+        storage.install()
+        try {
+            BackupSettingsStore(app(directory), Dispatchers.IO).write(replacement).assertFailure()
+        } finally {
+            storage.uninstall()
+        }
 
         assertTrue("The failure must happen after writing starts", storage.wrotePartialData)
         assertEquals(committed, file.readText())
         assertFalse(Files.exists(File(directory, "backup-connection.json.new").toPath(), LinkOption.NOFOLLOW_LINKS))
-        assertEquals(saved, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
-        settings.save(replacement).assertSuccess()
-        assertEquals(replacement, BackupSettings(AtomicFile(File(directory, "backup-connection.json")), ioDispatcher = Dispatchers.IO).load().assertSuccess())
+        assertEquals(saved, BackupSettingsStore(app(directory), Dispatchers.IO).read().assertSuccess())
+        settings.write(replacement).assertSuccess()
+        assertEquals(replacement, BackupSettingsStore(app(directory), Dispatchers.IO).read().assertSuccess())
     }
 }

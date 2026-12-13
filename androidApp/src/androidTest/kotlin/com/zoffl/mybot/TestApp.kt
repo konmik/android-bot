@@ -83,8 +83,9 @@ import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
-import com.zoffl.mybot.gateway.settings.BackupSettingsState
+import com.zoffl.mybot.gateway.settings.normalized
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog

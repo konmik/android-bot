@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.JSch
 import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse

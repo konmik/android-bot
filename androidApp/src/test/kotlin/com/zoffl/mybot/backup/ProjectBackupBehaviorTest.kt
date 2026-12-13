@@ -1,7 +1,6 @@
 package com.zoffl.mybot.backup
 
 import android.app.Application
-import android.util.AtomicFile
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.JSch
@@ -17,7 +16,8 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -234,7 +234,8 @@ class ProjectBackupBehaviorTest {
         val store = ProjectStore(app, storage)
         val identities = ChatIdentityStore(app)
         val archive = BackupArchive(app, storage, store, identities, dispatcher)
-        val settings = BackupSettings(AtomicFile(File(app.noBackupFilesDir, "backup-connection.json")), dispatcher)
+        val settingsStore = BackupSettingsStore(app, dispatcher)
+        val settings = BackupSettings(settingsStore)
         private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())
         val upload = ByteArrayOutputStream()
         val key = serverKey(1)
@@ -251,7 +252,7 @@ class ProjectBackupBehaviorTest {
             every { hostKeyRepository } answers { trust.hostKeyRepository }
             every { getSession(any(), any(), any()) } returns session
         }
-        fun backupUsing(files: BackupFiles) = ProjectBackup(settings, sessions, files,
+        fun backupUsing(files: BackupFiles) = ProjectBackup(settingsStore, sessions, files,
             archive, BackupSftp(app, ssh, dispatcher), dispatcher)
         val backup = backupUsing(BackupFiles(app))
 

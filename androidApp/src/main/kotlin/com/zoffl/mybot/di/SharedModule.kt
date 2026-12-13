@@ -6,7 +6,6 @@ import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 
-import android.app.Application
 import com.jcraft.jsch.JSch
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupFiles
@@ -26,9 +25,9 @@ import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.gateway.backup.ProjectBackup
 import com.zoffl.mybot.gateway.settings.ScreenUnlockService
-import com.zoffl.mybot.gateway.settings.BackupSettings
+import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import kotlinx.coroutines.CoroutineDispatcher
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -52,7 +51,8 @@ fun sharedModule() = module {
     singleOf(::AgentHostGateway)
     singleOf(::ChatIdentityStore)
     singleOf(::ProjectStore)
-    singleOf<BackupSettings, Application, CoroutineDispatcher>(::BackupSettings)
+    singleOf(::BackupSettingsStore)
+    singleOf(::BackupSettings)
     singleOf(::SearchEngineCatalogue)
     singleOf(::StoredWebSearch)
     singleOf(::JSch)
