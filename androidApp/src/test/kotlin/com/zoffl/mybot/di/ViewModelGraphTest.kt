@@ -9,7 +9,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
-import com.zoffl.mybot.gateway.backup.ProjectBackup
+import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.projects.ProjectChats

@@ -27,7 +27,9 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.zoffl.mybot.gateway.backup.ProjectBackup
+import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupFiles
+import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
@@ -123,7 +125,7 @@ private class TestAppActions(
     val loadOlder: () -> Unit,
     val loadBackup: suspend () -> Result<BackupConnection, String>,
     val saveBackup: suspend (BackupConnection) -> Result<Unit, String>,
-    val backup: suspend () -> Result<String, String>,
+    val backup: suspend () -> Result<Unit, String>,
     val monitor: suspend () -> MonitorSnapshot,
     val disk: suspend () -> DiskSnapshot,
     val tick: suspend () -> Unit,
@@ -173,21 +175,26 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { save(any()) } coAnswers { actions.saveCredential(firstArg()) }
         coEvery { remove() } coAnswers { actions.removeCredential() }
     }
+    private var savedBackup: BackupConnection? = null
     val backupState = MutableStateFlow(BackupSettingsState())
     val backup = mockk<BackupSettings> {
         every { state } returns backupState
         coEvery { load() } coAnswers {
-            actions.loadBackup().also { result ->
-                backupState.value = when (result) {
-                    is Result.Success -> BackupSettingsState(connection = result.value)
-                    is Result.Failure -> backupState.value.copy(error = result.error)
-                }
+            val result = savedBackup?.let { Result.Success(it) } ?: actions.loadBackup()
+            backupState.value = when (result) {
+                is Result.Success -> BackupSettingsState(connection = result.value)
+                is Result.Failure -> backupState.value.copy(error = result.error)
             }
+            result
         }
         coEvery { save(any()) } coAnswers {
             val connection = firstArg<BackupConnection>()
             actions.saveBackup(connection).also { result ->
-                if (result is Result.Success) backupState.value = BackupSettingsState(connection = connection.normalized())
+                if (result is Result.Success) {
+                    val normalized = connection.normalized()
+                    savedBackup = normalized
+                    backupState.value = BackupSettingsState(connection = normalized)
+                }
             }
         }
     }
@@ -204,7 +211,13 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun credentialSettings(): ScreenCredentials = credentials
     private fun backupSettings(): BackupSettings = backup
     private fun systemMonitor(): DeviceSystemMonitor = monitor
-    private fun backupTransfer() = mockk<ProjectBackup> { coEvery { run() } coAnswers { actions.backup() } }
+    private fun backupFiles() = mockk<BackupFiles> {
+        var created = 0
+        every { create() } answers { Result.Success(File("backup-${++created}.zip")) }
+        every { remove(any()) } returns Result.Success(Unit)
+    }
+    private fun backupArchive() = mockk<BackupArchive> { coEvery { write(any()) } returns Result.Success(Unit) }
+    private fun backupSftp() = mockk<BackupSftp> { coEvery { upload(any(), any()) } coAnswers { actions.backup() } }
     private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
@@ -246,7 +259,9 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
         singleOf(::systemMonitor)
-        singleOf(::backupTransfer)
+        singleOf(::backupFiles)
+        singleOf(::backupArchive)
+        singleOf(::backupSftp)
         singleOf(::projectCreator)
 
     }
@@ -414,7 +429,7 @@ fun TestApp(
     onCreateProject: suspend (String, String) -> Result<String, String> = { _, _ -> Result.Failure("No creation fixture.") },
     loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
     saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
-    onBackup: suspend () -> Result<String, String> = { Result.Failure("No backup transfer fixture.") },
+    onBackup: suspend () -> Result<Unit, String> = { Result.Failure("No backup transfer fixture.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { awaitCancellation() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },

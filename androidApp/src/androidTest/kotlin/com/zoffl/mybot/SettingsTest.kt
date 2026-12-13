@@ -1457,16 +1457,16 @@ class SettingsTest {
                 onSend = {},
                 onBackup = onBackup@{
                     backups++
-                    Result.Success("backup-$backups.tar.gz")
+                    Result.Success(Unit)
                 },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
             )
         }
         openSettings()
         for ((index, phase) in listOf(ChatPhase.Starting, ChatPhase.Responding).withIndex()) {
             compose.runOnIdle { state.value = ChatState(phase = phase) }
             compose.onNodeWithText("Back up now").performScrollTo().performClick()
-            compose.onNodeWithText("Backup saved as backup-${index + 1}.tar.gz.")
+            compose.onNodeWithText("Backup saved as backup-${index + 1}.zip.")
                 .performScrollTo().assertExists()
             compose.runOnIdle { assertEquals(index + 1, backups) }
         }
@@ -1487,7 +1487,7 @@ class SettingsTest {
                 },
                 onBackup = onBackup@{
                     backups++
-                    Result.Success("backup.tar.gz")
+                    Result.Success(Unit)
                 },
             )
         }
@@ -1497,7 +1497,7 @@ class SettingsTest {
         closeSoftKeyboard()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Back up now").performScrollTo().performClick()
-        compose.onNodeWithText("Backup saved as backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Backup saved as backup-1.zip.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
         compose.onNodeWithText("Connection").performClick()
         assertBackupField("Backup host", "saved.example.com")
@@ -1515,11 +1515,8 @@ class SettingsTest {
                 components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
                 onSend = {},
                 onBackup = onBackup@{
-                    Result.Success(run {
-                        backups++
-                        if (backups == 1) return@onBackup Result.Failure("secret-password")
-                        "retried-backup.tar.gz"
-                    })
+                    backups++
+                    if (backups == 1) Result.Failure("secret-password") else Result.Success(Unit)
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection(host = "saved.example.com", username = "user", password = "fixture")) },
             )
@@ -1530,7 +1527,7 @@ class SettingsTest {
             .performScrollTo().assertExists()
         compose.onNodeWithText("secret-password", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled().performClick()
-        compose.onNodeWithText("Backup saved as retried-backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Backup saved as backup-2.zip.").performScrollTo().assertExists()
         compose.runOnIdle { assertEquals(2, backups) }
     }
 
@@ -1540,7 +1537,6 @@ class SettingsTest {
             App(
                 components = rememberComponents(TestComponentState()),
                 onSend = {},
-                onBackup = { Result.Failure("Enter a valid backup host.") },
                 loadBackup = { Result.Success(BackupConnection()) },
             )
         }
@@ -1552,7 +1548,7 @@ class SettingsTest {
 
     @Test
     fun backupDisablesSettingsAndBackUntilItFinishes() {
-        val result = CompletableDeferred<String>()
+        val result = CompletableDeferred<Unit>()
         var backups = 0
         compose.setContent {
             App(
@@ -1560,9 +1556,10 @@ class SettingsTest {
                 onSend = {},
                 onBackup = onBackup@{
                     backups++
-                    Result.Success(result.await())
+                    result.await()
+                    Result.Success(Unit)
                 },
-                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadBackup = loadBackup@{ Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
             )
         }
         openSettings()
@@ -1578,9 +1575,9 @@ class SettingsTest {
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(1, backups)
-            result.complete("completed-backup.tar.gz")
+            result.complete(Unit)
         }
-        compose.onNodeWithText("Backup saved as completed-backup.tar.gz.").performScrollTo().assertExists()
+        compose.onNodeWithText("Backup saved as backup-1.zip.").performScrollTo().assertExists()
         compose.onNodeWithText("Back up now").performScrollTo().assertIsEnabled()
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
     }

@@ -9,21 +9,32 @@ import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupFiles
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.backup.ProjectBackup
+import com.zoffl.mybot.stateful.backup.ProjectBackupState
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.zip.ZipInputStream
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
@@ -37,16 +48,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.backup.ProjectBackup
-import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.ProjectsState
-import io.mockk.mockk
-import io.mockk.every
-import io.mockk.verify
-import io.mockk.verifyOrder
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.async
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -58,6 +59,7 @@ class ProjectBackupBehaviorTest {
         val source = File(fixture.storage.workspace, "notes.txt").apply { writeText("Keep these notes") }
         val identity = fixture.identities.current().assertSuccess()
         val name = fixture.backup.run().assertSuccess()
+        assertEquals(ProjectBackupState.Saved(name), fixture.backup.state.value)
         verify { fixture.ssh.getSession("backup-user", "backup.example.test", 2222) }
         verifyOrder {
             fixture.channel.cd("/archives")
@@ -86,20 +88,24 @@ class ProjectBackupBehaviorTest {
         val fixture = Fixture(testScheduler)
         File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
         assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
+        assertEquals(ProjectBackupState.Failed(null), fixture.backup.state.value)
         verify(exactly = 0) { fixture.ssh.getSession(any(), any(), any()) }
         assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
         fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
         val name = fixture.backup.run().assertSuccess()
+        assertEquals(ProjectBackupState.Saved(name), fixture.backup.state.value)
         verify(exactly = 1) { fixture.channel.rename(".$name.part", name) }
     }
 
     @Test
     fun failedPublicationRemovesThePartialUploadAndPreservesTheFirstFailure() = runTest {
         val fixture = Fixture(testScheduler)
-        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
+        val connection = BackupConnection("backup.example.test", "22", "user", "secret", "/")
+        fixture.settings.save(connection).assertSuccess()
         every { fixture.channel.rename(any(), any()) } throws IOException("rename failed")
         every { fixture.channel.rm(any()) } throws IOException("remove failed")
         assertEquals("rename failed", fixture.backup.run().assertFailure())
+        assertEquals(ProjectBackupState.Failed(connection), fixture.backup.state.value)
         verify(exactly = 1) { fixture.channel.rm(match { it.endsWith(".part") }) }
         assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
     }
@@ -116,6 +122,7 @@ class ProjectBackupBehaviorTest {
         transfer.start()
         transfer.join()
         assertTrue(transfer.isCancelled)
+        assertEquals(ProjectBackupState.Idle, fixture.backup.state.value)
         verify(exactly = 0) { fixture.channel.rename(any(), any()) }
         verify(exactly = 1) { fixture.channel.rm(any()) }
         assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
@@ -124,14 +131,17 @@ class ProjectBackupBehaviorTest {
     @Test
     fun requiredLocalCleanupCanFailAfterPublication() = runTest {
         val fixture = Fixture(testScheduler)
-        fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
+        val connection = BackupConnection("backup.example.test", "22", "user", "secret", "/")
+        fixture.settings.save(connection).assertSuccess()
         val archive = File.createTempFile("backup-", ".zip", fixture.app.cacheDir)
         try {
             val files = mockk<BackupFiles> {
                 every { create() } returns Result.Success(archive)
                 every { remove(archive) } returns Result.Failure("Could not remove the backup file.")
             }
-            assertEquals("Could not remove the backup file.", fixture.backupUsing(files).run().assertFailure())
+            val backup = fixture.backupUsing(files)
+            assertEquals("Could not remove the backup file.", backup.run().assertFailure())
+            assertEquals(ProjectBackupState.Failed(connection), backup.state.value)
             verify(exactly = 1) { fixture.channel.rename(".${archive.name}.part", archive.name) }
         } finally {
             assertTrue(archive.delete())
@@ -252,7 +262,7 @@ class ProjectBackupBehaviorTest {
             every { hostKeyRepository } answers { trust.hostKeyRepository }
             every { getSession(any(), any(), any()) } returns session
         }
-        fun backupUsing(files: BackupFiles) = ProjectBackup(settingsStore, sessions, files,
+        fun backupUsing(files: BackupFiles) = ProjectBackup(settings, sessions, files,
             archive, BackupSftp(app, ssh, dispatcher), dispatcher)
         val backup = backupUsing(BackupFiles(app))
 
