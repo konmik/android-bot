@@ -5,6 +5,7 @@ import com.zoffl.mybot.fixtures.mockScheduledProjects
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -63,7 +64,7 @@ class ScheduledSessionTest {
         fun save(task: ScheduledTask) = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
         fun schedules(projects: ProjectChats = mockk(), conversations: ProjectSessionRegistry = mockk()) =
-            ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
+            ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations, ProjectLock())
 
         override fun close() { root.deleteRecursively() }
     }

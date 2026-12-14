@@ -5,7 +5,7 @@ import com.zoffl.mybot.gateway.settings.ProviderEvent
 import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.ProviderCommand
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -72,9 +72,10 @@ private data class ProviderControlState(
     val authentication: ProviderAuthenticationState? = null,
     val uiVisible: Boolean = false,
     val activityRevision: Long = 0L,
-) {
-    val busy: Boolean get() = requests > 0
-}
+)
+
+private val ProviderControlState.busy: Boolean
+    get() = requests > 0
 
 data class ProviderWorkState(val working: Boolean = false, val available: Boolean = true)
 
@@ -91,7 +92,7 @@ class ProviderWorker(
     private val host: ProviderHostGateway,
     private val idleTimeout: ProviderIdleTimeout,
     private val sessions: ProjectChats,
-    private val registry: ProjectSessionRegistry,
+    private val projectLock: ProjectLock,
 ) {
     private class Connection(val session: AgentSessionId, val owner: String)
 
@@ -149,11 +150,11 @@ class ProviderWorker(
             val registered = deviceControl.register(DisplayPolicy.VirtualOnly, requestContext.cwd)
             owner = registered
             val transport = withContext(NonCancellable) {
-                val reservation = registry.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
+                val reservation = projectLock.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
                 try {
                     host.open(id, requestContext.cwd, registered, DisplayPolicy.VirtualOnly).also { if (it is Result.Success) acquired = it.value }
                 } finally {
-                    registry.releaseProjectChange(reservation)
+                    projectLock.releaseProjectChange(reservation)
                 }
             }.getOrElse { currentCoroutineContext().ensureActive(); return Result.Failure(it) }
             currentCoroutineContext().ensureActive()

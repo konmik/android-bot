@@ -5,7 +5,7 @@ import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.fixtures.decodeProviderFrames
 import kotlinx.coroutines.flow.flow
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import io.mockk.*
 import android.app.Application
@@ -240,7 +240,7 @@ class ProviderProtocolFailureTest {
             mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
                 awaitCancellation()
                 Unit
-            } }; wait(900_000) } }, sessions, ProjectSessionRegistry(mockk(), dispatcher, mockk()))
+            } }; wait(900_000) } }, sessions, ProjectLock())
 
         suspend fun execute() = worker.execute(ProviderOperation.GetCatalog)
 

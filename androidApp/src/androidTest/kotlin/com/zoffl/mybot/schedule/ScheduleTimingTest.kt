@@ -3,6 +3,7 @@ package com.zoffl.mybot.schedule
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.coEvery
@@ -62,7 +63,7 @@ class ScheduleTimingTest {
             }
         }
         val schedules = ScheduleTasks(app, linuxProcesses(app), alarms, testDeviceControl(), Dispatchers.IO,
-            mockScheduledProjects(location), mockScheduledConversations(location, session))
+            mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
         val job = Job()
 
         fun add(cron: Boolean = false): ScheduledTask {

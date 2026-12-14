@@ -5,6 +5,7 @@ package com.zoffl.mybot.schedule
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.*
@@ -81,7 +82,7 @@ class ScheduleResumeTest {
                 }
             }
             return ScheduleTasks(app, launcher, alarms, deviceControl, dispatcher,
-                mockScheduledProjects(location), mockScheduledConversations(location, session))
+                mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
         }
     }
 

@@ -13,6 +13,7 @@ import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.stateful.projects.BackupReservation
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import java.io.File
 import com.zoffl.mybot.gateway.chat.CameraCaptures
@@ -109,9 +110,12 @@ fun fixtureHome(
     providers: ProviderModelsClient,
     device: StateFlow<DeviceState>,
     settings: BackupSettings,
-    sessions: ProjectSessionRegistry = mockk {
+    lock: ProjectLock = mockk {
         every { reserveBackup() } returns Result.Success(BackupReservation())
-        coEvery { releaseBackup(any()) } just Runs
+        every { releaseBackup(any()) } just Runs
+    },
+    sessions: ProjectSessionRegistry = mockk {
+        every { loadedSessions() } returns emptyList()
     },
     archive: BackupArchive = mockk {
         coEvery { create() } returns Result.Success(File("backup.zip"))
@@ -124,7 +128,7 @@ fun fixtureHome(
     providers,
     mockDeviceControl(device),
     settings,
-    ProjectBackup(settings, sessions, archive, sftp),
+    ProjectBackup(settings, lock, sessions, archive, sftp),
 )
 
 fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))

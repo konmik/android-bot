@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.schedule
 
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.BuildConfig
@@ -66,6 +67,7 @@ class ScheduleTasks(
     private val ioDispatcher: CoroutineDispatcher,
     private val projects: ProjectChats,
     private val conversations: ProjectSessionRegistry,
+    private val projectLock: ProjectLock,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val loaded = captureResult({ it.message ?: "Could not read scheduled tasks." }) {
@@ -270,11 +272,11 @@ class ScheduleTasks(
             Result.Success("completed" to output?.takeLast(16384))
         }
         is TaskAction.Shell -> {
-            val reservation = conversations.reserveProjectChange().getOrElse { return Result.Failure(it) }
+            val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
             try {
                 shell(task, action.command)
             } finally {
-                conversations.releaseProjectChange(reservation)
+                projectLock.releaseProjectChange(reservation)
             }
         }
         is TaskAction.AndroidIntent -> {

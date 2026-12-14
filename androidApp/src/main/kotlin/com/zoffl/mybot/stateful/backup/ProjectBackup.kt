@@ -4,6 +4,8 @@ import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.validationError
+import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.util.Result
@@ -27,6 +29,7 @@ sealed interface ProjectBackupState {
 
 class ProjectBackup(
     private val settings: BackupSettings,
+    private val lock: ProjectLock,
     private val sessions: ProjectSessionRegistry,
     private val archive: BackupArchive,
     private val sftp: BackupSftp,
@@ -61,11 +64,17 @@ class ProjectBackup(
 
     private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
         connection.validationError()?.let { return Result.Failure(it) }
-        val reservation = sessions.reserveBackup().getOrElse { return Result.Failure(it) }
+        val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
+        val reserved = mutableListOf<ProjectSession>()
         val file = try {
+            for (session in sessions.loadedSessions()) {
+                if (!session.reserveBackup()) return Result.Failure("Bot work is running.")
+                reserved.add(session)
+            }
             archive.create()
         } finally {
-            sessions.releaseBackup(reservation)
+            reserved.forEach { it.releaseBackup() }
+            lock.releaseBackup(reservation)
         }.getOrElse { return Result.Failure(it) }
         val cleanup: Result<Unit, String>
         val uploaded = try {

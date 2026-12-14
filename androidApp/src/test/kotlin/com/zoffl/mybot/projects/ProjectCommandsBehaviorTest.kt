@@ -57,6 +57,7 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -296,7 +297,8 @@ class ProjectCommandsBehaviorTest {
         private val host = mockk<AgentHostGateway> {
             coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
-        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
+        private val lock = ProjectLock()
+        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk(), lock)
         val projects: ProjectChats
         private val router: DeviceCommandRouter
         private val owner: String
@@ -307,7 +309,7 @@ class ProjectCommandsBehaviorTest {
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
-            projects = ProjectChats(store, registry, dispatcher)
+            projects = ProjectChats(store, lock, registry, dispatcher)
             val schedules = mockk<ScheduleTasks> {
                 coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                     val cwd = firstArg<String>()

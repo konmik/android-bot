@@ -9,6 +9,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -129,7 +130,8 @@ class ProjectRepositoryTest {
             }
         }
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val registry = ProjectSessionRegistry(mockk(), dispatcher, mockk())
-        val projects = ProjectChats(store, registry, dispatcher)
+        private val lock = ProjectLock()
+        private val registry = ProjectSessionRegistry(mockk(), dispatcher, mockk(), lock)
+        val projects = ProjectChats(store, lock, registry, dispatcher)
     }
 }

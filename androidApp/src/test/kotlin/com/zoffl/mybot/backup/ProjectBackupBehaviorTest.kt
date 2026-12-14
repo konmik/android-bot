@@ -16,6 +16,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.backup.ProjectBackupState
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.settings.BackupSettings
@@ -241,7 +242,8 @@ class ProjectBackupBehaviorTest {
         val archive = BackupArchive(app, storage, store, dispatcher)
         val settingsStore = BackupSettingsStore(app, dispatcher)
         val settings = BackupSettings(settingsStore)
-        private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())
+        val lock = ProjectLock()
+        val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk(), lock)
         val upload = ByteArrayOutputStream()
         val key = serverKey(1)
         val channel = mockk<ChannelSftp>(relaxUnitFun = true) {
@@ -257,7 +259,7 @@ class ProjectBackupBehaviorTest {
             every { hostKeyRepository } answers { trust.hostKeyRepository }
             every { getSession(any(), any(), any()) } returns session
         }
-        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, sessions, archives, BackupSftp(app, ssh, dispatcher))
+        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, ssh, dispatcher))
         val backup = backupUsing(archive)
 
         init {

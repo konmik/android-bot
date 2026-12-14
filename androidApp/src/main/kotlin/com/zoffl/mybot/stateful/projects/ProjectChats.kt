@@ -54,6 +54,7 @@ private fun projectChatsState(local: ProjectChatsLocalState, registry: ProjectSe
 
 class ProjectChats(
     private val store: ProjectStore,
+    private val lock: ProjectLock,
     private val registry: ProjectSessionRegistry,
     private val dispatcher: CoroutineDispatcher,
 ) {
@@ -157,11 +158,11 @@ class ProjectChats(
     }
 
     private suspend fun <T> change(operation: suspend () -> Result<T, String>): Result<T, String> {
-        val reservation = registry.reserveProjectChange().getOrElse { return Result.Failure(it) }
+        val reservation = lock.reserveProjectChange().getOrElse { return Result.Failure(it) }
         return try {
             withContext(dispatcher) { gate.withLock { operation() } }
         } finally {
-            registry.releaseProjectChange(reservation)
+            lock.releaseProjectChange(reservation)
         }
     }
 

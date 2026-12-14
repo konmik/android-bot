@@ -8,6 +8,7 @@ import android.util.AtomicFile
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import io.mockk.*
@@ -194,7 +195,7 @@ class ScheduleFailureBoundaryTest {
         }
 
         fun schedules() = ScheduleTasks(app, launcher, alarms, control, dispatcher,
-            mockScheduledProjects(location), mockScheduledConversations(location, session))
+            mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
