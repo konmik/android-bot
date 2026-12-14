@@ -1,11 +1,14 @@
 package com.zoffl.mybot.gateway.speech
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import androidx.core.content.ContextCompat
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.handleFailure
@@ -43,6 +46,9 @@ class SpeechGateway(context: Context) {
         captureResult("Could not check offline dictation availability.") {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
         }
+
+    fun hasMicrophonePermission(): Boolean =
+        ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun start(requestId: String): Result<Unit, String> {
         cancel().handleFailure { }

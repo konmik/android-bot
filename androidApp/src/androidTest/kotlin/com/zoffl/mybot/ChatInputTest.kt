@@ -126,9 +126,9 @@ class ChatInputTest {
                     dictation = Dictation(mockk<SpeechGateway> {
                         every { events } returns emptyFlow()
                         every { isAvailable() } returns Result.Success(false)
+                        every { hasMicrophonePermission() } returns false
                         every { cancel() } returns Result.Success(Unit)
                     }),
-                    hasMicrophonePermission = { false },
                     importAttachment = { Result.Failure("Images are unavailable.") })
             }
             ChatContent(onBack = { returns++ }, chatModel = model)

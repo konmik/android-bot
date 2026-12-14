@@ -130,6 +130,7 @@ class DictationProgressTest {
         val mock = mockk<SpeechGateway> {
             every { events } returns stream
             every { isAvailable() } returns Result.Success(true)
+            every { hasMicrophonePermission() } returns true
             every { start(any()) } answers {
                 lastRequestId = firstArg()
                 Result.Success(Unit)

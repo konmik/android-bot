@@ -548,6 +548,7 @@ class ChatViewModelTest {
         val dictation = Dictation(mockk<SpeechGateway> {
             every { events } returns emptyFlow()
             every { isAvailable() } answers { availabilityChecks++; Result.Success(true) }
+            every { hasMicrophonePermission() } returns true
             every { cancel() } returns Result.Success(Unit)
         })
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
@@ -678,11 +679,12 @@ class ChatViewModelTest {
         val dictation = Dictation(mockk<SpeechGateway> {
             every { events } returns emptyFlow()
             every { isAvailable() } returns Result.Success(true)
+            every { hasMicrophonePermission() } returns true
             every { start(any()) } returns Result.Success(Unit)
             every { cancel() } returns Result.Success(Unit)
         })
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions(sent::add, null, {}),
-            chat = Result.Success(session), dictation = dictation, hasMicrophonePermission = { true })
+            chat = Result.Success(session), dictation = dictation)
         assertFalse(model.submit())
         model.editPrompt("Draft")
         session.value = session.value.copy(chat = session.value.chat.copy(phase = ChatPhase.Responding))

@@ -3,7 +3,6 @@ package com.zoffl.mybot.di
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.stateful.speech.Dictation
@@ -29,7 +28,6 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 
 fun deviceModule() = module {
     singleOf(::AndroidAppVersion)
-    singleOf(::AndroidMicrophonePermission)
     singleOf(::AndroidProviderInteraction)
     singleOf(::AdbInputLeases)
     singleOf(::AdbInputSession)

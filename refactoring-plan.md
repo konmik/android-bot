@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 30 | Join | Microphone permission and speech gateway | Merge the single-method microphone permission check into the speech gateway or app permissions. | A separate one-method gateway for one caller adds unnecessary indirection. |
 | 31 | Reclassify | Chat timeline parsing | Move raw tool argument and output wire parsing out of the chat UI into the chat gateway. | External protocol parsing belongs in gateways, not in UI code. |
 | 32 | Split | Chat view model | Move bot instruction loading to the project session layer, move attachment and camera import to direct gateway calls, and move text input and button busy state into the UI. | Chat view model combines six separate concerns, reads project files directly, and holds screen input state. |
 | 33 | Split | Provider auth view model and provider editor view model | Move shared sign-in and API-key prompt flows into the stateful provider authentication component, and move inputs, dialogs, and navigation actions into the UI. | Both view models duplicate callback-based sign-in code, manage prompt waits, and hold screen-only state. |

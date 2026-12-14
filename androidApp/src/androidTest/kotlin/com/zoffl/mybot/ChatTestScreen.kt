@@ -23,10 +23,6 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.compose.koinInject
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
-import androidx.compose.ui.platform.LocalContext
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.ui.chat.ChatViewModel
@@ -73,11 +69,10 @@ fun ChatTestScreen(
     val dictation = koinInject<Dictation>()
     val images = koinInject<StoredChatImages>()
     val cameraCaptures = koinInject<CameraCaptures>()
-    val context = LocalContext.current.applicationContext
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
         fixtureChat(createSavedStateHandle(), cwd, service.sessions,
             mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), dictation,
-            { ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }, { images.import(attachmentSessionId, it) }, cameraCaptures)
+            { images.import(attachmentSessionId, it) }, cameraCaptures)
     }
     MaterialTheme(colorScheme = systemColorScheme()) {
         ChatContent(onBack = onBack, chatModel = model)

@@ -81,7 +81,7 @@ class LoadingLayerTest {
                 fixtureChat(SavedStateHandle(), "/workspace", service.sessions, mockChatActions({}, null, {}),
                     Result.Failure("Not open"), mockk<Dictation>(relaxed = true) {
                         every { state } returns MutableStateFlow(DictationState())
-                    }, { false }, { Result.Failure("Unavailable") }, openingProjects = sessions)
+                    }, { Result.Failure("Unavailable") }, openingProjects = sessions)
             }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {
                 ChatScreen(model = model)

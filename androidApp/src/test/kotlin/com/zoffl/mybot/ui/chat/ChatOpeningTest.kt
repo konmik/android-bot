@@ -67,7 +67,7 @@ class ChatOpeningTest {
         every { sessions.context(cwd) } returns Result.Success(actions)
         return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<Dictation>(relaxed = true) {
             every { state } returns MutableStateFlow(DictationState())
-        }, mockk(relaxed = true), mockk(relaxed = true), mockk {
+        }, mockk(relaxed = true), mockk {
             coEvery { readInstructions(any()) } returns Result.Success(null)
         }, mockk(relaxed = true), ProjectLock())
     }

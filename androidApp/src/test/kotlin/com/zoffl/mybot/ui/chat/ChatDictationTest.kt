@@ -54,7 +54,7 @@ class ChatDictationTest {
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
         val receipt = CompletableDeferred<Boolean>()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
-            actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation, hasMicrophonePermission = { true })
+            actions = mockChatActions({}, null, {}, control = { receipt.await() }), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
@@ -89,7 +89,7 @@ class ChatDictationTest {
         val gateway = SpeechScenario()
         val dictation = Dictation(gateway.mock)
         val service = readyComponents()
-        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Hello")
@@ -123,7 +123,7 @@ class ChatDictationTest {
         val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
-            dictation = dictation, hasMicrophonePermission = { true })
+            dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
@@ -151,7 +151,7 @@ class ChatDictationTest {
         val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
-            dictation = dictation, hasMicrophonePermission = { true })
+            dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             model.editPrompt("Keep")
@@ -174,7 +174,7 @@ class ChatDictationTest {
         val gateway = SpeechScenario()
         val dictation = Dictation(gateway.mock)
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", readyComponents(),
-            actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
+            actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             runCurrent()
@@ -207,6 +207,7 @@ class ChatDictationTest {
         val mock = mockk<SpeechGateway> {
             every { events } returns stream
             every { isAvailable() } returns Result.Success(true)
+            every { hasMicrophonePermission() } returns true
             every { start(any()) } answers {
                 lastRequestId = firstArg()
                 starts++

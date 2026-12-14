@@ -9,7 +9,6 @@ import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
@@ -298,7 +297,6 @@ class ChatViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
     private val dictation: Dictation,
-    private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
     private val projectStore: ProjectStore,
     private val images: StoredChatImages,
@@ -648,7 +646,7 @@ class ChatViewModel(
     fun toggleDictation() {
         if (!canDictateNow() || state.value.composer.dictation.transcript != null) return
         dictation.setEnabled(true)
-        dictation.toggle(androidMicrophonePermission.granted())
+        dictation.toggle()
     }
 
     fun setDictationResumed(resumed: Boolean) {

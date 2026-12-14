@@ -86,7 +86,7 @@ class Dictation(private val gateway: SpeechGateway) {
         if (!value) cancel()
     }
 
-    fun toggle(hasPermission: Boolean) {
+    fun toggle() {
         val current = control.value
         if (!current.enabled || !current.resumed) return
         when (current.phase) {
@@ -99,7 +99,7 @@ class Dictation(private val gateway: SpeechGateway) {
                     updateControl { it.copy(error = "Offline dictation is not available on this device.") }
                     return
                 }
-                if (!hasPermission) {
+                if (!gateway.hasMicrophonePermission()) {
                     updateControl { it.copy(error = "Grant microphone access on the main screen to use dictation.") }
                     return
                 }

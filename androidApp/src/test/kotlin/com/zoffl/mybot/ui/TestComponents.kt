@@ -102,14 +102,14 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     dictation: Dictation = Dictation(mockk<SpeechGateway> {
         every { events } returns emptyFlow()
         every { isAvailable() } returns Result.Success(false)
+        every { hasMicrophonePermission() } returns false
         every { cancel() } returns Result.Success(Unit)
     }),
-    hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
     importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },
     cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
     projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) }) =
-    fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, hasMicrophonePermission,
+    fixtureChat(saved, cwd, components.sessions, actions, chat, dictation,
         importAttachment, cameraCaptures, projectStore)
 
 fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, projects: ProjectChats) =
