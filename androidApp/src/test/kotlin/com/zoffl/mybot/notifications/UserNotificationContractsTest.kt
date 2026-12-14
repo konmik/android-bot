@@ -58,6 +58,8 @@ class UserNotificationContractsTest {
         ProjectStore(app, AgentStorage(app)),
         mockk(),
         mockk(),
+        mockk(),
+        mockk(),
         device,
         mockk(),
     )

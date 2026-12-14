@@ -59,7 +59,7 @@ class ScheduleHistoryTest {
         Instant.now().minusSeconds(300L - index * 60).toString(), status = status, sessionId = UUID.randomUUID().toString())
 
     private fun cancel(schedules: ScheduleTasks, id: String) {
-        schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "cancel"); put("id", TaskReference.encode(id)) }).assertSuccess()
+        schedules.cancel(id).assertSuccess()
     }
 
     @Test

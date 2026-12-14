@@ -14,12 +14,7 @@ data class ScheduledTaskDescription(
     val nextRunAt: String?,
     val lastRun: TaskRunDescription?,
     val priorRuns: List<TaskRunDescription>,
-) {
-    constructor(task: ScheduledTask) : this(
-        TaskReference.encode(task.id), task.name, task.schedule, task.action, task.cwd, task.timeoutSeconds,
-        task.status, task.nextRunAt, task.lastRun?.let(::TaskRunDescription), task.priorRuns.map(::TaskRunDescription),
-    )
-}
+)
 
 @Serializable
 data class TaskRunDescription(
@@ -29,6 +24,20 @@ data class TaskRunDescription(
     val finishedAt: String?,
     val output: String?,
     val error: String?,
-) {
-    constructor(run: TaskRun) : this(run.due, run.startedAt, run.status, run.finishedAt, run.output, run.error)
-}
+)
+
+fun ScheduledTask.toDescription(): ScheduledTaskDescription = ScheduledTaskDescription(
+    id = TaskReference.encode(id),
+    name = name,
+    schedule = schedule,
+    action = action,
+    cwd = cwd,
+    timeoutSeconds = timeoutSeconds,
+    status = status,
+    nextRunAt = nextRunAt,
+    lastRun = lastRun?.toDescription(),
+    priorRuns = priorRuns.map(TaskRun::toDescription),
+)
+
+fun TaskRun.toDescription(): TaskRunDescription =
+    TaskRunDescription(due, startedAt, status, finishedAt, output, error)

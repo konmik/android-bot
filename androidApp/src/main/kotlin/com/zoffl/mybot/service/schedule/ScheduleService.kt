@@ -1,9 +1,6 @@
 package com.zoffl.mybot.service.schedule
 
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.BuildConfig
+import android.R.drawable.ic_lock_idle_alarm
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -15,23 +12,39 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.os.PowerManager
 import android.util.Log
+import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.gateway.device.DeviceActions
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import android.R.drawable.ic_lock_idle_alarm
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.TaskAction
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.gateway.runtime.AgentInstaller
+import kotlinx.serialization.json.JsonObject
 
 class ScheduleReceiver(private val schedules: ScheduleTasks, private val installer: AgentInstaller, private val ioDispatcher: CoroutineDispatcher) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -55,6 +68,9 @@ class ScheduleService(
     private val schedules: ScheduleTasks,
     private val setup: AndroidAdbSetup,
     private val promptRunner: ScheduledPromptRunner,
+    private val launcher: LinuxProcesses,
+    private val deviceControl: AndroidDeviceControl,
+    private val projectLock: ProjectLock,
     private val ioDispatcher: CoroutineDispatcher,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -88,16 +104,7 @@ class ScheduleService(
                 val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
                 try {
                     wake.acquire((task.timeoutSeconds + 15) * 1000)
-                    val result = withTimeout(task.timeoutSeconds.seconds) {
-                        when (val action = task.action) {
-                            is TaskAction.Pi -> promptRunner.execute(task, action)
-                            is TaskAction.AndroidIntent -> {
-                                setup.awaitConnection().getOrElse { return@withTimeout Result.Failure(it) }
-                                schedules.execute(task)
-                            }
-                            is TaskAction.Shell -> schedules.execute(task)
-                        }
-                    }
+                    val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
                     when (result) {
                         is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
                         is Result.Failure -> schedules.finish(task, "failed", error = result.error)
@@ -120,6 +127,51 @@ class ScheduleService(
         }
         work.start()
         return START_NOT_STICKY
+    }
+
+    suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> = when (val action = task.action) {
+        is TaskAction.Pi -> promptRunner.execute(task, action)
+        is TaskAction.Shell -> executeShell(task, action.command)
+        is TaskAction.AndroidIntent -> executeIntent(task, action.intent)
+    }
+
+    private suspend fun executeShell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> {
+        val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
+        return try {
+            withContext(ioDispatcher) {
+                val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
+                try {
+                    val process = launcher.prepareShell(task.cwd, command, owner, DisplayPolicy.VirtualOnly)
+                        .getOrElse { return@withContext Result.Failure(it) }
+                    val cleanup: Result<Unit, String>
+                    val result = try {
+                        currentCoroutineContext().ensureActive()
+                        schedules.requireActive(task)
+                        launcher.start(process, closeInput = true).flatMap { launcher.collect(process, 16384) }.flatMap { output ->
+                            val text = output.output + output.errors
+                            if (output.exitCode == 0) Result.Success("completed" to text.takeLast(16384))
+                            else Result.Failure("Shell exited with ${output.exitCode}.\n${text.takeLast(4096)}")
+                        }
+                    } finally {
+                        cleanup = launcher.release(process)
+                    }
+                    result.flatMap { value -> cleanup.map { value } }
+                } finally {
+                    withContext(NonCancellable) { deviceControl.unregister(owner).join() }
+                }
+            }
+        } finally {
+            projectLock.releaseProjectChange(reservation)
+        }
+    }
+
+    private suspend fun executeIntent(task: ScheduledTask, intent: JsonObject): Result<Pair<String, String?>, String> {
+        DeviceActions.validateScheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
+        setup.awaitConnection().getOrElse { return Result.Failure(it) }
+        currentCoroutineContext().ensureActive()
+        schedules.requireActive(task)
+        deviceControl.scheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
+        return Result.Success("dispatched" to null)
     }
 
     private fun stopIfIdle() {

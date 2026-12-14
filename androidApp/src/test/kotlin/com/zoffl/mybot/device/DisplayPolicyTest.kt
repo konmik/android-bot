@@ -67,7 +67,7 @@ class DisplayPolicyTest {
         }
         val owners = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState(connected = true)))
         val deviceControl = owners.deviceControl
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps)
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps)
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             for (last in listOf(

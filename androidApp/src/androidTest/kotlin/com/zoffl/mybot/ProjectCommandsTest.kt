@@ -5,10 +5,11 @@ import com.zoffl.mybot.result.assertSuccess
 import org.koin.mp.KoinPlatform
 
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
 import java.util.UUID
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.*
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -24,21 +25,26 @@ class ProjectCommandsTest {
         val cwd = "/projects/schedule-bot-${UUID.randomUUID()}"
         val ids = mutableListOf<String>()
         try {
+            val due = Instant.now().plusSeconds(3600)
             for (directory in listOf(cwd, "$cwd/child", "$cwd-other")) {
-                val task = schedules.command(UUID.randomUUID().toString(), buildJsonObject {
-                    put("operation", "add"); put("cwd", directory); put("at", Instant.now().plusSeconds(3600).toString())
-                    put("action", buildJsonObject { put("type", "pi"); put("prompt", "Do your thing.") })
-                }).assertSuccess().getValue("task").jsonObject
-                ids += task.getValue("id").jsonPrimitive.content
+                val task = schedules.add(
+                    requestId = UUID.randomUUID().toString(),
+                    name = null,
+                    schedule = TaskSchedule.At(due.toString()),
+                    action = TaskAction.Pi("Do your thing."),
+                    cwd = directory,
+                    timeoutSeconds = 300,
+                    nextRunAt = due,
+                ).assertSuccess()
+                ids += task.id
             }
             schedules.deleteForDirectory(cwd).assertSuccess()
-            val remaining = schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "list") }).assertSuccess()
-                .getValue("tasks").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+            val remaining = schedules.tasks().assertSuccess().map { it.id }
             assertFalse(ids[0] in remaining)
             assertFalse(ids[1] in remaining)
             assertTrue(ids[2] in remaining)
         } finally {
-            ids.forEach { schedules.command(UUID.randomUUID().toString(), buildJsonObject { put("operation", "delete"); put("id", it) }).assertSuccess() }
+            ids.forEach { schedules.delete(it).assertSuccess() }
         }
     }
 }

@@ -2,9 +2,12 @@ package com.zoffl.mybot.gateway.device
 
 import android.content.ComponentName
 import android.content.Intent
+import android.net.Uri
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.map
 import kotlinx.serialization.json.*
 
 enum class DisplayPolicy { PhysicalAllowed, VirtualOnly }
@@ -74,5 +77,53 @@ object DeviceActions {
             DeviceAction.Screenshot -> Unit
         }
         return Result.Success(action)
+    }
+
+    fun validateScheduledIntent(spec: JsonObject): Result<Unit, DeviceError> {
+        parseIntent(spec).map {}.getOrElse { return Result.Failure(it) }
+        val mode = spec.text("mode").getOrElse { return Result.Failure(it) } ?: "activity"
+        if (mode != "activity") return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
+        return validate(DisplayPolicy.VirtualOnly, "intent", spec).map { }
+    }
+
+    fun parseIntent(spec: JsonObject): Result<Intent, DeviceError> {
+        fun invalid(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
+        return captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid intent arguments.") }) {
+            val mode = spec.text("mode").getOrElse { return Result.Failure(it) } ?: "activity"
+            if (mode !in setOf("activity", "broadcast", "service")) return invalid("Invalid intent mode.")
+            val uri = spec.text("uri").getOrElse { return Result.Failure(it) }
+            if (uri != null) return@captureResult Intent.parseUri(uri, Intent.URI_INTENT_SCHEME)
+            val intent = Intent()
+            intent.action = spec.text("action").getOrElse { return Result.Failure(it) } ?: Intent.ACTION_VIEW
+            val data = spec.text("data").getOrElse { return Result.Failure(it) }?.let(Uri::parse)
+            val type = spec.text("type").getOrElse { return Result.Failure(it) }
+            if (type == null) intent.data = data else intent.setDataAndType(data, type)
+            spec.text("package").getOrElse { return Result.Failure(it) }?.let { intent.setPackage(it) }
+            spec.text("component").getOrElse { return Result.Failure(it) }?.let {
+                intent.component = ComponentName.unflattenFromString(it) ?: return invalid("Invalid intent component.")
+            }
+            spec["categories"]?.let { categories -> categories.jsonArray.forEach { intent.addCategory(it.jsonPrimitive.content) } }
+            spec["extras"]?.let { extras ->
+                extras.jsonObject.forEach { (key, value) ->
+                    val primitive = value as? JsonPrimitive ?: return invalid("Intent extras must be primitive values.")
+                    when {
+                        primitive == JsonNull -> intent.putExtra(key, null as String?)
+                        primitive.isString -> intent.putExtra(key, primitive.content)
+                        primitive.booleanOrNull != null -> intent.putExtra(key, primitive.boolean)
+                        primitive.intOrNull != null -> intent.putExtra(key, primitive.int)
+                        primitive.longOrNull != null -> intent.putExtra(key, primitive.long)
+                        primitive.doubleOrNull != null -> intent.putExtra(key, primitive.double)
+                        else -> return invalid("Invalid intent extra.")
+                    }
+                }
+            }
+            intent
+        }
+    }
+
+    private fun JsonObject.text(name: String): Result<String?, DeviceError> {
+        val value = this[name] ?: return Result.Success(null)
+        if (value !is JsonPrimitive || !value.isString) return Result.Failure(DeviceError("invalid_arguments", "$name must be a string."))
+        return Result.Success(value.content)
     }
 }

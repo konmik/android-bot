@@ -38,7 +38,9 @@ class AndroidComponentFactory : AppComponentFactory() {
         AdbInputMethod::class.java.name -> AdbInputMethod(KoinPlatform.getKoin().get())
         AdbPairingService::class.java.name -> AdbPairingService(KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get())
         ScheduleService::class.java.name -> ScheduleService(
-            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(), KoinPlatform.getKoin().get(),
+            KoinPlatform.getKoin().get(),
         )
         else -> super.instantiateService(cl, className, intent)
     }

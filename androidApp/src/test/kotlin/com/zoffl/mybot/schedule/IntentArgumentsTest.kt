@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
 import org.junit.Test
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.gateway.device.DeviceActions
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -25,7 +25,7 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 class IntentArgumentsTest {
     @Test
     fun emptySpecificationCreatesViewIntent() {
-        val intent = ScheduleTasks.parseIntent(JsonObject(emptyMap())).assertSuccess()
+        val intent = DeviceActions.parseIntent(JsonObject(emptyMap())).assertSuccess()
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertNull(intent.data)
         assertNull(intent.type)
@@ -37,7 +37,7 @@ class IntentArgumentsTest {
 
     @Test
     fun preservesActionTargetDataTypeCategoriesAndPrimitiveExtras() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{
+        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{
             "action":"com.example.SEND",
             "data":"content://com.example/items/1",
             "type":"text/plain",
@@ -64,7 +64,7 @@ class IntentArgumentsTest {
 
     @Test
     fun webLinksOpenWithTheViewActionAndTheirOriginalAddress() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject).assertSuccess()
+        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject).assertSuccess()
 
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://example.com/item?id=42", intent.dataString)
@@ -72,7 +72,7 @@ class IntentArgumentsTest {
 
     @Test
     fun mimeTypesCanBeUsedWithoutADataUri() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject).assertSuccess()
+        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject).assertSuccess()
 
         assertEquals("image/png", intent.type)
         assertNull(intent.data)
@@ -80,7 +80,7 @@ class IntentArgumentsTest {
 
     @Test
     fun parsesIntentUriWithItsOwnActionTargetAndExtras() {
-        val intent = ScheduleTasks.parseIntent(appJson.parseToJsonElement("""{
+        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{
             "uri":"intent://example.com/item#Intent;scheme=https;action=com.example.OPEN;package=com.example;S.message=hello;end",
             "action":"ignored.action"
         }""").jsonObject).assertSuccess()
@@ -107,7 +107,7 @@ class IntentArgumentsTest {
             """{"extras":{"value":{}}}""",
         )
         for (specification in specifications) {
-            ScheduleTasks.parseIntent(appJson.parseToJsonElement(specification).jsonObject).assertFailure()
+            DeviceActions.parseIntent(appJson.parseToJsonElement(specification).jsonObject).assertFailure()
         }
     }
 }

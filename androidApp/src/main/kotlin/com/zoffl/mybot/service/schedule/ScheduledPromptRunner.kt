@@ -11,6 +11,7 @@ import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.canonicalScheduleDirectory
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CancellationException
@@ -38,13 +39,13 @@ class ScheduledPromptRunner(
 
     suspend fun execute(task: ScheduledTask, action: TaskAction.Pi): Result<Pair<String, String?>, String> {
         currentCoroutineContext().ensureActive()
-        val cwd = "/" + task.cwd.split('/').filter(String::isNotEmpty).joinToString("/")
+        val cwd = canonicalScheduleDirectory(task.cwd)
         val location = projects.forDirectory(cwd).getOrElse { return Result.Failure(it) }
         schedules.recordConversation(task, location.id).getOrElse { return Result.Failure(it) }
         conversations.activate().getOrElse { return Result.Failure(it) }
         val conversation = conversations.resolve(location).getOrElse { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
-        schedules.requireActive(task).getOrElse { return Result.Failure(it) }
+        schedules.requireActive(task)
         val run = task.lastRun ?: return Result.Failure("The scheduled run is unavailable.")
         val output = run(conversation, run.id, action.prompt).getOrElse { return Result.Failure(it) }
         return Result.Success("completed" to output?.takeLast(16384))

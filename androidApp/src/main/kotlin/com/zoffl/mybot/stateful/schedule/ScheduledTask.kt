@@ -51,6 +51,9 @@ data class ScheduledTask(
     val priorRuns: List<TaskRun> = emptyList(),
 )
 
+fun canonicalScheduleDirectory(cwd: String): String =
+    "/" + cwd.split('/').filter(String::isNotEmpty).joinToString("/")
+
 class CronExpression private constructor(
     private val parts: List<String>, private val minutes: Set<Int>, private val hours: Set<Int>,
     private val days: Set<Int>, private val months: Set<Int>, private val weekdays: Set<Int>,

@@ -316,7 +316,7 @@ class ProjectCommandsBehaviorTest {
                 }
             }
             owner = device.register(DisplayPolicy.VirtualOnly)
-            router = DeviceCommandRouter(mockk(), mockk(), store, projects, schedules, device, mockk())
+            router = DeviceCommandRouter(mockk(), mockk(), store, projects, schedules, mockk(), mockk(), device, mockk())
         }
 
         suspend fun projectCommand(arguments: JsonObject) =

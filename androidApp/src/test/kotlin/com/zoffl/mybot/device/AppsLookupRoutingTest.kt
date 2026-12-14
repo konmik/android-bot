@@ -67,7 +67,7 @@ class AppsLookupRoutingTest {
     fun routerAuthenticatesLookupAndLeavesDeviceControlUntouched() = runTest {
         val device = mockk<AndroidDeviceControl>()
         val apps = mockk<HiddenApps>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), device, apps)
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps)
         val query = buildJsonObject { put("query", "Waterfox") }
         val result = buildJsonObject {}
         every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))

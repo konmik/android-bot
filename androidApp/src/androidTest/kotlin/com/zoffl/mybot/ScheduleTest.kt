@@ -10,6 +10,11 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.device.DeviceActions
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskReference
@@ -44,7 +49,16 @@ class ScheduleTest {
     private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
     private val app get() = instrumentation.targetContext.applicationContext as Application
     private val schedules get() = KoinPlatform.getKoin().get<ScheduleTasks>()
-    private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()) = JSONObject(schedules.command(requestId, Json.parseToJsonElement(args.toString()).jsonObject).assertSuccess().toString())
+    private val router get() = KoinPlatform.getKoin().get<DeviceCommandRouter>()
+    private val deviceControl get() = KoinPlatform.getKoin().get<AndroidDeviceControl>()
+    private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
+        val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
+        try {
+            JSONObject(router.execute(DeviceRequest(requestId, owner, "schedule", Json.parseToJsonElement(args.toString()).jsonObject)).assertSuccess().toString())
+        } finally {
+            deviceControl.unregister(owner).join()
+        }
+    }
     private fun add(seconds: Long, action: JSONObject, name: String = "Schedule test", timeout: Long = 60): JSONObject = command(JSONObject()
         .put("operation", "add").put("name", name).put("at", Instant.now().plusSeconds(seconds).toString())
         .put("cwd", "/workspace").put("timeoutSeconds", timeout).put("action", action)).getJSONObject("task")
@@ -264,7 +278,7 @@ class ScheduleTest {
 
     @Test
     fun intentExtrasPreserveAndroidTypes() {
-        val intent = ScheduleTasks.parseIntent(Json.parseToJsonElement(JSONObject().put("action", "com.zoffl.mybot.TEST")
+        val intent = DeviceActions.parseIntent(Json.parseToJsonElement(JSONObject().put("action", "com.zoffl.mybot.TEST")
             .put("extras", JSONObject().put("small", 42).put("large", 5000000000L).put("text", "hello").put("flag", true).put("fraction", 1.5)).toString()).jsonObject).assertSuccess()
         assertEquals(42, intent.getIntExtra("small", -1))
         assertEquals(5000000000L, intent.getLongExtra("large", -1))

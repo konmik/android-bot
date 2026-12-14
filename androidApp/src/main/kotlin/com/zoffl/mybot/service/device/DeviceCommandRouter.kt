@@ -10,17 +10,33 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.notifications.NotificationFailure
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduleAccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.schedule.CronExpression
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
+import com.zoffl.mybot.stateful.schedule.canonicalScheduleDirectory
+import com.zoffl.mybot.stateful.schedule.toDescription
 import com.zoffl.mybot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.primitive
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -30,6 +46,9 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
@@ -39,6 +58,8 @@ class DeviceCommandRouter(
     private val projectStore: ProjectStore,
     private val projects: ProjectChats,
     private val schedules: ScheduleTasks,
+    private val alarms: AndroidScheduleAlarms,
+    private val conversations: ProjectSessionRegistry,
     private val deviceControl: AndroidDeviceControl,
     private val hiddenApps: HiddenApps,
 ) {
@@ -49,7 +70,7 @@ class DeviceCommandRouter(
             "search-config" -> deviceControl.ownerContext(request.owner).flatMap { readSearchSettings(request.args) }
             "notification" -> deviceControl.ownerContext(request.owner).flatMap { postNotification(request, it.cwd) }
             "projects" -> deviceControl.ownerContext(request.owner).flatMap { runProjectCommand(request.args) }
-            "schedule" -> deviceControl.ownerContext(request.owner).flatMap { schedules.command(request.id, request.args) }
+            "schedule" -> deviceControl.ownerContext(request.owner).flatMap { runScheduleCommand(request.id, request.args) }
             "status" -> deviceControl.ownerStatus(request.owner).map {
                 buildJsonObject { put("connected", it.connected); put("active", it.active); put("owned", it.owned); put("stopped", it.stopped) }
             }
@@ -59,6 +80,90 @@ class DeviceCommandRouter(
             }
             else -> runControl(request)
         }
+    }
+
+    private fun runScheduleCommand(requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
+        val currentTasks = schedules.tasks().getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
+        return captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid schedule arguments.") }) {
+            when (val operation = optionalText(args, "operation").getOrElse { return Result.Failure(it) }) {
+                "status" -> scheduleAccessJson(alarms.access())
+                "list" -> buildJsonObject {
+                    put("tasks", appJson.encodeToJsonElement(currentTasks.map(ScheduledTask::toDescription)))
+                    put("exactAlarmsAllowed", alarms.canSchedule())
+                }
+                "add" -> addSchedule(requestId, args, currentTasks).getOrElse { return Result.Failure(it) }
+                "cancel", "delete" -> {
+                    val reference = optionalText(args, "id").getOrElse { return Result.Failure(it) } ?: return invalidArguments("id is required.")
+                    val id = TaskReference.decode(reference) ?: return invalidArguments("id must be a canonical task reference.")
+                    val deleted = operation == "delete"
+                    val outcome = if (deleted) schedules.delete(id) else schedules.cancel(id)
+                    outcome.getOrElse { return invalidArguments(it) }
+                    buildJsonObject { put(if (deleted) "deleted" else "cancelled", true); put("id", reference) }
+                }
+                else -> return invalidArguments("Unknown schedule operation.")
+            }
+        }
+    }
+
+    private fun addSchedule(requestId: String, args: JsonObject, currentTasks: List<ScheduledTask>): Result<JsonObject, DeviceError> {
+        currentTasks.firstOrNull { it.requestId == requestId }?.let {
+            return Result.Success(buildJsonObject { put("task", appJson.encodeToJsonElement(it.toDescription())) })
+        }
+        if (!alarms.canSchedule()) {
+            return Result.Failure(DeviceError("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", scheduleAccessJson(alarms.access())))
+        }
+        val rawCwd = optionalText(args, "cwd").getOrElse { return Result.Failure(it) } ?: return invalidArguments("cwd is required.")
+        if (rawCwd.length > 4096 || !rawCwd.startsWith('/') || '\\' in rawCwd || rawCwd.split('/').any { it == ".." || it == "." }) {
+            return invalidArguments("cwd must be an absolute Linux path without dot segments.")
+        }
+        val cwd = canonicalScheduleDirectory(rawCwd)
+        if (!conversations.acceptsDirectory(cwd)) return invalidArguments("The project is unavailable.")
+        if (listOf("/workspace", "/projects", "/root", "/tmp").none { cwd == it || cwd.startsWith("$it/") }) {
+            return invalidArguments("cwd must be inside /workspace, /projects, /root or /tmp.")
+        }
+        val at = optionalText(args, "at").getOrElse { return Result.Failure(it) }
+        val cron = optionalText(args, "cron").getOrElse { return Result.Failure(it) }
+        if ((at == null) == (cron == null)) return invalidArguments("Choose exactly one of at or cron.")
+        val now = alarms.currentTime()
+        val schedule: TaskSchedule
+        val next: Instant
+        if (at != null) {
+            val time = OffsetDateTime.parse(at).toInstant()
+            if (time <= now) return invalidArguments("at must be a future timestamp with an offset.")
+            schedule = TaskSchedule.At(time.toString())
+            next = time
+        } else {
+            val zone = ZoneId.of(optionalText(args, "timezone").getOrElse { return Result.Failure(it) } ?: ZoneId.systemDefault().id)
+            val expression = cron!!
+            if (expression.length > 256) return invalidArguments("Cron is too long.")
+            next = CronExpression.create(expression).getOrElse { return invalidArguments(it) }.next(now, zone).getOrElse { return invalidArguments(it) }
+            schedule = TaskSchedule.Cron(expression, zone.id)
+        }
+        val rawAction = args["action"] as? JsonObject ?: return invalidArguments("action is required.")
+        val action = appJson.decodeFromJsonElement<TaskAction>(rawAction)
+        when (action) {
+            is TaskAction.Pi -> if (action.prompt.isBlank() || action.prompt.length > 32768) return invalidArguments("Invalid ${BuildConfig.APP_NAME} prompt.")
+            is TaskAction.Shell -> if (action.command.isBlank() || action.command.length > 32768) return invalidArguments("Invalid shell command.")
+            is TaskAction.AndroidIntent -> DeviceActions.validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it) }
+        }
+        val timeout = args.primitive("timeoutSeconds")?.long ?: 300
+        if (timeout !in 1..3600) return invalidArguments("timeoutSeconds must be between 1 and 3600.")
+        val name = optionalText(args, "name").getOrElse { return Result.Failure(it) }
+        if (name != null && name.length > 256) return invalidArguments("Task name is too long.")
+        val task = schedules.add(requestId, name, schedule, action, cwd, timeout, next).getOrElse { return invalidArguments(it) }
+        return Result.Success(buildJsonObject { put("task", appJson.encodeToJsonElement(task.toDescription())) })
+    }
+
+    private fun scheduleAccessJson(access: ScheduleAccess) = buildJsonObject {
+        put("exactAlarmsAllowed", access.exactAlarmsAllowed)
+        put("notificationsAllowed", access.notificationsAllowed)
+        put("settingsIntent", buildJsonObject { put("action", access.settingsAction); put("data", access.settingsData) })
+    }
+
+    private fun optionalText(args: JsonObject, name: String): Result<String?, DeviceError> {
+        val value = args[name] ?: return Result.Success(null)
+        if (value !is JsonPrimitive || !value.isString) return invalidArguments("$name must be a string.")
+        return Result.Success(value.content)
     }
 
     private suspend fun runControl(request: DeviceRequest): Result<JsonElement, DeviceError> {

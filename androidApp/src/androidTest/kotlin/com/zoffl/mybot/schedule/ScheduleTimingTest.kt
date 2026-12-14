@@ -35,7 +35,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskSchedule
 import com.zoffl.mybot.stateful.schedule.TaskReference
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
@@ -60,8 +62,7 @@ class ScheduleTimingTest {
         private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
         private val session = mockk<ProjectSession>()
         private val conversations = mockScheduledConversations(location, session)
-        val schedules = ScheduleTasks(app, linuxProcesses(app), alarms, testDeviceControl(), Dispatchers.IO,
-            conversations, ProjectLock())
+        val schedules = ScheduleTasks(ScheduledTaskStore(app), alarms)
         private val runner = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), conversations)) {
             coEvery { run(session, any(), "Check calendar") } coAnswers {
                 executions++
@@ -71,16 +72,18 @@ class ScheduleTimingTest {
         val job = Job()
 
         fun add(cron: Boolean = false): ScheduledTask {
-            val response = schedules.command(UUID.randomUUID().toString(), buildJsonObject {
-                put("operation", "add")
-                put("cwd", "/workspace")
-                if (cron) {
-                    put("cron", "* * * * *")
-                    put("timezone", "UTC")
-                } else put("at", now.plusSeconds(5).toString())
-                put("action", buildJsonObject { put("type", "pi"); put("prompt", "Check calendar") })
-            }).assertSuccess()
-            return armed.getValue(requireNotNull(TaskReference.decode(response.getValue("task").jsonObject.getValue("id").jsonPrimitive.content)))
+            val next = if (cron) now.plusSeconds(60) else now.plusSeconds(5)
+            val schedule = if (cron) TaskSchedule.Cron("* * * * *", "UTC") else TaskSchedule.At(next.toString())
+            val task = schedules.add(
+                requestId = UUID.randomUUID().toString(),
+                name = null,
+                schedule = schedule,
+                action = TaskAction.Pi("Check calendar"),
+                cwd = "/workspace",
+                timeoutSeconds = 300,
+                nextRunAt = next,
+            ).assertSuccess()
+            return armed.getValue(task.id)
         }
 
         fun saved(): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()

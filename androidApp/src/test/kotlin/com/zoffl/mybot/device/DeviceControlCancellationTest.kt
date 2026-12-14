@@ -179,7 +179,7 @@ class DeviceControlCancellationTest {
             every { unlocked() } returns true
         }
         val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, backend, credentials, screen, dispatcher)
-        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
+        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             router.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 1_000))

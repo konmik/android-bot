@@ -63,8 +63,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import android.provider.Settings
+import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduleAccess
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
+import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.util.map
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
@@ -108,13 +117,13 @@ class ScheduleFailureBoundaryTest {
         assertEquals(created, fixture.add(reopened).assertSuccess().getValue("task"))
         assertEquals(stored, fixture.task(reopened))
         repeat(2) {
-            val cancelled = reopened.command("cancel", buildJsonObject { put("operation", "cancel"); put("id", reference) }).assertSuccess()
+            val cancelled = fixture.command(reopened, "cancel", buildJsonObject { put("operation", "cancel"); put("id", reference) }).assertSuccess()
             assertEquals(reference, cancelled.getValue("id").jsonPrimitive.content)
             assertEquals("cancelled", fixture.task(reopened).status)
             assertEquals(stored.id, fixture.task(reopened).id)
         }
         repeat(2) {
-            reopened.command("delete", buildJsonObject { put("operation", "delete"); put("id", reference) }).assertSuccess()
+            fixture.command(reopened, "delete", buildJsonObject { put("operation", "delete"); put("id", reference) }).assertSuccess()
             assertTrue(fixture.list(reopened).isEmpty())
         }
     }
@@ -130,7 +139,7 @@ class ScheduleFailureBoundaryTest {
         val reference = TaskReference.encode(id)
         val malformed = listOf("", id, reference.dropLast(1), reference + "=", " " + reference, "/".repeat(22), "A".repeat(21) + "B")
         for (operation in listOf("cancel", "delete")) for (value in malformed) {
-            assertEquals("invalid_arguments", schedules.command("invalid", buildJsonObject { put("operation", operation); put("id", value) }).assertFailure().code)
+            assertEquals("invalid_arguments", fixture.command(schedules, "invalid", buildJsonObject { put("operation", operation); put("id", value) }).assertFailure().code)
             assertEquals(before, file.readText())
         }
     }
@@ -160,8 +169,9 @@ class ScheduleFailureBoundaryTest {
         val app = spyk(RuntimeEnvironment.getApplication()) {
             every { filesDir } returns root
         }
-        private val control = DeviceTestOwners(dispatcher).deviceControl
-        private val launcher = mockk<LinuxProcesses>()
+        val control = DeviceTestOwners(dispatcher).deviceControl
+        private val owner = control.register(DisplayPolicy.VirtualOnly)
+        val launcher = mockk<LinuxProcesses>()
         var allowed = true
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null
@@ -169,6 +179,7 @@ class ScheduleFailureBoundaryTest {
         private val alarms = mockk<AndroidScheduleAlarms> {
             every { currentTime() } answers { now }
             every { canSchedule() } answers { permissionFailure?.let { throw it }; allowed }
+            every { access() } answers { ScheduleAccess(canSchedule(), true, Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${app.packageName}") }
             every { arm(any(), any()) } answers {
                 val task = firstArg<ScheduledTask>()
                 alarmFailure?.let { Result.Failure(it) } ?: run {
@@ -190,19 +201,24 @@ class ScheduleFailureBoundaryTest {
         private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
         private val session = mockk<ProjectSession>()
 
-        fun schedules() = ScheduleTasks(app, launcher, alarms, control, dispatcher,
-            mockScheduledConversations(location, session), ProjectLock())
+        fun schedules() = ScheduleTasks(ScheduledTaskStore(app), alarms)
+        fun command(schedules: ScheduleTasks, requestId: String, args: JsonObject) = runBlocking {
+            DeviceCommandRouter(
+                mockk(), mockk(), mockk(), mockk(), schedules, alarms,
+                mockScheduledConversations(location, session), control, mockk(),
+            ).execute(DeviceRequest(requestId, owner, "schedule", args)).map { it.jsonObject }
+        }
         fun runner(schedules: ScheduleTasks) = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session))) {
             coEvery { run(session, any(), "Read calendar") } coAnswers {
                 executions++
                 runPrompt()
             }
         }
-        fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
+        fun add(schedules: ScheduleTasks, requestId: String = "request") = command(schedules, requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         })
-        fun addIntent(schedules: ScheduleTasks) = schedules.command("intent", buildJsonObject {
+        fun addIntent(schedules: ScheduleTasks) = command(schedules, "intent", buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("timeoutSeconds", 1)
             put("action", buildJsonObject {
@@ -210,10 +226,10 @@ class ScheduleFailureBoundaryTest {
                 put("intent", buildJsonObject { put("action", "android.settings.SETTINGS") })
             })
         })
-        fun list(schedules: ScheduleTasks) = schedules.command("list", buildJsonObject { put("operation", "list") })
+        fun list(schedules: ScheduleTasks) = command(schedules, "list", buildJsonObject { put("operation", "list") })
             .assertSuccess().getValue("tasks").jsonArray
         fun task(schedules: ScheduleTasks): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun alter(schedules: ScheduleTasks, operation: String, id: String) = schedules.command(operation, buildJsonObject {
+        fun alter(schedules: ScheduleTasks, operation: String, id: String) = command(schedules, operation, buildJsonObject {
             put("operation", operation); put("id", TaskReference.encode(id))
         })
     }
@@ -226,7 +242,10 @@ class ScheduleFailureBoundaryTest {
         Dispatchers.setMain(dispatcher)
         val fixture = Fixture(dispatcher)
         val schedules = fixture.schedules()
-        val controller = ServiceController.of(ScheduleService(schedules, setup, fixture.runner(schedules), dispatcher), Intent())
+        val controller = ServiceController.of(
+            ScheduleService(schedules, setup, fixture.runner(schedules), fixture.launcher, fixture.control, ProjectLock(), dispatcher),
+            Intent(),
+        )
         try {
             controller.create()
             action(fixture, schedules, controller.get())
@@ -476,7 +495,7 @@ class ScheduleFailureBoundaryTest {
                 put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
                 put(field, JsonPrimitive(3))
             }
-            assertEquals("invalid_arguments", schedules.command(field, args).assertFailure().code)
+            assertEquals("invalid_arguments", fixture.command(schedules, field, args).assertFailure().code)
             assertTrue(fixture.list(schedules).isEmpty())
         }
     }
@@ -580,7 +599,7 @@ class ScheduleFailureBoundaryTest {
     fun lateCompletionLeavesTheCurrentRunCancellableEvenIfAlarmCancellationFails() {
         val fixture = Fixture()
         val schedules = fixture.schedules()
-        schedules.command("recurring", buildJsonObject {
+        fixture.command(schedules, "recurring", buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         }).assertSuccess()
@@ -610,7 +629,7 @@ class ScheduleFailureBoundaryTest {
     fun overlappingCronDeliveryAdvancesTheAlarmWithoutStartingASecondRun() {
         val fixture = Fixture()
         val schedules = fixture.schedules()
-        schedules.command("recurring", buildJsonObject {
+        fixture.command(schedules, "recurring", buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         }).assertSuccess()

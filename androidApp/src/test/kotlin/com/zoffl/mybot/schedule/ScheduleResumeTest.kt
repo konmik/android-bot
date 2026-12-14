@@ -32,6 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskAction
@@ -76,11 +77,7 @@ class ScheduleResumeTest {
         private val location = SessionLocation("session", task.cwd, ConversationOrigin.OpenChat)
         private val session = mockk<ProjectSession>()
 
-        fun schedules(): ScheduleTasks {
-            val launcher = mockk<LinuxProcesses>()
-            return ScheduleTasks(app, launcher, alarms, deviceControl, dispatcher,
-                mockScheduledConversations(location, session), ProjectLock())
-        }
+        fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app), alarms)
 
         fun runner(schedules: ScheduleTasks): ScheduledPromptRunner = spyk(
             ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session)),

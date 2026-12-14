@@ -3,6 +3,7 @@ package com.zoffl.mybot.schedule
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -58,8 +59,7 @@ class ScheduledRunAcceptanceTest {
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(conversations: ProjectSessionRegistry = mockk()) =
-            ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, conversations, ProjectLock())
+        fun schedules() = ScheduleTasks(ScheduledTaskStore(app), AndroidScheduleAlarms(app))
 
         override fun close() { root.deleteRecursively() }
     }
@@ -70,9 +70,7 @@ class ScheduledRunAcceptanceTest {
             fixture.corrupt()
             val schedules = fixture.schedules()
             schedules.restore().assertFailure()
-            schedules.command("list", buildJsonObject {
-                put("operation", "list")
-            }).assertFailure()
+            schedules.tasks().assertFailure()
             assertEquals("invalid-json", fixture.contents())
         }
     }
@@ -87,7 +85,7 @@ class ScheduledRunAcceptanceTest {
             val prompt = (fixture.task.action as TaskAction.Pi).prompt
             val session = mockk<ProjectSession>()
             val conversations = mockScheduledConversations(location, session)
-            val schedules = fixture.schedules(conversations)
+            val schedules = fixture.schedules()
             val runner = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), conversations)) {
                 coEvery { run(session, any(), prompt) } coAnswers {
                     val run = requireNotNull(fixture.saved().lastRun)
