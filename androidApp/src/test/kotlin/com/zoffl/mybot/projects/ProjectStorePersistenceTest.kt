@@ -57,4 +57,18 @@ class ProjectStorePersistenceTest {
         val store = ProjectStore(context, storage = AgentStorage(context))
         assertEquals("Storage unavailable.", store.save(ProjectsState()).assertFailure())
     }
+
+    @Test
+    fun creatingProjectStoreDoesNotReadPreferencesOrFolderSessions() {
+        val context = mockk<Context> { every { filesDir } returns temporary.root }
+        val storage = AgentStorage(context)
+        storage.sessions.mkdirs()
+        val index = File(storage.sessions, "folders.json").apply { writeText("corrupt") }
+
+        val store = ProjectStore(context, storage)
+
+        verify(exactly = 0) { context.getSharedPreferences(any(), any()) }
+        store.ensureFolderSessionId("/projects/notes").assertFailure()
+        assertEquals("corrupt", index.readText())
+    }
 }

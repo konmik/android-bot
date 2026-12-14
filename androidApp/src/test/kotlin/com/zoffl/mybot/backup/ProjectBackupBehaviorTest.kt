@@ -9,7 +9,6 @@ import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.result.assertFailure
@@ -57,7 +56,7 @@ class ProjectBackupBehaviorTest {
         val fixture = Fixture(testScheduler)
         fixture.settings.save(BackupConnection("backup.example.test", "2222", "backup-user", "secret", "/archives")).assertSuccess()
         val source = File(fixture.storage.workspace, "notes.txt").apply { writeText("Keep these notes") }
-        val identity = fixture.identities.current().assertSuccess()
+        val identity = fixture.store.ensureChatSessionId().assertSuccess()
         val name = fixture.backup.run().assertSuccess()
         assertEquals(ProjectBackupState.Saved(name), fixture.backup.state.value)
         verify { fixture.ssh.getSession("backup-user", "backup.example.test", 2222) }
@@ -239,8 +238,7 @@ class ProjectBackupBehaviorTest {
         val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
         val store = ProjectStore(app, storage)
-        val identities = ChatIdentityStore(app)
-        val archive = BackupArchive(app, storage, store, identities, dispatcher)
+        val archive = BackupArchive(app, storage, store, dispatcher)
         val settingsStore = BackupSettingsStore(app, dispatcher)
         val settings = BackupSettings(settingsStore)
         private val sessions = ProjectSessionRegistry(mockk(), dispatcher, mockk())

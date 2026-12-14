@@ -16,8 +16,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 
 class AgentEnvironmentFailureTest {
     @Test
@@ -75,7 +75,7 @@ class AgentEnvironmentFailureTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); rejected }
         }
         try {
-            ChatIdentityStore(app).current().assertFailure()
+            ProjectStore(app, AgentStorage(app)).ensureChatSessionId().assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()

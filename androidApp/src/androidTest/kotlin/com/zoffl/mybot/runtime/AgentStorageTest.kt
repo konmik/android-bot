@@ -12,8 +12,8 @@ import java.io.File
 import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 
 class AgentStorageTest {
     private fun directory() = File(
@@ -45,9 +45,10 @@ class AgentStorageTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
         }
         try {
-            val first = ChatIdentityStore(app).current().assertSuccess()
+            val store = ProjectStore(app, AgentStorage(app))
+            val first = store.ensureChatSessionId().assertSuccess()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, ChatIdentityStore(app).current().assertSuccess())
+            assertEquals(first, ProjectStore(app, AgentStorage(app)).ensureChatSessionId().assertSuccess())
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

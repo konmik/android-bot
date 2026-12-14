@@ -4,7 +4,6 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -41,7 +40,6 @@ class BackupArchive(
     private val app: Application,
     private val storage: AgentStorage,
     private val projects: ProjectStore,
-    private val identities: ChatIdentityStore,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     suspend fun create(): Result<File, String> = withContext(ioDispatcher) {
@@ -58,7 +56,7 @@ class BackupArchive(
 
     private suspend fun createArchive(): Result<File, String> {
         val records = projects.saved().getOrElse { return Result.Failure(it) }
-        val defaultId = identities.saved().getOrElse { return Result.Failure(it) }
+        val defaultId = projects.savedChatSessionId().getOrElse { return Result.Failure(it) }
         if (records.projects.any { !safeName(it.folder) } || records.selectedFolder?.let { !safeName(it) } == true) {
             return Result.Failure("Invalid project folder in backup metadata.")
         }

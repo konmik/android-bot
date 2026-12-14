@@ -20,7 +20,6 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
@@ -48,7 +47,6 @@ fun sharedModule() = module {
     singleOf(::AndroidProcessGroups)
     singleOf(::LinuxProcesses)
     singleOf(::AgentHostGateway)
-    singleOf(::ChatIdentityStore)
     singleOf(::ProjectStore)
     singleOf(::BackupSettingsStore)
     singleOf(::BackupSettings)

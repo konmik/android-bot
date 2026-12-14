@@ -7,7 +7,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.projects.Project
@@ -102,11 +101,9 @@ class BackupArchiveRuntimeTest {
         val storage = AgentStorage(app)
         private val projects = mockk<ProjectStore> {
             every { saved() } returns Result.Success(ProjectsState(listOf(Project("Example", "example")), "example"))
+            every { savedChatSessionId() } returns Result.Success("conversation-id")
         }
-        private val identities = mockk<ChatIdentityStore> {
-            every { saved() } returns Result.Success("conversation-id")
-        }
-        val archive = BackupArchive(app, storage, projects, identities, Dispatchers.IO)
+        val archive = BackupArchive(app, storage, projects, Dispatchers.IO)
 
         init {
             listOf(storage.sessions, storage.projects, storage.workspace).forEach { assertTrue(it.mkdirs()) }

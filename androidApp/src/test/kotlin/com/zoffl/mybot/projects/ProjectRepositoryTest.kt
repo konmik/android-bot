@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
@@ -16,6 +15,7 @@ import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import java.io.File
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -102,7 +102,7 @@ class ProjectRepositoryTest {
             parentFile!!.mkdirs()
             writeText("corrupt")
         }
-        val fixture = Fixture(testScheduler, root = root)
+        val fixture = Fixture(testScheduler, root = root, realFolderSessions = true)
 
         fixture.repository.forDirectory("/tmp/report").assertFailure()
         assertEquals("corrupt", index.readText())
@@ -113,12 +113,23 @@ class ProjectRepositoryTest {
         scheduler: TestCoroutineScheduler,
         loaded: Result<ProjectsState, String> = Result.Success(ProjectsState()),
         root: File = files.newFolder(),
+        realFolderSessions: Boolean = false,
     ) {
-        val store = mockk<ProjectStore> { every { load() } returns loaded }
-        private val identity = mockk<ChatIdentityStore> { every { current() } returns Result.Success("workspace-session") }
-        private val storage = AgentStorage(mockk<Context> { every { filesDir } returns root })
+        private val context = mockk<Context> { every { filesDir } returns root }
+        private val storage = AgentStorage(context)
+        val store: ProjectStore = if (realFolderSessions) {
+            spyk(ProjectStore(context, storage)) {
+                every { load() } returns loaded
+                every { ensureChatSessionId() } returns Result.Success("workspace-session")
+            }
+        } else {
+            mockk {
+                every { load() } returns loaded
+                every { ensureChatSessionId() } returns Result.Success("workspace-session")
+            }
+        }
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val registry = ProjectSessionRegistry(mockk(), dispatcher, mockk())
-        val repository = StoredProjectRepository(store, identity, storage, dispatcher, registry)
+        val repository = StoredProjectRepository(store, dispatcher, registry)
     }
 }

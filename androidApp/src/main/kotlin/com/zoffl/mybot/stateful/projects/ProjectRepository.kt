@@ -1,9 +1,6 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -20,15 +17,11 @@ data class SessionLocation(val id: String, val cwd: String, val origin: Conversa
 
 class StoredProjectRepository(
     private val store: ProjectStore,
-    identityStore: ChatIdentityStore,
-    storage: AgentStorage,
     private val dispatcher: CoroutineDispatcher,
     private val registry: ProjectSessionRegistry,
 ) {
-    private val folders by lazy { FolderSessionIds(storage.sessions) }
     private val gate = Mutex()
     private val loaded = store.load()
-    private val chatSessionId by lazy { identityStore.current() }
     private val mutableState = MutableStateFlow<ProjectsState>(when (val result = loaded) {
         is Result.Success -> result.value
         is Result.Failure -> ProjectsState(error = result.error)
@@ -37,7 +30,7 @@ class StoredProjectRepository(
 
     private fun initialized(): Result<Unit, String> {
         if (loaded is Result.Failure) return loaded
-        chatSessionId.getOrElse { return Result.Failure(it) }
+        store.ensureChatSessionId().getOrElse { return Result.Failure(it) }
         return Result.Success(Unit)
     }
 
@@ -70,14 +63,14 @@ class StoredProjectRepository(
 
     suspend fun checkDirectory(project: Project): Result<Unit, String> = change {
         store.checkedDirectory(project).getOrElse { return@change Result.Failure(it) }
-        folders.within(project.cwd).map { }
+        store.folderSessionIdsWithin(project.cwd).map { }
     }
 
     suspend fun remove(project: Project): Result<Unit, String> = change {
         initialized().getOrElse { return@change Result.Failure(it) }
         if (state.value.projects.none { it.folder == project.folder }) return@change Result.Failure("Unknown project.")
         store.deleteDirectory(project).getOrElse { return@change Result.Failure(it) }
-        folders.removeDirectory(project.cwd).getOrElse { return@change Result.Failure(it) }
+        store.removeFolderSessionIds(project.cwd).getOrElse { return@change Result.Failure(it) }
         val current = state.value
         save(current.copy(projects = current.projects.filter { it.folder != project.folder }, selectedFolder = current.selectedFolder.takeUnless { it == project.folder }))
     }
@@ -106,7 +99,7 @@ class StoredProjectRepository(
         if (directory == OPEN_CHAT_CWD) return@change location(null)
         val project = state.value.projects.firstOrNull { directory == it.cwd }
         if (project != null) return@change assign(project)
-        Result.Success(SessionLocation(folders.forDirectory(directory).getOrElse { return@change Result.Failure(it) }, directory, ConversationOrigin.Bot))
+        Result.Success(SessionLocation(store.ensureFolderSessionId(directory).getOrElse { return@change Result.Failure(it) }, directory, ConversationOrigin.Bot))
     }
 
     private fun assign(project: Project?): Result<SessionLocation, String> {
@@ -119,7 +112,7 @@ class StoredProjectRepository(
     }
 
     private fun location(project: Project?): Result<SessionLocation, String> {
-        val id = project?.sessionId ?: chatSessionId.getOrElse { return Result.Failure(it) }
+        val id = project?.sessionId ?: store.ensureChatSessionId().getOrElse { return Result.Failure(it) }
         return Result.Success(SessionLocation(id, project?.cwd ?: OPEN_CHAT_CWD,
             if (project == null) ConversationOrigin.OpenChat else ConversationOrigin.Bot))
     }

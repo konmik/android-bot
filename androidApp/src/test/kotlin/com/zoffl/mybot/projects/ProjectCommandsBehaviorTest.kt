@@ -24,7 +24,6 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -55,7 +54,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.projects.FolderSessionIds
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -71,34 +69,36 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 class ProjectCommandsBehaviorTest {
     @Test
     fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() {
-        val sessions = File(RuntimeEnvironment.getApplication().cacheDir, "recovered-folder-sessions").apply { mkdirs() }
-        val backup = File(sessions, "folders.json.bak")
+        val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app).also { it.prepare { Result.Success(Unit) }.assertSuccess() }
+        val backup = File(storage.sessions, "folders.json.bak")
         backup.writeText("""{"/projects/notes":"notes-session","/projects/notes/nested":"nested-session","/projects/notes-other":"sibling-session"}""")
-        val ids = FolderSessionIds(sessions)
-        assertEquals("notes-session", ids.forDirectory("/projects/notes").assertSuccess())
-        assertEquals(setOf("notes-session", "nested-session"), ids.within("/projects/notes").assertSuccess().toSet())
-        ids.removeDirectory("/projects/notes").assertSuccess()
-        val restored = FolderSessionIds(sessions)
-        assertTrue(restored.within("/projects/notes").assertSuccess().isEmpty())
-        assertEquals(listOf("sibling-session"), restored.within("/projects/notes-other").assertSuccess())
-        assertEquals("sibling-session", restored.forDirectory("/projects/notes-other").assertSuccess())
+        val ids = ProjectStore(app, storage)
+        assertEquals("notes-session", ids.ensureFolderSessionId("/projects/notes").assertSuccess())
+        assertEquals(setOf("notes-session", "nested-session"), ids.folderSessionIdsWithin("/projects/notes").assertSuccess().toSet())
+        ids.removeFolderSessionIds("/projects/notes").assertSuccess()
+        val restored = ProjectStore(app, storage)
+        assertTrue(restored.folderSessionIdsWithin("/projects/notes").assertSuccess().isEmpty())
+        assertEquals(listOf("sibling-session"), restored.folderSessionIdsWithin("/projects/notes-other").assertSuccess())
+        assertEquals("sibling-session", restored.ensureFolderSessionId("/projects/notes-other").assertSuccess())
     }
 
     @Test
     fun folderSessionsReuseTheirIdentityAfterReloadAndDeletionPreservesSiblings() {
-        val sessions = File(RuntimeEnvironment.getApplication().cacheDir, "scheduled-folder-sessions").apply { mkdirs() }
-        val ids = FolderSessionIds(sessions)
-        val manual = ids.forDirectory("/projects/notes").assertSuccess()
-        assertEquals(manual, ids.forDirectory("/projects/notes").assertSuccess())
-        val nested = ids.forDirectory("/projects/notes/nested").assertSuccess()
-        val sibling = ids.forDirectory("/projects/notes-other").assertSuccess()
-        val restored = FolderSessionIds(sessions)
-        assertEquals(manual, restored.forDirectory("/projects/notes").assertSuccess())
-        assertEquals(setOf(manual, nested), restored.within("/projects/notes").assertSuccess().toSet())
-        restored.removeDirectory("/projects/notes").assertSuccess()
-        val afterDeletion = FolderSessionIds(sessions)
-        assertTrue(afterDeletion.within("/projects/notes").assertSuccess().isEmpty())
-        assertEquals(listOf(sibling), afterDeletion.within("/projects/notes-other").assertSuccess())
+        val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app).also { it.prepare { Result.Success(Unit) }.assertSuccess() }
+        val ids = ProjectStore(app, storage)
+        val manual = ids.ensureFolderSessionId("/projects/notes").assertSuccess()
+        assertEquals(manual, ids.ensureFolderSessionId("/projects/notes").assertSuccess())
+        val nested = ids.ensureFolderSessionId("/projects/notes/nested").assertSuccess()
+        val sibling = ids.ensureFolderSessionId("/projects/notes-other").assertSuccess()
+        val restored = ProjectStore(app, storage)
+        assertEquals(manual, restored.ensureFolderSessionId("/projects/notes").assertSuccess())
+        assertEquals(setOf(manual, nested), restored.folderSessionIdsWithin("/projects/notes").assertSuccess().toSet())
+        restored.removeFolderSessionIds("/projects/notes").assertSuccess()
+        val afterDeletion = ProjectStore(app, storage)
+        assertTrue(afterDeletion.folderSessionIdsWithin("/projects/notes").assertSuccess().isEmpty())
+        assertEquals(listOf(sibling), afterDeletion.folderSessionIdsWithin("/projects/notes-other").assertSuccess())
     }
 
     @Before
@@ -233,17 +233,17 @@ class ProjectCommandsBehaviorTest {
             val retained = fixture.marker(notes)
             val calendarSession = fixture.repository.forDirectory("/projects/calendar/nested").assertSuccess().id
             val notesSession = fixture.repository.forDirectory("/projects/notes/nested").assertSuccess().id
-            val beforeDeletion = FolderSessionIds(fixture.storage.sessions)
-            assertEquals(listOf(calendarSession), beforeDeletion.within("/projects/calendar").assertSuccess())
-            assertEquals(listOf(notesSession), beforeDeletion.within("/projects/notes").assertSuccess())
+            val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage)
+            assertEquals(listOf(calendarSession), beforeDeletion.folderSessionIdsWithin("/projects/calendar").assertSuccess())
+            assertEquals(listOf(notesSession), beforeDeletion.folderSessionIdsWithin("/projects/notes").assertSuccess())
             fixture.manager.delete(calendar.folder).assertSuccess()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
             assertEquals(listOf(notes), fixture.repository.state.value.projects)
-            val folders = FolderSessionIds(fixture.storage.sessions)
-            assertTrue(folders.within("/projects/calendar").assertSuccess().isEmpty())
-            assertEquals(listOf(notesSession), folders.within("/projects/notes").assertSuccess())
-            assertFalse(folders.within("/projects/notes").assertSuccess().contains(calendarSession))
+            val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage)
+            assertTrue(folders.folderSessionIdsWithin("/projects/calendar").assertSuccess().isEmpty())
+            assertEquals(listOf(notesSession), folders.folderSessionIdsWithin("/projects/notes").assertSuccess())
+            assertFalse(folders.folderSessionIdsWithin("/projects/notes").assertSuccess().contains(calendarSession))
         }
     }
 
@@ -311,7 +311,7 @@ class ProjectCommandsBehaviorTest {
             storage.prepare { Result.Success(Unit) }.assertSuccess()
             if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
             if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
-            repository = StoredProjectRepository(store, ChatIdentityStore(app), storage, dispatcher, registry)
+            repository = StoredProjectRepository(store, dispatcher, registry)
             sessions = ProjectChats(repository, registry, dispatcher)
             manager = ProjectManager(sessions, registry, repository, mockk<ScheduleTasks> { coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                 val cwd = firstArg<String>()
