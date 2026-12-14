@@ -5,16 +5,10 @@ import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatRow
 import com.zoffl.mybot.stateful.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
+import com.zoffl.mybot.stateful.chat.PhoneToolAction
 import com.zoffl.mybot.stateful.chat.toChatItems
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.floatOrNull
 
 data class ChatTimelineState(
     val turns: List<ChatTurn> = emptyList(),
@@ -88,82 +82,77 @@ private data class ToolStep(
     val groupingKey: String = tool.name,
 )
 
-private fun ToolStep.callLabel(): String {
-    val arguments = parseJsonObject(tool.arguments)
-    return when (tool.name) {
-        "read", "write", "edit" -> arguments?.text("path")?.substringAfterLast('/')?.substringAfterLast('\\')
-        "bash" -> arguments?.text("command")
-        "find", "grep" -> arguments?.text("pattern")
-        "ls" -> arguments?.text("path")
-        else -> null
-    }?.takeIf { it.isNotBlank() } ?: label
-}
-
-private fun parseJsonObject(value: String?): JsonObject? = value?.let {
-    when (val parsed = captureResult("Invalid tool details.") { Json.parseToJsonElement(it) as? JsonObject }) {
-        is Result.Success -> parsed.value
-        is Result.Failure -> null
-    }
-}
-
-private fun JsonObject.text(key: String): String? = (get(key) as? JsonPrimitive)?.content
+private fun ToolStep.callLabel(): String =
+    (tool.details as? ChatToolCallDetails.Command)?.target ?: label
 
 private fun toolSteps(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?): List<ToolStep> = buildList {
     var previousScreenshotTool = precedingScreenshotTool
     for (tool in tools) {
-        val arguments = parseJsonObject(tool.arguments)
-        if (tool.name == "phone" && arguments?.containsKey("apps") == true) {
-            add(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, groupingKey = "phone:apps"))
-        } else if (tool.name == "phone" && (arguments != null || tool.images.isNotEmpty())) {
-            val actions = (arguments?.get("actions") as? JsonArray).orEmpty().filterIsInstance<JsonObject>()
-            for ((index, action) in actions.withIndex()) {
-                val command = action.text("command")
-                val x = (action["x"] as? JsonPrimitive)?.floatOrNull
-                val y = (action["y"] as? JsonPrimitive)?.floatOrNull
-                val screenshotTool = previousScreenshotTool
-                val screenshot = (parseJsonObject(screenshotTool?.output)?.get("results") as? JsonArray)
-                    ?.filterIsInstance<JsonObject>()?.lastOrNull { it.text("command") == "screenshot" }
-                    ?.get("result") as? JsonObject
-                val width = (screenshot?.get("width") as? JsonPrimitive)?.floatOrNull
-                val height = (screenshot?.get("height") as? JsonPrimitive)?.floatOrNull
-                val normalizedClickPosition = if (x != null && y != null && width != null && height != null && width > 0 && height > 0) {
-                    (x / width) to (y / height)
-                } else null
-                val label = when (command) {
-                    "tap" -> if (x != null && y != null) "Click at ${action.text("x")}, ${action.text("y")}" else "Click"
-                    "long-press" -> "Long press"
-                    "swipe" -> "Swipe"
-                    "type" -> "Type text"
-                    "editor-action" -> "Keyboard action"
-                    "press" -> "Press ${action.text("action").orEmpty()}"
-                    "intent" -> "Open app"
-                    "wait" -> "Wait"
-                    else -> "Phone action"
+        when (val details = tool.details) {
+            ChatToolCallDetails.PhoneApps -> add(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, groupingKey = "phone:apps"))
+            is ChatToolCallDetails.Phone -> {
+                for ((index, action) in details.actions.withIndex()) {
+                    add(phoneActionStep(tool, index, action, previousScreenshotTool))
                 }
-                add(ToolStep(tool, index, label, if (command == "tap") ToolStepKind.Click else ToolStepKind.Phone,
-                    if (command == "tap") screenshotTool?.images?.firstOrNull() else null, normalizedClickPosition, "phone:$command"))
+                if (details.includesScreenshot || tool.images.isNotEmpty()) {
+                    add(ToolStep(tool, details.actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
+                }
+                if (details.actions.isEmpty() && !details.includesScreenshot && tool.images.isEmpty()) {
+                    add(ToolStep(tool, 0, "Phone", ToolStepKind.Phone))
+                }
             }
-            if ((arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull != false || tool.images.isNotEmpty()) {
-                add(ToolStep(tool, actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
+            else -> if (tool.name == "phone" && tool.images.isNotEmpty()) {
+                add(ToolStep(tool, 0, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
+            } else {
+                add(ToolStep(tool, 0, commandLabel(tool.name), ToolStepKind.Command))
             }
-            if (actions.isEmpty() && (arguments?.get("screenshot") as? JsonPrimitive)?.booleanOrNull == false && tool.images.isEmpty()) {
-                add(ToolStep(tool, 0, "Phone", ToolStepKind.Phone))
-            }
-        } else {
-            val label = when (tool.name) {
-                "bash" -> "Run command"
-                "read" -> "Read file"
-                "write" -> "Write file"
-                "edit" -> "Edit file"
-                "find" -> "Find files"
-                "grep" -> "Search files"
-                "ls" -> "List files"
-                else -> tool.name.ifBlank { "Tool" }
-            }
-            add(ToolStep(tool, 0, label, ToolStepKind.Command))
         }
         if (tool.name == "phone" && tool.images.isNotEmpty()) previousScreenshotTool = tool
     }
+}
+
+private fun phoneActionStep(
+    tool: ChatTool,
+    index: Int,
+    action: PhoneToolAction,
+    screenshotTool: ChatTool?,
+): ToolStep {
+    val (label, groupingKey) = when (action) {
+        is PhoneToolAction.Tap -> (action.location?.let { "Click at ${it.xLabel}, ${it.yLabel}" } ?: "Click") to "phone:tap"
+        PhoneToolAction.LongPress -> "Long press" to "phone:long-press"
+        PhoneToolAction.Swipe -> "Swipe" to "phone:swipe"
+        PhoneToolAction.Type -> "Type text" to "phone:type"
+        PhoneToolAction.EditorAction -> "Keyboard action" to "phone:editor-action"
+        is PhoneToolAction.Press -> "Press ${action.key}" to "phone:press"
+        PhoneToolAction.OpenApp -> "Open app" to "phone:intent"
+        PhoneToolAction.Wait -> "Wait" to "phone:wait"
+        is PhoneToolAction.Other -> "Phone action" to "phone:${action.command}"
+    }
+    val tapLocation = (action as? PhoneToolAction.Tap)?.location
+    val screenshotSize = screenshotTool?.screenshotSize
+    val normalizedClickPosition = if (tapLocation != null && screenshotSize != null) {
+        (tapLocation.x / screenshotSize.width) to (tapLocation.y / screenshotSize.height)
+    } else null
+    return ToolStep(
+        tool = tool,
+        index = index,
+        label = label,
+        kind = if (action is PhoneToolAction.Tap) ToolStepKind.Click else ToolStepKind.Phone,
+        image = if (action is PhoneToolAction.Tap) screenshotTool?.images?.firstOrNull() else null,
+        normalizedClickPosition = normalizedClickPosition,
+        groupingKey = groupingKey,
+    )
+}
+
+private fun commandLabel(name: String): String = when (name) {
+    "bash" -> "Run command"
+    "read" -> "Read file"
+    "write" -> "Write file"
+    "edit" -> "Edit file"
+    "find" -> "Find files"
+    "grep" -> "Search files"
+    "ls" -> "List files"
+    else -> name.ifBlank { "Tool" }
 }
 
 fun toolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?): ToolTimelineState {

@@ -8,14 +8,23 @@ import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatToolCallDetails
 import com.zoffl.mybot.stateful.chat.CompactionReason
+import com.zoffl.mybot.stateful.chat.PhoneTapLocation
+import com.zoffl.mybot.stateful.chat.PhoneToolAction
 import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.ScreenshotSize
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonObject
 
 fun decodeSessionEvent(element: JsonObject): Result<SessionEvent, String> {
@@ -57,14 +66,82 @@ fun chatMessage(message: SessionMessage): ChatMessage? {
         when (block.type) {
             "text" -> ChatContent.Text(block.text.orEmpty())
             "image" -> block.path?.let { path -> block.mimeType?.let { ChatContent.Image(ChatImage(path, it)) } }
-            "toolCall" -> ChatContent.ToolCall(block.id!!, block.name.orEmpty(), block.arguments?.toString().orEmpty())
+            "toolCall" -> {
+                val name = block.name.orEmpty()
+                ChatContent.ToolCall(
+                    id = block.id!!,
+                    name = name,
+                    arguments = block.arguments?.toString().orEmpty(),
+                    details = parseToolCallDetails(name, block.arguments),
+                )
+            }
             else -> null
         }
     }
     val error = message.errorMessage?.takeIf { it.isNotBlank() }
-    return ChatMessage(role, if (error == null) blocks else blocks + ChatContent.Text(error),
-        message.toolCallId?.takeIf { it.isNotBlank() }, message.id, message.toolName, message.isError)
+    val content = if (error == null) blocks else blocks + ChatContent.Text(error)
+    val screenshotSize = if (role == ChatRole.Tool) {
+        parseScreenshotSize(content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text })
+    } else null
+    return ChatMessage(
+        role = role,
+        content = content,
+        toolCallId = message.toolCallId?.takeIf { it.isNotBlank() },
+        id = message.id,
+        toolName = message.toolName,
+        isError = message.isError,
+        screenshotSize = screenshotSize,
+    )
 }
+
+fun parseToolCallDetails(name: String, arguments: JsonObject?): ChatToolCallDetails? {
+    if (arguments == null) return null
+    if (name == "phone") {
+        if ("apps" in arguments) return ChatToolCallDetails.PhoneApps
+        val actions = (arguments["actions"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map(::parsePhoneToolAction)
+        val includesScreenshot = (arguments["screenshot"] as? JsonPrimitive)?.booleanOrNull != false
+        return ChatToolCallDetails.Phone(actions, includesScreenshot)
+    }
+    val target = when (name) {
+        "read", "write", "edit" -> arguments.primitiveText("path")?.substringAfterLast('/')?.substringAfterLast('\\')
+        "bash" -> arguments.primitiveText("command")
+        "find", "grep" -> arguments.primitiveText("pattern")
+        "ls" -> arguments.primitiveText("path")
+        else -> null
+    }?.takeIf { it.isNotBlank() }
+    return target?.let(ChatToolCallDetails::Command)
+}
+
+fun parseScreenshotSize(output: String?): ScreenshotSize? {
+    if (output.isNullOrBlank()) return null
+    val parsed = captureResult("Invalid tool details.") { Json.parseToJsonElement(output) as? JsonObject }.getOrElse { null } ?: return null
+    val screenshot = (parsed["results"] as? JsonArray)
+        ?.filterIsInstance<JsonObject>()?.lastOrNull { it.primitiveText("command") == "screenshot" }
+        ?.get("result") as? JsonObject ?: return null
+    val width = (screenshot["width"] as? JsonPrimitive)?.floatOrNull ?: return null
+    val height = (screenshot["height"] as? JsonPrimitive)?.floatOrNull ?: return null
+    return if (width > 0f && height > 0f) ScreenshotSize(width, height) else null
+}
+
+private fun parsePhoneToolAction(action: JsonObject): PhoneToolAction = when (val command = action.primitiveText("command")) {
+    "tap" -> {
+        val xPrimitive = action["x"] as? JsonPrimitive
+        val yPrimitive = action["y"] as? JsonPrimitive
+        val x = xPrimitive?.floatOrNull
+        val y = yPrimitive?.floatOrNull
+        PhoneToolAction.Tap(if (x != null && y != null) PhoneTapLocation(x, y, xPrimitive.content, yPrimitive.content) else null)
+    }
+    "long-press" -> PhoneToolAction.LongPress
+    "swipe" -> PhoneToolAction.Swipe
+    "type" -> PhoneToolAction.Type
+    "editor-action" -> PhoneToolAction.EditorAction
+    "press" -> PhoneToolAction.Press(action.primitiveText("action").orEmpty())
+    "intent" -> PhoneToolAction.OpenApp
+    "wait" -> PhoneToolAction.Wait
+    else -> PhoneToolAction.Other(command)
+}
+
+private fun JsonObject.primitiveText(key: String): String? = (get(key) as? JsonPrimitive)?.content
 
 fun SessionEvent.nativeActivity(): PiActivity = when (NativeActivity.entries.firstOrNull { it.value == data!!.activity }!!) {
     NativeActivity.Compacting -> PiActivity.Compacting(compactionReason(reason)!!)

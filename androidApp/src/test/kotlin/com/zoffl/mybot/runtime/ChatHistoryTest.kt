@@ -5,6 +5,7 @@ import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatTool
+import com.zoffl.mybot.stateful.chat.ChatToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
@@ -126,7 +127,7 @@ class ChatHistoryTest {
             ChatRow.Message(ChatRole.User, "Check files"),
             ChatRow.Message(ChatRole.Assistant, "Checking."),
             ChatRow.Tools(listOf(
-                ChatTool("a", "bash", "{\"command\":\"secret command\"}", "secret result", status = ChatToolStatus.Complete),
+                ChatTool("a", "bash", "{\"command\":\"secret command\"}", "secret result", status = ChatToolStatus.Complete, details = ChatToolCallDetails.Command("secret command")),
                 ChatTool("b", "read", "{}", "secret failure", status = ChatToolStatus.Failed),
             )),
             ChatRow.Message(ChatRole.Assistant, "Finished."),
@@ -204,6 +205,9 @@ class ChatHistoryTest {
         val live = ChatState().receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}""").assertSuccess())
         val done = live.receive(decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"screenshot":true}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess())
         assertEquals(live.messages.toChatItems().single().key, done.messages.toChatItems().single().key)
-        assertEquals(ChatTool("phone-call", "phone", "{\"screenshot\":true}"), (done.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.single())
+        assertEquals(
+            ChatTool("phone-call", "phone", "{\"screenshot\":true}", details = ChatToolCallDetails.Phone(emptyList(), includesScreenshot = true)),
+            (done.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.single(),
+        )
     }
 }

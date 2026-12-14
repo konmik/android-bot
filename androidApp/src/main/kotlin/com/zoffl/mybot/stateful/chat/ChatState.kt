@@ -29,10 +29,37 @@ enum class ChatRole { User, Assistant, Tool }
 
 data class ChatPrompt(val text: String, val images: List<ChatImage>)
 
+sealed interface ChatToolCallDetails {
+    data class Command(val target: String) : ChatToolCallDetails
+    data object PhoneApps : ChatToolCallDetails
+    data class Phone(val actions: List<PhoneToolAction>, val includesScreenshot: Boolean) : ChatToolCallDetails
+}
+
+data class PhoneTapLocation(val x: Float, val y: Float, val xLabel: String, val yLabel: String)
+
+sealed interface PhoneToolAction {
+    data class Tap(val location: PhoneTapLocation? = null) : PhoneToolAction
+    data object LongPress : PhoneToolAction
+    data object Swipe : PhoneToolAction
+    data object Type : PhoneToolAction
+    data object EditorAction : PhoneToolAction
+    data class Press(val key: String) : PhoneToolAction
+    data object OpenApp : PhoneToolAction
+    data object Wait : PhoneToolAction
+    data class Other(val command: String?) : PhoneToolAction
+}
+
+data class ScreenshotSize(val width: Float, val height: Float)
+
 sealed interface ChatContent {
     data class Image(val image: ChatImage) : ChatContent
     data class Text(val text: String) : ChatContent
-    data class ToolCall(val id: String, val name: String = "", val arguments: String = "") : ChatContent
+    data class ToolCall(
+        val id: String,
+        val name: String = "",
+        val arguments: String = "",
+        val details: ChatToolCallDetails? = null,
+    ) : ChatContent
 }
 
 data class ChatMessage(
@@ -42,6 +69,7 @@ data class ChatMessage(
     val id: String? = null,
     val toolName: String? = null,
     val isError: Boolean = false,
+    val screenshotSize: ScreenshotSize? = null,
 )
 
 val ChatMessage.text: String
@@ -56,6 +84,8 @@ data class ChatTool(
     val output: String? = null,
     val images: List<ChatImage> = emptyList(),
     val status: ChatToolStatus = ChatToolStatus.Running,
+    val details: ChatToolCallDetails? = null,
+    val screenshotSize: ScreenshotSize? = null,
 )
 
 sealed interface ChatRow {
@@ -110,6 +140,8 @@ fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {
                 result.isError -> ChatToolStatus.Failed
                 else -> ChatToolStatus.Complete
             },
+            details = call?.details,
+            screenshotSize = result?.screenshotSize,
         )
         val last = lastOrNull()
         val tools = last?.row as? ChatRow.Tools

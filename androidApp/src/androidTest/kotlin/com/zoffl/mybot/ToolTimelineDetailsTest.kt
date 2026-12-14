@@ -22,10 +22,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
+import com.zoffl.mybot.gateway.runtime.parseToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.ui.chat.ToolTimeline
 import com.zoffl.mybot.ui.chat.toolTimeline
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertTrue
@@ -44,8 +48,18 @@ class ToolTimelineDetailsTest {
 
     @Composable
     private fun TestToolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?) {
-        val timeline = remember(tools, precedingScreenshotTool) { toolTimeline(tools, precedingScreenshotTool) }
+        val timeline = remember(tools, precedingScreenshotTool) {
+            toolTimeline(tools.map(::parsedTool), precedingScreenshotTool?.let(::parsedTool))
+        }
         ToolTimeline(timeline)
+    }
+
+    private fun parsedTool(tool: ChatTool): ChatTool {
+        val arguments = runCatching { Json.parseToJsonElement(tool.arguments) as? JsonObject }.getOrNull()
+        return tool.copy(
+            details = parseToolCallDetails(tool.name, arguments),
+            screenshotSize = parseScreenshotSize(tool.output),
+        )
     }
 
     @Test

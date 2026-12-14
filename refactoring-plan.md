@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 31 | Reclassify | Chat timeline parsing | Move raw tool argument and output wire parsing out of the chat UI into the chat gateway. | External protocol parsing belongs in gateways, not in UI code. |
 | 32 | Split | Chat view model | Move bot instruction loading to the project session layer, move attachment and camera import to direct gateway calls, and move text input and button busy state into the UI. | Chat view model combines six separate concerns, reads project files directly, and holds screen input state. |
 | 33 | Split | Provider auth view model and provider editor view model | Move shared sign-in and API-key prompt flows into the stateful provider authentication component, and move inputs, dialogs, and navigation actions into the UI. | Both view models duplicate callback-based sign-in code, manage prompt waits, and hold screen-only state. |
 | 34 | Reclassify | ADB setup view model actions | Replace activity callback bindings with direct gateway and stateful dependencies. | View models must not store or invoke callbacks from activities. |

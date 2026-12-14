@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
+import com.zoffl.mybot.gateway.runtime.parseToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatMessage
@@ -25,6 +27,8 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -58,10 +62,10 @@ class ToolTimelineTest {
             ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
                 ChatMessage(ChatRole.User, "Check the device."),
                 ChatMessage(ChatRole.Assistant, listOf(
-                    ChatContent.ToolCall("screen", "phone", """{"screenshot":true}"""),
-                    ChatContent.ToolCall("tap", "phone", """{"actions":[{"command":"tap","x":32,"y":64}],"screenshot":false}"""),
+                    parsedToolCall("screen", "phone", """{"screenshot":true}"""),
+                    parsedToolCall("tap", "phone", """{"actions":[{"command":"tap","x":32,"y":64}],"screenshot":false}"""),
                 )),
-                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text(screenshotOutput), ChatContent.Image(image)), toolCallId = "screen", toolName = "phone"),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text(screenshotOutput), ChatContent.Image(image)), toolCallId = "screen", toolName = "phone", screenshotSize = parseScreenshotSize(screenshotOutput)),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Click completed")), toolCallId = "tap", toolName = "phone"),
                 ChatMessage(ChatRole.Assistant, "Settings is open."),
             )), {}, projectName = "Personal")
@@ -142,11 +146,11 @@ class ToolTimelineTest {
             ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
                 ChatMessage(ChatRole.User, "Check the files."),
                 ChatMessage(ChatRole.Assistant, listOf(
-                    ChatContent.ToolCall("read-1", "read", """{"path":"/project/first.kt"}"""),
-                    ChatContent.ToolCall("read-2", "read", """{"path":"/project/second.kt"}"""),
-                    ChatContent.ToolCall("search", "grep", "search input"),
-                    ChatContent.ToolCall("read-3", "read", """{"path":"/project/third.kt"}"""),
-                    ChatContent.ToolCall("read-4", "read", """{"path":"/project/fourth.kt"}"""),
+                    parsedToolCall("read-1", "read", """{"path":"/project/first.kt"}"""),
+                    parsedToolCall("read-2", "read", """{"path":"/project/second.kt"}"""),
+                    parsedToolCall("search", "grep", "search input"),
+                    parsedToolCall("read-3", "read", """{"path":"/project/third.kt"}"""),
+                    parsedToolCall("read-4", "read", """{"path":"/project/fourth.kt"}"""),
                 )),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("First contents")), toolCallId = "read-1", toolName = "read"),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Second contents")), toolCallId = "read-2", toolName = "read"),
@@ -268,6 +272,11 @@ class ToolTimelineTest {
         waitForText("3")
         compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Read file").assertCountEquals(3)
+    }
+
+    private fun parsedToolCall(id: String, name: String, arguments: String): ChatContent.ToolCall {
+        val parsed = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull()
+        return ChatContent.ToolCall(id, name, arguments, parseToolCallDetails(name, parsed))
     }
 
     private fun waitForText(text: String) {
