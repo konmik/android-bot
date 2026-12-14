@@ -1,0 +1,14 @@
+plugins {
+    id 'java-library'
+}
+
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+tasks.withType(JavaCompile).configureEach { options.release = 11 }
+
+dependencies {
+    implementation platform('org.junit:junit-bom:5.13.4')
+    implementation 'org.junit.platform:junit-platform-launcher'
+    runtimeOnly 'org.junit.vintage:junit-vintage-engine'
+}

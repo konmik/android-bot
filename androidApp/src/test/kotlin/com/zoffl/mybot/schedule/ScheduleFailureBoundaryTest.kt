@@ -4,10 +4,11 @@ import android.app.Application
 import android.app.Service
 import android.content.Intent
 import android.provider.Settings
-import android.util.AtomicFile
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.fixtures.releaseAtomicFileMocks
+import com.zoffl.mybot.fixtures.replaceAtomicFileWrites
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.decodeDeviceRequest
@@ -38,8 +39,6 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.map
 import io.mockk.*
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
@@ -61,12 +60,12 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -81,23 +80,16 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScheduleFailureBoundaryTest {
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun mockAtomicFileWrites() = replaceAtomicFileWrites()
+
+        @JvmStatic
+        @AfterClass
+        fun unmockAtomicFileWrites() = releaseAtomicFileMocks()
+    }
     @get:Rule val temporary = TemporaryFolder()
-
-    @Before
-    fun replaceAtomicFileWrites() {
-        val rename = AtomicFile::class.java.getDeclaredMethod("rename", File::class.java, File::class.java)
-            .apply { isAccessible = true }
-        mockkStatic(AtomicFile::class)
-        every { rename.invoke(null, any<File>(), any<File>()) } answers {
-            Files.move(firstArg<File>().toPath(), secondArg<File>().toPath(), StandardCopyOption.REPLACE_EXISTING)
-            null
-        }
-    }
-
-    @After
-    fun releaseAtomicFileMocks() {
-        unmockkStatic(AtomicFile::class)
-    }
 
     @Test
     fun compactReferencesSurviveReloadAndPreserveStoredIdentities() = runTest {

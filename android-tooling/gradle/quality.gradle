@@ -124,7 +124,7 @@ def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     group = 'verification'
     description = 'Runs the reusable source checker tests.'
     workingDir(rootDir)
-    commandLine('python', '-m', 'unittest', 'discover', '-s', 'android-tooling/tests', '-q')
+    commandLine('python', 'scripts/checks/run_unit_tests.py', localTestTimeoutSeconds, 'android-tooling/tests')
 }
 def normalChecks = sourceCheckTasks*.name
 gradle.projectsEvaluated {

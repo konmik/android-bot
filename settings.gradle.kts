@@ -34,5 +34,7 @@ dependencyResolutionManagement {
 include(":androidApp")
 include(":coverageCompatibility")
 project(":coverageCompatibility").projectDir = file("android-tooling/coverage-compatibility")
+include(":testTimeout")
+project(":testTimeout").projectDir = file("android-tooling/test-timeout")
 
 apply(from = file("android-tooling/gradle/settings.gradle"))

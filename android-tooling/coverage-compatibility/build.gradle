@@ -36,6 +36,7 @@ dependencies {
     fixtureCompiler "org.jetbrains.kotlin:kotlin-compiler-embeddable:$kotlinVersion"
     fixturePlugin("org.jetbrains.kotlin:kotlin-compose-compiler-plugin-embeddable:$kotlinVersion") { transitive = false }
     testImplementation rootProject.libs.junit
+    testRuntimeOnly project(':testTimeout')
 }
 
 evaluationDependsOn(':androidApp')
@@ -61,7 +62,6 @@ def compileComposeFixtures = tasks.register('compileComposeFixtures', JavaExec) 
 
 tasks.named('test', Test) {
     dependsOn compileComposeFixtures
-    useJUnit()
     systemProperty 'composeFixtureClasses', fixtureClasses.get().asFile.absolutePath
     systemProperty 'jacocoOriginalCore', configurations.originalCore.singleFile.absolutePath
     systemProperty 'coverageMainClasses', layout.buildDirectory.dir('classes/java/main').get().asFile.absolutePath

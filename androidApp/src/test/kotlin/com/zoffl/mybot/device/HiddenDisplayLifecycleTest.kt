@@ -27,7 +27,6 @@ import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.unmockkConstructor
-import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import java.time.Duration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,11 +38,13 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -60,21 +61,24 @@ import org.robolectric.shadows.ShadowSystemClock
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class)
 class HiddenDisplayLifecycleTest {
-    @Before
-    fun mockNativeServiceAccess() {
-        mockkObject(app)
-        every { app.getSystemService(any<String>()) } answers {
-            if (firstArg<String>() == Context.COMPANION_DEVICE_SERVICE) app.companionServiceFailure?.let { throw it }
-            callOriginal()
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun mockNativeServiceAccess() {
+            mockNativeStatic("android.app.ActivityTaskManager", "getService") {
+                (RuntimeEnvironment.getApplication() as NativeApplication).service
+            }
         }
-        val service = app.service
-        mockNativeStatic("android.app.ActivityTaskManager", "getService") { service }
+
+        @JvmStatic
+        @AfterClass
+        fun releaseNativeServiceMocks() {
+            unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+        }
     }
 
     @After
-    fun releaseNativeServiceMocks() {
-        unmockkObject(app)
-        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+    fun releaseDisplayMock() {
         unmockkConstructor(VirtualDisplay::class)
     }
 
@@ -247,15 +251,16 @@ class HiddenDisplayLifecycleTest {
 
     @Test
     fun aCompanionServiceFailureDoesNotAllocateADisplayAndAllowsRetry() = withController { controller, _, _ ->
-        for (exception in listOf(SecurityException("Companion service denied access"), SecurityException())) {
-            app.companionServiceFailure = exception
-            val failure = controller.launchChecked("first", launchSpec()).assertFailure()
-            assertEquals("hidden_launch_failed", failure.code)
-            assertEquals(exception.message ?: "Hidden display creation failed.", failure.message)
-            controller.describeOwner("first", null, true).assertFailure()
-            assertEquals(listOf(0), displayManager.displays.map { it.displayId })
+        mockkObject(app) {
+            for (exception in listOf(SecurityException("Companion service denied access"), SecurityException())) {
+                every { app.getSystemService(Context.COMPANION_DEVICE_SERVICE) } throws exception
+                val failure = controller.launchChecked("first", launchSpec()).assertFailure()
+                assertEquals("hidden_launch_failed", failure.code)
+                assertEquals(exception.message ?: "Hidden display creation failed.", failure.message)
+                controller.describeOwner("first", null, true).assertFailure()
+                assertEquals(listOf(0), displayManager.displays.map { it.displayId })
+            }
         }
-        app.companionServiceFailure = null
         controller.launchChecked("first", launchSpec()).assertSuccess()
         controller.describeOwner("first", null, true).assertSuccess()
     }
@@ -468,7 +473,6 @@ class HiddenDisplayLifecycleTest {
         var includeUnrelatedTasks = false
         var launchError: DeviceError? = null
         var launchException: RuntimeException? = null
-        var companionServiceFailure: RuntimeException? = null
         var associationError: DeviceError? = null
         var authorizeAssociation = false
         val launchIntents = mutableListOf<Intent>()

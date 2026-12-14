@@ -24,11 +24,12 @@ import io.mockk.mockk
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import org.junit.After
+import org.junit.AfterClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.BeforeClass
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,16 +40,20 @@ import org.robolectric.shadows.ShadowProcess
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class)
 class InputMethodTransactionTest {
-    @Before
-    fun mockNativeServiceAccess() {
-        mockNativeStatic("android.app.ActivityManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).manager }
-        mockNativeStatic("android.app.ActivityTaskManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).tasks }
-    }
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun mockNativeServiceAccess() {
+            mockNativeStatic("android.app.ActivityManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).manager }
+            mockNativeStatic("android.app.ActivityTaskManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).tasks }
+        }
 
-    @After
-    fun releaseNativeServiceMocks() {
-        unmockkStatic(Class.forName("android.app.ActivityManager").kotlin)
-        unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+        @JvmStatic
+        @AfterClass
+        fun releaseNativeServiceMocks() {
+            unmockkStatic(Class.forName("android.app.ActivityManager").kotlin)
+            unmockkStatic(Class.forName("android.app.ActivityTaskManager").kotlin)
+        }
     }
 
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication

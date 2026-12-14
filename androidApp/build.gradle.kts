@@ -63,6 +63,7 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     testImplementation(libs.kotlin.testJunit)
     testImplementation(libs.junit)
+    testRuntimeOnly(project(":testTimeout"))
     testImplementation(libs.mockk.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
@@ -112,9 +113,10 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 
 tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
+    maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 10)
     systemProperty("org.robolectric.packagesToNotAcquire", "io.mockk,com.zoffl.mybot.util.Result")
-    useJUnit {
-        if (name == "testSlowUnitTest") includeCategories("com.zoffl.mybot.SlowTest")
-        else excludeCategories("com.zoffl.mybot.SlowTest")
+    useJUnitPlatform {
+        if (name == "testSlowUnitTest") includeTags("com.zoffl.mybot.SlowTest")
+        else excludeTags("com.zoffl.mybot.SlowTest")
     }
 }

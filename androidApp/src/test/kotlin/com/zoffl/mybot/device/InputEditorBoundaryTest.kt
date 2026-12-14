@@ -16,8 +16,6 @@ import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.mockkObject
-import io.mockk.unmockkObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -225,13 +223,13 @@ class InputEditorBoundaryTest {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
             ReflectionHelpers.setField(service, "mBase", service.baseContext.createDisplayContext(display))
             service.onStartInput(editor.info, false)
-            mockkObject(service)
-            every { service.currentInputStarted } answers { editor.started }
-            every { service.currentInputConnection } answers { editor.connection.takeIf { editor.connected } }
-            every { service.currentInputEditorInfo } answers { editor.info }
-            block({ command -> session.execute("owner", lease.token, command) }, service, editor)
+            block({ command ->
+                ReflectionHelpers.setField(service, "mInputStarted", editor.started)
+                ReflectionHelpers.setField(service, "mStartedInputConnection", editor.connection.takeIf { editor.connected })
+                ReflectionHelpers.setField(service, "mInputEditorInfo", editor.info)
+                session.execute("owner", lease.token, command)
+            }, service, editor)
         } finally {
-            unmockkObject(service)
             controller.destroy()
             Dispatchers.resetMain()
         }
@@ -247,6 +245,7 @@ class InputEditorBoundaryTest {
         val replacements = mutableListOf<String>()
         val actions = mutableListOf<Int>()
         val connection = mockk<InputConnection> {
+            every { finishComposingText() } returns true
             every { getExtractedText(any(), any()) } answers { snapshots.removeAt(0) }
             every { replaceText(any(), any(), any(), any(), any()) } answers {
                 replacements.add(thirdArg<CharSequence>().toString())
