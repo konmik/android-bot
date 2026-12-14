@@ -50,9 +50,8 @@ import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.ui.chat.DictationSession
-import com.zoffl.mybot.ui.chat.DictationSessions
 import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
 import com.zoffl.mybot.ui.main.MainViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
@@ -172,7 +171,7 @@ fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue
 }
 
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, actions: ProjectSession,
-    chat: Result<StateFlow<ProjectSessionState>, String>, dictation: DictationSession, hasMicrophonePermission: () -> Boolean,
+    chat: Result<StateFlow<ProjectSessionState>, String>, dictation: Dictation, hasMicrophonePermission: () -> Boolean,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
     projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
     openingProjects: ProjectChats? = null): ChatViewModel {
@@ -186,7 +185,7 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     }
     coEvery { projects.select(projectFolder) } returns chat.map { directory }
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, openingProjects ?: projects, mockk<DictationSessions> { every { create() } returns dictation },
+    return ChatViewModel(saved, openingProjects ?: projects, dictation,
         mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
         projectStore, images, ProjectLock())
 }

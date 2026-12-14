@@ -1,6 +1,8 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
+import com.zoffl.mybot.gateway.speech.SpeechGateway
+import com.zoffl.mybot.stateful.speech.Dictation
+import kotlinx.coroutines.flow.emptyFlow
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureChat
@@ -34,7 +36,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.chat.ChatControl
@@ -122,7 +123,11 @@ class ChatInputTest {
                 fixtureChat(SavedStateHandle(), "/projects/missing", components.sessions,
                     actions = mockChatActions({}, null, {}),
                     chat = Result.Failure("The chat context is unavailable."),
-                    dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.invoke() } answers { error("Recognition is unavailable") } }),
+                    dictation = Dictation(mockk<SpeechGateway> {
+                        every { events } returns emptyFlow()
+                        every { isAvailable() } returns Result.Success(false)
+                        every { cancel() } returns Result.Success(Unit)
+                    }),
                     hasMicrophonePermission = { false },
                     importAttachment = { Result.Failure("Images are unavailable.") })
             }

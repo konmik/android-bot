@@ -3,7 +3,7 @@ package com.zoffl.mybot.ui
 import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
-import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
+import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import io.mockk.coEvery
@@ -36,10 +36,11 @@ import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
-import com.zoffl.mybot.ui.chat.DictationSession
+import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 data class TestComponentState(
     val chat: ChatState = ChatState(),
@@ -98,7 +99,11 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 
 fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestComponents,
     actions: ProjectSession,
-    dictation: DictationSession = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { false } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognizer in this fixture") } }),
+    dictation: Dictation = Dictation(mockk<SpeechGateway> {
+        every { events } returns emptyFlow()
+        every { isAvailable() } returns Result.Success(false)
+        every { cancel() } returns Result.Success(Unit)
+    }),
     hasMicrophonePermission: () -> Boolean = { false },
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
     importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },

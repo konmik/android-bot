@@ -1,33 +1,32 @@
 package com.zoffl.mybot.ui.chat
 
-import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
-import io.mockk.mockk
-import io.mockk.every
-
-
 import android.app.Application
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.SpeechRecognizer
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.gateway.speech.SpeechEvent
+import com.zoffl.mybot.gateway.speech.SpeechGateway
+import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.speech.DictationPhase
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
+import com.zoffl.mybot.util.Result
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
-import com.zoffl.mybot.stateful.chat.ChatControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -49,9 +48,8 @@ class ChatDictationTest {
     @Test
     fun recognizedSpeechIsRetainedWhileStopAwaitsItsReceipt() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } returns true },
-            mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } returns recognizer.mock })
+        val gateway = SpeechScenario()
+        val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         service.update { it.copy(chat = it.chat.copy(phase = ChatPhase.Responding)) }
         val receipt = CompletableDeferred<Boolean>()
@@ -69,8 +67,8 @@ class ChatDictationTest {
             assertFalse(model.state.value.canStopChat())
             service.update { it.copy(chat = it.chat.copy(pendingControl = ChatControl.Stop)) }
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
-            recognizer.transcript("spoken text")
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
+            gateway.transcript("spoken text")
             runCurrent()
             val transcript = requireNotNull(model.state.value.composer.dictation.transcript)
             assertEquals("spoken text", transcript.text)
@@ -88,8 +86,8 @@ class ChatDictationTest {
     @Test
     fun typedTranscriptUpdatesTheComposerWithoutPermissionRequests() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val gateway = SpeechScenario()
+        val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
@@ -100,8 +98,8 @@ class ChatDictationTest {
             model.toggleDictation()
             assertFalse(model.submit())
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
-            recognizer.transcript("world")
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
+            gateway.transcript("world")
             runCurrent()
             val transcript = requireNotNull(model.state.value.composer.dictation.transcript)
             assertEquals("world", transcript.text)
@@ -114,15 +112,15 @@ class ChatDictationTest {
             assertEquals("Hello again world", model.state.value.composer.draft.text)
             assertNull(model.state.value.composer.dictation.transcript)
             assertTrue(model.state.value.canSendDraft())
-            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.recognition.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
     @Test
     fun switchingContextCancelsDictationAndRejectsLateRecognitionResults() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val gateway = SpeechScenario()
+        val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
@@ -133,25 +131,24 @@ class ChatDictationTest {
             model.setDictationResumed(true)
             model.toggleDictation()
             runCurrent()
-            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.recognition.phase)
+            assertEquals(DictationPhase.Listening, model.state.value.composer.dictation.phase)
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
             runCurrent()
-            assertTrue(recognizer.cancelled)
-            assertTrue(recognizer.destroyed)
+            assertTrue(gateway.cancelled)
             assertFalse(model.state.value.canToggleDictation())
-            recognizer.transcript("Late result")
+            gateway.transcript("Late result")
             runCurrent()
             assertNull(model.state.value.composer.dictation.transcript)
             assertEquals("Keep", model.state.value.composer.draft.text)
-            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.recognition.phase)
+            assertEquals(DictationPhase.Idle, model.state.value.composer.dictation.phase)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
     @Test
     fun contextChangeRejectsTranscriptBeforeTheCancellationCollectorRuns() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer.mock } })
+        val gateway = SpeechScenario()
+        val dictation = Dictation(gateway.mock)
         val service = readyComponents()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation, hasMicrophonePermission = { true })
@@ -163,7 +160,7 @@ class ChatDictationTest {
             model.toggleDictation()
             runCurrent()
             service.update { it.copy(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/second")) }
-            recognizer.transcript("Wrong context")
+            gateway.transcript("Wrong context")
             runCurrent()
             assertNull(model.state.value.composer.dictation.transcript)
             assertEquals("Keep", model.state.value.composer.draft.text)
@@ -174,11 +171,8 @@ class ChatDictationTest {
     @Test
     fun clearingTheViewModelCancelsActiveDictation() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-        val recognizer = RecognizerScenario()
-        val dictation = DictationSession(
-            mockk<() -> Boolean> { every { this@mockk.invoke() } returns true },
-            mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } returns recognizer.mock },
-        )
+        val gateway = SpeechScenario()
+        val dictation = Dictation(gateway.mock)
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", readyComponents(),
             actions = mockChatActions({}, null, {}), dictation = dictation, hasMicrophonePermission = { true })
         val store = ViewModelStore().apply { put("chat", model) }
@@ -190,8 +184,7 @@ class ChatDictationTest {
 
             store.clear()
 
-            assertTrue(recognizer.cancelled)
-            assertTrue(recognizer.destroyed)
+            assertTrue(gateway.cancelled)
             assertEquals(DictationPhase.Idle, dictation.state.value.phase)
         } finally {
             store.clear()
@@ -206,24 +199,25 @@ class ChatDictationTest {
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)),
     ))
 
-    private class RecognizerScenario {
-        private lateinit var listener: RecognitionListener
+    private class SpeechScenario {
+        private val stream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64)
+        private var lastRequestId = ""
         var starts = 0
         var cancelled = false
-        var destroyed = false
-        val mock = mockk<AndroidDictationRecognizer> {
+        val mock = mockk<SpeechGateway> {
+            every { events } returns stream
+            every { isAvailable() } returns Result.Success(true)
             every { start(any()) } answers {
-                listener = firstArg()
+                lastRequestId = firstArg()
                 starts++
                 Result.Success(Unit)
             }
-            every { stop() } returns Result.Success(Unit)
+            every { stop(any()) } returns Result.Success(Unit)
             every { cancel() } answers { cancelled = true; Result.Success(Unit) }
-            every { destroy() } answers { destroyed = true; Result.Success(Unit) }
         }
 
-        fun transcript(text: String) = listener.onResults(Bundle().apply {
-            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf(text))
-        })
+        fun transcript(text: String) {
+            check(stream.tryEmit(SpeechEvent.Transcript(lastRequestId, text)))
+        }
     }
 }

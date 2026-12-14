@@ -24,6 +24,9 @@ import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.SessionAvailability
+import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.speech.DictationPhase
+import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
@@ -114,13 +117,8 @@ data class ChatComposerState(
     val attachmentMenu: ChatAttachmentMenuState = ChatAttachmentMenuState(),
     val error: String? = null,
     val promptRejected: Boolean = false,
-    val dictation: ChatDictationUiState = ChatDictationUiState(),
+    val dictation: DictationState = DictationState(),
     val draftRestorationId: String? = null,
-)
-
-data class ChatDictationUiState(
-    val recognition: DictationState = DictationState(),
-    val transcript: DictationTranscript? = null,
 )
 
 data class ChatAttachmentMenuState(
@@ -183,7 +181,7 @@ private fun ChatUiState.canClearConversation(): Boolean = canControl() &&
     !context.agentBusy && !history.loadingHistory && context.scheduledRuns == 0 && !composer.attachmentMenu.isImporting
 
 private fun ChatUiState.dictationInProgress(): Boolean =
-    composer.dictation.recognition.phase != DictationPhase.Idle || composer.dictation.transcript != null
+    composer.dictation.phase != DictationPhase.Idle || composer.dictation.transcript != null
 
 fun ChatUiState.canSendDraft(): Boolean =
     requests.sendsInFlight == 0 && !dictationInProgress() && canSubmitPrompt()
@@ -275,7 +273,7 @@ private fun ChatViewModelState.withContextError(error: String): ChatViewModelSta
         composer = ui.composer.copy(
             error = null,
             promptRejected = false,
-            dictation = ChatDictationUiState(),
+            dictation = DictationState(),
         ),
         context = ChatContextState(error = error),
     ),
@@ -299,7 +297,7 @@ private data class AttachmentWork(
 class ChatViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val projectChats: ProjectChats,
-    dictationSessions: DictationSessions,
+    private val dictation: Dictation,
     private val androidMicrophonePermission: AndroidMicrophonePermission,
     private val cameraCaptures: CameraCaptures,
     private val projectStore: ProjectStore,
@@ -311,7 +309,6 @@ class ChatViewModel(
     private val internal = MutableStateFlow(initialState())
     private val mutableState = MutableStateFlow(internal.value.ui)
     val state: StateFlow<ChatUiState> = mutableState.asStateFlow()
-    private val dictationSession = dictationSessions.create()
     private val draftCommands = Mutex()
 
     init {
@@ -322,25 +319,17 @@ class ChatViewModel(
             }
         }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            dictationSession.transcripts.collect { transcript ->
-                if (canDictateNow()) {
-                    updateState { current ->
-                        val composer = current.ui.composer
-                        current.copy(ui = current.ui.copy(composer = composer.copy(dictation = composer.dictation.copy(transcript = transcript))))
-                    }
-                }
-            }
-        }
-        viewModelScope.launch {
-            dictationSession.state.collect { recognition ->
+            dictation.state.collect { dictationState ->
+                val visible = if (dictationState.transcript != null && !canDictateNow()) {
+                    dictationState.copy(transcript = null)
+                } else dictationState
                 updateState { current ->
-                    val composer = current.ui.composer
-                    current.copy(ui = current.ui.copy(composer = composer.copy(dictation = composer.dictation.copy(recognition = recognition))))
+                    current.copy(ui = current.ui.copy(composer = current.ui.composer.copy(dictation = visible)))
                 }
             }
         }
         viewModelScope.launch {
-            state.map(ChatUiState::canDictateChatPrompt).distinctUntilChanged().collect(dictationSession::setEnabled)
+            state.map(ChatUiState::canDictateChatPrompt).distinctUntilChanged().collect(dictation::setEnabled)
         }
     }
 
@@ -536,7 +525,7 @@ class ChatViewModel(
         }
         previous.attachmentWork.pendingCameraPath?.let(cameraCaptures::discard)
         if (discardDraft) saveDraft(ChatDraftState())
-        dictationSession.cancel()
+        dictation.cancel()
     }
 
     private fun showAttachmentError(message: String) {
@@ -654,17 +643,17 @@ class ChatViewModel(
     private fun canDictateNow(): Boolean = commandContext().map { it.second.canDictateChatPrompt() }.getOrElse { false }
 
     private fun isDictating(): Boolean =
-        dictationSession.state.value.phase != DictationPhase.Idle || state.value.composer.dictation.transcript != null
+        dictation.state.value.phase != DictationPhase.Idle || state.value.composer.dictation.transcript != null
 
     fun toggleDictation() {
         if (!canDictateNow() || state.value.composer.dictation.transcript != null) return
-        dictationSession.setEnabled(true)
-        dictationSession.toggle(androidMicrophonePermission.granted())
+        dictation.setEnabled(true)
+        dictation.toggle(androidMicrophonePermission.granted())
     }
 
     fun setDictationResumed(resumed: Boolean) {
-        dictationSession.setEnabled(canDictateNow())
-        dictationSession.setResumed(resumed)
+        dictation.setEnabled(canDictateNow())
+        dictation.setResumed(resumed)
         if (!resumed) updateState { current ->
             current.copy(ui = current.ui.copy(composer = current.ui.composer.copy(dictation = current.ui.composer.dictation.copy(transcript = null))))
         }
@@ -673,7 +662,7 @@ class ChatViewModel(
     fun applyDictation(id: String, expectedText: String, text: String): Boolean {
         val composer = state.value.composer
         if (composer.dictation.transcript?.id != id || composer.draft.text != expectedText) return false
-        val allowed = dictationSession.consumeTranscript(id) && canDictateNow()
+        val allowed = dictation.consumeTranscript(id) && canDictateNow()
         val draft = if (allowed) composer.draft.copy(text = text) else composer.draft
         val changed = draft != composer.draft
         if (changed) saveDraftSnapshot(draft)
@@ -775,7 +764,7 @@ class ChatViewModel(
                             .copy(draftRecovery = it.draftRecovery.afterEdit())
                     }
                     previous.attachmentWork.pendingCameraPath?.let(cameraCaptures::discard)
-                    dictationSession.cancel()
+                    dictation.cancel()
                 } finally {
                     draftCommands.unlock()
                 }
@@ -786,7 +775,7 @@ class ChatViewModel(
     }
 
     override fun onCleared() {
-        dictationSession.cancel()
+        dictation.cancel()
         val previous = getAndUpdateState {
             it.withAttachmentMenu(it.ui.composer.attachmentMenu.copy(isImporting = false), it.attachmentWork.copy(active = false, pendingCameraPath = null))
         }

@@ -4,8 +4,9 @@ import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.speech.AndroidMicrophonePermission
+import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
-import com.zoffl.mybot.ui.chat.DictationSessions
+import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.stateful.device.AdbInputLeases
@@ -50,5 +51,6 @@ fun deviceModule() = module {
     singleOf(::CameraCaptures)
     singleOf(::StoredChatImages)
     singleOf(::DeviceSystemMonitor)
-    singleOf(::DictationSessions)
+    singleOf(::SpeechGateway)
+    singleOf(::Dictation)
 }

@@ -28,7 +28,7 @@ import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.platform.LocalContext
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.ui.chat.DictationSessions
+import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
@@ -70,8 +70,7 @@ fun ChatTestScreen(
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val currentSteer by rememberUpdatedState(onSteer)
     val currentControl by rememberUpdatedState(onControl)
-    val dictations = koinInject<DictationSessions>()
-    val dictation = remember(cwd) { dictations.create() }
+    val dictation = koinInject<Dictation>()
     val images = koinInject<StoredChatImages>()
     val cameraCaptures = koinInject<CameraCaptures>()
     val context = LocalContext.current.applicationContext

@@ -79,7 +79,7 @@ fun ChatUiState.ChatPromptComposer(
             .padding(composerPadding),
     ) {
         composer.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-        dictation.recognition.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = chatShape,
@@ -150,7 +150,7 @@ fun ChatUiState.ChatPromptComposer(
                     attachmentMenu()
                     Spacer(Modifier.width(4.dp))
                     DictationButton(
-                        phase = dictation.recognition.phase,
+                        phase = dictation.phase,
                         enabled = canToggleDictation(),
                         onToggle = onToggleDictation,
                         onScreenResumedChanged = onDictationResumedChanged,

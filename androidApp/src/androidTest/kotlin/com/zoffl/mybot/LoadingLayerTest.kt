@@ -1,8 +1,7 @@
 package com.zoffl.mybot
 
-import kotlinx.coroutines.flow.emptyFlow
-
-import com.zoffl.mybot.ui.chat.DictationState
+import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.speech.DictationState
 
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
@@ -12,7 +11,6 @@ import io.mockk.coEvery
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.chat.ChatViewModel
-import com.zoffl.mybot.ui.chat.DictationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -81,9 +79,8 @@ class LoadingLayerTest {
         compose.setContent {
             val model = viewModel<ChatViewModel> {
                 fixtureChat(SavedStateHandle(), "/workspace", service.sessions, mockChatActions({}, null, {}),
-                    Result.Failure("Not open"), mockk<DictationSession>(relaxed = true) {
+                    Result.Failure("Not open"), mockk<Dictation>(relaxed = true) {
                         every { state } returns MutableStateFlow(DictationState())
-                        every { transcripts } returns emptyFlow()
                     }, { false }, { Result.Failure("Unavailable") }, openingProjects = sessions)
             }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {

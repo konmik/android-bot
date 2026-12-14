@@ -1,7 +1,10 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.gateway.speech.AndroidDictationRecognizer
+import com.zoffl.mybot.gateway.speech.SpeechGateway
+import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.speech.DictationPhase
+import kotlinx.coroutines.flow.emptyFlow
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -542,7 +545,11 @@ class ChatViewModelTest {
         var sends = 0
         var history = 0
         var availabilityChecks = 0
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { availabilityChecks++; true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { error("No recognition should start") } })
+        val dictation = Dictation(mockk<SpeechGateway> {
+            every { events } returns emptyFlow()
+            every { isAvailable() } answers { availabilityChecks++; Result.Success(true) }
+            every { cancel() } returns Result.Success(Unit)
+        })
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({ sends++ }, null, { history++ }), dictation = dictation,
             chat = Result.Failure("The chat context is unavailable."))
@@ -668,12 +675,12 @@ class ChatViewModelTest {
             device = Readiness.Ready(DeviceControlState()), credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val session = MutableStateFlow(service.chat("/projects/first").value)
         val sent = mutableListOf<String>()
-        val recognizer = mockk<AndroidDictationRecognizer> {
+        val dictation = Dictation(mockk<SpeechGateway> {
+            every { events } returns emptyFlow()
+            every { isAvailable() } returns Result.Success(true)
             every { start(any()) } returns Result.Success(Unit)
             every { cancel() } returns Result.Success(Unit)
-            every { destroy() } returns Result.Success(Unit)
-        }
-        val dictation = DictationSession(mockk<() -> Boolean> { every { this@mockk.invoke() } answers { true } }, mockk<() -> AndroidDictationRecognizer> { every { this@mockk.hint(AndroidDictationRecognizer::class).invoke() } answers { recognizer } })
+        })
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions(sent::add, null, {}),
             chat = Result.Success(session), dictation = dictation, hasMicrophonePermission = { true })
         assertFalse(model.submit())

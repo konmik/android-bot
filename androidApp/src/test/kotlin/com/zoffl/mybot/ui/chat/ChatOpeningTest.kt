@@ -10,6 +10,8 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
@@ -63,11 +65,8 @@ class ChatOpeningTest {
         val session = MutableStateFlow(ProjectSessionState("fixture", cwd, ChatState(cwd = cwd)))
         val actions = mockConversation(session, mockChatActions({}, null, {}))
         every { sessions.context(cwd) } returns Result.Success(actions)
-        return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<DictationSessions> {
-            every { create() } returns mockk<DictationSession>(relaxed = true) {
-                every { state } returns MutableStateFlow(DictationState())
-                every { transcripts } returns emptyFlow()
-            }
+        return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<Dictation>(relaxed = true) {
+            every { state } returns MutableStateFlow(DictationState())
         }, mockk(relaxed = true), mockk(relaxed = true), mockk {
             coEvery { readInstructions(any()) } returns Result.Success(null)
         }, mockk(relaxed = true), ProjectLock())

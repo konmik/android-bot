@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 29 | Reclassify | Dictation session and dictation recognizer | Move Android speech listeners and error mapping into the speech gateway as a stream, and move dictation state out of UI into a stateful speech component. | Dictation sits in the UI package while directly owning Android speech callbacks and extra mutable fields. |
 | 30 | Join | Microphone permission and speech gateway | Merge the single-method microphone permission check into the speech gateway or app permissions. | A separate one-method gateway for one caller adds unnecessary indirection. |
 | 31 | Reclassify | Chat timeline parsing | Move raw tool argument and output wire parsing out of the chat UI into the chat gateway. | External protocol parsing belongs in gateways, not in UI code. |
 | 32 | Split | Chat view model | Move bot instruction loading to the project session layer, move attachment and camera import to direct gateway calls, and move text input and button busy state into the UI. | Chat view model combines six separate concerns, reads project files directly, and holds screen input state. |
