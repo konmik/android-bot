@@ -29,14 +29,11 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
-import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
-import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
@@ -70,12 +67,9 @@ fun sharedModule() = module {
     singleOf(::ScheduledTaskStore)
     singleOf(::ScheduleTasks)
     singleOf(::ScheduledPromptRunner)
-    singleOf(::ProviderCatalogRepository)
     singleOf(::ProviderHostGateway)
-    singleOf(::ProviderIdleTimeout)
     singleOf(::ProviderGateway)
     singleOf(::ProviderAuthentication)
-    singleOf(::ProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
     singleOf(::AndroidPermissions)
     singleOf(::AppPermissions)

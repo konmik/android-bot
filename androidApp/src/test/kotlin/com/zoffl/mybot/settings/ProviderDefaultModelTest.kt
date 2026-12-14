@@ -7,9 +7,9 @@ import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderGatewayEvent
 import com.zoffl.mybot.gateway.settings.ProviderGatewayReply
+import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
-import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -38,74 +38,95 @@ class ProviderDefaultModelTest {
         models = listOf(old, added, other), defaultModel = old.ref,
     )
 
-    private fun mockGateway(events: MutableSharedFlow<ProviderGatewayEvent>): ProviderGateway = mockk {
+    private fun gateway(events: MutableSharedFlow<ProviderGatewayEvent>, sequence: () -> Long = { 0L }): ProviderGateway = mockk {
         every { this@mockk.events } returns events
-        every { eventSequence() } returns 0L
+        every { eventSequence() } answers { sequence() }
+        coEvery { resolveContext() } returns Result.Success(ProviderContext())
+    }
+
+    private fun currentCatalog(client: ProviderModelsClient): ProviderCatalog? = when (val current = client.state.value) {
+        is Readiness.Ready -> current.state.catalog
+        is Readiness.Partial -> current.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
     }
 
     @Test fun waitsForRefreshThenUsesFirstProviderModelAcrossAllScopes() = runTest {
-        val repository = ProviderCatalogRepository().apply { publish(catalog.copy(refreshing = true)) }
         val events = MutableSharedFlow<ProviderGatewayEvent>(extraBufferCapacity = 16)
-        val commands = mockk<ProviderCatalogCommands> {
-            coEvery { query(ProviderQuery(scope = "all")) } returns Result.Success(catalog)
-            coEvery { setDefault(added.ref) } coAnswers {
+        var seq = 0L
+        val mockGateway = gateway(events) { seq }.apply {
+            coEvery { execute(ProviderOperation.Query(ProviderQuery(scope = "all")), any(), any()) } returns
+                Result.Success(ProviderGatewayReply("source", ProviderContext(), catalog, stale = false))
+            coEvery { execute(ProviderOperation.SetDefault(added.ref), any(), any()) } coAnswers {
                 val updated = catalog.copy(defaultModel = added.ref)
-                repository.publish(updated)
+                events.tryEmit(ProviderGatewayEvent.Catalog("source", updated, ++seq))
                 Result.Success(ProviderGatewayReply("source", ProviderContext(), updated, stale = false))
             }
         }
-        val client = ProviderModelsClient(repository, mockGateway(events), commands, StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockGateway, StandardTestDispatcher(testScheduler))
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", catalog.copy(refreshing = true), ++seq))
+        runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()
         assertFalse(selection.isCompleted)
-        coVerify(exactly = 0) { assertNotNull(commands.setDefault(any())) }
-        repository.publish(catalog)
+        coVerify(exactly = 0) { assertNotNull(mockGateway.execute(ofType<ProviderOperation.SetDefault>(), any(), any())) }
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", catalog, ++seq))
         runCurrent()
         assertEquals(Result.Success(Unit), selection.await())
-        assertEquals(added.ref, repository.state.value.catalog?.defaultModel)
-        coVerify(exactly = 1) { assertNotNull(commands.query(ProviderQuery(scope = "all"))) }
-        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = 1L))
+        assertEquals(added.ref, currentCatalog(client)?.defaultModel)
+        coVerify(exactly = 1) { assertNotNull(mockGateway.execute(ProviderOperation.Query(ProviderQuery(scope = "all")), any(), any())) }
+        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = ++seq))
         runCurrent()
     }
 
     @Test fun existingValidModelFromProviderIsPreserved() = runTest {
-        val repository = ProviderCatalogRepository().apply { publish(catalog.copy(defaultModel = other.ref)) }
         val events = MutableSharedFlow<ProviderGatewayEvent>(extraBufferCapacity = 16)
-        val commands = mockk<ProviderCatalogCommands>()
-        val client = ProviderModelsClient(repository, mockGateway(events), commands, StandardTestDispatcher(testScheduler))
+        var seq = 0L
+        val mockGateway = gateway(events) { seq }
+        val client = ProviderModelsClient(mockGateway, StandardTestDispatcher(testScheduler))
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", catalog.copy(defaultModel = other.ref), ++seq))
+        runCurrent()
         assertEquals(Result.Success(Unit), client.selectProviderDefault("added"))
-        coVerify(exactly = 0) { assertNotNull(commands.setDefault(any())) }
-        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = 1L))
+        coVerify(exactly = 0) { assertNotNull(mockGateway.execute(any(), any(), any())) }
+        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = ++seq))
         runCurrent()
     }
 
     @Test fun missingCompatibleModelsAndPersistenceFailuresAreReturned() = runTest {
-        val repository = ProviderCatalogRepository().apply { publish(catalog) }
         val events = MutableSharedFlow<ProviderGatewayEvent>(extraBufferCapacity = 16)
-        val commands = mockk<ProviderCatalogCommands> {
-            coEvery { query(any()) } returns Result.Success(catalog.copy(models = listOf(old)))
+        var seq = 0L
+        val initial = catalog.copy(models = listOf(old))
+        val mockGateway = gateway(events) { seq }.apply {
+            coEvery { execute(ofType<ProviderOperation.Query>(), any(), any()) } returns
+                Result.Success(ProviderGatewayReply("source", ProviderContext(), initial, stale = false))
         }
-        val client = ProviderModelsClient(repository, mockGateway(events), commands, StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockGateway, StandardTestDispatcher(testScheduler))
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", initial, ++seq))
+        runCurrent()
         assertTrue(client.selectProviderDefault("added") is Result.Failure)
-        coVerify(exactly = 0) { assertNotNull(commands.setDefault(any())) }
-        coEvery { commands.query(any()) } returns Result.Success(catalog)
-        coEvery { commands.setDefault(added.ref) } returns Result.Failure("Disk full")
+        coVerify(exactly = 0) { assertNotNull(mockGateway.execute(ofType<ProviderOperation.SetDefault>(), any(), any())) }
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", catalog, ++seq))
+        runCurrent()
+        coEvery { mockGateway.execute(ofType<ProviderOperation.Query>(), any(), any()) } returns
+            Result.Success(ProviderGatewayReply("source", ProviderContext(), catalog, stale = false))
+        coEvery { mockGateway.execute(ProviderOperation.SetDefault(added.ref), any(), any()) } returns Result.Failure("Disk full")
         assertEquals(Result.Failure("Disk full"), client.selectProviderDefault("added"))
-        assertEquals(old.ref, repository.state.value.catalog?.defaultModel)
-        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = 1L))
+        assertEquals(old.ref, currentCatalog(client)?.defaultModel)
+        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = ++seq))
         runCurrent()
     }
 
     @Test fun workerClosureEndsWaitingForRefresh() = runTest {
-        val repository = ProviderCatalogRepository().apply { publish(catalog.copy(refreshing = true)) }
         val events = MutableSharedFlow<ProviderGatewayEvent>(extraBufferCapacity = 16)
-        val commands = mockk<ProviderCatalogCommands>()
-        val client = ProviderModelsClient(repository, mockGateway(events), commands, StandardTestDispatcher(testScheduler))
+        var seq = 0L
+        val mockGateway = gateway(events) { seq }
+        val client = ProviderModelsClient(mockGateway, StandardTestDispatcher(testScheduler))
+        events.tryEmit(ProviderGatewayEvent.Catalog("source", catalog.copy(refreshing = true), ++seq))
+        runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()
-        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = 1L))
+        events.tryEmit(ProviderGatewayEvent.Work(working = false, available = false, sequence = ++seq))
         runCurrent()
         assertTrue(selection.await() is Result.Failure)
-        coVerify(exactly = 0) { assertNotNull(commands.setDefault(any())) }
+        coVerify(exactly = 0) { assertNotNull(mockGateway.execute(any(), any(), any())) }
     }
 }

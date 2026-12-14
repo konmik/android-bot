@@ -12,6 +12,7 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
@@ -26,6 +27,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -87,7 +89,6 @@ class ProviderGateway(
     private val deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
     private val host: ProviderHostGateway,
-    private val idleTimeout: ProviderIdleTimeout,
     private val sessions: ProjectChats,
     private val projectLock: ProjectLock,
     private val visibility: AppVisibility,
@@ -112,7 +113,7 @@ class ProviderGateway(
             .distinctUntilChanged()
             .mapLatest { candidate ->
                 if (candidate != null) {
-                    idleTimeout.await()
+                    delay(15.minutes)
                     currentCoroutineContext().ensureActive()
                     val released = synchronized(lock) {
                         if (idleConnection(control.value, visibility.state.value) != candidate) return@synchronized null

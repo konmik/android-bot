@@ -124,10 +124,6 @@ class ProviderLoginCancellationTest {
         val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
-            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
-                awaitCancellation()
-                Unit
-            } },
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {

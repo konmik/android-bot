@@ -8,7 +8,6 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
-import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.encodeProviderCommand
 import com.zoffl.mybot.result.assertFailure
@@ -17,8 +16,6 @@ import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
-import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
@@ -80,15 +77,19 @@ class ProviderProtocolFailureTest {
     fun malformedCatalogEventsStopRefreshingWithoutDiscardingTheLastCatalog() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val previous = ProviderCatalog(models = listOf(AvailableModel("test", "model", "Model")), refreshing = true)
-            transport.catalogs.publish(previous)
+            val initial = async { transport.execute() }
+            transport.reply(transport.commands.receive(), success = true, data = appJson.encodeToJsonElement(previous))
+            initial.await().assertSuccess()
+            runCurrent()
             val loading = async { transport.execute() }
             transport.commands.receive()
             transport.events.send("""{"type":"catalog","data":"invalid catalog"}""")
             loading.await().assertFailure()
             runCurrent()
-            assertEquals(previous.models, transport.catalogs.state.value.catalog?.models)
-            assertEquals(false, transport.catalogs.state.value.catalog?.refreshing)
-            assertTrue(transport.catalogs.state.value.catalog?.refreshError?.isNotBlank() == true)
+            val catalog = (transport.client.state.value as Readiness.Partial<ProviderSetupState>).state.catalog
+            assertEquals(previous.models, catalog?.models)
+            assertEquals(false, catalog?.refreshing)
+            assertTrue(catalog?.refreshError?.isNotBlank() == true)
             assertEquals(1, transport.closures)
         }
     }
@@ -158,8 +159,12 @@ class ProviderProtocolFailureTest {
     fun closingWhileResolvingContextPreventsTheLateContextFromOpeningATransport() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val context = CompletableDeferred<ProviderContext>()
+            val first = async { transport.execute() }
+            transport.reply(transport.commands.receive(), success = true)
+            first.await().assertSuccess()
+            runCurrent()
+            transport.connections = 0
             coEvery { transport.sessions.providerContext() } coAnswers { Result.Success(context.await()) }
-            transport.catalogs.publish(ProviderCatalog())
             val loading = async { transport.execute() }
             runCurrent()
             assertTrue(transport.working())
@@ -207,7 +212,6 @@ class ProviderProtocolFailureTest {
 
     private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
         val deviceControl = testDeviceControl(dispatcher)
-        val catalogs = ProviderCatalogRepository()
         val events = Channel<String>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
         var readerFailure: IOException? = null
@@ -247,12 +251,11 @@ class ProviderProtocolFailureTest {
                     Result.Success(worker)
                 }
             },
-            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { awaitCancellation() } },
             sessions,
             ProjectLock(),
             AppVisibility(),
         )
-        val client = ProviderModelsClient(catalogs, gateway, ProviderCatalogCommands(gateway, catalogs), dispatcher)
+        val client = ProviderModelsClient(gateway, dispatcher)
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working

@@ -6,8 +6,6 @@ import io.mockk.every
 
 import kotlinx.coroutines.flow.receiveAsFlow
 
-import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
-
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 
@@ -59,8 +57,6 @@ import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.AppVisibility
-import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
-import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -105,9 +101,8 @@ class ProviderInitializationTest {
     }
 
     @Test
-    fun cachedCatalogueIsPublishedInitiallyAndClosingRejectsLoadsBeforeProjectionRuns() = runTest {
+    fun closingRejectsLoadsBeforeProjectionRuns() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val catalogs = ProviderCatalogRepository().apply { publish(configured) }
         var connections = 0
         val gateway = ProviderGateway(
             testDeviceControl(dispatcher),
@@ -118,14 +113,13 @@ class ProviderInitializationTest {
                     Result.Failure("Gateway unavailable")
                 }
             },
-            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { awaitCancellation() } },
             mockk<ProjectChats> { coEvery { this@mockk.providerContext() } returns Result.Success(ProviderContext()) },
             ProjectLock(),
             AppVisibility(),
         )
-        val client = ProviderModelsClient(catalogs, gateway, ProviderCatalogCommands(gateway, catalogs), dispatcher)
+        val client = ProviderModelsClient(gateway, dispatcher)
         try {
-            assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)
+            assertEquals(Readiness.Loading, client.state.value)
             assertEquals(0, connections)
             client.close()
             assertEquals("Provider settings are closed.", client.load().assertFailure())
@@ -591,33 +585,34 @@ class ProviderInitializationTest {
     @Test
     fun aCancelledIdleCallbackCannotCloseTheConnectionOwnedByANewerTimer() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val waits = Channel<CancellableContinuation<Unit>>(Channel.UNLIMITED)
-            val client = transport.client { suspendCancellableCoroutine { check(waits.trySend(it).isSuccess) } }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                val obsolete = waits.receive()
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
                 val refreshing = backgroundScope.async { client.refresh().assertSuccess() }
                 val command = transport.command()
                 transport.respond(command, configured)
                 refreshing.await()
-                val current = waits.receive()
-                obsolete.resume(Unit)
+                runCurrent()
+                advanceTimeBy(1)
                 runCurrent()
                 assertEquals(0, transport.closures.get())
-                current.resume(Unit)
+                advanceTimeBy(899_999)
                 runCurrent()
                 assertEquals(1, transport.closures.get())
                 assertEquals(configured, assertPartial(client).catalog)
-            } finally { client.close(); waits.close() }
+            } finally { client.close() }
         }
     }
 
     @Test
     fun cachedWorkCompletedBeforeIdleCollectionResetsTheDeadline() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val client = transport.client { delay(it) }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -645,7 +640,7 @@ class ProviderInitializationTest {
     @Test
     fun briefVisibilityChangesBeforeIdleCollectionResetTheDeadline() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val client = transport.client { delay(it) }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -668,7 +663,7 @@ class ProviderInitializationTest {
     @Test
     fun briefCatalogRefreshBeforeIdleCollectionResetsTheDeadline() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val client = transport.client { delay(it) }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -691,28 +686,24 @@ class ProviderInitializationTest {
     @Test
     fun anExpiredIdleCandidateCannotCloseAfterVisibilityChangesAtTheDeadline() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val waits = Channel<CancellableContinuation<Unit>>(Channel.UNLIMITED)
-            var showUiOnExpiry = true
-            lateinit var client: ProviderTestClient
-            client = transport.client {
-                suspendCancellableCoroutine { check(waits.trySend(it).isSuccess) }
-                if (showUiOnExpiry) client.setUiVisible(true)
-            }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                val expired = waits.receive()
-                expired.resume(Unit)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                client.setUiVisible(true)
+                advanceTimeBy(1)
                 runCurrent()
                 assertEquals(0, transport.closures.get())
-                showUiOnExpiry = false
                 client.setUiVisible(false)
                 runCurrent()
-                waits.receive().resume(Unit)
+                advanceTimeBy(900_000)
                 runCurrent()
                 assertEquals(1, transport.closures.get())
-            } finally { client.close(); waits.close() }
+            } finally { client.close() }
         }
     }
 
@@ -742,10 +733,6 @@ class ProviderInitializationTest {
             var contextWaiter: CompletableDeferred<ProviderContext>? = null
             val client = transport.client(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(contextWaiter?.await() ?: ProviderContext())
-            } }, waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
-                val it = firstArg<Long>()
-                delay(it)
-                Unit
             } })
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
@@ -767,7 +754,7 @@ class ProviderInitializationTest {
     @Test
     fun anIdleConnectionClosesExactlyAfterFifteenVirtualMinutes() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val client = transport.client { delay(it) }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -787,14 +774,13 @@ class ProviderInitializationTest {
     @Test
     fun creatingAndClosingAWorkerDoesNotOpenATransportOrStartAnIdleWait() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            var waits = 0
-            val client = transport.client { waits++; awaitCancellation() }
+            val client = transport.client()
             runCurrent()
             client.setUiVisible(true)
             client.setUiVisible(false)
+            advanceTimeBy(900_000)
             runCurrent()
             assertEquals(0, transport.connections.get())
-            assertEquals(0, waits)
             client.close()
             runCurrent()
             assertEquals(Readiness.NotSetUp, client.state.value)
@@ -805,22 +791,19 @@ class ProviderInitializationTest {
     @Test
     fun closingTheWorkerCancelsItsCurrentIdleWaitAndReleasesTheTransportOnce() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val started = CompletableDeferred<Unit>()
-            val cancelled = CompletableDeferred<Unit>()
-            val client = transport.client {
-                started.complete(Unit)
-                try { awaitCancellation() } finally { cancelled.complete(Unit) }
-            }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 initial.await()
-                started.await()
+                runCurrent()
+                advanceTimeBy(100_000)
                 client.close()
                 runCurrent()
-                assertTrue(cancelled.isCompleted)
                 assertEquals(1, transport.closures.get())
                 assertEquals(Readiness.NotSetUp, client.state.value)
+                advanceTimeBy(900_000)
+                runCurrent()
             } finally { client.close() }
             assertEquals(1, transport.closures.get())
         }
@@ -862,7 +845,7 @@ class ProviderInitializationTest {
     @Test
     fun repeatedHiddenVisibilityNotificationsDoNotExtendTheIdleDeadline() = runTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
-            val client = transport.client { delay(it) }
+            val client = transport.client()
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
@@ -893,12 +876,7 @@ class ProviderInitializationTest {
             context: suspend () -> Result<ProviderContext, String> = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
                 Result.Success(ProviderContext())
             } },
-            waitForIdle: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
-                awaitCancellation()
-                Unit
-            } },
         ) = ProviderTestClient(context,
-            waitForIdle,
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
             host = mockk<ProviderHostGateway> {

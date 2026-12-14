@@ -26,10 +26,15 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
@@ -54,6 +59,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProviderModelsClientTest {
     private fun assertPartial(client: ProviderTestClient): ProviderSetupState = when (val current = client.state.value) {
         is Readiness.Partial -> current.state
@@ -67,158 +73,165 @@ class ProviderModelsClientTest {
     }
 
     @Test
-    fun idleSettingsCloseAndOnlyNewQueriesReconnectWithTheirCachedCatalog() = runBlocking {
+    fun idleSettingsCloseAndOnlyNewQueriesReconnectWithTheirCachedCatalog() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         Transport().use { first -> Transport().use { second ->
-            val timer = IdleTimer()
             var connections = 0
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
-            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
-            deviceControl = testDeviceControl(),
-            ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>();
-                connections++
-                if (connections == 1) first.connection(this@mockk, owner) else second.connection(this@mockk, owner)
-
-                }
-            })
+                deviceControl = testDeviceControl(),
+                ioDispatcher = dispatcher,
+                host = mockk<ProviderHostGateway> {
+                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                        val owner = thirdArg<String>()
+                        connections++
+                        if (connections == 1) first.connection(this@mockk, owner) else second.connection(this@mockk, owner)
+                    }
+                })
             val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
             try {
                 assertEquals(Readiness.Loading, client.state.value)
-                val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
+                val initial = backgroundScope.async { client.load().assertSuccess() }
                 first.respond(first.command(), catalog)
-                withTimeout(5_000) { initial.await() }
-                val deadline = timer.next()
-                assertEquals(900_000L, deadline.duration)
-                deadline.expire.complete(Unit)
-                withTimeout(5_000) { first.closed.await() }
+                initial.await()
+                runCurrent()
+                advanceTimeBy(900_000)
+                runCurrent()
+                first.closed.await()
                 assertEquals(catalog, assertPartial(client).catalog)
                 assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, connections)
                 assertTrue(second.commands.isEmpty())
-                val next = async(Dispatchers.IO) { client.query(ProviderQuery()).assertSuccess() }
+                val next = backgroundScope.async { client.query(ProviderQuery()).assertSuccess() }
                 val command = second.command()
                 assertEquals(catalog, assertPartial(client).catalog)
                 second.respond(command, catalog)
-                assertEquals(catalog, withTimeout(5_000) { next.await() })
+                assertEquals(catalog, next.await())
                 assertEquals(2, connections)
             } finally { client.close() }
         } }
     }
 
     @Test
-    fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runBlocking {
+    fun reopeningAndNewWorkCancelOldDeadlinesAndStartFreshOnes() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         Transport().use { transport ->
-            val timer = IdleTimer()
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
-            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
-            deviceControl = testDeviceControl(),
-            ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
-                }
-            })
+                deviceControl = testDeviceControl(),
+                ioDispatcher = dispatcher,
+                host = mockk<ProviderHostGateway> {
+                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                        val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
+                    }
+                })
             try {
                 client.setUiVisible(true)
-                val initial = async(Dispatchers.IO) { client.load().assertSuccess() }
+                val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog())
-                withTimeout(5_000) { initial.await() }
-                assertTrue(timer.deadlines.isEmpty())
-                client.setUiVisible(false)
-                val first = timer.next()
-                client.setUiVisible(true)
-                withTimeout(5_000) { first.finished.await() }
-                client.setUiVisible(false)
-                val second = timer.next()
-                first.expire.complete(Unit)
+                initial.await()
+                runCurrent()
+                advanceTimeBy(900_000)
+                runCurrent()
                 assertFalse(transport.closed.isCompleted)
-                val request = async(start = CoroutineStart.UNDISPATCHED) { client.query(ProviderQuery()).assertSuccess() }
-                withTimeout(5_000) { client.state.first { it is Readiness.Partial && it.state.working } }
+                client.setUiVisible(false)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                client.setUiVisible(true)
+                runCurrent()
+                advanceTimeBy(100_000)
+                runCurrent()
+                assertFalse(transport.closed.isCompleted)
+                client.setUiVisible(false)
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                val request = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { client.query(ProviderQuery()).assertSuccess() }
+                client.state.first { it is Readiness.Partial && it.state.working }
                 assertTrue(assertPartial(client).working)
                 val command = transport.command()
-                withTimeout(5_000) { second.finished.await() }
-                second.expire.complete(Unit)
+                advanceTimeBy(100_000)
+                runCurrent()
                 assertFalse(transport.closed.isCompleted)
                 transport.respond(command, ProviderCatalog())
-                withTimeout(5_000) { request.await() }
-                val fresh = timer.next()
-                fresh.expire.complete(Unit)
-                withTimeout(5_000) { transport.closed.await() }
+                request.await()
+                runCurrent()
+                advanceTimeBy(899_999)
+                runCurrent()
+                assertFalse(transport.closed.isCompleted)
+                advanceTimeBy(1)
+                runCurrent()
+                transport.closed.await()
             } finally { client.close() }
         }
     }
 
     @Test
-    fun authenticationContinuesWhenItsBrowserClosesTheUi() = runBlocking {
+    fun authenticationContinuesWhenItsBrowserClosesTheUi() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         Transport().use { transport ->
-            val timer = IdleTimer()
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
-            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
-            deviceControl = testDeviceControl(),
-            ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
-                }
-            })
+                deviceControl = testDeviceControl(),
+                ioDispatcher = dispatcher,
+                host = mockk<ProviderHostGateway> {
+                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                        val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
+                    }
+                })
             try {
                 client.setUiVisible(true)
-                val login = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
+                val login = backgroundScope.async { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
-                withTimeout(5_000) { client.authentication.state.first { it.running } }
+                client.authentication.state.first { it.running }
                 assertTrue(client.authentication.state.value.running)
                 assertEquals(Readiness.Loading, client.state.value)
-                assertTrue(timer.deadlines.isEmpty())
+                advanceTimeBy(599_000)
+                runCurrent()
+                assertFalse(transport.closed.isCompleted)
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
-                withTimeout(5_000) { login.await() }
-                withTimeout(5_000) { client.state.first { it is Readiness.Partial && !it.state.working } }
+                login.await()
+                client.state.first { it is Readiness.Partial && !it.state.working }
                 assertFalse(assertPartial(client).working)
-                timer.next().expire.complete(Unit)
-                withTimeout(5_000) { transport.closed.await() }
+                advanceTimeBy(900_000)
+                runCurrent()
+                transport.closed.await()
             } finally { client.close() }
         }
     }
 
     @Test
-    fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runBlocking {
+    fun backgroundCatalogRefreshKeepsClosedSettingsWorkingUntilItsFinalEvent() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         Transport().use { transport ->
-            val timer = IdleTimer()
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
-            waitForIdle = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers { timer.wait(firstArg()) } },
-            deviceControl = testDeviceControl(),
-            ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                    val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
-                }
-            })
+                deviceControl = testDeviceControl(),
+                ioDispatcher = dispatcher,
+                host = mockk<ProviderHostGateway> {
+                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                        val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
+                    }
+                })
             try {
-                val refresh = async(Dispatchers.IO) { client.refresh().assertSuccess() }
+                val refresh = backgroundScope.async { client.refresh().assertSuccess() }
                 transport.respond(transport.command(), ProviderCatalog(refreshing = true))
-                withTimeout(5_000) { refresh.await() }
+                refresh.await()
                 assertTrue(assertPartial(client).working)
-                while (true) {
-                    val deadline = timer.deadlines.poll() ?: break
-                    deadline.expire.complete(Unit)
-                    withTimeout(5_000) { deadline.finished.await() }
-                }
+                advanceTimeBy(900_000)
+                runCurrent()
                 assertFalse(transport.closed.isCompleted)
                 transport.event(buildJsonObject {
                     put("type", "catalog")
                     put("data", appJson.encodeToJsonElement(ProviderCatalog()))
                 })
-                withTimeout(5_000) { client.state.first { current ->
+                client.state.first { current ->
                     when (current) {
                         is Readiness.Ready -> !current.state.working
                         is Readiness.Partial -> !current.state.working
                         Readiness.Loading -> false
                         Readiness.NotSetUp -> true
                     }
-                } }
+                }
                 assertEquals(ProviderCatalog(), assertPartial(client).catalog)
                 assertFalse(transport.closed.isCompleted)
             } finally { client.close() }
@@ -742,27 +755,6 @@ class ProviderModelsClientTest {
                 transport.respond(next, ProviderCatalog())
                 withTimeout(5_000) { query.await() }
             } finally { client.close() }
-        }
-    }
-
-    private class IdleTimer {
-        class Deadline(val duration: Long) {
-            val expire = CompletableDeferred<Unit>()
-            val finished = CompletableDeferred<Unit>()
-        }
-
-        val deadlines = LinkedBlockingQueue<Deadline>()
-
-        suspend fun wait(duration: Long) {
-            val deadline = Deadline(duration)
-            deadlines.add(deadline)
-            try {
-                deadline.expire.await()
-            } finally { deadline.finished.complete(Unit) }
-        }
-
-        suspend fun next(): Deadline = withContext(Dispatchers.IO) {
-            checkNotNull(deadlines.poll(5, TimeUnit.SECONDS)) { "No idle deadline received." }
         }
     }
 
