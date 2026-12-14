@@ -1,13 +1,14 @@
 package com.zoffl.mybot.ui.settings
 
-import io.mockk.mockk
-import io.mockk.every
-import io.mockk.coEvery
-
-import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -18,7 +19,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -90,44 +90,37 @@ class ProviderAuthFailureTest {
     }
 
     @Test
-    fun browserFailuresRemainVisibleWhileTheAuthenticationPromptIsAvailable() = test { store ->
+    fun browserFailuresReturnTheirErrorWithoutEndingAuthentication() = test { store ->
         val interaction = InteractionScenario()
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         interaction.browser = { Result.Failure("No browser installed") }
-        model.openBrowser("https://example.test/sign-in")
-        assertEquals("No browser installed", model.state.value.linkError)
+        assertEquals("No browser installed", model.openBrowser("https://example.test/sign-in").assertFailure())
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
-        model.openBrowser("https://example.test/sign-in")
-        assertEquals("Could not open the browser.", model.state.value.linkError)
+        assertEquals("Could not open the browser.", model.openBrowser("https://example.test/sign-in").assertFailure())
         assertFalse(model.state.value.finished)
     }
 
     @Test
-    fun clipboardFailureDoesNotClaimThatTheCodeWasCopied() = test { store ->
+    fun clipboardFailureReturnsTheGatewayError() = test { store ->
         val interaction = InteractionScenario()
         interaction.clipboard = { Result.Failure("Clipboard unavailable") }
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
-        model.copyCode("ABCD")
-        runCurrent()
-        assertEquals("Clipboard unavailable", model.state.value.linkError)
-        assertNull(model.state.value.copyStatus)
+        assertEquals("Clipboard unavailable", model.copy("ABCD").assertFailure())
     }
 
     @Test
-    fun copyingTheUrlReportsTheValueThatWasWrittenToTheClipboard() = test { store ->
+    fun copyingTheUrlWritesTheValueToTheClipboard() = test { store ->
         var copied: String? = null
         val interaction = InteractionScenario()
         interaction.clipboard = { copied = it; Result.Success(Unit) }
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
-        model.copyUrl("https://example.test/sign-in")
-        runCurrent()
+        model.copy("https://example.test/sign-in").assertSuccess()
         assertEquals("https://example.test/sign-in", copied)
-        assertEquals("URL copied to clipboard", model.state.value.copyStatus)
     }
 }

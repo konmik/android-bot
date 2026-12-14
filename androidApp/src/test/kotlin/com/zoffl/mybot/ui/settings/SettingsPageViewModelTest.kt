@@ -147,31 +147,16 @@ class SettingsPageViewModelTest {
     }
 
     @Test
-    fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = test { store ->
+    fun anAuthenticationPromptOnlyAcceptsResponsesForItsOwnId() = test { store ->
         val session = ProviderScenario()
         val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         session.auth.value = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key")); runCurrent()
-        model.editResponse("private-response")
         session.auth.value = ProviderAuthState(prompt = AuthPrompt("second", "input", "Code")); runCurrent()
-        model.respond(); runCurrent()
-        assertEquals(listOf("second" to ""), session.responses)
-        runCurrent(); assertEquals("", model.state.value.response)
-    }
-
-    @Test
-    fun anOldClipboardCompletionCannotMarkTheCurrentAuthenticationCodeAsCopied() = test { store ->
-        val interaction = InteractionScenario()
-        val session = ProviderScenario()
-        val completion = CompletableDeferred<Unit>()
-        interaction.copyAction = { completion.await() }
-        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "test", "oauth")
-        store.put("auth", model); model.signIn(); runCurrent()
-        session.auth.value = ProviderAuthState(url = "https://first.example", userCode = "first"); runCurrent()
-        model.copyCode("first"); runCurrent()
-        session.auth.value = ProviderAuthState(url = "https://second.example", userCode = "second"); runCurrent()
-        completion.complete(Unit); runCurrent()
-        assertNull(model.state.value.copyStatus)
+        model.respond("first", "private-response")
+        assertTrue(session.responses.isEmpty())
+        model.respond("second", "code-value"); runCurrent()
+        assertEquals(listOf("second" to "code-value"), session.responses)
     }
 
     @Test
@@ -201,19 +186,5 @@ class SettingsPageViewModelTest {
         assertEquals(0, logins)
         assertEquals("Sign-in was interrupted. Go back and try again.", model.state.value.error)
         assertFalse(model.state.value.finished)
-    }
-
-    @Test
-    fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = test { store ->
-        val interaction = InteractionScenario()
-        val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "test", "oauth")
-        store.put("auth", model); model.signIn(); runCurrent()
-        val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
-        session.auth.value = first; runCurrent()
-        session.auth.value = first.copy(message = "Waiting"); runCurrent()
-        assertEquals(listOf("https://first.example"), interaction.opened)
-        session.auth.value = first.copy(url = "https://second.example"); runCurrent()
-        assertEquals(listOf("https://first.example", "https://second.example"), interaction.opened)
     }
 }

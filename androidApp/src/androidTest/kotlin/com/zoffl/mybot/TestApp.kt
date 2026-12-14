@@ -77,6 +77,12 @@ import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchConfiguration
@@ -91,6 +97,7 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -291,13 +298,26 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
     private val authState = MutableStateFlow(ProviderAuthState())
     val authMock = mockk<ProviderAuthentication> {
         every { state } returns authState
-        coEvery { signIn(any(), any(), any()) } coAnswers {
-            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg())
+        coEvery { signIn(any(), any(), any(), any()) } coAnswers {
+            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg(), arg(3))
+        }
+        coEvery { previewPrompt(any(), any()) } coAnswers {
+            this@ProviderScenario.previewPrompt(firstArg(), secondArg())
         }
         every { respond(any(), any()) } answers {
             val result = dependencies.actions.respond(firstArg(), secondArg())
             if (result is Result.Failure) authState.value = authState.value.copy(error = result.error)
             result
+        }
+        every { choose(any(), any()) } answers {
+            val promptId = firstArg<String>()
+            val optionId = secondArg<String>()
+            val prompt = authState.value.prompt
+            if (prompt != null && prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
+                val result = dependencies.actions.respond(promptId, optionId)
+                if (result is Result.Failure) authState.value = authState.value.copy(error = result.error)
+                result
+            } else Result.Success(Unit)
         }
     }
     private var working = false
@@ -378,9 +398,41 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         Result.Success(current.copy(connectedDraftId = current.connectedDraftId?.takeUnless { it == draftId }))
     }.map { Unit }
 
-    private suspend fun signIn(provider: String, method: String, draftId: String? = null): Result<Unit, String> = coroutineScope {
+    private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
+        val previewId = UUID.randomUUID().toString()
+        val prompt = async(start = CoroutineStart.UNDISPATCHED) {
+            authState.mapNotNull { auth -> if (auth.running) auth.prompt else null }.first()
+        }
+        val attempt = async { signIn(provider, method, previewId, null) }
+        val prepared = try {
+            select {
+                prompt.onAwait { Result.Success(it) }
+                attempt.onAwait { it.map { null } }
+            }
+        } finally {
+            prompt.cancel()
+            withContext(NonCancellable) {
+                attempt.cancelAndJoin()
+                discardProvider(previewId)
+            }
+        }
+        prepared
+    }
+
+    private suspend fun signIn(provider: String, method: String, draftId: String? = null, prepared: PreparedAuthAnswer? = null): Result<Unit, String> = coroutineScope {
+        var pendingPrepared = prepared
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
+                val incoming = current.prompt
+                val expected = pendingPrepared
+                if (incoming != null && expected != null) {
+                    pendingPrepared = null
+                    if (expected.prompt.copy(id = incoming.id) == incoming) {
+                        val result = dependencies.actions.respond(incoming.id, expected.answer)
+                        authState.value = current.copy(running = true, prompt = null, error = (result as? Result.Failure)?.error)
+                        return@collectLatest
+                    }
+                }
                 authState.value = current.copy(running = true)
             }
         }

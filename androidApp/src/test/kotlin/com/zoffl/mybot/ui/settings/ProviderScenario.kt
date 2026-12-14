@@ -1,10 +1,12 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
@@ -57,7 +59,7 @@ class ProviderScenario {
 
     val authentication = mockk<ProviderAuthentication> {
         every { this@mockk.state } returns auth
-        coEvery { signIn(any(), any(), any()) } coAnswers {
+        coEvery { signIn(any(), any(), any(), any()) } coAnswers {
             val provider = firstArg<String>()
             val method = secondArg<String>()
             try {
@@ -66,12 +68,26 @@ class ProviderScenario {
                 auth.value = ProviderAuthState()
             }
         }
+        coEvery { previewPrompt(any(), any()) } returns Result.Success(null)
         every { respond(any(), any()) } answers {
             val promptId = firstArg<String>()
             val answer = secondArg<String>()
             val current = auth.value
             if (current.prompt?.id == promptId && current.submission == null) {
                 responses.add(promptId to answer)
+                auth.value = current.copy(submission = "submitted")
+            }
+            Result.Success(Unit)
+        }
+        every { choose(any(), any()) } answers {
+            val promptId = firstArg<String>()
+            val optionId = secondArg<String>()
+            val current = auth.value
+            val prompt = current.prompt
+            if (prompt != null && prompt.id == promptId && prompt.type == "select" &&
+                prompt.options.any { it.id == optionId } && current.submission == null
+            ) {
+                responses.add(promptId to optionId)
                 auth.value = current.copy(submission = "submitted")
             }
             Result.Success(Unit)

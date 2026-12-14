@@ -37,7 +37,6 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
-import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorPhase
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
@@ -77,7 +76,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun providerEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
-        val source = MutableStateFlow(ProviderEditorUiState(phase = ProviderEditorPhase.Editing))
+        val source = MutableStateFlow(ProviderEditorUiState(loading = false))
         val model = mockk<ProviderEditorViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderEditorScreen(ProviderRoute.Editor("test"), {}, {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)
