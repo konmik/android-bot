@@ -24,7 +24,7 @@ import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -39,7 +39,6 @@ import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
-import com.zoffl.mybot.stateful.projects.RetainedChatDraft
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
@@ -69,7 +68,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.updateAndGet
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
     every { this@mockk.state } returns state
@@ -177,7 +175,7 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
     projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
     openingProjects: ProjectChats? = null): ChatViewModel {
-    coEvery { actions.importImage(any()) } coAnswers { importAttachment(firstArg()) }
+    val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
     val directory = cwd ?: "/workspace"
     val projectFolder = directory.takeIf { it != "/workspace" }?.removePrefix("/projects/")
     val conversation = chat.map { mockConversation(it, actions) }
@@ -187,22 +185,12 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     }
     coEvery { projects.select(projectFolder) } returns chat.map { directory }
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, openingProjects ?: projects, mockk<DictationSessions> { every { create() } returns dictation }, mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
-        projectStore)
+    return ChatViewModel(saved, openingProjects ?: projects, mockk<DictationSessions> { every { create() } returns dictation },
+        mockk<AndroidMicrophonePermission> { every { granted() } answers { hasMicrophonePermission() } }, cameraCaptures,
+        projectStore, images, ProjectLock())
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {
-    val retainedDraft = MutableStateFlow<RetainedChatDraft?>(null)
     every { actions.state } returns state
-    every { actions.restoreDraft(any()) } answers {
-        val savedDraft = firstArg<ChatPrompt>()
-        checkNotNull(retainedDraft.updateAndGet { it ?: RetainedChatDraft(savedDraft, 0) })
-    }
-    every { actions.retainDraft(any()) } answers {
-        val prompt = firstArg<ChatPrompt>()
-        retainedDraft.updateAndGet {
-            if (it?.prompt == prompt) it else RetainedChatDraft(prompt, (it?.revision ?: 0) + 1)
-        }
-    }
     return actions
 }

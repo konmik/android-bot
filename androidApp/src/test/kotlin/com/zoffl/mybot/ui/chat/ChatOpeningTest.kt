@@ -7,6 +7,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.util.Result
@@ -69,7 +70,7 @@ class ChatOpeningTest {
             }
         }, mockk(relaxed = true), mockk(relaxed = true), mockk {
             coEvery { readInstructions(any()) } returns Result.Success(null)
-        })
+        }, mockk(relaxed = true), ProjectLock())
     }
 
     @Test fun directoryRemainsFixedWhileOpeningAndAfterLaunchArgumentsChange() = runTest {

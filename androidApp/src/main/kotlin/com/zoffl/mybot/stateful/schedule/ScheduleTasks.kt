@@ -2,7 +2,6 @@ package com.zoffl.mybot.stateful.schedule
 
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.util.writeAtomically
 import com.zoffl.mybot.util.handleFailure
@@ -65,7 +64,6 @@ class ScheduleTasks(
     private val alarms: AndroidScheduleAlarms,
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
-    private val projects: ProjectChats,
     private val conversations: ProjectSessionRegistry,
     private val projectLock: ProjectLock,
 ) {
@@ -259,46 +257,34 @@ class ScheduleTasks(
 
     suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> {
         return when (val action = task.action) {
-        is TaskAction.Pi -> {
-            currentCoroutineContext().ensureActive()
-            val location = projects.forDirectory(canonicalDirectory(task.cwd)).getOrElse { return Result.Failure(it) }
-            recordConversation(task, location.id).getOrElse { return Result.Failure(it) }
-            conversations.activate().getOrElse { return Result.Failure(it) }
-            val conversation = conversations.resolve(location).getOrElse { return Result.Failure(it) }
-            currentCoroutineContext().ensureActive()
-            requireActive(task).getOrElse { return Result.Failure(it) }
-            val run = task.lastRun ?: return Result.Failure("The scheduled run is unavailable.")
-            val output = conversation.runScheduled(run.id, action.prompt).getOrElse { return Result.Failure(it) }
-            Result.Success("completed" to output?.takeLast(16384))
-        }
-        is TaskAction.Shell -> {
-            val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
-            try {
-                shell(task, action.command)
-            } finally {
-                projectLock.releaseProjectChange(reservation)
+            is TaskAction.Pi -> Result.Failure("Scheduled prompts run in ScheduleService.")
+            is TaskAction.Shell -> {
+                val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
+                try {
+                    shell(task, action.command)
+                } finally {
+                    projectLock.releaseProjectChange(reservation)
+                }
+            }
+            is TaskAction.AndroidIntent -> {
+                validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
+                currentCoroutineContext().ensureActive()
+                requireActive(task).getOrElse { return Result.Failure(it) }
+                deviceControl.scheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
+                Result.Success("dispatched" to null)
             }
         }
-        is TaskAction.AndroidIntent -> {
-            validateScheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            currentCoroutineContext().ensureActive()
-            requireActive(task).getOrElse { return Result.Failure(it) }
-            deviceControl.scheduledIntent(action.intent).getOrElse { return Result.Failure(it.message) }
-            Result.Success("dispatched" to null)
-        }
-    }
-
     }
 
     @Synchronized
-    private fun requireActive(task: ScheduledTask): Result<ScheduledTask, String> {
+    fun requireActive(task: ScheduledTask): Result<ScheduledTask, String> {
         val identity = task.runningIdentity ?: throw CancellationException("The task was cancelled.")
         val current = tasks[identity.taskId]?.takeIf { it.runningIdentity == identity } ?: throw CancellationException("The task was cancelled.")
         return Result.Success(current)
     }
 
     @Synchronized
-    private fun recordConversation(task: ScheduledTask, sessionId: String): Result<Unit, String> {
+    fun recordConversation(task: ScheduledTask, sessionId: String): Result<Unit, String> {
         val current = requireActive(task).getOrElse { return Result.Failure(it) }
         val run = current.lastRun ?: return Result.Failure("The scheduled run is unavailable.")
         return save(tasks + (task.id to current.copy(lastRun = run.copy(sessionId = sessionId))))

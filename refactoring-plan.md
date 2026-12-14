@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 22 | Split | Project session | Move scheduled run execution to the schedule service, move image import directly to the chat media gateway, and move draft input state to the chat UI. | Project session mixes unrelated concerns and keeps several extra mutable maps alongside its state. |
 | 23 | Join | Conversation session and project session chat state | Consolidate duplicated chat state, pending prompts, and control tracking into one stateful chat session. | Two stacked stateful classes duplicate pending prompts, rejections, control waits, and sync barriers. |
 | 24 | Split | Schedule tasks | Split task file storage into a gateway, wire command handling into the device command router service, and task execution into the schedule service, leaving schedule state in the stateful component. | One large stateful class mixes file access, system checks, wire parsing, execution, and five extra mutable fields. |
 | 25 | Split | Stored web search | Split search file storage into a search settings gateway, keeping published search state in the stateful component. | Stateful components should not do direct file access or file locking. |

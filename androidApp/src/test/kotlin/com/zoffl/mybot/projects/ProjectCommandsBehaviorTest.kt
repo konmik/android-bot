@@ -298,7 +298,7 @@ class ProjectCommandsBehaviorTest {
             coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val lock = ProjectLock()
-        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk(), lock)
+        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, lock)
         val projects: ProjectChats
         private val router: DeviceCommandRouter
         private val owner: String

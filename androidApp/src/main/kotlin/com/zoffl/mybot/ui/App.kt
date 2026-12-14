@@ -9,6 +9,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -60,6 +61,7 @@ fun App(
     val setupReady = setup.canOpenChat && model.canOpenChat()
     val backStack = rememberNavBackStack(navigationStateConfiguration,
         *listOfNotNull(Destination.Main(), initialDestination).toTypedArray())
+    val chatStateHolder = rememberSaveableStateHolder()
     SideEffect {
         if (!setupReady && backStack.any { it is Destination.Chat }) {
             backStack.clear()
@@ -113,7 +115,11 @@ fun App(
             entry<Destination.Chat>(clazzContentKey = { destination ->
                 destination.projectFolder?.let { "chat-$it" } ?: "chat"
             }) { destination ->
-                if (setupReady) ChatScreen(destination = destination, onBack = back)
+                if (setupReady) {
+                    chatStateHolder.SaveableStateProvider(destination.projectFolder?.let { "chat-$it" } ?: "chat") {
+                        ChatScreen(destination = destination, onBack = back)
+                    }
+                }
             }
             entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
                 NewProjectDialog(onCreated = { destination ->

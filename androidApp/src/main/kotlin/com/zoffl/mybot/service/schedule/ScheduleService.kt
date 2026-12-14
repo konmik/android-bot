@@ -51,7 +51,12 @@ class ScheduleReceiver(private val schedules: ScheduleTasks, private val install
     }
 }
 
-class ScheduleService(private val schedules: ScheduleTasks, private val setup: AndroidAdbSetup, private val ioDispatcher: CoroutineDispatcher) : Service() {
+class ScheduleService(
+    private val schedules: ScheduleTasks,
+    private val setup: AndroidAdbSetup,
+    private val promptRunner: ScheduledPromptRunner,
+    private val ioDispatcher: CoroutineDispatcher,
+) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var latestStartId = 0
     private val running = mutableSetOf<Job>()
@@ -84,8 +89,14 @@ class ScheduleService(private val schedules: ScheduleTasks, private val setup: A
                 try {
                     wake.acquire((task.timeoutSeconds + 15) * 1000)
                     val result = withTimeout(task.timeoutSeconds.seconds) {
-                        if (task.action is TaskAction.AndroidIntent) setup.awaitConnection().getOrElse { return@withTimeout Result.Failure(it) }
-                        schedules.execute(task)
+                        when (val action = task.action) {
+                            is TaskAction.Pi -> promptRunner.execute(task, action)
+                            is TaskAction.AndroidIntent -> {
+                                setup.awaitConnection().getOrElse { return@withTimeout Result.Failure(it) }
+                                schedules.execute(task)
+                            }
+                            is TaskAction.Shell -> schedules.execute(task)
+                        }
                     }
                     when (result) {
                         is Result.Success -> schedules.finish(task, result.value.first, result.value.second)

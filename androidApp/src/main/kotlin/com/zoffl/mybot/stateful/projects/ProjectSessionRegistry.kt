@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.projects
 
-import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -52,7 +51,6 @@ private fun withinDirectory(path: String, directory: String) = path == directory
 class ProjectSessionRegistry(
     private val conversations: ConversationSessionFactory,
     private val dispatcher: CoroutineDispatcher,
-    private val images: StoredChatImages,
     private val lock: ProjectLock,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
@@ -101,7 +99,7 @@ class ProjectSessionRegistry(
                 if (entries.value.values.any { it.state.value.id == location.id }) {
                     return@withLock Result.Failure("The conversation belongs to a different folder.")
                 }
-                val entry = ProjectSession(conversations, dispatcher, location, images)
+                val entry = ProjectSession(conversations, dispatcher, location)
                 entries.value = entries.value + (location.cwd to entry)
                 Result.Success(entry)
             }

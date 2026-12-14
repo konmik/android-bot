@@ -1,6 +1,7 @@
 package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 
 import android.util.AtomicFile
 
@@ -187,15 +188,16 @@ class ScheduleFailureBoundaryTest {
         var executions = 0
         var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
         private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
-        private val session = mockk<ProjectSession> {
-            coEvery { runScheduled(any(), "Read calendar") } coAnswers {
+        private val session = mockk<ProjectSession>()
+
+        fun schedules() = ScheduleTasks(app, launcher, alarms, control, dispatcher,
+            mockScheduledConversations(location, session), ProjectLock())
+        fun runner(schedules: ScheduleTasks) = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session))) {
+            coEvery { run(session, any(), "Read calendar") } coAnswers {
                 executions++
                 runPrompt()
             }
         }
-
-        fun schedules() = ScheduleTasks(app, launcher, alarms, control, dispatcher,
-            mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
         fun add(schedules: ScheduleTasks, requestId: String = "request") = schedules.command(requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
@@ -224,7 +226,7 @@ class ScheduleFailureBoundaryTest {
         Dispatchers.setMain(dispatcher)
         val fixture = Fixture(dispatcher)
         val schedules = fixture.schedules()
-        val controller = ServiceController.of(ScheduleService(schedules, setup, dispatcher), Intent())
+        val controller = ServiceController.of(ScheduleService(schedules, setup, fixture.runner(schedules), dispatcher), Intent())
         try {
             controller.create()
             action(fixture, schedules, controller.get())

@@ -65,6 +65,7 @@ import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
@@ -107,7 +108,20 @@ fun ChatScreen(
     destination: Destination.Chat = Destination.Chat(),
     model: ChatViewModel = koinViewModel(key = "chat-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
 ) {
+    var savedPrompt by rememberSaveable(destination.projectFolder) { mutableStateOf("") }
+    var savedAttachments by rememberSaveable(destination.projectFolder) { mutableStateOf(emptyList<String>()) }
+    remember(model) {
+        if (savedPrompt.isNotEmpty() || savedAttachments.isNotEmpty()) {
+            model.restoreSavedDraft(savedPrompt, savedAttachments.chunked(2).map { ChatImage(it[0], it[1]) })
+        }
+        Unit
+    }
     val state by model.state.collectAsState()
+    SideEffect {
+        val draft = state.composer.draft
+        savedPrompt = draft.text
+        savedAttachments = draft.attachments.flatMap { listOf(it.path, it.mimeType) }
+    }
     val context = state.context
     Box(Modifier.fillMaxSize()) {
         if (context.error != null) {

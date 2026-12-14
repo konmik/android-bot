@@ -16,6 +16,7 @@ import com.zoffl.mybot.gateway.runtime.SessionMessage
 import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.gateway.chat.ChatImage
@@ -95,7 +96,7 @@ class ProjectSessionTest {
                 session.steer(question).assertFailure()
                 session.loadOlder().assertFailure()
                 session.control(ChatControl.Clear).assertFailure()
-                session.runScheduled("queued", question.text).assertFailure()
+                fixture.runner.run(session, "queued", question.text).assertFailure()
                 assertTrue(fixture.commands.isEmpty())
             } finally {
                 session.releaseBackup()
@@ -147,73 +148,6 @@ class ProjectSessionTest {
     }
 
     @Test
-    fun anAcceptedPromptClearsOnlyItsOwnDraftAfterTheCallerLeaves() = runTest {
-        val empty = ChatPrompt("", emptyList())
-        val original = ChatPrompt("Send before Back", emptyList())
-        val newDraft = ChatPrompt("Newer draft", emptyList())
-        for (replacement in listOf(null, newDraft, original.copy())) {
-            val fixture = Fixture(testScheduler)
-            val session = fixture.session
-            try {
-                session.open().assertSuccess()
-                val draft = session.restoreDraft(original)
-                val sending = backgroundScope.async(start = CoroutineStart.LAZY) { session.sendDraft(draft) }
-                fixture.onCommandDispatched = { command ->
-                    if (command == "prompt") {
-                        if (replacement != null) {
-                            session.retainDraft(ChatPrompt("Editing the next draft", emptyList()))
-                            session.retainDraft(replacement)
-                        }
-                        sending.cancel()
-                    }
-                }
-
-                sending.start()
-                runCurrent()
-
-                assertTrue(sending.isCancelled)
-                assertEquals("Send before Back", fixture.requests.single { it.type == "prompt" }.message)
-                assertEquals(replacement ?: empty, session.restoreDraft(empty).prompt)
-                assertEquals(replacement ?: empty, session.state.value.draft?.prompt)
-            } finally {
-                session.retire().assertSuccess()
-            }
-        }
-    }
-
-    @Test
-    fun aConfirmedClearClearsOnlyItsOwnDraftAfterTheCallerLeaves() = runTest {
-        val empty = ChatPrompt("", emptyList())
-        for (replacement in listOf(null, ChatPrompt("Newer draft", emptyList()))) {
-            val fixture = Fixture(testScheduler).apply { holdClearReply = true }
-            val session = fixture.session
-            try {
-                session.open().assertSuccess()
-                val draft = session.restoreDraft(ChatPrompt("Clear before Back", emptyList()))
-                val clearing = backgroundScope.async(start = CoroutineStart.LAZY) { session.clearChatDraft(draft) }
-                fixture.onCommandDispatched = { command ->
-                    if (command == "clear") {
-                        replacement?.let(session::retainDraft)
-                        clearing.cancel()
-                    }
-                }
-
-                clearing.start()
-                runCurrent()
-                assertTrue(clearing.isCancelled)
-                assertEquals(1, fixture.commands.count { it == "clear" })
-                fixture.reply("clear")
-                runCurrent()
-
-                assertEquals(replacement ?: empty, session.restoreDraft(empty).prompt)
-                assertEquals(replacement ?: empty, session.state.value.draft?.prompt)
-            } finally {
-                session.retire().assertSuccess()
-            }
-        }
-    }
-
-    @Test
     fun aFailedHistoryRequestReleasesItsReservation() = runTest {
         val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
         val session = fixture.session
@@ -244,7 +178,7 @@ class ProjectSessionTest {
     fun suspendingAdmissionCancelsScheduledWorkAndAllowsAConversationAfterResume() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val scheduled = backgroundScope.async { session.runScheduled("scheduled", "Question") }
+        val scheduled = backgroundScope.async { fixture.runner.run(session, "scheduled", "Question") }
         try {
             runCurrent()
             assertFalse(session.reserveBackup())
@@ -269,14 +203,14 @@ class ProjectSessionTest {
     fun aScheduledTurnReportsWorkerFailureAndNeverSendsTheSameTurnAgain() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val run = backgroundScope.async { session.runScheduled("scheduled", "Question") }
+        val run = backgroundScope.async { fixture.runner.run(session, "scheduled", "Question") }
         try {
             runCurrent()
             assertFalse(run.isCompleted)
             val failure = "The worker stopped during the turn"
             fixture.fail(failure)
             assertEquals(failure, run.await().assertFailure())
-            assertEquals(failure, session.runScheduled("scheduled", "Must not replay").assertFailure())
+            assertEquals(failure, fixture.runner.run(session, "scheduled", "Must not replay").assertFailure())
             assertEquals(1, fixture.commands.count { it == "prompt" })
         } finally {
             run.cancelAndJoin()
@@ -288,7 +222,7 @@ class ProjectSessionTest {
     fun scheduledWorkAllowsSteerAndStopButRejectsConcurrentSendAndClear() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val scheduled = backgroundScope.async { session.runScheduled("job", "Scheduled question") }
+        val scheduled = backgroundScope.async { fixture.runner.run(session, "job", "Scheduled question") }
         try {
             runCurrent()
             assertEquals(1, session.state.value.scheduled)
@@ -319,7 +253,7 @@ class ProjectSessionTest {
         session.open().assertFailure()
         session.steer(ChatPrompt("Cannot steer", emptyList())).assertFailure()
         session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
-        session.runScheduled("deleting", "Cannot schedule").assertFailure()
+        fixture.runner.run(session, "deleting", "Cannot schedule").assertFailure()
 
         session.restore()
         session.open().assertSuccess()
@@ -328,9 +262,9 @@ class ProjectSessionTest {
 
         assertEquals(SessionAvailability.Retired, session.state.value.availability)
         session.open().assertFailure()
-        assertNull(session.retainDraft(ChatPrompt("Cannot send", emptyList())))
+        session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
         session.loadOlder().assertFailure()
-        session.runScheduled("retired", "Cannot schedule").assertFailure()
+        fixture.runner.run(session, "retired", "Cannot schedule").assertFailure()
     }
 
     @Test
@@ -487,17 +421,17 @@ class ProjectSessionTest {
         try {
             session.open().assertSuccess()
             runCurrent()
-            val scheduled = backgroundScope.async { session.runScheduled("job", "Scheduled") }
+            val scheduled = backgroundScope.async { fixture.runner.run(session, "job", "Scheduled") }
             runCurrent()
             assertEquals(listOf(DisplayPolicy.PhysicalAllowed, DisplayPolicy.VirtualOnly), fixture.policies)
-            assertEquals("The scheduled turn is already running.", session.runScheduled("job", "Duplicate").assertFailure())
+            assertEquals("The scheduled turn is already running.", fixture.runner.run(session, "job", "Duplicate").assertFailure())
             assertEquals("A scheduled turn is running.", session.loadOlder().assertFailure())
 
             val question = SessionMessage("user", listOf(SessionContent("text", text = "Scheduled")), id = "prompt")
             val answer = SessionMessage("assistant", listOf(SessionContent("text", text = "Result")), id = "answer")
             fixture.event(SessionEvent(type = "snapshot", data = fixture.idle.copy(messages = listOf(question, answer))))
             assertEquals("Result", scheduled.await().assertSuccess())
-            assertEquals("Result", session.runScheduled("job", "Never replay").assertSuccess())
+            assertEquals("Result", fixture.runner.run(session, "job", "Never replay").assertSuccess())
             assertEquals(1, fixture.commands.count { it == "prompt" })
             assertFalse(session.state.value.loaded)
         } finally {
@@ -576,7 +510,8 @@ class ProjectSessionTest {
                 closeResult
             }
         }
-        val session = ProjectSession(ConversationSessionFactory(host, device, dispatcher), dispatcher, SessionLocation("session", cwd, origin), mockk())
+        val session = ProjectSession(ConversationSessionFactory(host, device, dispatcher), dispatcher, SessionLocation("session", cwd, origin))
+        val runner = ScheduledPromptRunner(mockk(), mockk(), mockk())
 
         fun ready(data: SessionResponseData = idle) = event(SessionEvent(type = "snapshot", data = data))
 

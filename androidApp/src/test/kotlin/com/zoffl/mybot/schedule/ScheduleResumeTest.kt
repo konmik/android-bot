@@ -4,6 +4,7 @@ package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -72,17 +73,22 @@ class ScheduleResumeTest {
 
         init { File(root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(task))) }
 
+        private val location = SessionLocation("session", task.cwd, ConversationOrigin.OpenChat)
+        private val session = mockk<ProjectSession>()
+
         fun schedules(): ScheduleTasks {
             val launcher = mockk<LinuxProcesses>()
-            val location = SessionLocation("session", task.cwd, ConversationOrigin.OpenChat)
-            val session = mockk<ProjectSession> {
-                coEvery { runScheduled(any(), "Check calendar") } coAnswers {
-                    executions++
-                    Result.Success("checked")
-                }
-            }
             return ScheduleTasks(app, launcher, alarms, deviceControl, dispatcher,
-                mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
+                mockScheduledConversations(location, session), ProjectLock())
+        }
+
+        fun runner(schedules: ScheduleTasks): ScheduledPromptRunner = spyk(
+            ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session)),
+        ) {
+            coEvery { run(session, any(), "Check calendar") } coAnswers {
+                executions++
+                Result.Success("checked")
+            }
         }
     }
 
@@ -99,7 +105,7 @@ class ScheduleResumeTest {
         val job = Job()
         try {
             val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
-            val result = schedules.execute(claimed).assertSuccess()
+            val result = fixture.runner(schedules).execute(claimed, claimed.action as TaskAction.Pi).assertSuccess()
             schedules.finish(claimed, result.first, result.second).assertSuccess()
             assertEquals(1, fixture.executions)
             assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)

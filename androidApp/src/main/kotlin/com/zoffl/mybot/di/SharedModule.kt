@@ -36,6 +36,7 @@ import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 
 fun sharedModule() = module {
     includes(coroutineModule())
@@ -64,6 +65,7 @@ fun sharedModule() = module {
     singleOf(::ProjectBackup)
     singleOf(::AndroidScheduleAlarms)
     singleOf(::ScheduleTasks)
+    singleOf(::ScheduledPromptRunner)
     singleOf(::ProviderCatalogRepository)
     singleOf(::ProviderHostGateway)
     singleOf(::ProviderIdleTimeout)

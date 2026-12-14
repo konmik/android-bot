@@ -2,6 +2,7 @@ package com.zoffl.mybot.schedule
 
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -38,6 +39,7 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.TaskReference
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.TaskAction
 
 class ScheduleTimingTest {
     private class Fixture : Closeable {
@@ -56,14 +58,16 @@ class ScheduleTimingTest {
         }
         var executions = 0
         private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
-        private val session = mockk<ProjectSession> {
-            coEvery { runScheduled(any(), "Check calendar") } coAnswers {
+        private val session = mockk<ProjectSession>()
+        private val conversations = mockScheduledConversations(location, session)
+        val schedules = ScheduleTasks(app, linuxProcesses(app), alarms, testDeviceControl(), Dispatchers.IO,
+            conversations, ProjectLock())
+        private val runner = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), conversations)) {
+            coEvery { run(session, any(), "Check calendar") } coAnswers {
                 executions++
                 Result.Success("result-$executions")
             }
         }
-        val schedules = ScheduleTasks(app, linuxProcesses(app), alarms, testDeviceControl(), Dispatchers.IO,
-            mockScheduledProjects(location), mockScheduledConversations(location, session), ProjectLock())
         val job = Job()
 
         fun add(cron: Boolean = false): ScheduledTask {
@@ -84,7 +88,7 @@ class ScheduleTimingTest {
         fun claim(task: ScheduledTask) = schedules.claim(task.id, task.generation, requireNotNull(task.nextRunAt), job).assertSuccess()
 
         suspend fun complete(task: ScheduledTask) {
-            val result = schedules.execute(task).assertSuccess()
+            val result = runner.execute(task, task.action as TaskAction.Pi).assertSuccess()
             schedules.finish(task, result.first, result.second).assertSuccess()
         }
 

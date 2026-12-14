@@ -274,6 +274,6 @@ class ProjectSessionRegistryTest {
                 closeWorker(worker)
             }
         }
-        return ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk(), lock)
+        return ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, lock)
     }
 }
