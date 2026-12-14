@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 
 import io.mockk.coEvery
@@ -373,7 +374,7 @@ class DeviceAdbBackendContractTest {
         val connection = Connection()
         val apps = HiddenApps(connection.mock)
         val frames = ScreenshotFrames()
-        private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher), ScreenStatus(context), apps)
+        private val credentials = ScreenUnlockService(ScreenCredentials(ScreenCredentialStore(context, dispatcher)), ScreenStatus(context), apps)
         val backend = DeviceAdbBackend(context, credentials, frames, apps, leases)
 
         suspend fun open() { apps.launch(owner, policy, buildJsonObject {}).assertSuccess() }

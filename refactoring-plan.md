@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 17 | Split | Screen credentials | Split keystore encryption, file storage, and keyboard checks into a settings gateway, keeping credential status in the stateful component without callbacks. | Stateful components should not do raw keystore or file access, and components must not accept callbacks. |
 | 18 | Join | Screen unlock and Android device control | Move screen unlock orchestration out of settings gateways into Android device control. | It does no direct external access and currently forces a device gateway to depend upward on stateful screen credentials. |
 | 19 | Join | Folder session IDs, chat identity store, and project store | Combine project and session identity storage into one project storage gateway without blocking reads during creation. | Three small gateways split identity storage for the same project store, and one blocks on startup. |
 | 20 | Join | Create project, project manager, project repository, and project chats | Remove the single-method create wrapper and stateless project manager pass-through. | Neither owns state, and callers currently have to inject three overlapping project components. |

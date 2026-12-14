@@ -18,6 +18,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
@@ -35,6 +36,8 @@ class ScreenCredentialIoTest {
             every { packageName } returns "${app.packageName}.$name"
         }
 
+    private fun credentials() = ScreenCredentials(ScreenCredentialStore(context, Dispatchers.IO))
+
     @After
     fun clean() {
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${app.packageName}.$name.screen-credential") }
@@ -44,30 +47,31 @@ class ScreenCredentialIoTest {
     @Test
     fun aBlockedCredentialDirectoryFailsClosedAndExplicitSavingCanRecover() = runBlocking {
         directory.writeText("occupied")
-        val store = ScreenCredentials(context, Dispatchers.IO)
+        val store = credentials()
         val draft = ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())
         store.save(draft).assertFailure()
         assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
         assertTrue(draft.copyCharacters().all { it == '\u0000' })
-        var attempts = 0
-        store.useCredential { attempts++; Result.Success(Unit) }.assertFailure()
-        assertEquals(0, attempts)
+        store.reserveUnlock().assertFailure()
         assertEquals("occupied", directory.readText())
         assertTrue(directory.delete())
         assertTrue(directory.mkdirs())
         store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), store.state.value)
-        store.useCredential {
-            assertEquals("528194", it.secret.concatToString())
-            Result.Success(Unit)
-        }.assertSuccess()
+        val reserved = store.reserveUnlock().assertSuccess()
+        try {
+            reserved.use { assertEquals("528194", it.copyCharacters().concatToString()) }
+            store.confirmUnlock().assertSuccess()
+        } finally {
+            store.finishUnlock()
+        }
     }
 
     @Test
     fun aFailedRemovalDoesNotReportThatTheCredentialWasRemoved() = runBlocking {
         assertTrue(file.mkdirs())
         val obstruction = File(file, "occupied").apply { writeText("keep") }
-        val store = ScreenCredentials(context, Dispatchers.IO)
+        val store = credentials()
         store.remove().assertFailure()
         assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
         assertEquals("keep", obstruction.readText())
@@ -78,31 +82,29 @@ class ScreenCredentialIoTest {
 
     @Test
     fun aRemovedRecordCannotBeUsedThroughCachedReadyState() = runBlocking {
-        val store = ScreenCredentials(context, Dispatchers.IO)
+        val store = credentials()
         store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         assertTrue(file.delete())
-        var attempts = 0
-        val error = store.useCredential { attempts++; Result.Success(Unit) }.assertFailure()
+        val error = store.reserveUnlock().assertFailure()
         assertEquals("screen_unlock_required", error.code)
-        assertEquals(0, attempts)
         assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
     }
 
     @Test
     fun aReservedRecordCannotBeRetriedThroughAnAlreadyLoadedStore() = runBlocking {
-        val writer = ScreenCredentials(context, Dispatchers.IO)
+        val writer = credentials()
         writer.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        val reader = ScreenCredentials(context, Dispatchers.IO)
+        val reader = credentials()
         reader.initialize()
-        writer.useCredential {
-            it.reserve().assertSuccess()
-            Result.Success(Unit)
-        }.assertSuccess()
+        val reserved = writer.reserveUnlock().assertSuccess()
+        try {
+            reserved.close()
+        } finally {
+            writer.finishUnlock()
+        }
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reader.state.value)
-        var attempts = 0
-        val error = reader.useCredential { attempts++; Result.Success(Unit) }.assertFailure()
+        val error = reader.reserveUnlock().assertFailure()
         assertEquals("screen_unlock_required", error.code)
-        assertEquals(0, attempts)
         assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.None)), reader.state.value)
     }
 }
