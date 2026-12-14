@@ -46,6 +46,7 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
@@ -155,8 +156,8 @@ fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, set
 fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =
     AppInformationViewModel(mockk<AndroidAppVersion> { every { read() } returns appVersion }, monitor, operationScope)
 
-fun fixtureProviderAuth(session: ProviderModelsClient, interaction: AndroidProviderInteraction, providerId: String, method: String, observationScope: CoroutineScope? = null, savedState: SavedStateHandle = SavedStateHandle()) =
-    ProviderAuthViewModel(session, interaction, observationScope, savedState.apply { set("provider", providerId); set("method", method) })
+fun fixtureProviderAuth(session: ProviderModelsClient, authentication: ProviderAuthentication, interaction: AndroidProviderInteraction, providerId: String, method: String, savedState: SavedStateHandle = SavedStateHandle()) =
+    ProviderAuthViewModel(session, authentication, interaction, savedState.apply { set("provider", providerId); set("method", method) })
 
 fun fixtureProviderSelection(session: ProviderModelsClient) = ProviderSelectionViewModel(session)
 

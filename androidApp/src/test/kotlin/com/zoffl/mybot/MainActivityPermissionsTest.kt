@@ -157,7 +157,7 @@ class MainActivityPermissionsTest {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get<ProviderModelsClient>(), container.koin.get()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

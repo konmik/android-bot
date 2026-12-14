@@ -55,16 +55,15 @@ import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
-import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
-import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
+import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.AppVisibility
+import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
+import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
-import com.zoffl.mybot.stateful.settings.ProviderWorker
-import com.zoffl.mybot.stateful.settings.receive
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderInitializationTest {
@@ -82,35 +81,25 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = TestAuthentication()
                 val previous = AuthPrompt("previous", "secret", "Previous key")
                 val replacement = AuthPrompt("replacement", "secret", "Replacement key")
-                val interaction = mockk<AuthenticationInteraction> {
-                    every { onStateChanged(any()) } answers { login.interaction.onStateChanged(firstArg()) }
-                    coEvery { requestAnswer(any()) } coAnswers {
-                        val prompt = firstArg<AuthPrompt>()
-                        if (prompt.id != previous.id) login.interaction.requestAnswer(prompt)
-                        else {
-                            transport.prompt(replacement)
-                            yield()
-                            "obsolete answer"
-                        }
-                    }
-                }
-                val running = backgroundScope.async { client.signIn("test", "api_key", interaction).assertSuccess() }
+                val running = backgroundScope.async { client.signIn("test", "api_key").assertSuccess() }
                 val command = transport.command()
                 transport.prompt(previous)
-                login.state.first { it.prompt == replacement }
+                client.authentication.state.first { it.prompt == previous }
+                transport.prompt(replacement)
+                client.authentication.state.first { it.prompt == replacement }
+                client.respond(previous.id, "obsolete answer").assertSuccess()
                 runCurrent()
                 assertTrue(transport.commands.tryReceive().isFailure)
-                login.respond(replacement.id, "current answer").assertSuccess()
+                client.respond(replacement.id, "current answer").assertSuccess()
                 val response = transport.command("auth_response")
                 assertEquals(replacement.id, response.getValue("promptId").jsonPrimitive.content)
                 assertEquals("current answer", response.getValue("value").jsonPrimitive.content)
                 transport.respond(command, configured)
                 running.await()
-                assertNull(login.state.value.prompt)
-                assertFalse(login.state.value.running)
+                assertNull(client.authentication.state.value.prompt)
+                assertFalse(client.authentication.state.value.running)
             } finally { client.close() }
         }
     }
@@ -120,22 +109,21 @@ class ProviderInitializationTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val catalogs = ProviderCatalogRepository().apply { publish(configured) }
         var connections = 0
-        val worker = ProviderWorker(catalogs,
+        val gateway = ProviderGateway(
             testDeviceControl(dispatcher),
             dispatcher,
             mockk<ProviderHostGateway> {
-            coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-
-                connections++; Result.Failure("Gateway unavailable")
-            }
-        },
-            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { val wait: suspend (Long) -> Unit = mockk<suspend (Long) -> Unit> { coEvery { this@mockk.invoke(any()) } coAnswers {
-                awaitCancellation()
-                Unit
-            } }; wait(900_000) } },
+                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                    connections++
+                    Result.Failure("Gateway unavailable")
+                }
+            },
+            mockk<ProviderIdleTimeout> { coEvery { await() } coAnswers { awaitCancellation() } },
             mockk<ProjectChats> { coEvery { this@mockk.providerContext() } returns Result.Success(ProviderContext()) },
-            ProjectLock())
-        val client = ProviderModelsClient(catalogs, worker, ProviderCatalogCommands(worker), dispatcher)
+            ProjectLock(),
+            AppVisibility(),
+        )
+        val client = ProviderModelsClient(catalogs, gateway, ProviderCatalogCommands(gateway, catalogs), dispatcher)
         try {
             assertEquals(configured, assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.catalog)
             assertEquals(0, connections)
@@ -143,8 +131,6 @@ class ProviderInitializationTest {
             assertEquals("Provider settings are closed.", client.load().assertFailure())
             runCurrent()
             assertEquals(Readiness.NotSetUp, client.state.value)
-            assertFalse(worker.state.value.available)
-            assertFalse(worker.state.value.working)
         } finally { client.close(); runCurrent() }
     }
 
@@ -460,13 +446,12 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction) }
+                val running = backgroundScope.async { client.signIn("test", "api_key") }
                 running.cancelAndJoin()
                 assertTrue(running.isCancelled)
                 assertEquals(0, transport.connections.get())
-                assertFalse(login.state.value.running)
-                assertNull(login.state.value.prompt)
+                assertFalse(client.authentication.state.value.running)
+                assertNull(client.authentication.state.value.prompt)
             } finally { client.close() }
         }
     }
@@ -476,34 +461,30 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val firstLogin = TestAuthentication()
-                val firstRun = backgroundScope.async { client.signIn("first", "api_key", firstLogin.interaction) }
+                val firstRun = backgroundScope.async { client.signIn("first", "api_key") }
                 val firstCommand = transport.command()
                 assertEquals("login", firstCommand["type"]?.jsonPrimitive?.content)
                 val firstPrompt = AuthPrompt("first-prompt", "secret", "First key")
                 transport.prompt(firstPrompt)
-                firstLogin.state.first { it.prompt == firstPrompt }
+                client.authentication.state.first { it.prompt == firstPrompt }
                 firstRun.cancelAndJoin()
                 firstRun.join()
                 assertTrue(firstRun.isCancelled)
                 val cancellation = transport.command("cancel_auth")
                 assertEquals(firstCommand.getValue("id").jsonPrimitive.content, cancellation.getValue("requestId").jsonPrimitive.content)
-                val secondLogin = TestAuthentication()
-                val secondRun = backgroundScope.async { client.signIn("second", "api_key", secondLogin.interaction).assertSuccess() }
+                val secondRun = backgroundScope.async { client.signIn("second", "api_key").assertSuccess() }
                 val secondCommand = transport.command("login")
                 val secondPrompt = AuthPrompt("second-prompt", "secret", "Second key")
                 transport.prompt(secondPrompt)
-                secondLogin.state.first { it.prompt == secondPrompt }
+                client.authentication.state.first { it.prompt == secondPrompt }
                 transport.lateAuthentication(firstCommand.getValue("id").jsonPrimitive.content, firstPrompt)
                 transport.progress(secondCommand.getValue("id").jsonPrimitive.content, "Current login")
-                secondLogin.state.first { it.message == "Current login" }
-                assertEquals(secondPrompt, secondLogin.state.value.prompt)
-                assertNull(secondLogin.state.value.url)
-                assertNull(firstLogin.state.value.prompt)
-                firstLogin.respond(secondPrompt.id, "wrong operation").assertSuccess()
-                secondLogin.respond(firstPrompt.id, "stale prompt").assertSuccess()
+                client.authentication.state.first { it.message == "Current login" }
+                assertEquals(secondPrompt, client.authentication.state.value.prompt)
+                assertNull(client.authentication.state.value.url)
+                client.respond(firstPrompt.id, "stale prompt").assertSuccess()
                 assertTrue(transport.commands.tryReceive().isFailure)
-                secondLogin.respond(secondPrompt.id, "answer").assertSuccess()
+                client.respond(secondPrompt.id, "answer").assertSuccess()
                 val response = transport.command()
                 assertEquals("auth_response", response.getValue("type").jsonPrimitive.content)
                 assertEquals(secondPrompt.id, response.getValue("promptId").jsonPrimitive.content)
@@ -512,8 +493,8 @@ class ProviderInitializationTest {
                 assertEquals(Unit, secondRun.await())
                 runCurrent()
                 assertEquals(configured, assertPartial(client).catalog)
-                assertFalse(secondLogin.state.value.running)
-                assertNull(secondLogin.state.value.prompt)
+                assertFalse(client.authentication.state.value.running)
+                assertNull(client.authentication.state.value.prompt)
                 secondRun.cancelAndJoin()
             } finally { client.close() }
         }
@@ -524,39 +505,38 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction).assertSuccess() }
+                val running = backgroundScope.async { client.signIn("test", "api_key").assertSuccess() }
                 val command = transport.command()
                 val firstPrompt = AuthPrompt("first", "secret", "First")
                 transport.prompt(firstPrompt)
-                login.state.first { it.prompt == firstPrompt }
+                client.authentication.state.first { it.prompt == firstPrompt }
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
                     Result.Failure("response failed")
                 }
-                login.respond(firstPrompt.id, "first").assertSuccess()
-                login.state.first { it.error == "response failed" }
-                assertEquals(firstPrompt, login.state.value.prompt)
+                client.respond(firstPrompt.id, "first").assertFailure()
+                client.authentication.state.first { it.error == "response failed" }
+                assertEquals(firstPrompt, client.authentication.state.value.prompt)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 val nextPrompt = AuthPrompt("next", "secret", "Next")
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
-                    login.respond(firstPrompt.id, "duplicate").assertSuccess()
+                    client.respond(firstPrompt.id, "duplicate").assertSuccess()
                     transport.prompt(nextPrompt)
                     runCurrent()
                     Result.Failure("another failure")
                 }
-                login.respond(firstPrompt.id, "retry").assertSuccess()
-                login.state.first { it.prompt == nextPrompt }
+                client.respond(firstPrompt.id, "retry").assertFailure()
+                client.authentication.state.first { it.prompt == nextPrompt }
                 runCurrent()
-                assertEquals(nextPrompt, login.state.value.prompt)
-                assertNull(login.state.value.error)
-                assertNull(login.state.value.submission)
+                assertEquals(nextPrompt, client.authentication.state.value.prompt)
+                assertNull(client.authentication.state.value.error)
+                assertNull(client.authentication.state.value.submission)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 assertTrue(transport.commands.tryReceive().isFailure)
-                login.respond(nextPrompt.id, "answer").assertSuccess()
-                login.state.first { it.prompt == null }
-                assertNull(login.state.value.prompt)
+                client.respond(nextPrompt.id, "answer").assertSuccess()
+                client.authentication.state.first { it.prompt == null }
+                assertNull(client.authentication.state.value.prompt)
                 assertEquals(nextPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 transport.respond(command, configured)
                 running.await()
@@ -569,15 +549,13 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val active = TestAuthentication()
-                val pending = backgroundScope.async { client.signIn("first", "api_key", active.interaction).assertSuccess() }
+                val pending = backgroundScope.async { client.signIn("first", "api_key").assertSuccess() }
                 val command = transport.command()
-                val rejected = TestAuthentication()
-                client.signIn("second", "api_key", rejected.interaction).assertFailure()
+                client.signIn("second", "api_key").assertFailure()
                 val prompt = AuthPrompt("active-prompt", "secret", "Key")
                 transport.prompt(prompt)
-                active.state.first { it.prompt == prompt }
-                assertTrue(active.state.value.running)
+                client.authentication.state.first { it.prompt == prompt }
+                assertTrue(client.authentication.state.value.running)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 transport.respond(command, configured)
                 assertEquals(Unit, pending.await())
@@ -595,13 +573,12 @@ class ProviderInitializationTest {
             try {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 val command = transport.command()
-                val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction) }
+                val running = backgroundScope.async { client.signIn("test", "api_key") }
                 runCurrent()
                 running.cancelAndJoin()
                 runCurrent()
                 assertTrue(running.isCancelled)
-                assertFalse(login.state.value.running)
+                assertFalse(client.authentication.state.value.running)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 transport.respond(command, configured)
                 initial.await()
@@ -652,7 +629,7 @@ class ProviderInitializationTest {
                 runCurrent()
                 advanceTimeBy(899_999)
                 assertEquals(configured, client.query(query).assertSuccess())
-                assertFalse(client.worker.state.value.working)
+                assertFalse(assertPartial(client).working)
                 assertTrue(transport.commands.tryReceive().isFailure)
                 runCurrent()
                 advanceTimeBy(899_999)
@@ -820,7 +797,7 @@ class ProviderInitializationTest {
             assertEquals(0, waits)
             client.close()
             runCurrent()
-            assertFalse(client.worker.state.value.available)
+            assertEquals(Readiness.NotSetUp, client.state.value)
             assertEquals(0, transport.closures.get())
         }
     }
@@ -843,7 +820,7 @@ class ProviderInitializationTest {
                 runCurrent()
                 assertTrue(cancelled.isCompleted)
                 assertEquals(1, transport.closures.get())
-                assertFalse(client.worker.state.value.available)
+                assertEquals(Readiness.NotSetUp, client.state.value)
             } finally { client.close() }
             assertEquals(1, transport.closures.get())
         }
@@ -854,28 +831,27 @@ class ProviderInitializationTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val client = transport.client()
             try {
-                val login = TestAuthentication()
-                val running = backgroundScope.async { client.signIn("test", "api_key", login.interaction).assertSuccess() }
+                val running = backgroundScope.async { client.signIn("test", "api_key").assertSuccess() }
                 val command = transport.command()
                 val firstPrompt = AuthPrompt("first", "secret", "First")
                 transport.prompt(firstPrompt)
-                login.state.first { it.prompt == firstPrompt }
+                client.authentication.state.first { it.prompt == firstPrompt }
                 val nextPrompt = AuthPrompt("next", "secret", "Next")
                 transport.onAuthResponse = {
                     transport.onAuthResponse = null
                     transport.prompt(nextPrompt)
                     Result.Success(Unit)
                 }
-                login.respond(firstPrompt.id, "first answer").assertSuccess()
-                login.state.first { it.prompt == nextPrompt }
+                client.respond(firstPrompt.id, "first answer").assertSuccess()
+                client.authentication.state.first { it.prompt == nextPrompt }
                 runCurrent()
-                assertEquals(nextPrompt, login.state.value.prompt)
-                assertNull(login.state.value.submission)
+                assertEquals(nextPrompt, client.authentication.state.value.prompt)
+                assertNull(client.authentication.state.value.submission)
                 assertEquals(firstPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
-                login.respond(firstPrompt.id, "stale answer").assertSuccess()
+                client.respond(firstPrompt.id, "stale answer").assertSuccess()
                 runCurrent()
                 assertTrue(transport.commands.tryReceive().isFailure)
-                login.respond(nextPrompt.id, "next answer").assertSuccess()
+                client.respond(nextPrompt.id, "next answer").assertSuccess()
                 assertEquals(nextPrompt.id, transport.command("auth_response").getValue("promptId").jsonPrimitive.content)
                 transport.respond(command, configured)
                 running.await()

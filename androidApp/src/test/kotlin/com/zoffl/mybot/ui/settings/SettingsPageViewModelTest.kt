@@ -135,7 +135,7 @@ class SettingsPageViewModelTest {
     @Test
     fun authenticationSelectionUsesOnlyItsCurrentPrompt() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         val option = AuthOption("choice", "Choice")
         val prompt = AuthPrompt("first", "select", "Choose", options = listOf(option))
@@ -149,7 +149,7 @@ class SettingsPageViewModelTest {
     @Test
     fun anAuthenticationPromptNeverReusesAnotherPromptsResponse() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         session.auth.value = ProviderAuthState(prompt = AuthPrompt("first", "secret", "Key")); runCurrent()
         model.editResponse("private-response")
@@ -165,7 +165,7 @@ class SettingsPageViewModelTest {
         val session = ProviderScenario()
         val completion = CompletableDeferred<Unit>()
         interaction.copyAction = { completion.await() }
-        val model = fixtureProviderAuth(session.mock, interaction.mock, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         session.auth.value = ProviderAuthState(url = "https://first.example", userCode = "first"); runCurrent()
         model.copyCode("first"); runCurrent()
@@ -181,7 +181,7 @@ class SettingsPageViewModelTest {
         val session = ProviderScenario().apply {
             loginAction = { _, _ -> try { Result.Success(completion.await()) } finally { cancelled = true } }
         }
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth")
         store.put("auth", model); model.signIn()
         val caller = launch { runCurrent(); awaitCancellation() }
         runCurrent(); caller.cancel(); runCurrent()
@@ -195,7 +195,7 @@ class SettingsPageViewModelTest {
     fun processRestoredAuthenticationDoesNotRestartAnAbandonedLogin() = test { store ->
         var logins = 0
         val session = ProviderScenario().apply { loginAction = { _, _ -> logins++; Result.Success(ProviderCatalog()) } }
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "test", "oauth",
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "test", "oauth",
             savedState = SavedStateHandle(mapOf("started" to true)))
         store.put("auth", model); model.signIn(); runCurrent()
         assertEquals(0, logins)
@@ -207,7 +207,7 @@ class SettingsPageViewModelTest {
     fun authenticationProgressDoesNotReopenTheSameBrowserUrl() = test { store ->
         val interaction = InteractionScenario()
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, interaction.mock, "test", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "test", "oauth")
         store.put("auth", model); model.signIn(); runCurrent()
         val first = ProviderAuthState(url = "https://first.example", eventType = "auth_url")
         session.auth.value = first; runCurrent()

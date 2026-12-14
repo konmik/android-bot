@@ -64,7 +64,7 @@ class ProviderAuthInteractionTest {
         val session = ProviderScenario().apply {
             loadAction = { loads++; Result.Success(ProviderCatalog()) }
         }
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth", savedState = saved)
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth", savedState = saved)
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -92,7 +92,7 @@ class ProviderAuthInteractionTest {
                 Result.Success(catalog)
             }
         }
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth", observationScope = backgroundScope)
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         model.signIn()
@@ -107,7 +107,7 @@ class ProviderAuthInteractionTest {
     fun browserRequestsDependOnBothTheLinkAndItsEventType() = test { store ->
         val interaction = InteractionScenario()
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, interaction.mock, "provider", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -134,7 +134,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun aDoubleSubmissionCannotAnswerTheFollowingPrompt() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -158,7 +158,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun onlyAnAvailableChoiceOnTheCurrentUnsubmittedPromptCanBeSelected() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.respond()
         model.choose("absent", "option")
@@ -186,7 +186,7 @@ class ProviderAuthInteractionTest {
     @Test
     fun aReplyCanBeEditedAndRetriedAfterItsDeliveryFails() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, InteractionScenario().mock, "provider", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -211,7 +211,7 @@ class ProviderAuthInteractionTest {
     fun aNewCodeClearsCopyConfirmationAndRejectsAnOlderCopyCompletion() = test { store ->
         val interaction = InteractionScenario()
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, interaction.mock, "provider", "oauth")
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.signIn()
         runCurrent()
@@ -248,7 +248,8 @@ class ProviderAuthInteractionTest {
             withContext(NonCancellable) { completed.await() }
             nativeCopyFinished = true
         }
-        val model = fixtureProviderAuth(ProviderScenario().mock, interaction.mock, "provider", "oauth")
+        val scenario = ProviderScenario()
+        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
         store.put("auth", model)
         model.copyCode("ABCD")
         runCurrent()

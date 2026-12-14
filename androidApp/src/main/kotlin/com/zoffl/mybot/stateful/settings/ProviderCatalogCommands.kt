@@ -2,27 +2,36 @@ package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderGateway
+import com.zoffl.mybot.gateway.settings.ProviderGatewayReply
 import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.getOrElse
 
-class ProviderCatalogCommands(private val worker: ProviderWorker) {
-    suspend fun getCatalog(): Result<ProviderCatalog, String> = worker.execute(ProviderOperation.GetCatalog)
+class ProviderCatalogCommands(
+    private val gateway: ProviderGateway,
+    private val catalogs: ProviderCatalogRepository,
+) {
+    suspend fun getCatalog(): Result<ProviderGatewayReply, String> = gateway.execute(ProviderOperation.GetCatalog)
 
-    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = worker.execute(ProviderOperation.Query(query))
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
+        val context = gateway.resolveContext().getOrElse { return Result.Failure(it) }
+        catalogs.reuseCachedQuery(context, query)?.let { return Result.Success(it) }
+        val version = catalogs.state.value.version
+        val reply = gateway.execute(ProviderOperation.Query(query), context).getOrElse { return Result.Failure(it) }
+        if (!reply.stale) catalogs.cacheQuery(context, query, reply.catalog, version)
+        return Result.Success(reply.catalog)
+    }
 
-    suspend fun refresh(): Result<Unit, String> = worker.execute(ProviderOperation.Refresh).map { }
+    suspend fun refresh(): Result<ProviderGatewayReply, String> = gateway.execute(ProviderOperation.Refresh)
 
-    suspend fun setDefault(model: ModelRef): Result<Unit, String> = worker.execute(ProviderOperation.SetDefault(model)).map { }
+    suspend fun setDefault(model: ModelRef): Result<ProviderGatewayReply, String> = gateway.execute(ProviderOperation.SetDefault(model))
 
-    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> =
-        worker.execute(ProviderOperation.SetEffort(model, level)).map { }
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<ProviderGatewayReply, String> =
+        gateway.execute(ProviderOperation.SetEffort(model, level))
 
-    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction, draftId: String? = null): Result<Unit, String> =
-        worker.execute(ProviderOperation.Login(provider, method, draftId), interaction).map { }
+    suspend fun saveProvider(draftId: String): Result<ProviderGatewayReply, String> = gateway.execute(ProviderOperation.SaveProvider(draftId))
 
-    suspend fun saveProvider(draftId: String): Result<Unit, String> = worker.execute(ProviderOperation.SaveProvider(draftId)).map { }
-
-    suspend fun discardProvider(draftId: String): Result<Unit, String> = worker.execute(ProviderOperation.DiscardProvider(draftId)).map { }
+    suspend fun discardProvider(draftId: String): Result<ProviderGatewayReply, String> = gateway.execute(ProviderOperation.DiscardProvider(draftId))
 }

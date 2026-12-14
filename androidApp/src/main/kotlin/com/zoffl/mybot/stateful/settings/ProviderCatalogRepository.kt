@@ -50,6 +50,23 @@ class ProviderCatalogRepository {
             refreshError = previous.catalog?.refreshError)
     }
 
+    fun publishReply(sourceId: String, catalog: ProviderCatalog) {
+        mutableState.update { current ->
+            if (current.sourceId != sourceId) current
+            else {
+                val same = current.catalog?.copy(refreshing = false, refreshError = null) == catalog.copy(refreshing = false, refreshError = null)
+                current.copy(catalog = catalog, queries = if (same) current.queries else emptyList())
+            }
+        }
+    }
+
+    fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
+        mutableState.update { current ->
+            if (current.version != version) current
+            else current.copy(queries = (current.queries.filterNot { it.context == context && it.query == query } + ProviderCachedQuery(context, query, catalog)).takeLast(32))
+        }
+    }
+
     fun publish(catalog: ProviderCatalog) {
         mutableState.update { current ->
             val same = current.catalog?.copy(refreshing = false, refreshError = null) == catalog.copy(refreshing = false, refreshError = null)

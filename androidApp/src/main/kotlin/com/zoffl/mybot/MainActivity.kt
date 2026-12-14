@@ -23,12 +23,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import org.koin.androidx.viewmodel.ext.android.viewModel
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.AppVisibility
 
 class MainActivity(
     private val schedules: ScheduleTasks,
-    private val providers: ProviderModelsClient,
     private val visibility: AppVisibility,
 ) : ComponentActivity() {
     private val adbSetupModel by viewModel<AdbSetupViewModel>()
@@ -66,14 +64,12 @@ class MainActivity(
     override fun onStart() {
         super.onStart()
         visibility.setVisible(true)
-        providers.setUiVisible(true)
         schedules.resume().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
         startService(Intent(this, SessionService::class.java))
     }
 
     override fun onStop() {
         visibility.setVisible(false)
-        providers.setUiVisible(false)
         super.onStop()
     }
 }

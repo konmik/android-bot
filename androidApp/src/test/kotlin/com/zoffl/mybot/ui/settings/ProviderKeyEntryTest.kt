@@ -9,17 +9,22 @@ import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorPhase
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderKeyInput
+import com.zoffl.mybot.ui.settings.providereditor.canChooseMethod
+import com.zoffl.mybot.ui.settings.providereditor.canConnect
+import com.zoffl.mybot.ui.settings.providereditor.canSave
+import com.zoffl.mybot.ui.settings.providereditor.handlesBack
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -50,13 +55,13 @@ class ProviderKeyEntryTest {
         assertNull(model.state.value.method)
         assertFalse(model.state.value.canSave)
         model.connect { _, _ -> error("Authentication requires an available provider") }
-        coVerify(exactly = 0) { assertNotNull(scenario.mock.connectProvider(any(), any(), any(), any())) }
+        coVerify(exactly = 0) { assertNotNull(scenario.authentication.signIn(any(), any(), any())) }
     }
 
     @Test
     fun keyPreviewFailureAppearsOnlyForTheKeyMethod() = test { store ->
         val scenario = scenario()
-        coEvery { scenario.mock.connectProvider("added", "api_key", any(), any()) } throws IllegalStateException()
+        coEvery { scenario.authentication.signIn("added", "api_key", any()) } throws IllegalStateException()
         val model = editor(scenario, store, method = "oauth")
         runCurrent()
         assertNull(model.state.value.error)
@@ -81,14 +86,34 @@ class ProviderKeyEntryTest {
         val secondSecret = AuthPrompt("confirm", "secret", "Confirm the token")
         val answer = "token"
         val received = mutableListOf<String>()
-        preview(scenario, preview)
-        coEvery { scenario.mock.connectProvider("added", "api_key", "draft", any()) } coAnswers {
-            val interaction = arg<AuthenticationInteraction>(3)
-            received += interaction.requestAnswer(preview.copy(id = "fresh-token"))
-            received += interaction.requestAnswer(next)
-            received += interaction.requestAnswer(secondSecret)
-            scenario.state.value = providerFixtureState(catalog().copy(connectedDraftId = "draft"))
+        val answers = Channel<Pair<String, String>>(Channel.UNLIMITED)
+        every { scenario.authentication.respond(any(), any()) } answers {
+            val promptId = firstArg<String>()
+            val value = secondArg<String>()
+            if (scenario.auth.value.prompt?.id == promptId) {
+                scenario.auth.value = scenario.auth.value.copy(prompt = null)
+                answers.trySend(promptId to value)
+            }
             Result.Success(Unit)
+        }
+        suspend fun ask(prompt: AuthPrompt): String {
+            scenario.auth.value = ProviderAuthState(running = true, prompt = prompt)
+            while (true) {
+                val (id, value) = answers.receive()
+                if (id == prompt.id) return value
+            }
+        }
+        preview(scenario, preview)
+        coEvery { scenario.authentication.signIn("added", "api_key", "draft") } coAnswers {
+            try {
+                received += ask(preview.copy(id = "fresh-token"))
+                received += ask(next)
+                received += ask(secondSecret)
+                scenario.state.value = providerFixtureState(catalog().copy(connectedDraftId = "draft"))
+                Result.Success(Unit)
+            } finally {
+                scenario.auth.value = ProviderAuthState()
+            }
         }
         val model = editor(scenario, store)
         runCurrent()
@@ -127,13 +152,26 @@ class ProviderKeyEntryTest {
         val preview = AuthPrompt("preview", "secret", "Access token")
         val live = preview.copy(id = "live", message = "Access token for a different account")
         val received = CompletableDeferred<String>()
+        every { scenario.authentication.respond(any(), any()) } answers {
+            val promptId = firstArg<String>()
+            val value = secondArg<String>()
+            if (scenario.auth.value.prompt?.id == promptId) {
+                scenario.auth.value = scenario.auth.value.copy(prompt = null)
+                received.complete(value)
+            }
+            Result.Success(Unit)
+        }
         preview(scenario, preview)
-        coEvery { scenario.mock.connectProvider("added", "api_key", "draft", any()) } coAnswers {
-            val interaction = arg<AuthenticationInteraction>(3)
-            received.complete(interaction.requestAnswer(live))
-            val failure = "Account not available"
-            interaction.onStateChanged(ProviderAuthState(error = failure))
-            Result.Failure(failure)
+        coEvery { scenario.authentication.signIn("added", "api_key", "draft") } coAnswers {
+            try {
+                scenario.auth.value = ProviderAuthState(running = true, prompt = live)
+                received.await()
+                val failure = "Account not available"
+                scenario.auth.value = ProviderAuthState(error = failure)
+                Result.Failure(failure)
+            } finally {
+                scenario.auth.value = ProviderAuthState()
+            }
         }
         val model = editor(scenario, store)
         runCurrent()
@@ -164,9 +202,9 @@ class ProviderKeyEntryTest {
     @Test
     fun cancellingWhileWaitingForTheProviderDoesNotStartAnotherConnection() = test { store ->
         val scenario = scenario(configured = true)
-        coEvery { scenario.mock.connectProvider("added", "api_key", any(), any()) } returns Result.Success(Unit)
+        coEvery { scenario.authentication.signIn("added", "api_key", any()) } returns Result.Success(Unit)
         val cancelled = CompletableDeferred<Unit>()
-        coEvery { scenario.mock.connectProvider("added", "api_key", "draft", any()) } coAnswers {
+        coEvery { scenario.authentication.signIn("added", "api_key", "draft") } coAnswers {
             try {
                 awaitCancellation()
             } finally {
@@ -187,7 +225,7 @@ class ProviderKeyEntryTest {
         runCurrent()
         assertTrue(cancelled.isCompleted)
         assertEquals(1, exits)
-        coVerify(exactly = 1) { assertNotNull(scenario.mock.connectProvider("added", "api_key", "draft", any())) }
+        coVerify(exactly = 1) { assertNotNull(scenario.authentication.signIn("added", "api_key", "draft")) }
         coVerify(exactly = 1) { assertNotNull(scenario.mock.discardProvider("draft")) }
     }
 
@@ -228,7 +266,7 @@ class ProviderKeyEntryTest {
     }
 
     private fun editor(scenario: ProviderScenario, store: ViewModelStore, method: String = "api_key") =
-        ProviderEditorViewModel(scenario.mock, SavedStateHandle(
+        ProviderEditorViewModel(scenario.mock, scenario.authentication, SavedStateHandle(
             mapOf("provider" to "added", "authentication-method" to method, "draft-id" to "draft"),
         )).also { store.put("editor", it) }
 
@@ -246,9 +284,13 @@ class ProviderKeyEntryTest {
     }
 
     private fun preview(scenario: ProviderScenario, prompt: AuthPrompt) {
-        coEvery { scenario.mock.connectProvider("added", "api_key", match { it != "draft" }, any()) } coAnswers {
-            arg<AuthenticationInteraction>(3).requestAnswer(prompt)
-            Result.Success(Unit)
+        coEvery { scenario.authentication.signIn("added", "api_key", match { it != "draft" }) } coAnswers {
+            try {
+                scenario.auth.value = ProviderAuthState(running = true, prompt = prompt)
+                awaitCancellation()
+            } finally {
+                scenario.auth.value = ProviderAuthState()
+            }
         }
     }
 }

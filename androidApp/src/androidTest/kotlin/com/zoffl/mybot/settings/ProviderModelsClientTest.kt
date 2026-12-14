@@ -165,12 +165,11 @@ class ProviderModelsClientTest {
             })
             try {
                 client.setUiVisible(true)
-                val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
-                withTimeout(5_000) { operation.state.first { it.running } }
-                assertTrue(operation.state.value.running)
+                withTimeout(5_000) { client.authentication.state.first { it.running } }
+                assertTrue(client.authentication.state.value.running)
                 assertEquals(Readiness.Loading, client.state.value)
                 assertTrue(timer.deadlines.isEmpty())
                 assertTrue(transport.commands.isEmpty())
@@ -322,8 +321,7 @@ class ProviderModelsClientTest {
                 }
             })
             try {
-                val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { runCatching { client.signIn("native", "oauth", operation.interaction) } }
+                val login = async(Dispatchers.IO) { runCatching { client.signIn("native", "oauth") } }
                 assertEquals("login", transport.command()["type"]?.jsonPrimitive?.content)
                 login.cancelAndJoin()
                 withTimeout(5_000) { login.join() }
@@ -332,8 +330,8 @@ class ProviderModelsClientTest {
                 val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
                 transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(catalog)) })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, catalog) } }
-                assertNull(operation.state.value.prompt)
-                assertFalse(operation.state.value.running)
+                assertNull(client.authentication.state.value.prompt)
+                assertFalse(client.authentication.state.value.running)
                 assertFalse(transport.closed.isCompleted)
             } finally { client.close() }
         }
@@ -559,8 +557,7 @@ class ProviderModelsClientTest {
             try {
                 val load = async(Dispatchers.IO) { client.load().assertSuccess() }
                 withTimeout(5_000) { entered.await() }
-                val cancelledOperation = TestAuthentication()
-                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.signIn("native", "oauth", cancelledOperation.interaction) } }
+                val cancelled = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.signIn("native", "oauth") } }
                 cancelled.cancelAndJoin()
                 release.complete(Unit)
                 val first = transport.command()
@@ -570,13 +567,12 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { cancelled.join() }
                 assertTrue(cancelled.isCancelled)
                 assertTrue(transport.commands.isEmpty())
-                val operation = TestAuthentication()
-                val next = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
+                val next = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { next.await() }
-                assertFalse(operation.state.value.running)
+                assertFalse(client.authentication.state.value.running)
             } finally { client.close() }
         }
     }
@@ -605,28 +601,27 @@ class ProviderModelsClientTest {
                 }
             }
             try {
-                val operation = TestAuthentication()
-                val login = async(Dispatchers.IO) { client.signIn("native", "oauth", operation.interaction).assertSuccess() }
+                val login = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 transport.prompt(prompts.first())
-                withTimeout(5_000) { operation.state.first { it.prompt?.id == prompts.first().id } }
+                withTimeout(5_000) { client.authentication.state.first { it.prompt?.id == prompts.first().id } }
                 for (index in 0 until prompts.lastIndex) {
                     val previous = prompts[index]
                     val next = prompts[index + 1]
-                    operation.respond(previous.id, "native-answer-$index").assertSuccess()
+                    client.respond(previous.id, "native-answer-$index").assertSuccess()
                     val answer = transport.command()
                     assertEquals("auth_response", answer.getValue("type").jsonPrimitive.content)
                     assertEquals(previous.id, answer.getValue("promptId").jsonPrimitive.content)
-                    withTimeout(5_000) { operation.state.first { it.prompt?.id == next.id } }
+                    withTimeout(5_000) { client.authentication.state.first { it.prompt?.id == next.id } }
                     transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", previous.id) })
                     transport.event(buildJsonObject {
                         put("type", "auth_event")
                         put("event", buildJsonObject { put("type", "progress"); put("message", "Native step $index") })
                     })
-                    val state = withTimeout(5_000) { operation.state.first { it.message == "Native step $index" } }
+                    val state = withTimeout(5_000) { client.authentication.state.first { it.message == "Native step $index" } }
                     assertEquals(next, state.prompt)
-                    operation.respond(previous.id, "stale-answer").assertSuccess()
-                    assertEquals(next, operation.state.value.prompt)
+                    client.respond(previous.id, "stale-answer").assertSuccess()
+                    assertEquals(next, client.authentication.state.value.prompt)
                     assertTrue(transport.commands.isEmpty())
                 }
                 transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", prompts.last().id) })
@@ -634,13 +629,13 @@ class ProviderModelsClientTest {
                     put("type", "auth_event")
                     put("event", buildJsonObject { put("type", "progress"); put("message", "Native callback completed") })
                 })
-                withTimeout(5_000) { operation.state.first { it.message == "Native callback completed" } }
-                assertNull(operation.state.value.prompt)
-                operation.respond(prompts.last().id, "late-callback").assertSuccess()
+                withTimeout(5_000) { client.authentication.state.first { it.message == "Native callback completed" } }
+                assertNull(client.authentication.state.value.prompt)
+                client.respond(prompts.last().id, "late-callback").assertSuccess()
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }
-                assertFalse(operation.state.value.running)
+                assertFalse(client.authentication.state.value.running)
             } finally { client.close() }
         }
     }

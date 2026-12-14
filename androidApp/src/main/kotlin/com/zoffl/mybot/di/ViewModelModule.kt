@@ -19,11 +19,8 @@ import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
-import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
@@ -39,7 +36,7 @@ fun viewModelModule() = module {
     viewModelOf(::DefaultModelViewModel)
     viewModelOf(::DeviceControlViewModel)
     viewModelOf(::SettingsHomeViewModel)
-    viewModelOf<ProviderAuthViewModel, ProviderModelsClient, AndroidProviderInteraction, SavedStateHandle>(::ProviderAuthViewModel)
+    viewModelOf(::ProviderAuthViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::ProviderDialogViewModel)
     viewModelOf(::ProviderSelectionViewModel)

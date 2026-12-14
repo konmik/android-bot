@@ -9,6 +9,8 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorPhase
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
+import com.zoffl.mybot.ui.settings.providereditor.canSave
+import com.zoffl.mybot.ui.settings.providereditor.selectable
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -48,7 +50,7 @@ class ProviderDefaultSelectionTest {
 
     @Test fun firstProviderIsRequiredAndLaterProviderChoiceSurvivesRecreation() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(false)) }
-        val first = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added")))
+        val first = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("first", first)
         runCurrent()
         assertTrue(first.state.value.firstProvider)
@@ -58,13 +60,13 @@ class ProviderDefaultSelectionTest {
 
         session.state.value = providerFixtureState(catalog(true).copy(defaultModel = null))
         val saved = SavedStateHandle(mapOf("provider" to "added"))
-        val later = ProviderEditorViewModel(session.mock, saved)
+        val later = ProviderEditorViewModel(session.mock, session.authentication, saved)
         store.put("later", later)
         runCurrent()
         assertFalse(later.state.value.firstProvider)
         assertFalse(later.state.value.useAsDefault)
         later.selectDefault(true)
-        val restored = ProviderEditorViewModel(session.mock, saved)
+        val restored = ProviderEditorViewModel(session.mock, session.authentication, saved)
         store.put("restored", restored)
         runCurrent()
         assertTrue(restored.state.value.useAsDefault)
@@ -100,7 +102,7 @@ class ProviderDefaultSelectionTest {
                 methods = listOf(ProviderMethod("api_key", "Environment", "Configured", false, configured = true))) else provider
         })
         val session = ProviderScenario().apply { state.value = providerFixtureState(configured) }
-        val model = ProviderEditorViewModel(session.mock, SavedStateHandle(mapOf("provider" to "added")))
+        val model = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("editor", model)
         runCurrent()
         model.selectDefault(true)
@@ -128,18 +130,18 @@ class ProviderDefaultSelectionTest {
 
     @Test fun stagedAuthenticationCompletesWithoutChangingDefault() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(true)) }
-        coEvery { session.mock.connectProvider("added", "oauth", "draft", any()) } coAnswers {
+        coEvery { session.authentication.signIn("added", "oauth", "draft") } coAnswers {
             session.state.value = providerFixtureState(catalog(true).copy(connectedDraftId = "draft"))
             Result.Success(Unit)
         }
-        val model = fixtureProviderAuth(session.mock, mockk<AndroidProviderInteraction>(), "added", "oauth",
+        val model = fixtureProviderAuth(session.mock, session.authentication, mockk<AndroidProviderInteraction>(), "added", "oauth",
             savedState = SavedStateHandle(mapOf("draft-id" to "draft")))
         store.put("auth", model)
 
         model.signIn()
         runCurrent()
         assertTrue(model.state.value.finished)
-        coVerify(exactly = 0) { assertNotNull(session.mock.signIn(any(), any(), any())) }
+        coVerify(exactly = 0) { assertNotNull(session.authentication.signIn(any(), any(), isNull())) }
         coVerify(exactly = 0) { assertNotNull(session.mock.saveProvider(any())) }
         coVerify(exactly = 0) { assertNotNull(session.mock.selectProviderDefault(any())) }
     }
@@ -199,6 +201,6 @@ class ProviderDefaultSelectionTest {
     }
 
     private fun editor(session: ProviderScenario, store: ViewModelStore) = ProviderEditorViewModel(
-        session.mock, SavedStateHandle(mapOf("provider" to "added", "authentication-method" to "oauth", "draft-id" to "draft")),
+        session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added", "authentication-method" to "oauth", "draft-id" to "draft")),
     ).also { store.put("editor", it) }
 }

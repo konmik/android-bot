@@ -1,11 +1,9 @@
 package com.zoffl.mybot.stateful.settings
 
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.stateful.readiness.Readiness
 
 typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
 
@@ -20,12 +18,4 @@ fun ProviderCatalog.configuredDefaultModel(): ModelRef? = defaultModel?.takeIf {
 fun ProviderCatalog.availableDefaultModel(): AvailableModel? {
     val model = configuredDefaultModel() ?: return null
     return displayModels.firstOrNull { it.ref == model }
-}
-
-class AuthenticationInteraction(
-    private val onStateChanged: (ProviderAuthState) -> Unit,
-    private val requestAnswer: suspend (AuthPrompt) -> String,
-) {
-    fun onStateChanged(state: ProviderAuthState) = onStateChanged.invoke(state)
-    suspend fun requestAnswer(prompt: AuthPrompt) = requestAnswer.invoke(prompt)
 }

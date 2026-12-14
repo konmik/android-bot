@@ -1,33 +1,28 @@
 package com.zoffl.mybot.ui.settings
 
-import io.mockk.mockk
-import io.mockk.every
-import io.mockk.coEvery
-
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.map
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.flow.collectLatest
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 
 fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
     val model = catalog.availableDefaultModel()
     return if (model == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
-        else Readiness.Ready(ProviderSessionState(catalog, model))
+    else Readiness.Ready(ProviderSessionState(catalog, model))
 }
 
 class ProviderScenario {
@@ -60,6 +55,29 @@ class ProviderScenario {
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<Pair<String, String>>()
 
+    val authentication = mockk<ProviderAuthentication> {
+        every { this@mockk.state } returns auth
+        coEvery { signIn(any(), any(), any()) } coAnswers {
+            val provider = firstArg<String>()
+            val method = secondArg<String>()
+            try {
+                loginAction(provider, method).map { this@ProviderScenario.state.value = providerFixtureState(it) }
+            } finally {
+                auth.value = ProviderAuthState()
+            }
+        }
+        every { respond(any(), any()) } answers {
+            val promptId = firstArg<String>()
+            val answer = secondArg<String>()
+            val current = auth.value
+            if (current.prompt?.id == promptId && current.submission == null) {
+                responses.add(promptId to answer)
+                auth.value = current.copy(submission = "submitted")
+            }
+            Result.Success(Unit)
+        }
+    }
+
     val mock = mockk<ProviderModelsClient> {
         every { this@mockk.state } returns this@ProviderScenario.state
         coEvery { load() } coAnswers {
@@ -77,25 +95,5 @@ class ProviderScenario {
         }
         coEvery { refresh() } coAnswers { refreshAction().map { this@ProviderScenario.state.value = providerFixtureState(it) } }
         coEvery { setDefault(any()) } coAnswers { saveAction(firstArg()).map { this@ProviderScenario.state.value = providerFixtureState(it) } }
-        coEvery { signIn(any(), any(), any()) } coAnswers {
-            val provider = firstArg<String>()
-            val method = secondArg<String>()
-            val interaction = thirdArg<AuthenticationInteraction>()
-            coroutineScope {
-                val observation = launch(start = CoroutineStart.UNDISPATCHED) {
-                    auth.collectLatest { current ->
-                        interaction.onStateChanged(current)
-                        current.prompt?.let { prompt ->
-                            responses.add(prompt.id to interaction.requestAnswer(prompt))
-                        }
-                    }
-                }
-                try {
-                    loginAction(provider, method).map { this@ProviderScenario.state.value = providerFixtureState(it) }
-                } finally {
-                    observation.cancel()
-                }
-            }
-        }
     }
 }

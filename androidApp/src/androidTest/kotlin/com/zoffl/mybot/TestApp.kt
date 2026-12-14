@@ -91,7 +91,7 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.AuthenticationInteraction
+import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
@@ -138,6 +138,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val authentication = MutableStateFlow(ProviderAuthState())
     private val providerScenario = ProviderScenario(this, scope)
     val providers = providerScenario.mock
+    private fun providerAuthentication(): ProviderAuthentication = providerScenario.authMock
     private var selectedProjectFolder: String? = null
     private val chatState = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
     private val conversations = mutableMapOf<String, ProjectSession>()
@@ -254,6 +255,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::appPermissions)
         singleOf(::setupReadiness)
         singleOf(::providerSessions)
+        singleOf(::providerAuthentication)
         singleOf(::chatProjects)
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
@@ -283,12 +285,20 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
                 else this@ProviderScenario.setDefault(model.ref)
             }
         }
-        coEvery { signIn(any(), any(), any()) } coAnswers { this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg()) }
-        coEvery { connectProvider(any(), any(), any(), any()) } coAnswers {
-            this@ProviderScenario.signIn(firstArg(), secondArg(), arg(3), thirdArg())
-        }
         coEvery { saveProvider(any()) } coAnswers { this@ProviderScenario.saveProvider(firstArg()) }
         coEvery { discardProvider(any()) } coAnswers { this@ProviderScenario.discardProvider(firstArg()) }
+    }
+    private val authState = MutableStateFlow(ProviderAuthState())
+    val authMock = mockk<ProviderAuthentication> {
+        every { state } returns authState
+        coEvery { signIn(any(), any(), any()) } coAnswers {
+            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg())
+        }
+        every { respond(any(), any()) } answers {
+            val result = dependencies.actions.respond(firstArg(), secondArg())
+            if (result is Result.Failure) authState.value = authState.value.copy(error = result.error)
+            result
+        }
     }
     private var working = false
     private var providerDraft: Pair<String, ProviderCatalog>? = null
@@ -368,18 +378,10 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         Result.Success(current.copy(connectedDraftId = current.connectedDraftId?.takeUnless { it == draftId }))
     }.map { Unit }
 
-    private suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction, draftId: String? = null): Result<Unit, String> = coroutineScope {
+    private suspend fun signIn(provider: String, method: String, draftId: String? = null): Result<Unit, String> = coroutineScope {
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
-                interaction.onStateChanged(current.copy(running = true))
-                current.prompt?.let { prompt ->
-                    while (true) {
-                        when (val result = dependencies.actions.respond(prompt.id, interaction.requestAnswer(prompt))) {
-                            is Result.Success -> break
-                            is Result.Failure -> interaction.onStateChanged(current.copy(running = true, error = result.error))
-                        }
-                    }
-                }
+                authState.value = current.copy(running = true)
             }
         }
         val pending = scope.async {
@@ -397,7 +399,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         }
         try { pending.await() }
         catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
-        finally { pending.cancel(); observation.cancel(); interaction.onStateChanged(ProviderAuthState()) }
+        finally { pending.cancel(); observation.cancel(); authState.value = ProviderAuthState() }
     }
 }
 

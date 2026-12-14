@@ -1,29 +1,34 @@
 package com.zoffl.mybot.stateful.settings
 
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderGateway
+import com.zoffl.mybot.gateway.settings.ProviderGatewayEvent
+import com.zoffl.mybot.gateway.settings.ProviderGatewayReply
+import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
-import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.getOrElse
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderQuery
 
 private sealed interface CatalogLoad {
     data object Idle : CatalogLoad
@@ -33,23 +38,67 @@ private sealed interface CatalogLoad {
     data object Closed : CatalogLoad
 }
 
+private data class CatalogLocalState(
+    val load: CatalogLoad = CatalogLoad.Idle,
+    val gatewayWorking: Boolean = false,
+    val available: Boolean = true,
+    val localOperations: Int = 0,
+    val sequence: Long = 0L,
+)
+
 class ProviderModelsClient(
     private val catalogs: ProviderCatalogRepository,
-    private val worker: ProviderWorker,
+    private val gateway: ProviderGateway,
     private val commands: ProviderCatalogCommands,
     ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val loadState = MutableStateFlow<CatalogLoad>(CatalogLoad.Idle)
-    val state = combine(catalogs.state, worker.state, loadState, ::project)
-        .stateIn(scope, SharingStarted.Eagerly, project(catalogs.state.value, worker.state.value, loadState.value))
+    private val localState = MutableStateFlow(CatalogLocalState())
+    val state = combine(catalogs.state, localState, ::project)
+        .stateIn(scope, SharingStarted.Eagerly, project(catalogs.state.value, localState.value))
 
-    private fun project(data: ProviderCatalogData, worker: ProviderWorkState, load: CatalogLoad): ProviderState {
-        if (!worker.available || load == CatalogLoad.Closed) return Readiness.NotSetUp
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            gateway.events.collect { event ->
+                when (event) {
+                    is ProviderGatewayEvent.Connected -> {
+                        catalogs.setActiveSource(event.sourceId)
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                    is ProviderGatewayEvent.Catalog -> {
+                        catalogs.publish(event.value)
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                    is ProviderGatewayEvent.CatalogReply -> {
+                        catalogs.publishReply(event.sourceId, event.value)
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                    is ProviderGatewayEvent.Disconnected -> {
+                        catalogs.markDisconnected(event.message)
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                    is ProviderGatewayEvent.Work -> {
+                        localState.update {
+                            it.copy(gatewayWorking = event.working, available = event.available, sequence = maxOf(it.sequence, event.sequence))
+                        }
+                    }
+                    is ProviderGatewayEvent.LoginStarted -> {
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                    is ProviderGatewayEvent.Authentication -> {
+                        localState.update { it.copy(sequence = maxOf(it.sequence, event.sequence)) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun project(data: ProviderCatalogData, local: CatalogLocalState): ProviderState {
+        if (!local.available || local.load == CatalogLoad.Closed) return Readiness.NotSetUp
         val catalog = data.catalog
-        val failure = (load as? CatalogLoad.Failed)?.error
+        val failure = (local.load as? CatalogLoad.Failed)?.error
         val error = failure?.takeIf { it.isNotBlank() } ?: failure?.let { "Could not load provider settings." }
-        val busy = worker.working || catalog?.refreshing == true
+        val busy = local.gatewayWorking || local.localOperations > 0 || catalog?.refreshing == true
         val defaultModel = catalog?.availableDefaultModel()
         return when {
             catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
@@ -59,32 +108,40 @@ class ProviderModelsClient(
     }
 
     private suspend fun awaitPublished() {
-        state.first { it == project(catalogs.state.value, worker.state.value, loadState.value) }
+        val target = gateway.eventSequence()
+        if (target > 0L) localState.first { it.sequence >= target || !it.available || it.load == CatalogLoad.Closed }
+        state.first { it == project(catalogs.state.value, localState.value) }
     }
+
+    private suspend fun execute(action: suspend () -> Result<ProviderGatewayReply, String>): Result<Unit, String> =
+        action().map { }.also { awaitPublished() }
 
     private suspend fun loadCatalog(): Result<Unit, String> {
         while (true) {
-            val current = loadState.value
-            if (current == CatalogLoad.Closed || !scope.isActive || !worker.state.value.available) return Result.Failure("Provider settings are closed.")
+            val current = localState.value
+            if (current.load == CatalogLoad.Closed || !scope.isActive || !current.available) return Result.Failure("Provider settings are closed.")
             if (catalogs.state.value.catalog != null) return Result.Success(Unit)
-            if (current is CatalogLoad.Loading) return current.completion.await()
+            if (current.load is CatalogLoad.Loading) return current.load.completion.await()
             val pending = CatalogLoad.Loading(CompletableDeferred(scope.coroutineContext[Job]))
-            if (!loadState.compareAndSet(current, pending)) {
+            if (!localState.compareAndSet(current, current.copy(load = pending))) {
                 pending.completion.cancel()
                 continue
             }
             scope.launch {
                 try {
-                    val result = if (catalogs.state.value.catalog != null) Result.Success(Unit)
-                    else captureResult({ it.message ?: "Could not load provider settings." }) { commands.getCatalog() }.flatMap { it }.map { }
+                    val reply = if (catalogs.state.value.catalog != null) Result.Success(null)
+                    else captureResult({ it.message ?: "Could not load provider settings." }) { commands.getCatalog() }.flatMap { it }
+                    val result = reply.map { }
+                    val target = gateway.eventSequence()
+                    if (target > 0L) localState.first { it.sequence >= target || !it.available || it.load == CatalogLoad.Closed }
                     val next = when (result) {
                         is Result.Success -> CatalogLoad.Loaded
                         is Result.Failure -> CatalogLoad.Failed(result.error)
                     }
-                    loadState.compareAndSet(pending, next)
+                    localState.update { state -> if (state.load === pending) state.copy(load = next) else state }
                     pending.completion.complete(result)
                 } catch (cancelled: CancellationException) {
-                    loadState.compareAndSet(pending, CatalogLoad.Idle)
+                    localState.update { state -> if (state.load === pending) state.copy(load = CatalogLoad.Idle) else state }
                     pending.completion.cancel(cancelled)
                     throw cancelled
                 }
@@ -94,19 +151,19 @@ class ProviderModelsClient(
     }
 
     suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
-    suspend fun signIn(provider: String, method: String, interaction: AuthenticationInteraction): Result<Unit, String> =
-        commands.signIn(provider, method, interaction).also { awaitPublished() }
-    suspend fun connectProvider(provider: String, method: String, draftId: String, interaction: AuthenticationInteraction): Result<Unit, String> =
-        commands.signIn(provider, method, interaction, draftId).also { awaitPublished() }
-    suspend fun saveProvider(draftId: String): Result<Unit, String> = commands.saveProvider(draftId).also { awaitPublished() }
-    suspend fun discardProvider(draftId: String): Result<Unit, String> = commands.discardProvider(draftId).also { awaitPublished() }
-    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
-        commands.query(query)
-    suspend fun refresh(): Result<Unit, String> = commands.refresh().also { awaitPublished() }
-    suspend fun setDefault(model: ModelRef): Result<Unit, String> =
-        commands.setDefault(model).also { awaitPublished() }
-    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> =
-        commands.setModelEffort(model, level).also { awaitPublished() }
+    suspend fun saveProvider(draftId: String): Result<Unit, String> = execute { commands.saveProvider(draftId) }
+    suspend fun discardProvider(draftId: String): Result<Unit, String> = execute { commands.discardProvider(draftId) }
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
+        localState.update { it.copy(localOperations = it.localOperations + 1) }
+        return try {
+            commands.query(query)
+        } finally {
+            localState.update { it.copy(localOperations = it.localOperations - 1) }
+        }
+    }
+    suspend fun refresh(): Result<Unit, String> = execute { commands.refresh() }
+    suspend fun setDefault(model: ModelRef): Result<Unit, String> = execute { commands.setDefault(model) }
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = execute { commands.setModelEffort(model, level) }
 
     suspend fun selectProviderDefault(provider: String): Result<Unit, String> {
         val source = state.first { source ->
@@ -129,13 +186,11 @@ class ProviderModelsClient(
         return setDefault(model.ref)
     }
 
-    fun setUiVisible(visible: Boolean) = worker.setUiVisible(visible)
-
     fun close() {
-        val previous = loadState.getAndUpdate { CatalogLoad.Closed }
+        val previous = localState.getAndUpdate { it.copy(load = CatalogLoad.Closed) }.load
         if (previous == CatalogLoad.Closed) return
         if (previous is CatalogLoad.Loading) previous.completion.cancel()
-        worker.close()
+        gateway.close()
         scope.launch { state.first { it == Readiness.NotSetUp }; scope.cancel() }
     }
 }
