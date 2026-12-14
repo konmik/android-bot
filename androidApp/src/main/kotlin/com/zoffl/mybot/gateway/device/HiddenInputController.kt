@@ -18,7 +18,6 @@ import android.view.MotionEvent
 import android.view.InputDevice
 import android.view.InputEvent
 import android.view.SurfaceControl.Transaction
-import com.zoffl.mybot.stateful.device.HiddenTarget
 
 class HiddenInputController(
     private val context: Context,
@@ -167,7 +166,7 @@ class HiddenInputController(
             while (selected == null && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
                 val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
-                selected = selectInputWindow(state.first as Array<*>, target.state.value.displayId, packageName, uid)
+                selected = selectInputWindow(state.first as Array<*>, target.displayId, packageName, uid)
                 if (selected == null) Thread.sleep(50)
             }
             if (selected == null) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
@@ -176,15 +175,15 @@ class HiddenInputController(
             val transactionClass = Transaction::class.java
             displays.guard(target).handleFailure { return Result.Failure(it) }
             transactionClass.getConstructor().newInstance().use { transaction ->
-                transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.state.value.displayId)
+                transactionClass.getMethod("removeCurrentInputFocus", Int::class.javaPrimitiveType).invoke(transaction, target.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
             displays.guard(target).handleFailure { return Result.Failure(it) }
             val state = listenerClass.getMethod("register").invoke(listener) as Pair<*, *>
-            val current = selectInputWindow(state.first as Array<*>, target.state.value.displayId, packageName, uid)
+            val current = selectInputWindow(state.first as Array<*>, target.displayId, packageName, uid)
             if (current == null || token != windowClass.getField("token").get(current)) return Result.Failure(DeviceError("focus_unavailable", "focus_unavailable"))
             transactionClass.getConstructor().newInstance().use { transaction ->
-                transactionClass.getMethod("setFocusedWindow", IBinder::class.java, String::class.java, Int::class.javaPrimitiveType).invoke(transaction, token, name, target.state.value.displayId)
+                transactionClass.getMethod("setFocusedWindow", IBinder::class.java, String::class.java, Int::class.javaPrimitiveType).invoke(transaction, token, name, target.displayId)
                 transactionClass.getMethod("apply", Boolean::class.javaPrimitiveType).invoke(transaction, true)
             }
         } finally {

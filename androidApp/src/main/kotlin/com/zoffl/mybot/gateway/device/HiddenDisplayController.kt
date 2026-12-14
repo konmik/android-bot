@@ -27,8 +27,6 @@ import android.os.Build
 import android.view.Surface
 import java.util.concurrent.Executor
 import android.os.Process
-import com.zoffl.mybot.stateful.device.HiddenDisplayPool
-import com.zoffl.mybot.stateful.device.HiddenTarget
 
 class HiddenDisplayController(
     private val context: Context,
@@ -47,24 +45,23 @@ class HiddenDisplayController(
     fun owned(owner: String): HiddenTarget? = pool.owned(owner)
 
     fun owned(owner: String, generation: Long): HiddenTarget? =
-        pool.owned(owner)?.takeIf { pool.state.value.generation == generation }
+        pool.owned(owner)?.takeIf { pool.generation() == generation }
 
     fun launchChecked(owner: String, args: JSONObject): Result<JSONObject, DeviceError> {
-        pool.useTarget { target ->
-            val current = tasks.tasks().getOrElse { return@useTarget Result.Failure(it) }
-            if (moved(target, current).getOrElse { return@useTarget Result.Failure(it) }) takeover(target)
-            Result.Success(Unit)
-        }?.handleFailure { return Result.Failure(it) }
+        pool.target()?.let { target ->
+            val current = tasks.tasks().getOrElse { return Result.Failure(it) }
+            if (moved(target, current).getOrElse { return Result.Failure(it) }) takeover(target)
+        }
         return launch(owner, args)
     }
 
     fun monitor() {
-        pool.withTarget { target ->
+        pool.target()?.let { target ->
             try {
-                val current = tasks.tasks().getOrElse { takeover(target); return@withTarget }
-                if (moved(target, current).getOrElse { takeover(target); return@withTarget }) takeover(target)
+                val current = tasks.tasks().getOrElse { takeover(target); return }
+                if (moved(target, current).getOrElse { takeover(target); return }) takeover(target)
                 else for (task in current) {
-                    if (tasks.displayId(task).getOrElse { takeover(target); return@withTarget } == target.state.value.displayId) target.recordTask(task.taskId)
+                    if (tasks.displayId(task).getOrElse { takeover(target); return } == target.displayId) target.recordTask(task.taskId)
                 }
             } catch (error: Exception) {
                 takeover(target)
@@ -90,22 +87,22 @@ class HiddenDisplayController(
             cancelIdleRelease()
             val replacesTask = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
             val sameActivity = continuing && !replacesTask && tasks.tasks().getOrElse { return Result.Failure(it) }.any { task ->
-                task.taskId == target.state.value.taskId && task.topActivity == resolved &&
-                    tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.state.value.displayId
+                task.taskId == target.taskId() && task.topActivity == resolved &&
+                    tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.displayId
             }
-            if (!sameActivity) clearFrame(target)
+            if (!sameActivity) target.clearFrame()
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            runShell(arrayOf("am", "start", "-W", "--display", target.state.value.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+            runShell(arrayOf("am", "start", "-W", "--display", target.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
             val deadline = SystemClock.uptimeMillis() + 5000
             while (SystemClock.uptimeMillis() < deadline) {
                 for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
-                    if (tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.state.value.displayId) continue
+                    if (tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.displayId) continue
                     target.recordTask(task.taskId)
                     if (task.topActivity != null && task.topActivity!!.packageName == resolved.packageName) {
                         target.recordTask(task.taskId, selected = true)
                         val result = describe(target).getOrElse { return Result.Failure(it) }
                         launched = true
-                        return Result.Success(result.put("hidden", true).put("generation", pool.state.value.generation))
+                        return Result.Success(result.put("hidden", true).put("generation", pool.generation()))
                     }
                 }
                 Thread.sleep(50)
@@ -116,8 +113,6 @@ class HiddenDisplayController(
         } finally { if (!launched) releaseOwner(owner) }
     }
 
-    private fun clearFrame(target: HiddenTarget) = target.clearFrame()
-
     private fun cancelIdleRelease() {
         idleRelease?.cancel(false)
         idleRelease = null
@@ -125,33 +120,32 @@ class HiddenDisplayController(
 
     fun releaseOwner(owner: String) {
         if (!pool.release(owner, SystemClock.elapsedRealtime())) return
-        pool.withTarget(::clearFrame)
+        pool.target()?.clearFrame()
         cancelIdleRelease()
-        scheduleIdleRelease(pool.state.value.generation)
+        scheduleIdleRelease(pool.generation())
     }
 
     private fun scheduleIdleRelease(generation: Long) {
-        val delay = maxOf(0L, pool.state.value.idleDeadline - SystemClock.elapsedRealtime())
+        val delay = maxOf(0L, pool.idleDeadline() - SystemClock.elapsedRealtime())
         idleRelease = commands.schedule({
             val expired = pool.expire(generation, SystemClock.elapsedRealtime())
             if (expired != null) {
                 idleRelease = null
-                release(expired)
-            } else if (pool.state.value.generation == generation && pool.state.value.owner == null && pool.state.value.hasTarget) scheduleIdleRelease(generation)
+                expired.close()
+            } else if (pool.generation() == generation && pool.owner() == null && pool.target() != null) scheduleIdleRelease(generation)
         }, delay, TimeUnit.MILLISECONDS)
     }
 
     fun destroyPool() {
         cancelIdleRelease()
-        pool.destroy()?.let(::release)
+        pool.destroy()?.close()
     }
 
     fun takeover(target: HiddenTarget) {
         target.takeOver()
-        val current = pool.state.value
-        val owner = current.owner
+        val owner = pool.owner()
         if (owner != null) {
-            try { send(JSONObject().put("event", "takeover").put("owner", owner).put("generation", current.generation)) } catch (ignored: Exception) { }
+            try { send(JSONObject().put("event", "takeover").put("owner", owner).put("generation", pool.generation())) } catch (ignored: Exception) { }
         }
         destroyPool()
     }
@@ -203,8 +197,6 @@ class HiddenDisplayController(
         }
     }
 
-    private fun release(target: HiddenTarget) = target.close()
-
     private fun association(): Result<Int, DeviceError> {
         val user = Process.myUid() / 100000
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
@@ -227,22 +219,22 @@ class HiddenDisplayController(
 
     private fun moved(target: HiddenTarget, currentTasks: List<ActivityManager.RunningTaskInfo>): Result<Boolean, DeviceError> {
         for (task in currentTasks) {
-            if (target.state.value.taskIds.contains(task.taskId) && tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.state.value.displayId) return Result.Success(true)
+            if (task.taskId in target.taskIds() && tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.displayId) return Result.Success(true)
         }
         return Result.Success(false)
     }
 
     fun guard(target: HiddenTarget): Result<Unit, DeviceError> {
         val current = tasks.tasks().getOrElse { return Result.Failure(it) }
-        if (target.state.value.takenOver || moved(target, current).getOrElse { return Result.Failure(it) }) {
+        if (target.isTakenOver() || moved(target, current).getOrElse { return Result.Failure(it) }) {
             takeover(target)
             return Result.Failure(DeviceError("user_takeover", "user_takeover"))
         }
-        for (task in current) if (tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.state.value.displayId) return Result.Success(Unit)
+        for (task in current) if (tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.displayId) return Result.Success(Unit)
         return Result.Failure(DeviceError("hidden_target_required", "hidden_target_required"))
     }
 
-    fun describe(target: HiddenTarget): Result<JSONObject, DeviceError> = geometry(target.state.value.displayId).map { it.put("taskId", target.state.value.taskId) }
+    fun describe(target: HiddenTarget): Result<JSONObject, DeviceError> = geometry(target.displayId).map { it.put("taskId", target.taskId()) }
 
     private fun geometry(displayId: Int): Result<JSONObject, DeviceError> {
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(displayId)

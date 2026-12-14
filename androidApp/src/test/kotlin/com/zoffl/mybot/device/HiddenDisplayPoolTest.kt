@@ -8,7 +8,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.stateful.device.HiddenDisplayPool
+import com.zoffl.mybot.gateway.device.HiddenDisplayPool
 
 class HiddenDisplayPoolTest {
     private class Display(var hasTask: Boolean = true)
@@ -16,14 +16,14 @@ class HiddenDisplayPoolTest {
     @Test
     fun anEmptyPoolHasNoExpiryUntilADisplayIsReleased() {
         val pool = HiddenDisplayPool<Display>()
-        assertNull(pool.expire(pool.state.value.generation, 600_000))
+        assertNull(pool.expire(pool.generation(), 600_000))
         val display = pool.acquire("owner", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
         assertSame(display, pool.owned("owner"))
-        assertNull(pool.expire(pool.state.value.generation, 600_000))
+        assertNull(pool.expire(pool.generation(), 600_000))
         assertTrue(pool.release("owner", 600_000))
-        assertSame(display, pool.expire(pool.state.value.generation, 660_000))
+        assertSame(display, pool.expire(pool.generation(), 660_000))
     }
 
     @Test
@@ -51,7 +51,7 @@ created++; Result.Success(Display())
         val display = pool.acquire("first", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess()
-        assertNull(pool.expire(pool.state.value.generation, 600_000))
+        assertNull(pool.expire(pool.generation(), 600_000))
         assertSame(display, pool.owned("first"))
         assertEquals("busy", pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 fail("A busy display must not be created")
@@ -67,7 +67,7 @@ fail("A busy display must not be created")
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 20_000))
-        val generation = pool.state.value.generation
+        val generation = pool.generation()
         assertNull(pool.expire(generation, 79_999))
         assertTrue(display.hasTask)
         assertSame(display, pool.expire(generation, 80_000))
@@ -85,14 +85,14 @@ Result.Success(Display())
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 0))
-        val oldGeneration = pool.state.value.generation
+        val oldGeneration = pool.generation()
         assertSame(display, pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess())
         assertNull(pool.expire(oldGeneration, 60_000))
         assertSame(display, pool.owned("second"))
         assertTrue(pool.release("second", 70_000))
-        val generation = pool.state.value.generation
+        val generation = pool.generation()
         assertFalse(pool.release("first", 90_000))
         assertNull(pool.expire(oldGeneration, 130_000))
         assertNull(pool.expire(generation, 129_999))
@@ -106,7 +106,7 @@ Result.Success(Display())
 Result.Success(Display(false))
 } }).assertSuccess()
         assertTrue(pool.release("first", 500))
-        assertNull(pool.expire(pool.state.value.generation, 60_499))
+        assertNull(pool.expire(pool.generation(), 60_499))
         assertSame(display, pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {
 Result.Success(Display())
 } }).assertSuccess())
@@ -133,7 +133,7 @@ Result.Success(Display())
 Result.Success(Display())
 } }).assertSuccess()
         assertTrue(pool.release("first", 0))
-        val generation = pool.state.value.generation
+        val generation = pool.generation()
         assertSame(first, pool.destroy())
         assertNull(pool.destroy())
         val second = pool.acquire("second", factory = mockk<() -> Result<Display, DeviceError>> { every { this@mockk.invoke() } answers {

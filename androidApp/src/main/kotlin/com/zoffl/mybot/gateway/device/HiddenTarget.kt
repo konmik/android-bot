@@ -1,4 +1,4 @@
-package com.zoffl.mybot.stateful.device
+package com.zoffl.mybot.gateway.device
 
 import android.graphics.Bitmap
 import android.hardware.display.VirtualDisplay
@@ -6,41 +6,44 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import com.zoffl.mybot.gateway.device.DeviceError
 import java.io.Closeable
 
-data class HiddenTargetState(
-    val displayId: Int,
-    val taskId: Int = -1,
-    val taskIds: Set<Int> = emptySet(),
-    val released: Boolean = false,
-    val takenOver: Boolean = false,
-    val hasFrame: Boolean = false,
-    val frameAt: Long = 0,
-    val captureAfter: Long = 0,
-)
-
 class HiddenTarget(private val display: VirtualDisplay, private val reader: ImageReader) : Closeable {
-    private val mutableState = MutableStateFlow(HiddenTargetState(display.display.displayId))
-    val state = mutableState.asStateFlow()
+    val displayId: Int = display.display.displayId
     private val frameLock = Any()
     private val captureLock = Any()
+    private var selectedTaskId: Int = -1
+    private val trackedTaskIds = mutableSetOf<Int>()
+    private var released: Boolean = false
+    private var takenOver: Boolean = false
+    private var hasFrame: Boolean = false
+    private var frameAt: Long = 0
+    private var captureAfter: Long = 0
     private var frame: Image? = null
     private var capturing: Image? = null
 
-    fun recordTask(id: Int, selected: Boolean = false) {
-        mutableState.update { it.copy(taskId = if (selected) id else it.taskId, taskIds = it.taskIds + id) }
+    fun taskId(): Int = synchronized(frameLock) { selectedTaskId }
+
+    fun taskIds(): Set<Int> = synchronized(frameLock) { trackedTaskIds.toSet() }
+
+    fun isReleased(): Boolean = synchronized(frameLock) { released }
+
+    fun isTakenOver(): Boolean = synchronized(frameLock) { takenOver }
+
+    fun hasFreshFrame(): Boolean = synchronized(frameLock) { hasFrame && frameAt >= captureAfter }
+
+    fun recordTask(id: Int, selected: Boolean = false) = synchronized(frameLock) {
+        if (selected) selectedTaskId = id
+        trackedTaskIds.add(id)
+        Unit
     }
 
-    fun takeOver() { mutableState.update { it.copy(takenOver = true) } }
+    fun takeOver() = synchronized(frameLock) { takenOver = true }
 
     fun clearFrame() = synchronized(frameLock) {
-        val captureAfter = System.nanoTime()
+        captureAfter = System.nanoTime()
         replaceFrame(null)
-        mutableState.update { it.copy(captureAfter = captureAfter, hasFrame = false) }
+        hasFrame = false
     }
 
     fun copyFrame(): Result<Bitmap, DeviceError> = synchronized(captureLock) {
@@ -60,15 +63,16 @@ class HiddenTarget(private val display: VirtualDisplay, private val reader: Imag
     fun observeFrames(handler: Handler) {
         reader.setOnImageAvailableListener({ source ->
             synchronized(frameLock) {
-                if (state.value.released) return@setOnImageAvailableListener
+                if (released) return@setOnImageAvailableListener
                 val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
                 val timestamp = image.timestamp
-                if (timestamp < state.value.captureAfter) {
+                if (timestamp < captureAfter) {
                     image.close()
                     return@setOnImageAvailableListener
                 }
                 replaceFrame(image)
-                mutableState.update { it.copy(hasFrame = true, frameAt = timestamp) }
+                hasFrame = true
+                frameAt = timestamp
             }
         }, handler)
     }
@@ -99,7 +103,8 @@ class HiddenTarget(private val display: VirtualDisplay, private val reader: Imag
     override fun close() = synchronized(captureLock) {
         synchronized(frameLock) {
             replaceFrame(null)
-            mutableState.update { it.copy(released = true, hasFrame = false) }
+            released = true
+            hasFrame = false
         }
         try {
             reader.setOnImageAvailableListener(null, null)

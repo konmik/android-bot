@@ -15,7 +15,6 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import android.os.SystemClock
-import com.zoffl.mybot.stateful.device.HiddenTarget
 
 class HiddenCapture(private val context: Context, private val displays: HiddenDisplayController) {
     fun geometry(displayId: Int): Result<JSONObject, DeviceError> {
@@ -40,7 +39,7 @@ class HiddenCapture(private val context: Context, private val displays: HiddenDi
             }
         } else {
             val deadline = SystemClock.uptimeMillis() + 3000
-            while ((!target.state.value.hasFrame || target.state.value.frameAt < target.state.value.captureAfter) && SystemClock.uptimeMillis() < deadline) {
+            while (!target.hasFreshFrame() && SystemClock.uptimeMillis() < deadline) {
                 displays.guard(target).handleFailure { return Result.Failure(it) }
                 Thread.sleep(50)
             }

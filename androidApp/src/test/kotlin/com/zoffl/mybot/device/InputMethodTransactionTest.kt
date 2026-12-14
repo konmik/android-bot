@@ -33,8 +33,8 @@ import org.robolectric.shadows.ShadowProcess
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenInputController
+import com.zoffl.mybot.gateway.device.HiddenTarget
 import com.zoffl.mybot.gateway.device.HiddenTasks
-import com.zoffl.mybot.stateful.device.HiddenTarget
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class)
@@ -149,7 +149,7 @@ class InputMethodTransactionTest {
 
     @Test
     fun typingOnAVirtualDisplayRestoresTheGlobalKeyboard() = withTarget { input, target ->
-        input.perform(target, target.state.value.displayId, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform(target, target.displayId, "type", arguments(), JSONObject()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -167,7 +167,7 @@ class InputMethodTransactionTest {
             putString("enabled", "original/.Keyboard")
         }
 
-        val displayId = target.state.value.displayId
+        val displayId = target.displayId
         input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
         input.perform(target, displayId, "editor-action", arguments().apply { remove("value") }, JSONObject()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
@@ -183,7 +183,7 @@ class InputMethodTransactionTest {
     @Test
     @Config(sdk = [35])
     fun virtualEditingSucceedsWhenKeyboardRecoveryCannotBeSavedOrCleared() = withTarget { input, target ->
-        val displayId = target.state.value.displayId
+        val displayId = target.displayId
         for (failingOperation in listOf("prepare", "clear")) {
             app.failingRecoveryOperation = failingOperation
             input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
@@ -275,7 +275,7 @@ class InputMethodTransactionTest {
             "Input transaction", 640, 480, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
         HiddenTarget(display, reader).use { target ->
             target.recordTask(7, selected = true)
-            app.editorDisplay = target.state.value.displayId
+            app.editorDisplay = target.displayId
             block(input, target)
         }
     }

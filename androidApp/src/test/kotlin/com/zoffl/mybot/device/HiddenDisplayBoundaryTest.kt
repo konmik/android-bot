@@ -25,8 +25,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenTarget
 import com.zoffl.mybot.gateway.device.HiddenTasks
-import com.zoffl.mybot.stateful.device.HiddenTarget
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = HiddenDisplayBoundaryTest.NativeApplication::class)
@@ -47,7 +47,7 @@ class HiddenDisplayBoundaryTest {
     fun describesTheActualDisplayAndTheSelectedTask() = withTarget { controller, target ->
         target.recordTask(41, selected = true)
         val value = controller.describe(target).assertSuccess()
-        assertEquals(target.state.value.displayId, value.getInt("displayId"))
+        assertEquals(target.displayId, value.getInt("displayId"))
         assertEquals(640, value.getInt("screenWidth"))
         assertEquals(480, value.getInt("screenHeight"))
         assertEquals(41, value.getInt("taskId"))
@@ -66,7 +66,7 @@ class HiddenDisplayBoundaryTest {
 
     @Test
     fun aTaskOnTheHiddenDisplayCanBeControlled() = withTarget { controller, target ->
-        app.currentTasks = listOf(task(41, target.state.value.displayId))
+        app.currentTasks = listOf(task(41, target.displayId))
         controller.guard(target).assertSuccess()
     }
 
@@ -75,13 +75,13 @@ class HiddenDisplayBoundaryTest {
         target.recordTask(41, selected = true)
         app.currentTasks = listOf(task(41, Display.DEFAULT_DISPLAY))
         assertEquals("user_takeover", controller.guard(target).assertFailure().code)
-        assertTrue(target.state.value.takenOver)
+        assertTrue(target.isTakenOver())
     }
 
     @Test
     fun anAlreadyTakenOverDisplayCannotBeControlledAgain() = withTarget { controller, target ->
         target.takeOver()
-        app.currentTasks = listOf(task(41, target.state.value.displayId))
+        app.currentTasks = listOf(task(41, target.displayId))
         assertEquals("user_takeover", controller.guard(target).assertFailure().code)
     }
 
@@ -106,7 +106,7 @@ class HiddenDisplayBoundaryTest {
             HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()),
                 executor, "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { controller -> block(controller, target) }
         } finally {
-            if (!target.state.value.released) target.close()
+            if (!target.isReleased()) target.close()
             executor.shutdownNow()
         }
     }

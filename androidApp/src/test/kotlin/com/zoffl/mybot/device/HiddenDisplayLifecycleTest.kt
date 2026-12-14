@@ -98,9 +98,9 @@ class HiddenDisplayLifecycleTest {
         val result = controller.launchChecked("first", launchArgs()).assertSuccess()
         assertTrue(result.getBoolean("hidden"))
         val target = controller.owned("first")!!
-        assertEquals(result.getInt("displayId"), target.state.value.displayId)
+        assertEquals(result.getInt("displayId"), target.displayId)
         assertEquals(41, result.getInt("taskId"))
-        assertNotNull(displayManager.getDisplay(target.state.value.displayId))
+        assertNotNull(displayManager.getDisplay(target.displayId))
         assertNull(controller.owned("second"))
     }
 
@@ -125,7 +125,7 @@ class HiddenDisplayLifecycleTest {
         assertEquals("busy", controller.launchChecked("second", launchArgs()).assertFailure().code)
         assertSame(target, controller.owned("first"))
         assertEquals(1, app.launchIntents.size)
-        assertFalse(target.state.value.released)
+        assertFalse(target.isReleased())
     }
 
     @Test
@@ -138,14 +138,14 @@ class HiddenDisplayLifecycleTest {
         controller.launchChecked("second", launchArgs()).assertSuccess()
         assertSame(target, controller.owned("second"))
         scheduler.advanceBy(30_000)
-        assertNotNull(displayManager.getDisplay(target.state.value.displayId))
-        assertFalse(target.state.value.released)
+        assertNotNull(displayManager.getDisplay(target.displayId))
+        assertFalse(target.isReleased())
         controller.releaseOwner("second")
         scheduler.advanceBy(59_999)
-        assertFalse(target.state.value.released)
+        assertFalse(target.isReleased())
         scheduler.advanceBy(1)
-        assertTrue(target.state.value.released)
-        assertNull(displayManager.getDisplay(target.state.value.displayId))
+        assertTrue(target.isReleased())
+        assertNull(displayManager.getDisplay(target.displayId))
     }
 
     @Test
@@ -155,7 +155,7 @@ class HiddenDisplayLifecycleTest {
         controller.releaseOwner("unknown")
         scheduler.advanceBy(60_000)
         assertSame(target, controller.owned("first"))
-        assertFalse(target.state.value.released)
+        assertFalse(target.isReleased())
     }
 
     @Test
@@ -164,8 +164,8 @@ class HiddenDisplayLifecycleTest {
         val target = controller.owned("first")!!
         controller.releaseOwner("first")
         controller.close()
-        assertTrue(target.state.value.released)
-        assertNull(displayManager.getDisplay(target.state.value.displayId))
+        assertTrue(target.isReleased())
+        assertNull(displayManager.getDisplay(target.displayId))
         scheduler.advanceBy(60_000)
         controller.close()
         assertNull(controller.owned("first"))
@@ -177,8 +177,8 @@ class HiddenDisplayLifecycleTest {
         val target = controller.owned("first")!!
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.state.value.takenOver)
-        assertTrue(target.state.value.released)
+        assertTrue(target.isTakenOver())
+        assertTrue(target.isReleased())
         assertNull(controller.owned("first"))
         assertEquals("takeover", events.single().getString("event"))
         assertEquals("first", events.single().getString("owner"))
@@ -190,10 +190,10 @@ class HiddenDisplayLifecycleTest {
         val target = controller.owned("first")!!
         app.currentTasks = app.currentTasks + ActivityManager.RunningTaskInfo().apply {
             taskId = 42
-            javaClass.getField("displayId").setInt(this, target.state.value.displayId)
+            javaClass.getField("displayId").setInt(this, target.displayId)
         }
         controller.monitor()
-        assertEquals(setOf(41, 42), target.state.value.taskIds)
+        assertEquals(setOf(41, 42), target.taskIds())
         assertTrue(events.isEmpty())
     }
 
@@ -203,7 +203,7 @@ class HiddenDisplayLifecycleTest {
         val target = controller.owned("first")!!
         app.queryFailure = SecurityException("Task access revoked")
         controller.monitor()
-        assertTrue(target.state.value.released)
+        assertTrue(target.isReleased())
         assertNull(controller.owned("first"))
         assertEquals("first", events.single().getString("owner"))
     }
@@ -220,8 +220,8 @@ class HiddenDisplayLifecycleTest {
         val target = controller.owned("first")!!
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.state.value.takenOver)
-        assertTrue(target.state.value.released)
+        assertTrue(target.isTakenOver())
+        assertTrue(target.isReleased())
         assertNull(controller.owned("first"))
         assertEquals("first", events.single().getString("owner"))
         controller.monitor()
@@ -325,10 +325,10 @@ class HiddenDisplayLifecycleTest {
         scheduler.advanceBy(60_000)
         controller.launchChecked("second", launchArgs()).assertSuccess()
         val next = controller.owned("second")!!
-        assertTrue(previous.state.value.released)
-        assertTrue(previous.state.value.displayId != next.state.value.displayId)
-        assertFalse(next.state.value.released)
-        assertNotNull(displayManager.getDisplay(next.state.value.displayId))
+        assertTrue(previous.isReleased())
+        assertTrue(previous.displayId != next.displayId)
+        assertFalse(next.isReleased())
+        assertNotNull(displayManager.getDisplay(next.displayId))
     }
 
     @Test
@@ -340,9 +340,9 @@ class HiddenDisplayLifecycleTest {
         assertEquals(first.getLong("generation"), events.single().getLong("generation"))
         assertTrue(replacement.getLong("generation") > events.single().getLong("generation"))
         val next = controller.owned("first")!!
-        assertTrue(previous.state.value.takenOver)
-        assertTrue(previous.state.value.released)
-        assertTrue(previous.state.value.displayId != next.state.value.displayId)
+        assertTrue(previous.isTakenOver())
+        assertTrue(previous.isReleased())
+        assertTrue(previous.displayId != next.displayId)
         assertEquals("first", events.single().getString("owner"))
     }
 
@@ -353,9 +353,9 @@ class HiddenDisplayLifecycleTest {
         app.notificationFailure = IllegalStateException("The client disconnected")
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.state.value.released)
+        assertTrue(target.isReleased())
         assertNull(controller.owned("first"))
-        assertNull(displayManager.getDisplay(target.state.value.displayId))
+        assertNull(displayManager.getDisplay(target.displayId))
     }
 
     @Test
@@ -372,7 +372,7 @@ class HiddenDisplayLifecycleTest {
         app.includeUnrelatedTasks = true
         val value = controller.launchChecked("first", launchArgs()).assertSuccess()
         assertEquals(41, value.getInt("taskId"))
-        assertEquals(setOf(40, 41, 43), controller.owned("first")!!.state.value.taskIds)
+        assertEquals(setOf(40, 41, 43), controller.owned("first")!!.taskIds())
     }
 
     @Test
@@ -382,7 +382,7 @@ class HiddenDisplayLifecycleTest {
         app.queryFailure = SecurityException("Task access revoked")
         assertEquals("adb_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
         assertSame(target, controller.owned("first"))
-        assertFalse(target.state.value.released)
+        assertFalse(target.isReleased())
         assertEquals(1, app.launchIntents.size)
         app.queryFailure = null
         controller.launchChecked("first", launchArgs()).assertSuccess()
@@ -419,7 +419,7 @@ class HiddenDisplayLifecycleTest {
         controller.launchChecked("first", launchArgs()).assertSuccess()
         val target = checkNotNull(controller.owned("first"))
         val capture = mockk<HiddenCapture>()
-        every { capture.geometry(target.state.value.displayId) } answers {
+        every { capture.geometry(target.displayId) } answers {
             app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
             Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
         }
@@ -436,7 +436,7 @@ class HiddenDisplayLifecycleTest {
         val reply = commandReply.invoke(server, request, "type") as JSONObject
         assertFalse(reply.getBoolean("ok"))
         assertEquals("user_takeover", reply.getJSONObject("error").getString("code"))
-        assertTrue(target.state.value.released)
+        assertTrue(target.isReleased())
         assertNull(controller.owned("first"))
         assertEquals("first", events.single().getString("owner"))
     }
