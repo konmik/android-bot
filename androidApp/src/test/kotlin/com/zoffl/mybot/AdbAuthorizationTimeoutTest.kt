@@ -3,8 +3,9 @@ package com.zoffl.mybot
 import android.app.Application
 import android.os.Looper
 import android.provider.Settings
+import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
+import com.zoffl.mybot.gateway.device.isAdbAuthorizationTimeoutDisabled
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
-import com.zoffl.mybot.stateful.device.isAdbAuthorizationTimeoutDisabled
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -39,25 +40,25 @@ class AdbAuthorizationTimeoutTest {
     fun observationReadsTheSettingAndReleasesItsObserverWhenCancelled() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val resolver = app.contentResolver
-        val uri = Settings.Global.getUriFor(AdbAuthorizationTimeout.SETTING)
-        Settings.Global.putString(resolver, AdbAuthorizationTimeout.SETTING, "0")
-        val timeout = AdbAuthorizationTimeout(app, StandardTestDispatcher(testScheduler))
+        val uri = Settings.Global.getUriFor(AdbAuthorizationTimeoutSetting.SETTING)
+        Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "0")
+        val timeout = AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, StandardTestDispatcher(testScheduler)))
         assertFalse(timeout.state.value.disabled)
         val observation = launch { timeout.observe() }
         runCurrent()
         assertTrue(timeout.state.value.disabled)
         assertEquals(1, shadowOf(resolver).getContentObservers(uri).size)
-        Settings.Global.putString(resolver, AdbAuthorizationTimeout.SETTING, "604800000")
+        Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "604800000")
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         assertFalse(timeout.state.value.disabled)
-        Settings.Global.putString(resolver, AdbAuthorizationTimeout.SETTING, "0")
+        Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "0")
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         assertTrue(timeout.state.value.disabled)
         observation.cancelAndJoin()
         assertTrue(shadowOf(resolver).getContentObservers(uri).isEmpty())
-        Settings.Global.putString(resolver, AdbAuthorizationTimeout.SETTING, null)
+        Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, null)
         timeout.refresh()
         assertFalse(timeout.state.value.disabled)
     }

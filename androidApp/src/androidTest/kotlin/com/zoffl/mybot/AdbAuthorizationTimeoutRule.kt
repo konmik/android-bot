@@ -4,7 +4,7 @@ import android.Manifest
 import android.app.UiAutomation
 import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
+import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import org.junit.rules.ExternalResource
 
 class AdbAuthorizationTimeoutRule : ExternalResource() {
@@ -12,7 +12,7 @@ class AdbAuthorizationTimeoutRule : ExternalResource() {
 
     override fun before() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        original = Settings.Global.getString(context.contentResolver, AdbAuthorizationTimeout.SETTING)
+        original = Settings.Global.getString(context.contentResolver, AdbAuthorizationTimeoutSetting.SETTING)
         set("0")
     }
 
@@ -25,7 +25,7 @@ class AdbAuthorizationTimeoutRule : ExternalResource() {
         val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         automation.adoptShellPermissionIdentity(Manifest.permission.WRITE_SECURE_SETTINGS)
         try {
-            check(Settings.Global.putString(instrumentation.targetContext.contentResolver, AdbAuthorizationTimeout.SETTING, value))
+            check(Settings.Global.putString(instrumentation.targetContext.contentResolver, AdbAuthorizationTimeoutSetting.SETTING, value))
         } finally {
             automation.dropShellPermissionIdentity()
         }

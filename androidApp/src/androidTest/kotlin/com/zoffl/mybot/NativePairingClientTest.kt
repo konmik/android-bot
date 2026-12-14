@@ -15,6 +15,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
+import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
@@ -79,7 +80,7 @@ class NativePairingClientTest {
         val transport = AdbTransport(isolated, Dispatchers.IO)
         val connection = AdbConnection(transport, AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated), AdbPairingClient(isolated, Dispatchers.IO), Dispatchers.IO)
-        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(app, Dispatchers.IO), Dispatchers.IO)
+        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, Dispatchers.IO)), Dispatchers.IO)
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()
