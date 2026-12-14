@@ -3,12 +3,14 @@ package com.zoffl.mybot.device
 import android.app.Application
 import android.os.Bundle
 import android.os.SystemClock
+import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
+import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbInputEditor
@@ -16,6 +18,7 @@ import com.zoffl.mybot.stateful.device.AdbInputLease
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -49,11 +52,16 @@ class AdbInputLeaseBoundaryTest {
         input.attach(keyboard())
         val transport = MutableStateFlow(AdbConnectionState(connected = true))
         val connection = mockk<AdbConnection> { every { state } returns transport.asStateFlow() }
-        val apps = mockk<HiddenApps> { coEvery { release(any()) } returns Unit }
-        val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), apps, leases))
-        coEvery { backend.execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        val apps = mockk<HiddenApps> {
+            every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
+            coEvery { release(any()) } returns Unit
+        }
+        val backend = spyk(DeviceAdbBackend(mockk(), ScreenshotFrames(), apps, leases))
+        coEvery { backend.execute(any(), any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        val credentials = mockk<ScreenCredentials> { coEvery { requireReady() } returns Result.Success(Unit) }
+        val screen = mockk<ScreenStatus> { every { unlocked() } returns true }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), apps, backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), apps, backend, credentials, screen, dispatcher)
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.execute(owner, DeviceCommand(DeviceAction.Screenshot, buildJsonObject {}, 1000)).assertSuccess()
         val lease = leases.begin(owner)

@@ -59,8 +59,8 @@ class DisplayPolicyTest {
         val effects = mutableListOf<String>()
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
-            coEvery { execute(any(), any(), any(), any()) } coAnswers {
-                val action = thirdArg<DeviceAction>()
+            coEvery { execute(any(), any(), any(), any(), any()) } coAnswers {
+                val action = arg<DeviceAction>(3)
                 effects += action.command
                 return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }

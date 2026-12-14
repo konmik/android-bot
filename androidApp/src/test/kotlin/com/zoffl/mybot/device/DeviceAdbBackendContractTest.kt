@@ -26,7 +26,6 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.gateway.device.HiddenApps
-import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,15 +50,22 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputLease
+import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.AdbTargetState
 import com.zoffl.mybot.gateway.device.AdbTargetStatus
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -370,17 +376,23 @@ class DeviceAdbBackendContractTest {
             every { filesDir } returns root
             every { noBackupFilesDir } returns root
         }
-        val owner = "owner"
         val connection = Connection()
         val apps = HiddenApps(connection.mock)
         val frames = ScreenshotFrames()
-        private val credentials = ScreenUnlockService(ScreenCredentials(ScreenCredentialStore(context, dispatcher)), ScreenStatus(context), apps)
-        val backend = DeviceAdbBackend(context, credentials, frames, apps, leases)
+        private val adbConnection = mockk<AdbConnection> {
+            every { state } returns MutableStateFlow(AdbConnectionState(connected = true, authorization = AdbAuthorization.Accepted)).asStateFlow()
+        }
+        private val setup = mockk<AndroidAdbSetup> {
+            every { state } returns MutableStateFlow(AdbSetupState(enabled = true)).asStateFlow()
+        }
+        val backend = DeviceAdbBackend(context, frames, apps, leases)
+        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, ScreenCredentials(ScreenCredentialStore(context, dispatcher)), ScreenStatus(context), dispatcher)
+        val owner = control.register(policy)
 
         suspend fun open() { apps.launch(owner, policy, buildJsonObject {}).assertSuccess() }
 
         suspend fun execute(command: String, args: JsonObject) =
-            backend.execute(owner, policy, DeviceAction.entries.first { it.command == command }, args)
+            control.execute(owner, DeviceCommand(DeviceAction.entries.first { it.command == command }, args, timeoutMs = 120_000))
     }
 
     private class Connection {

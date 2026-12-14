@@ -7,9 +7,13 @@ import com.zoffl.mybot.gateway.settings.ScreenCredentialAttempt
 import com.zoffl.mybot.gateway.settings.ScreenCredentialRecord
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
-import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import com.zoffl.mybot.stateful.settings.CredentialKind
@@ -21,10 +25,14 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -62,6 +70,12 @@ class ScreenCredentialsUnitTest {
             }
         }
         val credentials = ScreenCredentials(store)
+
+        fun deviceControl(screen: ScreenStatus, hiddenApps: HiddenApps, dispatcher: CoroutineDispatcher): AndroidDeviceControl {
+            val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow(AdbConnectionState(connected = true)).asStateFlow() }
+            val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
+            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), credentials, screen, dispatcher)
+        }
     }
 
     @Test
@@ -101,8 +115,7 @@ class ScreenCredentialsUnitTest {
 
         var awake = false
         var attempts = 0
-        val unlocker = ScreenUnlockService(
-            fixture.credentials,
+        val unlocker = fixture.deviceControl(
             mockk<ScreenStatus> { every { unlocked() } answers { awake } },
             mockk<HiddenApps> {
                 coEvery { unlockScreen("owner", DisplayPolicy.PhysicalAllowed, CredentialKind.Password, any()) } coAnswers {
@@ -113,6 +126,7 @@ class ScreenCredentialsUnitTest {
                     Result.Success(Unit)
                 }
             },
+            StandardTestDispatcher(testScheduler),
         )
         unlocker.requireUnlocked("owner").assertSuccess()
         unlocker.requireUnlocked("owner").assertSuccess()
@@ -126,8 +140,8 @@ class ScreenCredentialsUnitTest {
         val fixture = Fixture()
         fixture.credentials.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
         val entered = CompletableDeferred<Unit>()
-        val unlocker = ScreenUnlockService(
-            fixture.credentials,
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val unlocker = fixture.deviceControl(
             mockk<ScreenStatus> { every { unlocked() } returns false },
             mockk<HiddenApps> {
                 coEvery { unlockScreen(any(), any(), any(), any()) } coAnswers {
@@ -136,6 +150,7 @@ class ScreenCredentialsUnitTest {
                     Result.Success(Unit)
                 }
             },
+            dispatcher,
         )
         val attempt = launch { unlocker.requireUnlocked("owner") }
         entered.await()
@@ -148,12 +163,12 @@ class ScreenCredentialsUnitTest {
         assertEquals(Readiness.NotSetUp, fixture.credentials.state.value)
 
         fixture.credentials.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        val failingUnlocker = ScreenUnlockService(
-            fixture.credentials,
+        val failingUnlocker = fixture.deviceControl(
             mockk<ScreenStatus> { every { unlocked() } returns false },
             mockk<HiddenApps> {
                 coEvery { unlockScreen(any(), any(), any(), any()) } returns Result.Failure(DeviceError("adb_failed", "Failed"))
             },
+            dispatcher,
         )
         assertEquals("screen_unlock_failed", failingUnlocker.requireUnlocked("owner").assertFailure().code)
         assertEquals(ScreenCredentialAttempt.Reserved, fixture.stored?.third)

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.device
 
+import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
@@ -7,10 +8,13 @@ import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +39,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -56,6 +62,8 @@ class AndroidDeviceControl(
     private val setup: AndroidAdbSetup,
     private val hiddenApps: HiddenApps,
     private val backend: DeviceAdbBackend,
+    private val credentials: ScreenCredentials,
+    private val screen: ScreenStatus,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
     private sealed interface OwnerState {
@@ -313,9 +321,44 @@ class AndroidDeviceControl(
         }
     }
 
+    suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> {
+        if (screen.unlocked()) {
+            credentials.requireReady().handleFailure { return Result.Failure(it) }
+            if (screen.unlocked()) return Result.Success(Unit)
+        }
+        val reserved = credentials.reserveUnlock().getOrElse { return Result.Failure(it) }
+        try {
+            reserved.use { draft ->
+                if (!screen.unlocked()) {
+                    currentCoroutineContext().ensureActive()
+                    val secret = draft.copyCharacters()
+                    try {
+                        hiddenApps.unlockScreen(owner, DisplayPolicy.PhysicalAllowed, draft.kind, secret)
+                            .handleFailure { return Result.Failure(unlockFailed()) }
+                    } finally {
+                        secret.fill('\u0000')
+                    }
+                    currentCoroutineContext().ensureActive()
+                    if (!screen.unlocked()) return Result.Failure(unlockFailed())
+                }
+            }
+            credentials.confirmUnlock().handleFailure { return Result.Failure(unlockFailed()) }
+            return if (!screen.unlocked()) Result.Failure(unlockFailed()) else Result.Success(Unit)
+        } finally {
+            credentials.finishUnlock()
+        }
+    }
+
     private suspend fun dispatch(lease: Lease.Held, policy: DisplayPolicy, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
         checkLease(lease)
-        val result = backend.execute(lease.owner, policy, action, args)
+        val display = if (action == DeviceAction.Intent) {
+            if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) ActionDisplay.Hidden else ActionDisplay.Physical
+        } else hiddenApps.resolveDisplay(lease.owner, policy).getOrElse { return Result.Failure(it) }
+        if (display == ActionDisplay.Physical) {
+            requireUnlocked(lease.owner).handleFailure { return Result.Failure(it) }
+        }
+        checkLease(lease)
+        val result = backend.execute(lease.owner, policy, display, action, args)
         checkLease(lease)
         return result
     }
@@ -331,4 +374,6 @@ class AndroidDeviceControl(
     private fun invalidOwner() = Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
 
     private fun busy() = Result.Failure(DeviceError("busy", "Another conversation or command owns device control."))
+
+    private fun unlockFailed() = DeviceError("screen_unlock_failed", "Screen unlock was not confirmed. Replace the screen credential in Settings.")
 }

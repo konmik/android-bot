@@ -11,7 +11,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.serialization.json.*
-import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -21,19 +20,13 @@ import com.zoffl.mybot.stateful.device.AdbInputLeases
 
 class DeviceAdbBackend(
     private val context: Context,
-    private val credentials: ScreenUnlockService,
     private val frames: ScreenshotFrames,
     private val hiddenApps: HiddenApps,
     private val inputLeases: AdbInputLeases,
 ) {
     fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
 
-    suspend fun execute(owner: String, policy: DisplayPolicy, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
-        currentCoroutineContext().ensureActive()
-        val display = if (action == DeviceAction.Intent) {
-            if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) ActionDisplay.Hidden else ActionDisplay.Physical
-        } else hiddenApps.resolveDisplay(owner, policy).getOrElse { return Result.Failure(it) }
-        if (display == ActionDisplay.Physical) credentials.requireUnlocked(owner).handleFailure { return Result.Failure(it) }
+    suspend fun execute(owner: String, policy: DisplayPolicy, display: ActionDisplay, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
         currentCoroutineContext().ensureActive()
         return when (action) {
             DeviceAction.Intent -> {

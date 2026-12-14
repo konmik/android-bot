@@ -9,7 +9,7 @@ import android.view.Display
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceAction
-import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.delay
@@ -25,7 +25,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import org.koin.mp.KoinPlatform
 
 @LargeTest
 class HiddenScreenLockIntegrationTest {
@@ -46,9 +45,7 @@ class HiddenScreenLockIntegrationTest {
         }
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         helperCoverage.connect(port, automation).assertSuccess()
-        val koin = KoinPlatform.getKoin()
         val deviceControl = testDeviceControl()
-        val backend = koin.get<DeviceAdbBackend>()
         val policy = DisplayPolicy.PhysicalAllowed
         val owner = deviceControl.register(policy)
         val keyguard = app.getSystemService(KeyguardManager::class.java)
@@ -62,38 +59,36 @@ class HiddenScreenLockIntegrationTest {
             }
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
 
-            val launched = backend.execute(owner, policy, DeviceAction.Intent, buildJsonObject {
+            val launched = deviceControl.execute(owner, DeviceCommand(DeviceAction.Intent, buildJsonObject {
                 put("component", component)
                 put("hidden", true)
-            }).assertSuccess().jsonObject
+            })).assertSuccess().jsonObject
             val hiddenDisplay = launched.getValue("displayId").jsonPrimitive.int
             assertTrue("The app must launch on a hidden display", hiddenDisplay > 0)
             assertMainScreenLocked("hidden launch", keyguard, displays)
 
-            val screenshot = backend.execute(owner, policy, DeviceAction.Screenshot, buildJsonObject {}).assertSuccess().jsonObject
+            val screenshot = deviceControl.execute(owner, DeviceCommand(DeviceAction.Screenshot, buildJsonObject {})).assertSuccess().jsonObject
             assertEquals(hiddenDisplay, screenshot.getValue("displayId").jsonPrimitive.int)
             assertMainScreenLocked("hidden screenshot", keyguard, displays)
 
-            backend.execute(owner, policy, DeviceAction.Tap, buildJsonObject {
+            deviceControl.execute(owner, DeviceCommand(DeviceAction.Tap, buildJsonObject {
                 put("x", 1)
                 put("y", 1)
                 put("screenshotId", screenshot.getValue("screenshotId"))
-            }).assertSuccess()
+            })).assertSuccess()
             assertMainScreenLocked("hidden tap", keyguard, displays)
-            backend.execute(owner, policy, DeviceAction.Press, buildJsonObject { put("action", "back") }).assertSuccess()
+            deviceControl.execute(owner, DeviceCommand(DeviceAction.Press, buildJsonObject { put("action", "back") })).assertSuccess()
             assertMainScreenLocked("hidden back", keyguard, displays)
 
-            backend.execute(owner, policy, DeviceAction.Intent, buildJsonObject {
+            deviceControl.execute(owner, DeviceCommand(DeviceAction.Intent, buildJsonObject {
                 put("component", component)
                 put("hidden", false)
-            }).assertSuccess()
+            })).assertSuccess()
             assertFalse("A visible launch must unlock the device", keyguard.isDeviceLocked)
             assertFalse("A visible launch must dismiss the main keyguard", keyguard.isKeyguardLocked)
             assertEquals(Display.STATE_ON, displays.getDisplay(0).state)
         } finally {
-            testHiddenApps().release(owner)
             deviceControl.unregister(owner).join()
-            backend.forget(owner)
         }
     }
 

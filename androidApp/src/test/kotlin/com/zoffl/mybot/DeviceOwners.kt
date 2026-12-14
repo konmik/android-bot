@@ -8,6 +8,8 @@ import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.settings.ScreenStatus
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
@@ -21,7 +23,7 @@ class DeviceTestOwners(
     ioDispatcher: CoroutineDispatcher,
     backend: DeviceAdbBackend = mockk {
         every { forget(any()) } returns Unit
-        coEvery { execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        coEvery { execute(any(), any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
     },
     val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState()),
 ) {
@@ -41,8 +43,14 @@ class DeviceTestOwners(
     private val connection = mockk<AdbConnection> {
         every { state } returns connectionState.asStateFlow()
     }
+    private val credentials = mockk<ScreenCredentials> {
+        coEvery { requireReady() } returns Result.Success(Unit)
+    }
+    private val screen = mockk<ScreenStatus> {
+        every { unlocked() } returns true
+    }
     val hiddenApps = HiddenApps(transport)
-    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, backend, ioDispatcher)
+    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, backend, credentials, screen, ioDispatcher)
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl

@@ -1,15 +1,18 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -46,7 +49,7 @@ class DeviceControlCancellationTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             withContext(NonCancellable) {
                 complete.await()
@@ -108,7 +111,7 @@ class DeviceControlCancellationTest {
         val entered = CompletableDeferred<Unit>()
         val cleanupEntered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally {
@@ -133,7 +136,7 @@ class DeviceControlCancellationTest {
         command.join()
 
         assertTrue(command.isCancelled)
-        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), DeviceAction.Screenshot, any()) }
+        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), any(), DeviceAction.Screenshot, any()) }
         fixture.execute(owner).assertSuccess()
         fixture.control.unregister(owner).join()
     }
@@ -162,13 +165,20 @@ class DeviceControlCancellationTest {
             every { state } returns connectionState.asStateFlow()
         }
         val hiddenApps = mockk<HiddenApps> {
+            every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
             coEvery { release(any()) } returns Unit
         }
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
-            coEvery { execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
+            coEvery { execute(any(), any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, backend, dispatcher)
+        private val credentials = mockk<ScreenCredentials> {
+            coEvery { requireReady() } returns Result.Success(Unit)
+        }
+        private val screen = mockk<ScreenStatus> {
+            every { unlocked() } returns true
+        }
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, backend, credentials, screen, dispatcher)
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

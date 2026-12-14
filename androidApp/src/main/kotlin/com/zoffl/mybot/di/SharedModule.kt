@@ -24,7 +24,6 @@ import com.zoffl.mybot.gateway.runtime.ChatIdentityStore
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
-import com.zoffl.mybot.gateway.settings.ScreenUnlockService
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
@@ -61,7 +60,6 @@ fun sharedModule() = module {
     singleOf(::ScreenCredentialStore)
     singleOf(::ScreenCredentials)
     singleOf(::ScreenStatus)
-    singleOf(::ScreenUnlockService)
     singleOf(::UserNotifications)
     singleOf(::StoredProjectRepository)
     singleOf(::ConversationSessionFactory)
