@@ -158,8 +158,8 @@ fun fixtureAdb(
     return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses, mockAdbAuthorizationTimeout(timeout), permissions, pairingLauncher)
 }
 
-fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =
-    AppInformationViewModel(mockk<AndroidAppVersion> { every { read() } returns appVersion }, monitor, operationScope)
+fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor) =
+    AppInformationViewModel(mockk<AndroidAppVersion> { every { read() } returns appVersion }, monitor)
 
 fun fixtureProviderAuth(session: ProviderModelsClient, authentication: ProviderAuthentication, interaction: AndroidProviderInteraction, providerId: String, method: String, savedState: SavedStateHandle = SavedStateHandle()) =
     ProviderAuthViewModel(session, authentication, interaction, savedState.apply { set("provider", providerId); set("method", method) })

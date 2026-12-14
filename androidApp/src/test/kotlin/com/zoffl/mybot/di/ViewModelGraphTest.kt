@@ -89,7 +89,7 @@ class ViewModelGraphTest {
             assertEquals(koin.get<ProviderModelsClient>().state.value, home.state.value.providers)
             assertEquals(koin.get<AndroidDeviceControl>().state.value, home.state.value.device)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
-                information.state.value.appVersion)
+                information.state.value.version)
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
             assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
             assertSame(koin.get<DeviceSocketServer>(), koin.get<DeviceSocketServer>())

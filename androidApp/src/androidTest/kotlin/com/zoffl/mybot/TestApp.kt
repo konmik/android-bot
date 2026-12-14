@@ -28,6 +28,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.projects.Project
@@ -44,6 +46,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import kotlinx.coroutines.CoroutineScope
@@ -205,9 +209,19 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         }
     }
     val monitor = mockk<DeviceSystemMonitor> {
-        coEvery { ram() } coAnswers { actions.monitor() }
+        every { observeRam(any<Boolean>()) } answers {
+            val waitFirst = firstArg<Boolean>()
+            flow {
+                if (waitFirst) actions.tick()
+                while (currentCoroutineContext().isActive) {
+                    val snapshot = captureResult({ MonitorSnapshot() }) { actions.monitor() }.getOrElse { it }
+                    currentCoroutineContext().ensureActive()
+                    emit(snapshot)
+                    actions.tick()
+                }
+            }
+        }
         coEvery { disk() } coAnswers { actions.disk() }
-        coEvery { awaitTick() } coAnswers { actions.tick() }
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats

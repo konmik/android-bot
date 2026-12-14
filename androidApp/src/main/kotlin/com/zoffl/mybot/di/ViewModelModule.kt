@@ -19,8 +19,6 @@ import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
-import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
-import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import org.koin.core.module.dsl.viewModelOf
 import org.koin.dsl.module
@@ -31,7 +29,7 @@ fun viewModelModule() = module {
     viewModelOf(::NewProjectViewModel)
     viewModelOf(::ChatViewModel)
     viewModelOf(::AdbSetupViewModel)
-    viewModelOf<AppInformationViewModel, AndroidAppVersion, DeviceSystemMonitor>(::AppInformationViewModel)
+    viewModelOf(::AppInformationViewModel)
     viewModelOf(::BackupConnectionViewModel)
     viewModelOf(::DefaultModelViewModel)
     viewModelOf(::DeviceControlViewModel)

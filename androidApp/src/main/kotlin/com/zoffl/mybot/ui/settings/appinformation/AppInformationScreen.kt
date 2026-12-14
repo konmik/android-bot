@@ -1,44 +1,38 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
-import com.zoffl.mybot.ui.settings.SettingsDestination
-
-import com.zoffl.mybot.ui.settings.components.SettingsPage
-
-import org.koin.compose.viewmodel.koinViewModel
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun AppInformationScreen(
-    model: AppInformationViewModel = koinViewModel()) {
+    model: AppInformationViewModel = koinViewModel(),
+) {
     val state by model.state.collectAsState()
-    val appVersion = state.appVersion
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(model, lifecycle) {
-        model.setResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
-        val observer = LifecycleEventObserver { _, _ ->
-            model.setResumed(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(model, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.observeRam()
         }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer); model.setResumed(false) }
     }
     SettingsPage(SettingsDestination.AppInformation()) {
         SettingsCategory("App") {
-            SettingsRow("Version", model.versionLabel(appVersion))
+            SettingsRow("Version", state.version)
         }
-        SettingsCategory("RAM", loading = state.snapshot == null) {
-            for (row in model.ramRows(state.snapshot)) SettingsRow(row.label, row.value)
+        SettingsCategory("RAM", loading = state.ramLoading) {
+            for (row in state.ramRows) SettingsRow(row.label, row.value)
         }
-        SettingsCategory("Disk usage", loading = state.disk == null) {
-            for (row in model.diskRows(state.disk)) SettingsRow(row.label, row.value)
+        SettingsCategory("Disk usage", loading = state.diskLoading) {
+            for (row in state.diskRows) SettingsRow(row.label, row.value)
         }
     }
 }

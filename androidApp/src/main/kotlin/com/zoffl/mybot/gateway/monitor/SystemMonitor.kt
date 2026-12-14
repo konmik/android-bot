@@ -17,12 +17,31 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 class DeviceSystemMonitor(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
     private enum class DiskCategory { Bots, Pi, Sandbox, Other }
 
-    suspend fun awaitTick() = delay(2.seconds)
+    fun observeRam(waitFirst: Boolean = false): Flow<MonitorSnapshot> =
+        observeRam(File("/proc"), Process.myPid(), Process.myUid(), waitFirst)
+
+    fun observeRam(
+        proc: File,
+        appPid: Int = Process.myPid(),
+        appUid: Int = Process.myUid(),
+        waitFirst: Boolean = false,
+    ): Flow<MonitorSnapshot> = flow {
+        if (waitFirst) delay(2.seconds)
+        while (currentCoroutineContext().isActive) {
+            val snapshot = captureResult({ MonitorSnapshot() }) { ram(proc, appPid, appUid) }.getOrElse { it }
+            currentCoroutineContext().ensureActive()
+            emit(snapshot)
+            delay(2.seconds)
+        }
+    }
 
     suspend fun ram(): MonitorSnapshot = ram(File("/proc"), Process.myPid(), Process.myUid())
 
