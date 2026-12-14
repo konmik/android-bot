@@ -167,7 +167,7 @@ class DeviceControlCancellationTest {
             every { forget(any()) } returns Unit
             coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, dispatcher), hiddenApps, DeviceOwnerPolicies(), backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, DeviceOwnerPolicies(), backend, dispatcher)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             control.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 1_000))

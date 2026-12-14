@@ -20,6 +20,8 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbPairingClient
+import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.result.assertSuccess
 import io.mockk.every
@@ -330,7 +332,7 @@ class AdbPairingServiceLifecycleTest {
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
         val connection = AdbConnection(AdbTransport(app, dispatcher), AdbInputLeases(), dispatcher)
-        val setup = AndroidAdbSetup(connection, dispatcher)
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(app), AdbPairingClient(app, dispatcher), dispatcher)
         val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), dispatcher)
         return try {
             action(pairing, setup)

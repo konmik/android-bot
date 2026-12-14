@@ -54,7 +54,7 @@ class AdbInputLeaseBoundaryTest {
         val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), policies, apps, leases))
         coEvery { backend.execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, dispatcher), apps, policies, backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), apps, policies, backend, dispatcher)
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.execute(DeviceRequest("request", owner, "screenshot", buildJsonObject {}, 1000)).assertSuccess()
         val lease = leases.begin(owner)

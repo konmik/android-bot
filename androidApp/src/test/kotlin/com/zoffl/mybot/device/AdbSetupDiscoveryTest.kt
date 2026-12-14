@@ -42,6 +42,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbPairingClient
+import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
@@ -67,7 +69,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -97,7 +99,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -134,7 +136,8 @@ class AdbSetupDiscoveryTest {
                 connectionState.value = connectionState.value.copy(connected = false, generation = connectionState.value.generation + 1)
             }
         }
-        val setup = AndroidAdbSetup(connection, StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -174,7 +177,8 @@ class AdbSetupDiscoveryTest {
                 connectionState.value = connectionState.value.copy(connected = false, connecting = false, generation = connectionState.value.generation + 1)
             }
         }
-        val setup = AndroidAdbSetup(connection, StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {
@@ -207,7 +211,7 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), dispatcher)
+        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
         setup.start(context)
         setup.enableAutoConnect().assertSuccess()
         try {

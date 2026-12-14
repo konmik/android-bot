@@ -44,7 +44,7 @@ class DeviceTestOwners(
         every { state } returns connectionState.asStateFlow()
     }
     val hiddenApps = HiddenApps(transport, policies)
-    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, ioDispatcher), hiddenApps, policies, backend, ioDispatcher)
+    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, policies, backend, ioDispatcher)
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl
