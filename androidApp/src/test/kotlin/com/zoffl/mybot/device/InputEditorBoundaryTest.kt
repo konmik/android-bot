@@ -24,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.annotation.Config
 import org.robolectric.android.controller.ServiceController
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)

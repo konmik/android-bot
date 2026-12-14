@@ -1,12 +1,8 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.service.device.AdbInputMethod
-
 import android.app.Application
 import android.os.Bundle
 import android.os.SystemClock
-import com.zoffl.mybot.gateway.device.AdbInputLease
-import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -14,6 +10,9 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbInputEditor
+import com.zoffl.mybot.stateful.device.AdbInputLease
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
@@ -33,6 +32,7 @@ import io.mockk.verify
 import java.time.Duration
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -69,18 +69,14 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun expiredLeasesDoNotBlockRecoveryButLiveLeasesDo() {
         val leases = AdbInputLeases()
-        val recovery = mockk<Runnable>(relaxUnitFun = true)
         val expired = leases.begin("expired")
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
         val live = leases.begin("live")
         ShadowSystemClock.advanceBy(Duration.ofMillis(expired.expiresAt - SystemClock.uptimeMillis()))
-        leases.recoverIfIdle(recovery)
-        verify(exactly = 0) { recovery.run() }
+        assertFalse(leases.isIdle())
         ShadowSystemClock.advanceBy(Duration.ofMillis(live.expiresAt - SystemClock.uptimeMillis()))
 
-        leases.recoverIfIdle(recovery)
-
-        verify(exactly = 1) { recovery.run() }
+        assertTrue(leases.isIdle())
     }
 
     @Test
@@ -161,7 +157,7 @@ class AdbInputLeaseBoundaryTest {
         verify(exactly = 1) { keyboard.applyInput(any()) }
     }
 
-    private fun keyboard() = mockk<AdbInputMethod> {
+    private fun keyboard() = mockk<AdbInputEditor> {
         every { applyInput(any()) } returns Result.Success(Bundle().apply { putLong("session", 7) })
     }
 

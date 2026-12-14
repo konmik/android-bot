@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport

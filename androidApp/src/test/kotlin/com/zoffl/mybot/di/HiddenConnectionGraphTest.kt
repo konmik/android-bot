@@ -3,7 +3,7 @@ package com.zoffl.mybot.di
 import android.content.Context
 import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.HiddenApps
 import kotlinx.coroutines.CoroutineDispatcher

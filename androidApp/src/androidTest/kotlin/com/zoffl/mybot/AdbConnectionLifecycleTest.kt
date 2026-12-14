@@ -3,7 +3,7 @@ package com.zoffl.mybot
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess

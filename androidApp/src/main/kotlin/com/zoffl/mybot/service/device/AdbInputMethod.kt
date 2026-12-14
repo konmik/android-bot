@@ -8,9 +8,10 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.TextView
+import com.zoffl.mybot.stateful.device.AdbInputEditor
 import com.zoffl.mybot.stateful.device.AdbInputSession
 
-class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodService() {
+class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodService(), AdbInputEditor {
     private var session = 0L
 
     override fun onCreate() {
@@ -41,7 +42,11 @@ class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodSer
         return true
     }
 
-    fun applyInput(args: Bundle): Result<Bundle, Bundle> {
+    override fun displayId(): Int? = display?.displayId
+
+    override fun switchKeyboard(previous: String) { switchInputMethod(previous) }
+
+    override fun applyInput(args: Bundle): Result<Bundle, Bundle> {
         val result = Bundle()
         val connection = currentInputConnection
         val info = currentInputEditorInfo

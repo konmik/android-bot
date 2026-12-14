@@ -23,7 +23,7 @@ import kotlinx.serialization.json.longOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbTargetState
 import com.zoffl.mybot.gateway.device.AdbTargetStatus
 import com.zoffl.mybot.gateway.device.AdbTransport

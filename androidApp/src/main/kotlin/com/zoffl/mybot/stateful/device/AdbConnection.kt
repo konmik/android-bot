@@ -1,7 +1,6 @@
 package com.zoffl.mybot.stateful.device
 
 import com.zoffl.mybot.gateway.device.AdbAuthorization
-import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportEvent
 import com.zoffl.mybot.gateway.device.AdbTransportSnapshot

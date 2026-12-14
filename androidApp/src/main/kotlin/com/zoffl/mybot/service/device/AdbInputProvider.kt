@@ -19,7 +19,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.commitChanges
-import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 
 class AdbInputProvider(
@@ -36,7 +36,7 @@ class AdbInputProvider(
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (method == "recover" && Binder.getCallingUid() == Process.myUid()) {
             Handler(Looper.getMainLooper()).post {
-                inputLeases().recoverIfIdle {
+                if (inputLeases().isIdle()) {
                     val current = Settings.Secure.getString(context!!.contentResolver, "default_input_method")
                     val previous = context!!.getSharedPreferences("adb-input-recovery", 0).getString("previous", "")
                     inputSession().recover(previous!!, current, ComponentName(context!!, AdbInputMethod::class.java).flattenToShortString())
