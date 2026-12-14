@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Looper
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
+import com.zoffl.mybot.gateway.permissions.AndroidPermissions
 import com.zoffl.mybot.stateful.permissions.AppPermission
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import io.mockk.every
@@ -36,7 +37,7 @@ class AppPermissionsTest {
     @Test fun readsOnlyRequiredUserPermissionsInRequestOrder() {
         val app = RuntimeEnvironment.getApplication()
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
-        val access = AppPermissions(app)
+        val access = AppPermissions(AndroidPermissions(app))
         val expected = buildList {
             add(AppPermission.Notifications)
             add(AppPermission.Microphone)
@@ -54,7 +55,7 @@ class AppPermissionsTest {
             "android.permission.ACCESS_LOCAL_NETWORK")
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
         storage.granted = true
-        val access = AppPermissions(app)
+        val access = AppPermissions(AndroidPermissions(app))
         assertTrue(access.state.value.missing.isEmpty())
         shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
         access.refresh()
@@ -70,10 +71,10 @@ class AppPermissionsTest {
 
     @Test fun requestHistoryDoesNotCountAsAGrant() {
         val app = RuntimeEnvironment.getApplication()
-        val access = AppPermissions(app)
+        val access = AppPermissions(AndroidPermissions(app))
         access.requested(AppPermission.Notifications)
         assertTrue(AppPermission.Notifications in access.state.value.missing)
-        assertTrue(AppPermission.Notifications in AppPermissions(app).state.value.requested)
+        assertTrue(AppPermission.Notifications in AppPermissions(AndroidPermissions(app)).state.value.requested)
     }
 
     @Test fun storageGrantChangesArePublishedWithoutAnActivityResult() {
@@ -87,11 +88,20 @@ class AppPermissionsTest {
         val app = spyk(application) {
             every { getSystemService(Context.APP_OPS_SERVICE) } returns appOps
         }
-        val access = AppPermissions(app)
+        val access = AppPermissions(AndroidPermissions(app))
         assertTrue(AppPermission.AllFilesAccess in access.state.value.missing)
         storage.granted = true
         changed.captured.onOpChanged(operation, app.packageName)
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse(AppPermission.AllFilesAccess in access.state.value.missing)
+    }
+
+    @Test fun runtimeGrantedNotificationsStillRequireSettingsWhenDisabledInSystem() {
+        val app = RuntimeEnvironment.getApplication()
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
+        val access = AppPermissions(AndroidPermissions(app))
+        assertTrue(AppPermission.Notifications in access.state.value.missing)
+        assertTrue(AppPermission.Notifications in access.state.value.runtimeGranted)
     }
 }

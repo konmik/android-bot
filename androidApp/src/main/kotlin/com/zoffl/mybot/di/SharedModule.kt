@@ -1,5 +1,6 @@
 package com.zoffl.mybot.di
 
+import com.zoffl.mybot.gateway.permissions.AndroidPermissions
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -74,6 +75,7 @@ fun sharedModule() = module {
     singleOf(::ProviderWorker)
     singleOf(::ProviderCatalogCommands)
     singleOf(::ProviderModelsClient)
+    singleOf(::AndroidPermissions)
     singleOf(::AppPermissions)
     singleOf(::SetupReadiness)
 }

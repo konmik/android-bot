@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.main
 
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -26,7 +25,7 @@ fun PermissionRequests(state: MainUiState, model: MainViewModel) {
             is PermissionRequest.Settings -> settings.launch(Intent(request.action,
                 Uri.parse("package:${activity.packageName}")))
             is PermissionRequest.Runtime -> {
-                val useSettings = activity.checkSelfPermission(request.name) == PackageManager.PERMISSION_GRANTED ||
+                val useSettings = permission in state.permissions.runtimeGranted ||
                     permission in state.permissions.requested && !activity.shouldShowRequestPermissionRationale(request.name)
                 if (useSettings) settings.launch(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                     Uri.parse("package:${activity.packageName}")))

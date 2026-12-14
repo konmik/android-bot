@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 26 | Split | App permissions | Split Android permission checks, system op listeners, and preference storage into a permissions gateway, keeping permission state in the stateful component. | System listeners and storage belong in a gateway, and screens currently call Android permission checks directly. |
 | 27 | Split | Provider worker | Split host connection, request tracking, and idle timeout into a provider gateway, and split interactive sign-in into a stateful provider authentication component. | Provider worker mixes gateway transport, state updates, and callback-driven sign-in, and duplicates app visibility instead of observing it. |
 | 28 | Join | Provider catalog commands, provider catalog repository, provider idle timeout, and provider models client | Collapse these layers into one stateful provider catalog component on top of the new provider gateway. | Four small classes wrap the same catalog state and forward calls through each other. |
 | 29 | Reclassify | Dictation session and dictation recognizer | Move Android speech listeners and error mapping into the speech gateway as a stream, and move dictation state out of UI into a stateful speech component. | Dictation sits in the UI package while directly owning Android speech callbacks and extra mutable fields. |
