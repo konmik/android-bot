@@ -12,7 +12,9 @@ import org.koin.core.module.dsl.viewModel
 import kotlinx.coroutines.flow.map
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -237,8 +239,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         }
     }
     val search = fixtureSearch ?: StoredWebSearch(
-        mockk<Application> { every { noBackupFilesDir } returns searchDirectory },
-        Dispatchers.Main.immediate,
+        SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.Main.immediate),
         fixtureSearchCatalogue(searchSettings?.providers.orEmpty()),
     )
     private fun webSearch() = search

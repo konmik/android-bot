@@ -11,7 +11,9 @@ import io.mockk.mockk
 import io.mockk.coEvery
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import androidx.lifecycle.ViewModelStore
@@ -27,6 +29,8 @@ import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.search.SearchScreenState
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
+import com.zoffl.mybot.ui.settings.searchengine.busy
+import com.zoffl.mybot.ui.settings.searchengine.hasChanges
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -53,7 +57,7 @@ class SearchEngineViewModelTest {
     @get:Rule val directory = TemporaryFolder()
     private val catalogue = listOf(SearchEngine("free", "Free", false, false), SearchEngine("keyed", "Keyed", true, true),
         SearchEngine("optional", "Optional", true, false))
-    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(catalogue)) }
 
     @Test fun componentChangesUpdateEngineMetadataWithoutReplacingTheOpenDraft() = runTest(dispatcher) {

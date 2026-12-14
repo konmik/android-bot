@@ -11,6 +11,7 @@ import io.mockk.mockk
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.fixtures.fixtureAdb
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -30,6 +31,7 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
+import com.zoffl.mybot.ui.settings.searchengine.hasChanges
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +65,7 @@ class SettingsMutationContractsTest {
     @Test
     fun anInvalidKeyStaysEditableAndCanBeCorrectedWithoutLosingTheEditor() = test { store ->
         val engines = listOf(SearchEngine("keyed", "Keyed", true, true))
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler)),
             fixtureSearchCatalogue(engines))
         val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)
@@ -87,7 +89,7 @@ class SettingsMutationContractsTest {
     @Test
     fun changingOnlyTheDefaultNeedsDiscardConfirmationAndDoesNotWriteBeforeSave() = test { store ->
         val engines = listOf(SearchEngine("first", "First", false, false), SearchEngine("second", "Second", false, false))
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler),
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler)),
             fixtureSearchCatalogue(engines))
         search.saveEngine("first", "", true).assertSuccess()
         search.saveEngine("second", "", false).assertSuccess()

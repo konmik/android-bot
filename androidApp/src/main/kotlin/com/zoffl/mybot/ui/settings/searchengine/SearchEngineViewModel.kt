@@ -13,6 +13,7 @@ import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -33,20 +34,26 @@ enum class SearchEnginePhase { Loading, Editing, Saving, Completed }
 data class SearchEngineUiState(val engine: SearchEngine? = null, val engineIds: Set<String> = emptySet(), val defaultEngine: String? = null,
     val apiKey: String = "", val useAsDefault: Boolean = false, val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null, val dialog: SearchEngineDialog = SearchEngineDialog.None, val engineId: String = "", val adding: Boolean = false,
-    val deleteDescription: String = "") {
-    val busy: Boolean = phase != SearchEnginePhase.Editing
-    val saving: Boolean = phase == SearchEnginePhase.Saving
-    val hasChanges: Boolean = apiKey != savedKey || useAsDefault != savedDefault
-}
+    val deleteDescription: String = "")
+
+val SearchEngineUiState.busy: Boolean
+    get() = phase != SearchEnginePhase.Editing
+
+val SearchEngineUiState.saving: Boolean
+    get() = phase == SearchEnginePhase.Saving
+
+val SearchEngineUiState.hasChanges: Boolean
+    get() = apiKey != savedKey || useAsDefault != savedDefault
 
 private data class SearchEngineEditState(
     val engine: SearchEngine? = null, val apiKey: String = "", val useAsDefault: Boolean = false,
     val savedKey: String = "", val savedDefault: Boolean = false, val keyVisible: Boolean = false,
     val phase: SearchEnginePhase = SearchEnginePhase.Loading, val message: String? = null,
     val dialog: SearchEngineDialog = SearchEngineDialog.None,
-) {
-    fun clearDraft() = copy(apiKey = "", savedKey = "", useAsDefault = savedDefault, keyVisible = false, dialog = SearchEngineDialog.None)
-}
+)
+
+private fun SearchEngineEditState.clearDraft() =
+    copy(apiKey = "", savedKey = "", useAsDefault = savedDefault, keyVisible = false, dialog = SearchEngineDialog.None)
 
 private fun searchEngineState(source: SearchState, edit: SearchEngineEditState, engineId: String, adding: Boolean): SearchEngineUiState {
     val preferences = when (source) {

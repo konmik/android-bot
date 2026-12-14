@@ -7,6 +7,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.stateful.search.validate
 
 class SearchConfigurationContractTest {
     private val catalogue = listOf(SearchEngine("free", "Free", false, false),

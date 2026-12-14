@@ -9,7 +9,9 @@ import android.app.Application
 
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.result.assertSuccess
@@ -40,6 +42,7 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
+import com.zoffl.mybot.ui.settings.searchengine.busy
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import java.util.concurrent.atomic.AtomicInteger
@@ -59,7 +62,7 @@ class SearchEngineScreenTest {
     private val restoration by lazy { StateRestorationTester(compose) }
     private val destination = SettingsDestination.SearchEditor("keyed engine", false)
     private val catalogue = listOf(SearchEngine("free engine", "Free Engine", false, false), SearchEngine("keyed engine", "Keyed Engine", true, true))
-    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(catalogue)) }
     private val saved = AtomicInteger()
     private val backed = AtomicInteger()
@@ -86,7 +89,7 @@ class SearchEngineScreenTest {
 
     @Test fun theFirstEngineCanBeSavedWithoutAnOptionalApiKey() {
         val engine = SearchEngine("optional", "Optional Engine", true, false)
-        val settings = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val settings = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(listOf(engine)))
         val launch = SettingsDestination.SearchEditor(engine.id, true)
         val model = fixtureSearchEngine(settings, engine.id, true)
@@ -108,7 +111,7 @@ class SearchEngineScreenTest {
 
     @Test fun deletingTheOnlyEngineWarnsThatSearchWillNeedSetupAgain() {
         val engine = SearchEngine("only", "Only Engine", false, false)
-        val settings = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val settings = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(listOf(engine)))
         runBlocking { settings.saveEngine(engine.id, "", true).assertSuccess() }
         val launch = SettingsDestination.SearchEditor(engine.id, false)

@@ -11,6 +11,7 @@ import io.mockk.mockk
 
 import com.zoffl.mybot.fixtures.fixtureMain
 import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.result.assertSuccess
@@ -60,7 +61,7 @@ class MainViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", false, false))
-    private val settings by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+    private val settings by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(catalogue)) }
 
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }

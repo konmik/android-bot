@@ -31,6 +31,7 @@ import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderWorker
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderIdleTimeout
@@ -50,6 +51,7 @@ fun sharedModule() = module {
     singleOf(::BackupSettingsStore)
     singleOf(::BackupSettings)
     singleOf(::SearchEngineCatalogue)
+    singleOf(::SearchSettingsStore)
     singleOf(::StoredWebSearch)
     singleOf(::JSch)
     singleOf(::BackupArchive)

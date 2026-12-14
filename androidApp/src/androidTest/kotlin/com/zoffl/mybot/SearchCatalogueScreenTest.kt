@@ -9,6 +9,7 @@ import android.app.Application
 
 import io.mockk.coEvery
 import io.mockk.mockk
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
@@ -57,7 +58,7 @@ class SearchCatalogueScreenTest {
     @After fun close() { compose.runOnUiThread { store.clear() } }
 
     @Test fun availableEnginesCanBeFoundByNameOrIdAndSelectedForAdding() {
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(catalogue))
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
@@ -92,7 +93,7 @@ class SearchCatalogueScreenTest {
 
     @Test fun unreadableSettingsKeepTheirErrorWhenTheUserFilters() {
         val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(catalogue))
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue), Dispatchers.IO)
         store.put("catalogue", model)

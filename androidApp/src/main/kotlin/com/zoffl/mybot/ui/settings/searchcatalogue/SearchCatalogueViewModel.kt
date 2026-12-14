@@ -11,6 +11,7 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -27,13 +28,19 @@ data class SearchCatalogueUiState(val query: String = "", val busy: Boolean = tr
     val engines: List<SearchEngine> = emptyList())
 
 private sealed interface CatalogueLoad {
-    val providers: List<SearchEngine>
-
-    data object ReadingCatalogue : CatalogueLoad { override val providers = emptyList<SearchEngine>() }
-    data class ReadingSettings(override val providers: List<SearchEngine>) : CatalogueLoad
-    data class Loaded(override val providers: List<SearchEngine>) : CatalogueLoad
-    data class SettingsUnavailable(override val providers: List<SearchEngine>) : CatalogueLoad
+    data object ReadingCatalogue : CatalogueLoad
+    data class ReadingSettings(val providers: List<SearchEngine>) : CatalogueLoad
+    data class Loaded(val providers: List<SearchEngine>) : CatalogueLoad
+    data class SettingsUnavailable(val providers: List<SearchEngine>) : CatalogueLoad
 }
+
+private val CatalogueLoad.providers: List<SearchEngine>
+    get() = when (this) {
+        CatalogueLoad.ReadingCatalogue -> emptyList()
+        is CatalogueLoad.ReadingSettings -> providers
+        is CatalogueLoad.Loaded -> providers
+        is CatalogueLoad.SettingsUnavailable -> providers
+    }
 
 private data class SearchCatalogueLocalState(val query: String = "", val load: CatalogueLoad = CatalogueLoad.ReadingCatalogue)
 

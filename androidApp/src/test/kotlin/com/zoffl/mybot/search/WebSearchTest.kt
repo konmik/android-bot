@@ -8,9 +8,11 @@ import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.mybot.stateful.search.DefaultSearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.engines
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.util.appJson
@@ -43,7 +45,7 @@ class WebSearchTest {
         SearchEngine("new paid engine", "New Paid Engine", true, true),
         SearchEngine("optional key engine", "Optional Key Engine", true, false),
     )
-    private val search by lazy { StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
         fixtureSearchCatalogue(catalogue)) }
     private fun assertReady(service: StoredWebSearch = search): SearchPreferences =
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
@@ -213,7 +215,7 @@ class WebSearchTest {
     }
 
     @Test fun aFileInPlaceOfTheSettingsDirectoryReturnsAWriteFailure() = runTest(dispatcher) {
-        val local = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.newFile() }, dispatcher,
+        val local = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFile() }, dispatcher),
             fixtureSearchCatalogue(catalogue))
         local.saveEngine("new free engine", "", true).assertFailure()
         assertTrue(assertNotNull(assertPartial(local).settings).engines.isEmpty())

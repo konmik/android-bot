@@ -9,6 +9,7 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.runtime.runGuestCommand
 import com.zoffl.mybot.service.device.DeviceCommandRouter
@@ -71,7 +72,7 @@ class DirectSearchRuntimeTest {
             val providers = catalogue.load()
             assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
             assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
-            val settings = StoredWebSearch(app, Dispatchers.IO, catalogue)
+            val settings = StoredWebSearch(SearchSettingsStore(app, Dispatchers.IO), catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
             val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)

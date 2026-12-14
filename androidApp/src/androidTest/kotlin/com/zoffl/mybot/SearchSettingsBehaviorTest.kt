@@ -8,6 +8,7 @@ import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 import android.app.Application
 
 import io.mockk.mockk
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
@@ -52,7 +53,7 @@ class SearchSettingsBehaviorTest {
             SearchEngine("removed", "Removed engine", false, false),
             SearchEngine("free", "Free engine", false, false),
         )
-        val initial = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val initial = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(original))
         runBlocking {
             for (engine in original) {
@@ -63,7 +64,7 @@ class SearchSettingsBehaviorTest {
         val current = original.filterNot { it.id == "removed" }.map {
             if (it.id == "changed") it.copy(hasApiKey = true, requiresKey = true) else it
         }
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(current))
         runBlocking { search.load().assertSuccess() }
         val edits = mutableListOf<SettingsDestination.SearchEditor>()
@@ -89,7 +90,7 @@ class SearchSettingsBehaviorTest {
     @Test
     fun failedSearchSettingsLoadAgainWhenReopened() {
         val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
             fixtureSearchCatalogue(emptyList()))
         val model = mutableStateOf(SearchViewModel(search).also { models.put("search", it) })
         compose.setContent {

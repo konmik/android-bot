@@ -11,6 +11,7 @@ import io.mockk.mockk
 import io.mockk.coEvery
 
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.result.assertSuccess
@@ -20,6 +21,8 @@ import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
+import com.zoffl.mybot.ui.settings.searchengine.busy
+import com.zoffl.mybot.ui.settings.searchengine.saving
 import com.zoffl.mybot.ui.settings.searchengine.SearchEnginePhase
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -75,7 +78,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val saved = File(directory.root, "search.json").apply { writeText("invalid JSON") }
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(engines))
         try {
             val model = fixtureSearchEngine(search, "keyed", false)
@@ -96,7 +99,7 @@ class SearchEngineRecoveryTest {
     @Test fun liveClearAndDiscardReleaseProjectedKeysWithoutChangingStoredCredentials() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
@@ -130,7 +133,7 @@ class SearchEngineRecoveryTest {
     @Test fun unavailableSettingsKeepTheDeleteDialogNameAndOpenDraft() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
@@ -157,7 +160,7 @@ class SearchEngineRecoveryTest {
     @Test fun savingKeepsTheSubmittedKeyAndBlocksCompetingEditorActions() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(engines))
         try {
             search.saveEngine("free", "", true).assertSuccess()

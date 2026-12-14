@@ -7,6 +7,7 @@ import io.mockk.verify
 
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 
 import android.app.Application
 import android.content.res.AssetManager
@@ -43,9 +44,9 @@ class WebSearchRecoveryTest {
             every { noBackupFilesDir } returns directory.root
         }
         val catalogue = SearchEngineCatalogue(app)
-        val search = StoredWebSearch(app, dispatcher, catalogue)
+        val search = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)
         search.saveEngine("braveapi", "saved-key", true).assertSuccess()
-        val reopened = StoredWebSearch(app, dispatcher, catalogue)
+        val reopened = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)
         val result = reopened.readDefaultEngine().assertSuccess()
 
         assertEquals("braveapi", result.id)
@@ -58,7 +59,7 @@ class WebSearchRecoveryTest {
         val file = File(directory.root, "search.json")
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
-        val search = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(engines))
         search.load().assertSuccess()
         file.writeText("""{"engines":["free"]}""")

@@ -10,6 +10,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -76,7 +77,7 @@ class AppViewModelTest {
         File(directory.root, "search.json").writeText(appJson.encodeToString(
             SearchConfiguration(engines = setOf("fixture"), defaultEngine = "fixture")))
         val components = readyComponents()
-        val settings = StoredWebSearch(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher,
+        val settings = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
             fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))))
         val readiness = fixtureReadiness(components.providers, components.device, components.credentials, settings.state, dispatcher)
         val model = AppViewModel(readiness, settings)
