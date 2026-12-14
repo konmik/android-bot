@@ -58,7 +58,6 @@ import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -73,7 +72,7 @@ class DeviceAdbBackendContractTest {
             val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
             fixture.open()
             fixture.connection.replies.add(Result.Success(JsonObject(capture() - field)))
-            assertEquals(field, "adb_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+            assertEquals(field, "adb_failed", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
             assertTrue(fixture.root.walkTopDown().none { it.extension == "png" })
         }
     }
@@ -85,7 +84,7 @@ class DeviceAdbBackendContractTest {
                 val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
                 fixture.open()
                 fixture.connection.replies.add(Result.Success(JsonObject(capture() + (field to value))))
-                assertEquals(field, "adb_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+                assertEquals(field, "adb_failed", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
             }
         }
     }
@@ -96,10 +95,10 @@ class DeviceAdbBackendContractTest {
         fixture.open()
         val failure = DeviceError("screenshot_failed", "Native capture failed")
         fixture.connection.replies.add(Result.Failure(failure))
-        assertEquals(failure, fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure())
+        assertEquals(failure, fixture.execute("screenshot", buildJsonObject {}).assertFailure())
         File(fixture.root, "device-control").writeText("Blocked directory")
         fixture.connection.replies.add(Result.Success(capture()))
-        assertEquals("screenshot_failed", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("screenshot_failed", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
         assertEquals("screenshot_required", fixture.frames.point(fixture.owner, null, 1, 0, 100, 100, 0f, 0f).assertFailure().code)
     }
 
@@ -108,7 +107,7 @@ class DeviceAdbBackendContractTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
         fixture.open()
         fixture.connection.replies.add(Result.Success(capture()))
-        val screenshot = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+        val screenshot = fixture.execute("screenshot", buildJsonObject {}).assertSuccess().jsonObject
         val path = screenshot.getValue("path").jsonPrimitive.content
         assertTrue(!path.contains(screenshot.getValue("screenshotId").jsonPrimitive.content))
         assertTrue(File(fixture.root, path.removePrefix("/")).isFile)
@@ -117,26 +116,26 @@ class DeviceAdbBackendContractTest {
         }
         fixture.connection.replies.add(Result.Success(geometry()))
         fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
-        fixture.backend.execute(fixture.owner, "tap", arguments).assertSuccess()
+        fixture.execute("tap", arguments).assertSuccess()
         val sent = fixture.connection.arguments.last()
         assertEquals("50.0", sent.getValue("x").jsonPrimitive.content)
         assertEquals("50.0", sent.getValue("y").jsonPrimitive.content)
         fixture.connection.replies.add(Result.Success(JsonObject(geometry() + ("rotation" to JsonPrimitive(1)))))
-        assertEquals("stale_screenshot", fixture.backend.execute(fixture.owner, "tap", arguments).assertFailure().code)
+        assertEquals("stale_screenshot", fixture.execute("tap", arguments).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch", "capture", "display", "tap", "display"), fixture.connection.operations)
     }
 
     @Test
     fun physicalActionsRequireCredentialSetupBeforeNativeDispatch() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
-        assertEquals("screen_unlock_required", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("screen_unlock_required", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
         assertTrue(fixture.connection.operations.isEmpty())
     }
 
     @Test
     fun hiddenLaunchDoesNotRequireTheMainScreenCredentialInAnOpenChat() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
-        fixture.backend.execute(fixture.owner, "intent", buildJsonObject { put("action", "android.intent.action.VIEW"); put("hidden", true) }).assertSuccess()
+        fixture.execute("intent", buildJsonObject { put("action", "android.intent.action.VIEW"); put("hidden", true) }).assertSuccess()
         assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
     }
 
@@ -145,10 +144,10 @@ class DeviceAdbBackendContractTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
         fixture.open()
         fixture.connection.replies.add(Result.Success(capture()))
-        val screenshot = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+        val screenshot = fixture.execute("screenshot", buildJsonObject {}).assertSuccess().jsonObject
         fixture.connection.replies.add(Result.Success(geometry()))
         fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
-        fixture.backend.execute(fixture.owner, "tap", buildJsonObject {
+        fixture.execute("tap", buildJsonObject {
             put("x", 0.5); put("y", 0.5); put("screenshotId", screenshot.getValue("screenshotId"))
         }).assertSuccess()
         for ((command, arguments) in listOf(
@@ -157,7 +156,7 @@ class DeviceAdbBackendContractTest {
             "press" to buildJsonObject { put("action", "back") },
         )) {
             fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
-            fixture.backend.execute(fixture.owner, command, arguments).assertSuccess()
+            fixture.execute(command, arguments).assertSuccess()
         }
         assertEquals(listOf("bind-owner", "launch", "capture", "display", "tap", "type", "editor-action", "press"), fixture.connection.operations)
     }
@@ -172,7 +171,7 @@ class DeviceAdbBackendContractTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), leases = leases)
         fixture.open()
         fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
-        fixture.backend.execute(fixture.owner, "type", buildJsonObject { put("value", "Text") }).assertSuccess()
+        fixture.execute("type", buildJsonObject { put("value", "Text") }).assertSuccess()
         val request = fixture.connection.arguments.last()
         assertEquals(fixture.owner, request.getValue("inputOwner").jsonPrimitive.content)
         assertEquals(lease.token, request.getValue("inputLease").jsonPrimitive.content)
@@ -186,7 +185,7 @@ class DeviceAdbBackendContractTest {
         fixture.open()
         val failure = DeviceError("screenshot_failed", "Hidden capture failed")
         fixture.connection.replies.add(Result.Failure(failure))
-        assertEquals(failure, fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }).assertFailure())
+        assertEquals(failure, fixture.execute("wait", buildJsonObject { put("idle", true) }).assertFailure())
         assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
     }
 
@@ -194,7 +193,7 @@ class DeviceAdbBackendContractTest {
     fun aVisibleLaunchStillRequiresTheMainScreenCredentialAfterHiddenControl() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
         fixture.open()
-        assertEquals("screen_unlock_required", fixture.backend.execute(fixture.owner, "intent",
+        assertEquals("screen_unlock_required", fixture.execute("intent",
             buildJsonObject { put("action", "android.intent.action.VIEW"); put("hidden", false) }).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
     }
@@ -205,9 +204,9 @@ class DeviceAdbBackendContractTest {
         fixture.open()
         val failure = DeviceError("user_takeover", "The user opened this app.")
         fixture.connection.replies.add(Result.Failure(failure))
-        fixture.apps.command(fixture.owner, "capture").assertFailure()
+        fixture.apps.command(fixture.owner, fixture.policy, "capture").assertFailure()
         fixture.connection.takeOver(fixture.owner)
-        assertEquals("user_takeover", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("user_takeover", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
     }
 
@@ -216,7 +215,7 @@ class DeviceAdbBackendContractTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
         fixture.open()
         fixture.connection.disconnect()
-        assertEquals("adb_disconnected", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("adb_disconnected", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
         assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
     }
 
@@ -225,14 +224,14 @@ class DeviceAdbBackendContractTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
         val failure = DeviceError("hidden_launch_failed", "Hidden launch failed")
         coEvery { fixture.connection.mock.rpc(fixture.owner, "launch", any()) } returns Result.Failure(failure)
-        fixture.apps.launch(fixture.owner, buildJsonObject {}).assertFailure()
-        assertEquals(failure, fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure())
+        fixture.apps.launch(fixture.owner, fixture.policy, buildJsonObject {}).assertFailure()
+        assertEquals(failure, fixture.execute("screenshot", buildJsonObject {}).assertFailure())
         assertEquals(listOf("bind-owner"), fixture.connection.operations)
     }
     @Test
     fun aVirtualOnlyOwnerWithoutAHiddenTargetCannotCaptureTheMainDisplay() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
-        assertEquals("hidden_target_required", fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertFailure().code)
+        assertEquals("hidden_target_required", fixture.execute("screenshot", buildJsonObject {}).assertFailure().code)
         assertTrue(fixture.connection.operations.isEmpty())
     }
     @Test
@@ -241,7 +240,7 @@ class DeviceAdbBackendContractTest {
         fixture.open()
         for (color in listOf(Color.RED, Color.BLUE, Color.BLUE, Color.BLUE)) fixture.connection.replies.add(Result.Success(sampleCapture(color)))
         fixture.connection.replies.add(Result.Success(geometry()))
-        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true); put("quietMs", 150) }) }
+        val waiting = async { fixture.execute("wait", buildJsonObject { put("idle", true); put("quietMs", 150) }) }
         runCurrent()
         repeat(2) {
             ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent()
@@ -259,7 +258,7 @@ class DeviceAdbBackendContractTest {
         fixture.connection.replies.add(Result.Success(sampleCapture(Color.RED)))
         val failure = DeviceError("screenshot_failed", "Capture stopped")
         fixture.connection.replies.add(Result.Failure(failure))
-        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }) }
+        val waiting = async { fixture.execute("wait", buildJsonObject { put("idle", true) }) }
         runCurrent()
         ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent()
         assertEquals(failure, waiting.await().assertFailure())
@@ -273,7 +272,7 @@ class DeviceAdbBackendContractTest {
             val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
             fixture.open()
             fixture.connection.replies.add(Result.Success(reply))
-            assertEquals("screenshot_failed", fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }).assertFailure().code)
+            assertEquals("screenshot_failed", fixture.execute("wait", buildJsonObject { put("idle", true) }).assertFailure().code)
             assertEquals(listOf("bind-owner", "launch", "capture"), fixture.connection.operations)
         }
     }
@@ -285,7 +284,7 @@ class DeviceAdbBackendContractTest {
         repeat(6) { fixture.connection.replies.add(Result.Success(sampleCapture(Color.BLUE))) }
         val failure = DeviceError("adb_disconnected", "The display disconnected")
         fixture.connection.replies.add(Result.Failure(failure))
-        val waiting = async { fixture.backend.execute(fixture.owner, "wait", buildJsonObject { put("idle", true) }) }
+        val waiting = async { fixture.execute("wait", buildJsonObject { put("idle", true) }) }
         runCurrent()
         repeat(5) { ShadowSystemClock.advanceBy(Duration.ofMillis(100)); advanceTimeBy(100); runCurrent() }
         assertEquals(failure, waiting.await().assertFailure())
@@ -298,7 +297,7 @@ class DeviceAdbBackendContractTest {
             val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
             fixture.open()
             fixture.connection.replies.add(Result.Success(JsonObject(geometry() - field)))
-            assertEquals("adb_failed", fixture.backend.execute(fixture.owner, "tap", buildJsonObject { put("x", 0); put("y", 0) }).assertFailure().code)
+            assertEquals("adb_failed", fixture.execute("tap", buildJsonObject { put("x", 0); put("y", 0) }).assertFailure().code)
             assertEquals(listOf("bind-owner", "launch", "display"), fixture.connection.operations)
         }
     }
@@ -309,10 +308,10 @@ class DeviceAdbBackendContractTest {
             val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler))
             fixture.open()
             fixture.connection.replies.add(Result.Success(capture()))
-            fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess()
+            fixture.execute("screenshot", buildJsonObject {}).assertSuccess()
             fixture.connection.replies.add(Result.Success(geometry()))
             fixture.connection.replies.add(Result.Success(buildJsonObject { put("performed", true) }))
-            fixture.backend.execute(fixture.owner, command, buildJsonObject {
+            fixture.execute(command, buildJsonObject {
                 if (command == "swipe") { put("x1", 0.25); put("y1", 0.5); put("x2", 0.75); put("y2", 0.9) }
                 else { put("x", 0.25); put("y", 0.5) }
                 if (duration == 123) put("durationMs", duration)
@@ -334,7 +333,7 @@ class DeviceAdbBackendContractTest {
         val files = mutableListOf<File>()
         repeat(10) { index ->
             fixture.connection.replies.add(Result.Success(capture()))
-            val saved = fixture.backend.execute(fixture.owner, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+            val saved = fixture.execute("screenshot", buildJsonObject {}).assertSuccess().jsonObject
             val file = File(directory, saved.getValue("path").jsonPrimitive.content.substringAfterLast('/'))
             assertTrue(file.setLastModified(1000L * (index + 1)))
             files.add(file)
@@ -362,22 +361,23 @@ class DeviceAdbBackendContractTest {
         put("width", 1); put("height", 1); put("png", "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=")
     })
 
-    private class Fixture(val root: File, dispatcher: CoroutineDispatcher, policy: DisplayPolicy = DisplayPolicy.VirtualOnly,
+    private class Fixture(val root: File, dispatcher: CoroutineDispatcher, val policy: DisplayPolicy = DisplayPolicy.VirtualOnly,
         leases: AdbInputLeases = AdbInputLeases()) {
         private val app = RuntimeEnvironment.getApplication()
         private val context = spyk(ContextWrapper(app)) {
             every { filesDir } returns root
             every { noBackupFilesDir } returns root
         }
-        private val policies = DeviceOwnerPolicies()
-        val owner = policies.register(policy)
+        val owner = "owner"
         val connection = Connection()
-        val apps = HiddenApps(connection.mock, policies)
+        val apps = HiddenApps(connection.mock)
         val frames = ScreenshotFrames()
         private val credentials = ScreenUnlockService(ScreenCredentials(context, ioDispatcher = dispatcher), ScreenStatus(context), apps)
-        val backend = DeviceAdbBackend(context, credentials, frames, policies, apps, leases)
+        val backend = DeviceAdbBackend(context, credentials, frames, apps, leases)
 
-        suspend fun open() { apps.launch(owner, buildJsonObject {}).assertSuccess() }
+        suspend fun open() { apps.launch(owner, policy, buildJsonObject {}).assertSuccess() }
+
+        suspend fun execute(command: String, args: JsonObject) = backend.execute(owner, policy, command, args)
     }
 
     private class Connection {

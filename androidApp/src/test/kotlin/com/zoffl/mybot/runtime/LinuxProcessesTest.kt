@@ -10,7 +10,6 @@ import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -38,11 +37,10 @@ class LinuxProcessesTest {
         val app = mockApplication(temporary.root, nativeDir)
         val storage = AgentStorage(app)
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
-        val device = mockk<AndroidDeviceControl> { every { displayPolicy("owner-1") } returns Result.Success(DisplayPolicy.PhysicalAllowed) }
         val groups = mockk<AndroidProcessGroups>()
-        val processes = LinuxProcesses(app, storage, installer, device, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val error = processes.prepareShell("/workspace", "echo hi", "owner-1").assertFailure()
+        val error = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
         assertEquals("Device control has not started.", error)
         coVerify(exactly = 0) { groups.open(any(), any(), any()) }
@@ -57,11 +55,10 @@ class LinuxProcessesTest {
         val storage = AgentStorage(app)
         check(storage.deviceControlSocket.mkdirs())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
-        val device = mockk<AndroidDeviceControl> { every { displayPolicy("owner-1") } returns Result.Success(DisplayPolicy.PhysicalAllowed) }
         val groups = mockk<AndroidProcessGroups>()
-        val processes = LinuxProcesses(app, storage, installer, device, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val error = processes.prepareShell("/workspace", "echo hi", "owner-1").assertFailure()
+        val error = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
         assertEquals("Device control has not started.", error)
         coVerify(exactly = 0) { groups.open(any(), any(), any()) }
@@ -77,16 +74,15 @@ class LinuxProcessesTest {
         check(storage.deviceControl.mkdirs())
         check(storage.deviceControlSocket.createNewFile())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
-        val device = mockk<AndroidDeviceControl> { every { displayPolicy("owner-1") } returns Result.Success(DisplayPolicy.PhysicalAllowed) }
         val arguments = slot<List<String>>()
         val environment = slot<Map<String, String>>()
         val expectedId = LinuxProcessId(UUID.randomUUID())
         val groups = mockk<AndroidProcessGroups> {
             coEvery { open(capture(arguments), capture(environment), false) } returns Result.Success(expectedId)
         }
-        val processes = LinuxProcesses(app, storage, installer, device, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val actualId = processes.prepareShell("/workspace", "echo hi", "owner-1").assertSuccess()
+        val actualId = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertSuccess()
 
         assertEquals(expectedId, actualId)
         assertTrue(arguments.captured.contains("${storage.deviceControl.absolutePath}:/device-control"))

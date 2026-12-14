@@ -2,6 +2,7 @@ package com.zoffl.mybot.gateway.settings
 
 
 import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.currentCoroutineContext
@@ -18,7 +19,7 @@ class ScreenUnlockService(
         if (screen.unlocked()) return@useCredential Result.Success(Unit)
         attempt.reserve().handleFailure { return@useCredential Result.Failure(failed()) }
         currentCoroutineContext().ensureActive()
-        unlock.unlockScreen(owner, attempt.kind, attempt.secret).handleFailure { return@useCredential Result.Failure(failed()) }
+        unlock.unlockScreen(owner, DisplayPolicy.PhysicalAllowed, attempt.kind, attempt.secret).handleFailure { return@useCredential Result.Failure(failed()) }
         currentCoroutineContext().ensureActive()
         if (!screen.unlocked()) return@useCredential Result.Failure(failed())
         attempt.confirm().handleFailure { return@useCredential Result.Failure(failed()) }

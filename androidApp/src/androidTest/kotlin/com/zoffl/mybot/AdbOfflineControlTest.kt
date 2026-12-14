@@ -54,7 +54,7 @@ class AdbOfflineControlTest {
                 automation.adoptShellPermissionIdentity("android.permission.MANAGE_DEBUGGING", "android.permission.ACCESS_NETWORK_STATE")
                 val connectivity = app.getSystemService(ConnectivityManager::class.java)
                 val hidden = testHiddenApps()
-                hidden.launch(owner, buildJsonObject {
+                hidden.launch(owner, DisplayPolicy.VirtualOnly, buildJsonObject {
                     put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity")
                 }).assertSuccess()
                 val generation = testAdbConnection().state.value.generation
@@ -69,7 +69,7 @@ class AdbOfflineControlTest {
                     assertEquals("0", shell("settings get global adb_wifi_enabled").trim())
                     assertEquals(usbDebugging, shell("settings get global adb_enabled").trim())
                     testAdbTransport().rpc(owner, "ping").assertSuccess()
-                    val frame = hidden.command(owner, "capture").assertSuccess()
+                    val frame = hidden.command(owner, DisplayPolicy.VirtualOnly, "capture").assertSuccess()
                     assertTrue(frame.getValue("width").jsonPrimitive.int > 0)
                     assertTrue(frame.getValue("height").jsonPrimitive.int > 0)
                     val display = frame.getValue("displayId").jsonPrimitive.int
@@ -77,7 +77,7 @@ class AdbOfflineControlTest {
                         while (node(display, "Tap target") == null) delay(100)
                     }
                     val bounds = Rect().also(checkNotNull(node(display, "Tap target"))::getBoundsInScreen)
-                    hidden.command(owner, "tap", buildJsonObject {
+                    hidden.command(owner, DisplayPolicy.VirtualOnly, "tap", buildJsonObject {
                         put("x", bounds.exactCenterX())
                         put("y", bounds.exactCenterY())
                         put("durationMs", 80)
@@ -93,7 +93,7 @@ class AdbOfflineControlTest {
                         while (connectivity.activeNetwork == null) delay(100)
                     }
                     testAdbTransport().rpc(owner, "ping").assertSuccess()
-                    hidden.command(owner, "capture").assertSuccess()
+                    hidden.command(owner, DisplayPolicy.VirtualOnly, "capture").assertSuccess()
                     assertEquals(generation, testAdbConnection().state.value.generation)
                     assertEquals(pid, helperPid())
                     helperCoverage.disconnect().assertSuccess()

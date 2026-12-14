@@ -311,7 +311,7 @@ class ScheduleTasks(
     private suspend fun shell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> = withContext(ioDispatcher) {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
         try {
-            val process = launcher.prepareShell(task.cwd, command, owner).getOrElse { return@withContext Result.Failure(it) }
+            val process = launcher.prepareShell(task.cwd, command, owner, DisplayPolicy.VirtualOnly).getOrElse { return@withContext Result.Failure(it) }
             val cleanup: Result<Unit, String>
             val result = try {
                 currentCoroutineContext().ensureActive()

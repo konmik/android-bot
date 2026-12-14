@@ -11,6 +11,7 @@ import com.zoffl.mybot.gateway.runtime.SessionResponseData
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.isSnapshot
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -29,13 +30,14 @@ suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: AgentSessionId):
 fun linuxProcesses(app: Application): LinuxProcesses {
     val storage = AgentStorage(app)
     return LinuxProcesses(app, storage, AgentInstaller(app, storage),
-        GlobalContext.get().get(), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+        AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
 }
 
 suspend fun runGuestCommand(processes: LinuxProcesses, cwd: String, owner: String, command: String, timeout: Long): String =
     withContext(Dispatchers.IO) {
         withTimeout(timeout) {
-            val process = processes.prepareShell(cwd, command, owner).assertSuccess()
+            val policy = GlobalContext.get().get<AndroidDeviceControl>().displayPolicy(owner).assertSuccess()
+            val process = processes.prepareShell(cwd, command, owner, policy).assertSuccess()
             try {
                 processes.start(process, closeInput = true).assertSuccess()
                 val output = processes.collect(process, 65536).assertSuccess()

@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 15 | Join | Device owner policies and Android device control | Merge owner display policies into Android device control and pass the display policy into gateway calls as an input. | Nothing observes owner policies separately, and keeping it separate forces gateways to query stateful code. |
 | 16 | Split | Android device control | Move wire command parsing and reply formatting into the device command router, keeping only lease and readiness state. | Device control mixes state ownership with protocol formatting and duplicates action checks. |
 | 17 | Split | Screen credentials | Split keystore encryption, file storage, and keyboard checks into a settings gateway, keeping credential status in the stateful component without callbacks. | Stateful components should not do raw keystore or file access, and components must not accept callbacks. |
 | 18 | Join | Screen unlock and Android device control | Move screen unlock orchestration out of settings gateways into Android device control. | It does no direct external access and currently forces a device gateway to depend upward on stateful screen credentials. |

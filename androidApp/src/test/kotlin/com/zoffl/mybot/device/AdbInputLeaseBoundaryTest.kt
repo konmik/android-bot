@@ -15,7 +15,6 @@ import com.zoffl.mybot.stateful.device.AdbInputLease
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.result.assertSuccess
 import io.mockk.coEvery
 import io.mockk.spyk
@@ -47,14 +46,13 @@ class AdbInputLeaseBoundaryTest {
         val leases = AdbInputLeases()
         val input = AdbInputSession(leases)
         input.attach(keyboard())
-        val policies = DeviceOwnerPolicies()
         val transport = MutableStateFlow(AdbConnectionState(connected = true))
         val connection = mockk<AdbConnection> { every { state } returns transport.asStateFlow() }
         val apps = mockk<HiddenApps> { coEvery { release(any()) } returns Unit }
-        val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), policies, apps, leases))
-        coEvery { backend.execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        val backend = spyk(DeviceAdbBackend(mockk(), mockk(), ScreenshotFrames(), apps, leases))
+        coEvery { backend.execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), apps, policies, backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), apps, backend, dispatcher)
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.execute(DeviceRequest("request", owner, "screenshot", buildJsonObject {}, 1000)).assertSuccess()
         val lease = leases.begin(owner)

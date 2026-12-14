@@ -370,12 +370,12 @@ class HiddenLaunchTest {
                 .put("component", "${app.packageName}/com.zoffl.mybot.MissingActivity")))
             assertError("hidden_launch_failed", request(owners[3], "screenshot"))
             testDeviceControl().finish(owners[3]).join()
-            val physicalHidden = testHiddenApps().launch(physical, buildJsonObject {
+            val physicalHidden = testHiddenApps().launch(physical, DisplayPolicy.PhysicalAllowed, buildJsonObject {
                 put("component", JsonPrimitive(args.getString("component")))
             }).assertSuccess()
             assertEquals(displayId, physicalHidden["displayId"]!!.toString().toInt())
             testHiddenApps().release(physical)
-            testHiddenApps().checkAvailable(physical).assertSuccess()
+            testHiddenApps().checkAvailable(physical, DisplayPolicy.PhysicalAllowed).assertSuccess()
             testDeviceControl().finish(physical).join()
             helperCoverage.disconnect().assertSuccess()
             await { testDeviceControl().state.value !is Readiness.Ready }

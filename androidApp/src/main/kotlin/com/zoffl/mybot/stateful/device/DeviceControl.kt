@@ -41,7 +41,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
+
+data class DeviceOwnerContext(val policy: DisplayPolicy, val cwd: String? = null)
 
 data class DeviceControlState(val active: Boolean = false, val connected: Boolean = true)
 
@@ -56,7 +59,6 @@ class AndroidDeviceControl(
     private val connection: AdbConnection,
     private val setup: AndroidAdbSetup,
     private val hiddenApps: HiddenApps,
-    private val policies: DeviceOwnerPolicies,
     private val backend: DeviceAdbBackend,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
@@ -65,6 +67,11 @@ class AndroidDeviceControl(
         data class NeedsAccess(val generation: Long) : OwnerState
         data object Stopped : OwnerState
     }
+
+    private data class RegisteredOwner(
+        val context: DeviceOwnerContext,
+        val status: OwnerState = OwnerState.Available,
+    )
 
     private sealed interface Lease {
         class Held(val owner: String, val generation: Long, dispatcher: CoroutineDispatcher) : Lease {
@@ -79,7 +86,7 @@ class AndroidDeviceControl(
     }
 
     private data class Control(
-        val owners: Map<String, OwnerState> = emptyMap(),
+        val owners: Map<String, RegisteredOwner> = emptyMap(),
         val lease: Lease? = null,
     )
 
@@ -107,7 +114,7 @@ class AndroidDeviceControl(
         if (transport.connected || !requiresSetup(transport, setup)) {
             return Readiness.Ready(DeviceControlState(active, transport.connected))
         }
-        val required = current.owners.filterValues { it is OwnerState.NeedsAccess && it.generation == transport.generation }.keys
+        val required = current.owners.filterValues { it.status is OwnerState.NeedsAccess && it.status.generation == transport.generation }.keys
         return if (required.isEmpty()) Readiness.NotSetUp
         else Readiness.Partial(DeviceControlSetupState(active, required))
     }
@@ -119,34 +126,33 @@ class AndroidDeviceControl(
     }
 
     fun register(policy: DisplayPolicy, cwd: String? = null): String {
-        val owner = policies.register(policy, cwd)
-        control.update { it.copy(owners = it.owners + (owner to OwnerState.Available)) }
+        val owner = UUID.randomUUID().toString()
+        control.update { it.copy(owners = it.owners + (owner to RegisteredOwner(DeviceOwnerContext(policy, cwd)))) }
         return owner
     }
 
-    fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> {
-        if (owner !in control.value.owners) return invalidOwner()
-        return policies.context(owner)
-    }
+    fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> =
+        control.value.owners[owner]?.let { Result.Success(it.context) } ?: invalidOwner()
 
     fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = ownerContext(owner).map { it.policy }
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
-        if (policy != null) policies.update(owner, policy)
-        control.update { if (owner in it.owners) it.copy(owners = it.owners + (owner to OwnerState.Available)) else it }
+        control.update { current ->
+            val registered = current.owners[owner] ?: return@update current
+            val updatedContext = if (policy != null) registered.context.copy(policy = policy) else registered.context
+            current.copy(owners = current.owners + (owner to registered.copy(context = updatedContext, status = OwnerState.Available)))
+        }
     }
 
-    fun finish(owner: String): Job = release(owner) { if (it is OwnerState.NeedsAccess) OwnerState.Available else it }
-
-    fun unregister(owner: String): Job {
-        val completion = release(owner) { null }
-        policies.remove(owner)
-        return completion
+    fun finish(owner: String): Job = release(owner) {
+        if (it.status is OwnerState.NeedsAccess) it.copy(status = OwnerState.Available) else it
     }
+
+    fun unregister(owner: String): Job = release(owner) { null }
 
     fun stop() {
         val held = activeLease(control.value.lease) ?: return
-        release(held.owner) { OwnerState.Stopped }
+        release(held.owner) { it.copy(status = OwnerState.Stopped) }
     }
 
     private fun activeLease(lease: Lease?): Lease.Held? = when (lease) {
@@ -175,7 +181,7 @@ class AndroidDeviceControl(
         }
     }
 
-    private fun release(owner: String, ownerState: (OwnerState) -> OwnerState?): Job {
+    private fun release(owner: String, ownerState: (RegisteredOwner) -> RegisteredOwner?): Job {
         while (true) {
             val previous = control.value
             val nextOwner = previous.owners[owner]?.let(ownerState)
@@ -223,7 +229,7 @@ class AndroidDeviceControl(
                 put("connected", connection.state.value.connected)
                 put("active", activeLease(current.lease) != null)
                 put("owned", activeLease(current.lease)?.owner == request.owner)
-                put("stopped", current.owners[request.owner] == OwnerState.Stopped)
+                put("stopped", current.owners[request.owner]?.status == OwnerState.Stopped)
             })
         }
         if (request.command == "release") {
@@ -245,8 +251,8 @@ class AndroidDeviceControl(
     private fun acquire(owner: String): Result<Lease.Held, DeviceError> {
         while (true) {
             val previous = control.value
-            when (previous.owners[owner]) {
-                null -> return invalidOwner()
+            val registered = previous.owners[owner] ?: return invalidOwner()
+            when (registered.status) {
                 OwnerState.Stopped -> return Result.Failure(DeviceError("cancelled", "Device control was stopped. Send a new message to resume it."))
                 OwnerState.Available, is OwnerState.NeedsAccess -> Unit
             }
@@ -255,7 +261,8 @@ class AndroidDeviceControl(
                 if (!requiresSetup(transport, setup.state.value)) {
                     return Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
                 }
-                if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to OwnerState.NeedsAccess(transport.generation))))) continue
+                val updated = registered.copy(status = OwnerState.NeedsAccess(transport.generation))
+                if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to updated)))) continue
                 return Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
             }
             when (val lease = previous.lease) {
@@ -292,11 +299,11 @@ class AndroidDeviceControl(
         val operation = lease.operations.async(start = CoroutineStart.LAZY) {
             withTimeout(request.timeoutMs.milliseconds) {
                 checkLease(lease)
-                if (batch == null) dispatch(lease, request.command, request.args)
+                if (batch == null) dispatch(lease, policy, request.command, request.args)
                 else {
                     val results = mutableListOf<JsonElement>()
                     for (action in batch) {
-                        val result = withTimeout(action.timeoutMs.milliseconds) { dispatch(lease, action.command, action.args) }
+                        val result = withTimeout(action.timeoutMs.milliseconds) { dispatch(lease, policy, action.command, action.args) }
                             .getOrElse { return@withTimeout Result.Failure(it) }
                         results += buildJsonObject { put("command", action.command); put("result", result) }
                     }
@@ -323,9 +330,9 @@ class AndroidDeviceControl(
         }
     }
 
-    private suspend fun dispatch(lease: Lease.Held, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+    private suspend fun dispatch(lease: Lease.Held, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
         checkLease(lease)
-        val result = backend.execute(lease.owner, command, args)
+        val result = backend.execute(lease.owner, policy, command, args)
         checkLease(lease)
         return result
     }

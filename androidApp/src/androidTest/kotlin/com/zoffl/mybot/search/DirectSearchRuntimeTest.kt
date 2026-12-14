@@ -77,7 +77,7 @@ class DirectSearchRuntimeTest {
             val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
             socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
-                AgentInstaller(app, storage), device, AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+                AgentInstaller(app, storage), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"

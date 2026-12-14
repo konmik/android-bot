@@ -51,7 +51,7 @@ class UnlockRpcCancellationTest {
                 testDeviceSocketServer().status().assertSuccess()
                 connectTestAdb(port, automation).assertSuccess()
                 coverage?.connected(connection.state.value.generation)
-                testHiddenApps().command(owner, "ping").assertSuccess()
+                testHiddenApps().command(owner, DisplayPolicy.PhysicalAllowed, "ping").assertSuccess()
                 coverage?.capture()
                 val generation = connection.state.value.generation
                 val sleepOutput = ParcelFileDescriptor.AutoCloseInputStream(
@@ -62,7 +62,7 @@ class UnlockRpcCancellationTest {
                 UiAutomation::class.java.getMethod("destroy").invoke(automation)
                 coroutineScope {
                     val secret = "unused".toCharArray()
-                    val request = async(Dispatchers.IO) { testHiddenApps().unlockScreen(owner, CredentialKind.Password, secret) }
+                    val request = async(Dispatchers.IO) { testHiddenApps().unlockScreen(owner, DisplayPolicy.PhysicalAllowed, CredentialKind.Password, secret) }
                     try {
                         withTimeout(5_000) {
                             while (!power.isInteractive) {
@@ -74,7 +74,7 @@ class UnlockRpcCancellationTest {
                         assertTrue("The unlock must still be running when cancelled", request.isActive)
                         withTimeout(3_000) {
                             request.cancelAndJoin()
-                            testHiddenApps().command(owner, "ping").assertSuccess()
+                            testHiddenApps().command(owner, DisplayPolicy.PhysicalAllowed, "ping").assertSuccess()
                         }
                         assertTrue(request.isCancelled)
                         assertEquals(generation, connection.state.value.generation)

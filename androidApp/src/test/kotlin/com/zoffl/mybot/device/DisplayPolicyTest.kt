@@ -57,9 +57,8 @@ class DisplayPolicyTest {
         val effects = mutableListOf<String>()
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
-            coEvery { execute(any(), any(), any()) } coAnswers {
-                val command = secondArg<String>()
-                val args = thirdArg<JsonObject>()
+            coEvery { execute(any(), any(), any(), any()) } coAnswers {
+                val command = thirdArg<String>()
                 effects += command
                 return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }
@@ -89,7 +88,7 @@ class DisplayPolicyTest {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             repeat(2) {
-                val error = hiddenApps.checkAvailable(owner).assertFailure()
+                val error = hiddenApps.checkAvailable(owner, DisplayPolicy.VirtualOnly).assertFailure()
                 assertEquals("hidden_target_required", error.code)
                 hiddenApps.clear(owner)
                 deviceControl.finish(owner)
@@ -97,6 +96,6 @@ class DisplayPolicyTest {
             }
         } finally { deviceControl.unregister(owner) }
         val interactive = deviceControl.register(DisplayPolicy.PhysicalAllowed)
-        try { hiddenApps.checkAvailable(interactive).assertSuccess() } finally { deviceControl.unregister(interactive) }
+        try { hiddenApps.checkAvailable(interactive, DisplayPolicy.PhysicalAllowed).assertSuccess() } finally { deviceControl.unregister(interactive) }
     }
 }

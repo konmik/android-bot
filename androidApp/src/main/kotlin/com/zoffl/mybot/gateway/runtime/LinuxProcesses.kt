@@ -2,7 +2,7 @@ package com.zoffl.mybot.gateway.runtime
 
 import android.app.Application
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -18,7 +18,6 @@ class LinuxProcesses(
     private val app: Application,
     private val storage: AgentStorage,
     private val installer: AgentInstaller,
-    private val device: AndroidDeviceControl,
     private val groups: AndroidProcessGroups,
     private val ioDispatcher: CoroutineDispatcher,
 ) : LinuxProcessIO by groups {
@@ -29,14 +28,14 @@ class LinuxProcesses(
 
     private sealed class Program(val cwd: String, val command: List<String>) {
         data object Host : Program("/workspace", listOf("/usr/local/bin/node", "/opt/mybot/host.mjs"))
-        class Shell(cwd: String, command: String, val owner: String) :
+        class Shell(cwd: String, command: String, val owner: String, val displayPolicy: DisplayPolicy) :
             Program(cwd, listOf("/bin/bash", "-c", "cd -- \"\$1\" && exec /bin/bash -lc \"\$2\"", "scheduled", cwd, command))
     }
 
     suspend fun openHost(): Result<LinuxProcessId, String> = open(Program.Host)
 
-    suspend fun prepareShell(cwd: String, command: String, owner: String): Result<LinuxProcessId, String> =
-        open(Program.Shell(cwd, command, owner))
+    suspend fun prepareShell(cwd: String, command: String, owner: String, displayPolicy: DisplayPolicy): Result<LinuxProcessId, String> =
+        open(Program.Shell(cwd, command, owner, displayPolicy))
 
     private suspend fun open(program: Program): Result<LinuxProcessId, String> {
         val invocation = withContext(ioDispatcher) {
@@ -66,9 +65,8 @@ class LinuxProcesses(
                 args += listOf("-b", "${bridge.absolutePath}:/device-control")
                 environment["PHONE_SOCKET"] = "/device-control/control.sock"
                 if (program is Program.Shell) {
-                    val policy = device.displayPolicy(program.owner).getOrElse { return@withContext Result.Failure(it.message) }
                     environment["PHONE_OWNER"] = program.owner
-                    environment["PHONE_DISPLAY_POLICY"] = policy.name
+                    environment["PHONE_DISPLAY_POLICY"] = program.displayPolicy.name
                 }
                 if (program == Program.Host) {
                     environment["NODE_COMPILE_CACHE"] = "/tmp/node-compile-cache"

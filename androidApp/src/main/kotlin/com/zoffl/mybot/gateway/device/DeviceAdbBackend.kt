@@ -18,36 +18,33 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.stateful.device.AdbInputLeases
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 class DeviceAdbBackend(
     private val context: Context,
     private val credentials: ScreenUnlockService,
     private val frames: ScreenshotFrames,
-    private val policies: DeviceOwnerPolicies,
     private val hiddenApps: HiddenApps,
     private val inputLeases: AdbInputLeases,
 ) {
     fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
 
-    suspend fun execute(owner: String, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun execute(owner: String, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
         currentCoroutineContext().ensureActive()
-        val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
         val action = DeviceActions.validate(policy, command, args).getOrElse { return Result.Failure(it) }
         val display = if (action == DeviceAction.Intent) {
             if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) ActionDisplay.Hidden else ActionDisplay.Physical
-        } else hiddenApps.resolveDisplay(owner).getOrElse { return Result.Failure(it) }
+        } else hiddenApps.resolveDisplay(owner, policy).getOrElse { return Result.Failure(it) }
         if (display == ActionDisplay.Physical) credentials.requireUnlocked(owner).handleFailure { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
         return when (action) {
             DeviceAction.Intent -> {
                 frames.forget(owner)
-                if (display == ActionDisplay.Hidden) hiddenApps.launch(owner, args)
-                else hiddenApps.launchVisible(owner, args)
+                if (display == ActionDisplay.Hidden) hiddenApps.launch(owner, policy, args)
+                else hiddenApps.launchVisible(owner, policy, args)
             }
-            DeviceAction.Screenshot -> screenshot(owner)
+            DeviceAction.Screenshot -> screenshot(owner, policy)
             DeviceAction.Tap, DeviceAction.LongPress, DeviceAction.Swipe -> {
-                val geometry = hiddenApps.command(owner, "display").getOrElse { return Result.Failure(it) }
+                val geometry = hiddenApps.command(owner, policy, "display").getOrElse { return Result.Failure(it) }
                 val displayId = geometry.number("displayId").getOrElse { return Result.Failure(it) }
                 val rotation = geometry.number("rotation").getOrElse { return Result.Failure(it) }
                 val width = geometry.number("screenWidth").getOrElse { return Result.Failure(it) }
@@ -62,29 +59,29 @@ class DeviceAdbBackend(
                 val last = if (command == "swipe") point("x2", "y2").getOrElse { return Result.Failure(it) } else first
                 val default = when (command) { "tap" -> 80; "long-press" -> 650; else -> 400 }
                 val duration = args["durationMs"]?.jsonPrimitive?.int ?: default
-                hiddenApps.command(owner, action.command, buildJsonObject {
+                hiddenApps.command(owner, policy, action.command, buildJsonObject {
                     put("x", first.first); put("y", first.second); put("x2", last.first); put("y2", last.second)
                     put("durationMs", duration); put("screenWidth", width); put("screenHeight", height); put("rotation", rotation)
                 })
             }
-            DeviceAction.Type, DeviceAction.EditorAction -> input(owner, action.command, args)
-            DeviceAction.Press -> hiddenApps.command(owner, action.command, args)
-            DeviceAction.Wait -> waitFor(owner, args)
+            DeviceAction.Type, DeviceAction.EditorAction -> input(owner, policy, action.command, args)
+            DeviceAction.Press -> hiddenApps.command(owner, policy, action.command, args)
+            DeviceAction.Wait -> waitFor(owner, policy, args)
         }
     }
 
-    private suspend fun input(owner: String, command: String, args: JsonObject): Result<JsonObject, DeviceError> {
+    private suspend fun input(owner: String, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonObject, DeviceError> {
         val lease = inputLeases.begin(owner)
         try {
-            return hiddenApps.command(owner, command, buildJsonObject {
+            return hiddenApps.command(owner, policy, command, buildJsonObject {
                 args.forEach { (key, value) -> put(key, value) }
                 put("inputOwner", owner); put("inputLease", lease.token); put("inputDeadline", lease.expiresAt)
             })
         } finally { inputLeases.revoke(owner, lease.token) }
     }
 
-    private suspend fun screenshot(owner: String): Result<JsonObject, DeviceError> {
-        val capture = hiddenApps.command(owner, "capture").getOrElse { return Result.Failure(it) }
+    private suspend fun screenshot(owner: String, policy: DisplayPolicy): Result<JsonObject, DeviceError> {
+        val capture = hiddenApps.command(owner, policy, "capture").getOrElse { return Result.Failure(it) }
         val displayId = capture.number("displayId").getOrElse { return Result.Failure(it) }
         val rotation = capture.number("rotation").getOrElse { return Result.Failure(it) }
         val width = capture.number("screenWidth").getOrElse { return Result.Failure(it) }
@@ -105,7 +102,7 @@ class DeviceAdbBackend(
                 }
             }.getOrElse { return Result.Failure(it) }
             currentCoroutineContext().ensureActive()
-            hiddenApps.checkAvailable(owner).handleFailure { return Result.Failure(it) }
+            hiddenApps.checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
             frames.save(owner, frame)
             saved = true
             return Result.Success(buildJsonObject {
@@ -118,12 +115,12 @@ class DeviceAdbBackend(
         } finally { if (!saved) allocatedFile?.delete() }
     }
 
-    private suspend fun waitFor(owner: String, args: JsonObject): Result<JsonObject, DeviceError> {
+    private suspend fun waitFor(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> {
         val quiet = args["quietMs"]?.jsonPrimitive?.int ?: 500
         var stableAt = SystemClock.uptimeMillis()
         var previous: IntArray? = null
         do {
-            val capture = hiddenApps.command(owner, "capture").getOrElse { return Result.Failure(it) }
+            val capture = hiddenApps.command(owner, policy, "capture").getOrElse { return Result.Failure(it) }
             val current = captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Unreadable screenshot") }) {
                 capture.getValue("png").jsonPrimitive.content
             }.flatMap(::sampleScreenshot).getOrElse { return Result.Failure(it) }
@@ -133,7 +130,7 @@ class DeviceAdbBackend(
             if (SystemClock.uptimeMillis() - stableAt >= quiet) break
             delay(100.milliseconds)
         } while (true)
-        hiddenApps.command(owner, "display").handleFailure { return Result.Failure(it) }
+        hiddenApps.command(owner, policy, "display").handleFailure { return Result.Failure(it) }
         return Result.Success(buildJsonObject { put("idle", true) })
     }
 

@@ -16,11 +16,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import kotlinx.coroutines.NonCancellable
 import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 enum class ActionDisplay { Physical, Hidden }
 
-class HiddenApps(private val transport: AdbTransport, private val policies: DeviceOwnerPolicies) {
+class HiddenApps(private val transport: AdbTransport) {
     private sealed interface Target {
         data class Hidden(val connectionGeneration: Long, val generation: Long) : Target
         data class TakenOver(val connectionGeneration: Long, val generation: Long) : Target
@@ -33,7 +32,7 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
     private val bindLock = Mutex()
     private val clearOwners = ConcurrentHashMap.newKeySet<String>()
 
-    suspend fun launch(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
+    suspend fun launch(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
         val previous = target(owner)
         val generation = transport.snapshot().generation
         var failure: DeviceError? = null
@@ -42,10 +41,10 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
         try {
             transport.requireConnected().handleFailure { failure = it; return@withLock Result.Failure(it) }
             for (released in clearOwners.toList()) {
-                rpc(released, "clear").handleFailure { failure = it; return@withLock Result.Failure(it) }
+                transport.rpc(released, "clear").handleFailure { failure = it; return@withLock Result.Failure(it) }
                 clearOwners.remove(released)
             }
-            val result = rpc(owner, "launch", args).getOrElse { failure = it; return@withLock Result.Failure(it) }
+            val result = bindAndRpc(owner, policy, "launch", args).getOrElse { failure = it; return@withLock Result.Failure(it) }
             val targetGeneration = validateHiddenLaunchReply(result).getOrElse { failure = it; return@withLock Result.Failure(it) }
             val accepted = targets.compute(owner) { _, _ ->
                 val connectionState = transport.snapshot()
@@ -79,17 +78,17 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
         }
     }
 
-    suspend fun launchVisible(owner: String, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
+    suspend fun launchVisible(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
         transport.requireConnected().handleFailure { return@withLock Result.Failure(it) }
-        val result = rpc(owner, "visible-launch", args).getOrElse { return@withLock Result.Failure(it) }
+        val result = bindAndRpc(owner, policy, "visible-launch", args).getOrElse { return@withLock Result.Failure(it) }
         targets.remove(owner)
         clearOwners.remove(owner)
         Result.Success(result)
     }
 
-    fun checkAvailable(owner: String): Result<Unit, DeviceError> = resolveDisplay(owner).map { }
+    fun checkAvailable(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> = resolveDisplay(owner, policy).map { }
 
-    fun resolveDisplay(owner: String): Result<ActionDisplay, DeviceError> {
+    fun resolveDisplay(owner: String, policy: DisplayPolicy): Result<ActionDisplay, DeviceError> {
         when (val target = target(owner)) {
             is Target.TakenOver -> return Result.Failure(takeover())
             is Target.Hidden -> {
@@ -99,7 +98,6 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
             }
             is Target.Unavailable -> return Result.Failure(DeviceError(target.code, target.message))
             null -> {
-                val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
                 if (policy == DisplayPolicy.VirtualOnly) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
             }
         }
@@ -116,7 +114,7 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
             clear(owner)
             boundOwners.remove(owner)
             if (transport.snapshot().connected) {
-                when (rpc(owner, "clear")) {
+                when (transport.rpc(owner, "clear")) {
                     is Result.Success -> clearOwners.remove(owner)
                     is Result.Failure -> Unit
                 }
@@ -124,44 +122,43 @@ class HiddenApps(private val transport: AdbTransport, private val policies: Devi
         }
     }
 
-    suspend fun command(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
+    suspend fun command(owner: String, policy: DisplayPolicy, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
         val target = targets[owner]
-        checkAvailable(owner).handleFailure { return Result.Failure(it) }
+        checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
         transport.requireConnected().handleFailure { return Result.Failure(it) }
         if (owner in clearOwners) {
-            rpc(owner, "clear").handleFailure { return Result.Failure(it) }
+            transport.rpc(owner, "clear").handleFailure { return Result.Failure(it) }
             clearOwners.remove(owner)
         }
         val guardedArgs = if (target is Target.Hidden) JsonObject(args + ("targetGeneration" to JsonPrimitive(target.generation))) else args
-        val result = rpc(owner, operation, guardedArgs).getOrElse { return Result.Failure(it) }
-        if (operation != "press" || args.primitive("action")?.contentOrNull != "back") checkAvailable(owner).handleFailure { return Result.Failure(it) }
+        val result = bindAndRpc(owner, policy, operation, guardedArgs).getOrElse { return Result.Failure(it) }
+        if (operation != "press" || args.primitive("action")?.contentOrNull != "back") checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
         return Result.Success(result)
     }
 
-    suspend fun lookup(owner: String, args: JsonObject): Result<JsonObject, DeviceError> {
+    suspend fun lookup(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> {
         if (args.keys.any { it != "query" } || args["query"]?.let { it !is JsonPrimitive || !it.isString } == true) {
             return Result.Failure(DeviceError("invalid_arguments", "apps accepts an optional query string."))
         }
         transport.requireConnected().handleFailure { return Result.Failure(it) }
-        return rpc(owner, "apps", args)
+        return bindAndRpc(owner, policy, "apps", args)
     }
 
     private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
 
-    suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {
-        val result = rpc(owner, "unlock-screen", buildJsonObject {
+    suspend fun unlockScreen(owner: String, policy: DisplayPolicy, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {
+        val result = bindAndRpc(owner, policy, "unlock-screen", buildJsonObject {
             put("kind", kind.name)
             put("secret", secret.concatToString())
         }).getOrElse { return Result.Failure(it) }
         return validateScreenUnlockReply(result)
     }
 
-    private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
-        if (operation != "bind-owner" && operation != "clear") bindLock.withLock {
+    private suspend fun bindAndRpc(owner: String, policy: DisplayPolicy, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
+        bindLock.withLock {
             val generation = transport.snapshot().generation
             if (boundOwners[owner] != generation) {
-                val policy = policies.policy(owner).getOrElse { return Result.Failure(it) }
-                rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).handleFailure { return Result.Failure(it) }
+                transport.rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).handleFailure { return Result.Failure(it) }
                 if (generation != transport.snapshot().generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
                 boundOwners[owner] = generation
             }

@@ -34,7 +34,7 @@ class DeviceCommandRouter(
     private val hiddenApps: HiddenApps,
 ) {
     suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = when (request.command) {
-        "apps" -> deviceControl.ownerContext(request.owner).flatMap { hiddenApps.lookup(request.owner, request.args) }
+        "apps" -> deviceControl.ownerContext(request.owner).flatMap { hiddenApps.lookup(request.owner, it.policy, request.args) }
         "search-config" -> deviceControl.ownerContext(request.owner).flatMap { readSearchSettings(request.args) }
         "notification" -> deviceControl.ownerContext(request.owner).flatMap { postNotification(request, it.cwd) }
         "projects" -> deviceControl.ownerContext(request.owner).flatMap { runProjectCommand(request.args) }

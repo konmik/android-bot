@@ -8,7 +8,6 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -45,7 +44,7 @@ class DeviceControlCancellationTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
             entered.complete(Unit)
             withContext(NonCancellable) {
                 complete.await()
@@ -107,7 +106,7 @@ class DeviceControlCancellationTest {
         val entered = CompletableDeferred<Unit>()
         val cleanupEntered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally {
@@ -132,7 +131,7 @@ class DeviceControlCancellationTest {
         command.join()
 
         assertTrue(command.isCancelled)
-        coVerify(exactly = 0) { fixture.backend.execute(owner, "screenshot", any()) }
+        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), "screenshot", any()) }
         fixture.execute(owner).assertSuccess()
         fixture.control.unregister(owner).join()
     }
@@ -165,9 +164,9 @@ class DeviceControlCancellationTest {
         }
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
-            coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+            coEvery { execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
         }
-        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, DeviceOwnerPolicies(), backend, dispatcher)
+        val control = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), dispatcher), hiddenApps, backend, dispatcher)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
             control.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 1_000))

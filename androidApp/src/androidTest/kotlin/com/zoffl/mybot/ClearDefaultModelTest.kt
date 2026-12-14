@@ -55,7 +55,7 @@ class ClearDefaultModelTest {
         var process: LinuxProcessId? = null
         try {
             val worker = runBlocking {
-                processes.prepareShell("/opt/mybot", nodeCommand(runtimeScript(), session), owner).assertSuccess()
+                processes.prepareShell("/opt/mybot", nodeCommand(runtimeScript(), session), owner, DisplayPolicy.VirtualOnly).assertSuccess()
             }.also { process = it }
             processes.start(worker, closeInput = false).assertSuccess()
             suspend fun nextLine() = withTimeout(30_000) {

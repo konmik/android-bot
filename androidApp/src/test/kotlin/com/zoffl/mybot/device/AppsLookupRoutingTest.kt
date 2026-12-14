@@ -11,7 +11,6 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerContext
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.util.Result
 import io.mockk.Called
 import io.mockk.coEvery
@@ -33,8 +32,7 @@ import org.junit.Test
 class AppsLookupRoutingTest {
     @Test
     fun virtualOwnerCanLookUpAppsBeforeLaunchingWithoutClaimingControl() = runTest {
-        val policies = DeviceOwnerPolicies()
-        val owner = policies.register(DisplayPolicy.VirtualOnly)
+        val owner = "owner"
         val connectionState = MutableStateFlow(AdbTransportSnapshot(connected = true))
         val connection = mockk<AdbTransport> {
             every { snapshot() } answers { connectionState.value }
@@ -44,10 +42,10 @@ class AppsLookupRoutingTest {
         val result = buildJsonObject { put("apps", JsonArray(emptyList())) }
         coEvery { connection.rpc(owner, "bind-owner", any()) } returns Result.Success(buildJsonObject {})
         coEvery { connection.rpc(owner, "apps", query) } returns Result.Success(result)
-        val apps = HiddenApps(connection, policies)
+        val apps = HiddenApps(connection)
 
-        assertEquals(result, apps.lookup(owner, query).assertSuccess())
-        assertEquals("hidden_target_required", apps.resolveDisplay(owner).assertFailure().code)
+        assertEquals(result, apps.lookup(owner, DisplayPolicy.VirtualOnly, query).assertSuccess())
+        assertEquals("hidden_target_required", apps.resolveDisplay(owner, DisplayPolicy.VirtualOnly).assertFailure().code)
         assertEquals(AdbTransportSnapshot(connected = true), connectionState.value)
         coVerify(exactly = 1) { connection.rpc(owner, "apps", query) }
         coVerify(exactly = 2) { connection.rpc(any(), any(), any()) }
@@ -56,13 +54,12 @@ class AppsLookupRoutingTest {
     @Test
     fun invalidLookupArgumentsAreRejectedBeforeConnectionOrRpc() = runTest {
         val connection = mockk<AdbTransport>()
-        val policies = DeviceOwnerPolicies()
-        val owner = policies.register(DisplayPolicy.VirtualOnly)
-        val apps = HiddenApps(connection, policies)
+        val owner = "owner"
+        val apps = HiddenApps(connection)
         for (value in listOf(JsonPrimitive(3), JsonNull, buildJsonObject {})) {
-            assertEquals("invalid_arguments", apps.lookup(owner, buildJsonObject { put("query", value) }).assertFailure().code)
+            assertEquals("invalid_arguments", apps.lookup(owner, DisplayPolicy.VirtualOnly, buildJsonObject { put("query", value) }).assertFailure().code)
         }
-        assertEquals("invalid_arguments", apps.lookup(owner, buildJsonObject { put("hidden", true) }).assertFailure().code)
+        assertEquals("invalid_arguments", apps.lookup(owner, DisplayPolicy.VirtualOnly, buildJsonObject { put("hidden", true) }).assertFailure().code)
         verify { connection wasNot Called }
     }
 
@@ -74,14 +71,14 @@ class AppsLookupRoutingTest {
         val query = buildJsonObject { put("query", "Waterfox") }
         val result = buildJsonObject {}
         every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))
-        coEvery { apps.lookup("owner", query) } returns Result.Success(result)
+        coEvery { apps.lookup("owner", DisplayPolicy.VirtualOnly, query) } returns Result.Success(result)
 
         assertEquals(result, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertSuccess())
-        coVerify(exactly = 1) { apps.lookup("owner", query) }
+        coVerify(exactly = 1) { apps.lookup("owner", DisplayPolicy.VirtualOnly, query) }
         coVerify(exactly = 0) { device.execute(any()) }
         val error = DeviceError("invalid_owner", "Conversation closed")
         every { device.ownerContext("owner") } returns Result.Failure(error)
         assertEquals(error, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertFailure())
-        coVerify(exactly = 1) { apps.lookup(any(), any()) }
+        coVerify(exactly = 1) { apps.lookup(any(), any(), any()) }
     }
 }

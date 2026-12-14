@@ -7,7 +7,6 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
-import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -22,11 +21,10 @@ class DeviceTestOwners(
     ioDispatcher: CoroutineDispatcher,
     backend: DeviceAdbBackend = mockk {
         every { forget(any()) } returns Unit
-        coEvery { execute(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        coEvery { execute(any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
     },
     val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState()),
 ) {
-    private val policies = DeviceOwnerPolicies()
     private val transport = mockk<AdbTransport> {
         every { snapshot() } answers {
             val current = connectionState.value
@@ -43,8 +41,8 @@ class DeviceTestOwners(
     private val connection = mockk<AdbConnection> {
         every { state } returns connectionState.asStateFlow()
     }
-    val hiddenApps = HiddenApps(transport, policies)
-    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, policies, backend, ioDispatcher)
+    val hiddenApps = HiddenApps(transport)
+    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, backend, ioDispatcher)
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl
