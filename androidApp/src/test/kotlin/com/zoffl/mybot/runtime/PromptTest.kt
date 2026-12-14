@@ -10,6 +10,7 @@ import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.text
 import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive

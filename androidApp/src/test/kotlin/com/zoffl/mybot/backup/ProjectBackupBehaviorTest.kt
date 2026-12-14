@@ -243,7 +243,7 @@ class ProjectBackupBehaviorTest {
         val settingsStore = BackupSettingsStore(app, dispatcher)
         val settings = BackupSettings(settingsStore)
         val lock = ProjectLock()
-        val sessions = ProjectSessionRegistry(mockk(), dispatcher, lock)
+        val sessions = ProjectSessionRegistry(mockk(), mockk(), dispatcher, lock)
         val upload = ByteArrayOutputStream()
         val key = serverKey(1)
         val channel = mockk<ChannelSftp>(relaxUnitFun = true) {

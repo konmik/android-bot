@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.chat.receive
+import com.zoffl.mybot.stateful.chat.text
 import com.zoffl.mybot.stateful.chat.conversationSubmission
 
 class SessionBusyTest {

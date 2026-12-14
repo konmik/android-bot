@@ -39,20 +39,20 @@ class ConversationGatewayRuntimeTest {
         )
         try {
             withTimeout(30_000) {
-                val loaded = session.state.first { it.chat.phase == ChatPhase.Ready || it.terminal }
+                session.open().assertSuccess()
+                val loaded = session.state.first { it.chat.phase == ChatPhase.Ready || it.chat.phase == ChatPhase.Failed }
                 assertEquals(ChatPhase.Ready, loaded.chat.phase)
                 assertTrue(loaded.chat.messages.isEmpty())
-                session.awaitControl(session.requestControl(ChatControl.Clear).assertSuccess()).assertSuccess()
+                session.control(ChatControl.Clear).assertSuccess()
                 val cleared = session.state.first { it.chat.pendingControl == null }
                 assertEquals(ChatPhase.Ready, cleared.chat.phase)
-                assertNull(cleared.controlId)
+                assertNull(cleared.chat.pendingControl)
                 assertTrue(cleared.chat.messages.isEmpty())
             }
         } finally {
             withContext(NonCancellable) {
                 try {
-                    session.close()
-                    session.awaitClosed().assertSuccess()
+                    session.retire().assertSuccess()
                 } finally {
                     host.release(retention)
                     File(storage.sessions, id).deleteRecursively()

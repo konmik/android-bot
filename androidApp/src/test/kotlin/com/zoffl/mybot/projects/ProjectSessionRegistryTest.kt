@@ -12,7 +12,6 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionAvailability
@@ -274,6 +273,6 @@ class ProjectSessionRegistryTest {
                 closeWorker(worker)
             }
         }
-        return ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, lock)
+        return ProjectSessionRegistry(host, device, dispatcher, lock)
     }
 }

@@ -10,7 +10,6 @@ import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -58,7 +57,6 @@ fun sharedModule() = module {
     singleOf(::ScreenCredentials)
     singleOf(::ScreenStatus)
     singleOf(::UserNotifications)
-    singleOf(::ConversationSessionFactory)
     singleOf(::ProjectLock)
     singleOf(::ProjectSessionRegistry)
     singleOf(::ProjectChats)

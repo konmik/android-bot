@@ -1,6 +1,5 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import io.mockk.every
 
 import kotlinx.coroutines.flow.flow
@@ -17,7 +16,6 @@ import io.mockk.*
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.stateful.chat.ConversationSession
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -298,7 +296,7 @@ class ProjectCommandsBehaviorTest {
             coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val lock = ProjectLock()
-        private val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, lock)
+        private val registry = ProjectSessionRegistry(host, device, dispatcher, lock)
         val projects: ProjectChats
         private val router: DeviceCommandRouter
         private val owner: String

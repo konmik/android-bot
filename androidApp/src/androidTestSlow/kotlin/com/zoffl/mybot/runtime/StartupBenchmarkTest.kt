@@ -62,6 +62,7 @@ class StartupBenchmarkTest {
                     savedId = id,
                 )
                 try {
+                    session.open().getOrElse { error(it) }
                     val state = withTimeout(60_000) {
                         session.state.first { it.chat.phase == ChatPhase.Ready || it.chat.phase == ChatPhase.Failed }.chat
                     }
@@ -79,8 +80,7 @@ class StartupBenchmarkTest {
                     instrumentation.sendStatus(0, Bundle().apply { putString("startupMetrics", sample.toString()) })
                     afterReady()
                 } finally {
-                    session.close()
-                    session.awaitClosed().getOrElse { error(it) }
+                    session.retire().getOrElse { error(it) }
                     assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
                     if (directory.exists()) assertTrue(directory.deleteRecursively())
                 }

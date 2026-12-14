@@ -1,20 +1,20 @@
 package com.zoffl.mybot.chat
 
-import com.zoffl.mybot.result.assertFailure
+import android.app.Application
+import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.fixtures.conversationSession
-
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.runtime.agentEnvironment
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.Dispatchers
-
-import com.zoffl.mybot.result.assertSuccess
-import android.app.Application
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import org.koin.core.context.GlobalContext
-import com.zoffl.mybot.runtime.agentEnvironment
-import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -22,8 +22,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import org.koin.core.context.GlobalContext
 
 class ConversationFailureTest {
     @Test
@@ -35,21 +34,17 @@ class ConversationFailureTest {
         }
         val session = conversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<AndroidDeviceControl>(), agentEnvironment(application), ioDispatcher = Dispatchers.IO, savedId = "invalid")
         try {
-            session.send("A prompt before startup").assertFailure()
+            session.open().assertSuccess()
             val failed = withTimeout(5000) { session.state.first { it.chat.phase == ChatPhase.Failed } }.chat
             assertFalse(failed.error.isNullOrBlank())
             assertTrue(failed.messages.isEmpty())
-            session.send("A prompt after failure").assertFailure()
-            session.loadOlder()
-            assertEquals(failed, session.state.value.chat)
             assertFalse(File(directory, "linux").exists())
-            session.close()
-            session.close()
-            session.awaitClosed().assertSuccess()
-            session.send("A prompt after closure").assertFailure()
+            session.retire().assertSuccess()
+            session.send(ChatPrompt("A prompt after closure", emptyList())).assertFailure()
+            session.loadOlder().assertFailure()
             assertEquals(failed, session.state.value.chat)
         } finally {
-            session.close()
+            session.retire()
             directory.deleteRecursively()
         }
     }

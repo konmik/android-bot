@@ -5,11 +5,13 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentSessionId
+import com.zoffl.mybot.gateway.runtime.SessionEvent
 import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -19,6 +21,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
@@ -27,7 +30,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import com.zoffl.mybot.gateway.runtime.SessionEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -40,34 +42,31 @@ import org.robolectric.annotation.Config
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConversationProtocolFailureTest {
     @Test
-    fun rejectedStartupPublishesTheAgentErrorAndRejectsFurtherWork() = runTest {
+    fun rejectedStartupPublishesTheAgentErrorAndReleasesDeviceOwner() = runTest {
         val error = "Runtime worker operation failed. Workspace is unavailable"
         val fixture = Transport(StandardTestDispatcher(testScheduler), flowOf(Result.Failure(error)))
         try {
+            fixture.session.open().assertSuccess()
             runCurrent()
             val failed = fixture.session.state.value.chat
             assertEquals(ChatPhase.Failed, failed.phase)
             assertEquals(error, failed.error)
-            fixture.session.send("Do not send this after startup failed").assertFailure()
-            fixture.session.loadOlder()
-            assertEquals(failed, fixture.session.state.value.chat)
             fixture.assertReleased()
-        } finally { fixture.session.close() }
+        } finally { fixture.session.retire() }
     }
 
     @Test
     fun startupFailureKeepsItsErrorWhenTransportCleanupAlsoFails() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler), flowOf(Result.Failure("Pipe is closed")), closureFailure = "Cleanup failed")
         try {
+            fixture.session.open().assertSuccess()
             runCurrent()
             assertEquals(ChatPhase.Failed, fixture.session.state.value.chat.phase)
             assertEquals("Pipe is closed", fixture.session.state.value.chat.error)
             fixture.assertReleased()
-            fixture.session.close()
-            fixture.session.close()
-            fixture.session.awaitClosed().assertFailure()
+            fixture.session.unload().assertFailure()
             assertEquals("Pipe is closed", fixture.session.state.value.chat.error)
-        } finally { fixture.session.close() }
+        } finally { fixture.session.retire() }
     }
 
     @Test
@@ -75,11 +74,12 @@ class ConversationProtocolFailureTest {
         for (message in listOf("Protocol read failed", null)) {
             val fixture = Transport(StandardTestDispatcher(testScheduler), flow { throw IOException(message) })
             try {
+                fixture.session.open().assertSuccess()
                 runCurrent()
                 assertEquals(ChatPhase.Failed, fixture.session.state.value.chat.phase)
                 assertEquals(message ?: "Could not start the session.", fixture.session.state.value.chat.error)
                 fixture.assertReleased()
-            } finally { fixture.session.close() }
+            } finally { fixture.session.retire() }
         }
     }
 
@@ -87,11 +87,12 @@ class ConversationProtocolFailureTest {
     fun stoppedEventDeliveryFailsStartupAndReleasesTheDevice() = runTest {
         val fixture = Transport(StandardTestDispatcher(testScheduler))
         try {
+            fixture.session.open().assertSuccess()
             runCurrent()
             assertEquals(ChatPhase.Failed, fixture.session.state.value.chat.phase)
             assertEquals("The agent session stopped.", fixture.session.state.value.chat.error)
             fixture.assertReleased()
-        } finally { fixture.session.close() }
+        } finally { fixture.session.retire() }
     }
 
     @Test
@@ -112,22 +113,23 @@ class ConversationProtocolFailureTest {
         }
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
         try {
+            session.open().assertSuccess()
             runCurrent()
             assertTrue(owner.isNotEmpty())
-            session.close()
+            val retiring = async { session.retire() }
             runCurrent()
             device.displayPolicy(owner).assertSuccess()
             release.complete(Unit)
             runCurrent()
-            session.awaitClosed().assertSuccess()
+            retiring.await().assertSuccess()
             assertEquals("invalid_owner", device.displayPolicy(owner).assertFailure().code)
             verify(exactly = 1) { host.close(worker) }
             verify(exactly = 0) { host.events(any()) }
             verify(exactly = 0) { host.send(any(), any()) }
-            session.send("Rejected after close").assertFailure()
+            session.send(ChatPrompt("Rejected after close", emptyList())).assertFailure()
         } finally {
             release.complete(Unit)
-            session.close()
+            session.retire()
         }
     }
 

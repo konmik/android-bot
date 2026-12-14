@@ -42,9 +42,10 @@ data class ChatMessage(
     val id: String? = null,
     val toolName: String? = null,
     val isError: Boolean = false,
-) {
-    val text: String = content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
-}
+)
+
+val ChatMessage.text: String
+    get() = content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
 
 enum class ChatToolStatus { Running, Complete, Failed }
 

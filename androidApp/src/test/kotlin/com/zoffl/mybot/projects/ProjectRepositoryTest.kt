@@ -131,7 +131,7 @@ class ProjectRepositoryTest {
         }
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val lock = ProjectLock()
-        private val registry = ProjectSessionRegistry(mockk(), dispatcher, lock)
+        private val registry = ProjectSessionRegistry(mockk(), mockk(), dispatcher, lock)
         val projects = ProjectChats(store, lock, registry, dispatcher)
     }
 }

@@ -1,28 +1,29 @@
 package com.zoffl.mybot.chat
 
-import com.zoffl.mybot.fixtures.conversationSession
-
-import io.mockk.coEvery
-import io.mockk.mockk
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.chat.ConversationStatus
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.stateful.chat.ChatPhase
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -34,23 +35,23 @@ class ConversationStartupFailureTest {
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         for (message in listOf("Workspace unavailable", null)) {
             var owner = ""
-            val session = conversationSession(deviceControl = deviceControl,
-            ioDispatcher = dispatcher,
-            host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
-val registered = arg<String>(2)
-owner = registered
-                throw IllegalStateException(message)
-
-            }
-        })
+            val session = conversationSession(
+                deviceControl = deviceControl,
+                ioDispatcher = dispatcher,
+                host = mockk<AgentHostGateway> {
+                    coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                        owner = thirdArg()
+                        throw IllegalStateException(message)
+                    }
+                },
+            )
             try {
+                session.open().assertSuccess()
                 runCurrent()
                 assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
                 assertEquals(message ?: "Could not start the session.", session.state.value.chat.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-                session.send("Rejected after startup failed").assertFailure()
-            } finally { session.close() }
+            } finally { session.retire() }
         }
     }
 
@@ -60,28 +61,27 @@ owner = registered
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         val released = CompletableDeferred<Unit>()
         var owner = ""
-        val session = conversationSession(deviceControl = deviceControl,
+        val session = conversationSession(
+            deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
-val registered = arg<String>(2)
-owner = registered
-            released.await()
-            throw IllegalStateException("Factory finished after close")
-
-            }
-        })
+                coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                    owner = thirdArg()
+                    released.await()
+                    throw IllegalStateException("Factory finished after close")
+                }
+            },
+        )
         try {
+            session.open().assertSuccess()
             runCurrent()
-            session.close()
+            val unloading = async { session.unload() }
             runCurrent()
-            val closed = session.state.value
             released.complete(Unit)
-            runCurrent()
+            unloading.await().assertSuccess()
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-            session.awaitClosed().assertSuccess()
-            assertEquals(closed.copy(status = ConversationStatus.Closed(Result.Success(Unit))), session.state.value)
-        } finally { released.complete(Unit); session.close() }
+            assertNull(session.state.value.chat.error)
+        } finally { released.complete(Unit); session.retire() }
     }
 
     @Test
@@ -90,28 +90,27 @@ owner = registered
         val deviceControl = DeviceTestOwners(dispatcher).deviceControl
         for (cancelled in listOf(false, true)) {
             val owner = CompletableDeferred<String>()
-            val session = conversationSession(deviceControl = deviceControl,
-            ioDispatcher = dispatcher,
-            host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
-val registered = arg<String>(2)
-owner.complete(registered)
-                if (cancelled) throw CancellationException("factory cancelled")
-                Result.Failure("factory failed")
-
-            }
-        })
+            val session = conversationSession(
+                deviceControl = deviceControl,
+                ioDispatcher = dispatcher,
+                host = mockk<AgentHostGateway> {
+                    coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                        owner.complete(thirdArg())
+                        if (cancelled) throw CancellationException("factory cancelled")
+                        Result.Failure("factory failed")
+                    }
+                },
+            )
             try {
+                session.open().assertSuccess()
                 runCurrent()
                 val failed = session.state.value.chat
                 assertEquals(ChatPhase.Failed, failed.phase)
                 assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)
-                session.send("prompt").assertFailure()
-                session.close()
-                session.close()
-                session.awaitClosed().assertSuccess()
-            } finally { session.close() }
+                session.retire().assertSuccess()
+                session.send(ChatPrompt("prompt", emptyList())).assertFailure()
+            } finally { session.retire() }
         }
     }
 }

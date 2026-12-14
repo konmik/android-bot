@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 23 | Join | Conversation session and project session chat state | Consolidate duplicated chat state, pending prompts, and control tracking into one stateful chat session. | Two stacked stateful classes duplicate pending prompts, rejections, control waits, and sync barriers. |
 | 24 | Split | Schedule tasks | Split task file storage into a gateway, wire command handling into the device command router service, and task execution into the schedule service, leaving schedule state in the stateful component. | One large stateful class mixes file access, system checks, wire parsing, execution, and five extra mutable fields. |
 | 25 | Split | Stored web search | Split search file storage into a search settings gateway, keeping published search state in the stateful component. | Stateful components should not do direct file access or file locking. |
 | 26 | Split | App permissions | Split Android permission checks, system op listeners, and preference storage into a permissions gateway, keeping permission state in the stateful component. | System listeners and storage belong in a gateway, and screens currently call Android permission checks directly. |

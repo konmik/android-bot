@@ -9,6 +9,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.CompactionReason
 import com.zoffl.mybot.stateful.chat.PiActivity
 import com.zoffl.mybot.stateful.chat.ThinkingLevel
+import com.zoffl.mybot.stateful.chat.text
 import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject

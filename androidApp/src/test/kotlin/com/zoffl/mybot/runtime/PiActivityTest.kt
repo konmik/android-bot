@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.stateful.chat.receive
+import com.zoffl.mybot.stateful.chat.text
 
 class PiActivityTest {
     private fun ChatState.event(json: String) = receive(decodeSessionEvent(json).assertSuccess())

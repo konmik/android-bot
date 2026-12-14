@@ -1,6 +1,5 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.stateful.chat.ConversationSessionFactory
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -23,6 +22,7 @@ import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.chat.text
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -510,7 +510,7 @@ class ProjectSessionTest {
                 closeResult
             }
         }
-        val session = ProjectSession(ConversationSessionFactory(host, device, dispatcher), dispatcher, SessionLocation("session", cwd, origin))
+        val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin))
         val runner = ScheduledPromptRunner(mockk(), mockk(), mockk())
 
         fun ready(data: SessionResponseData = idle) = event(SessionEvent(type = "snapshot", data = data))
