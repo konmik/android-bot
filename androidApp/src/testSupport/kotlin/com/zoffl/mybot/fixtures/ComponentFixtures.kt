@@ -24,6 +24,7 @@ import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
@@ -39,7 +40,6 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.RetainedChatDraft
 import com.zoffl.mybot.stateful.projects.ProjectSession
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -102,12 +102,8 @@ fun mockProjects(state: StateFlow<ProjectChatsState>, conversation: (String) -> 
     every { context(any()) } answers { conversation(firstArg()) }
 }
 
-fun mockProjectRepository(state: StateFlow<ProjectsState>): StoredProjectRepository = mockk {
-    every { this@mockk.state } returns state
-}
-
 fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, permissions: AppPermissions = mockPermissions()) =
-    MainViewModel(mockProjectRepository(projects), readiness, permissions)
+    MainViewModel(mockProjects(MutableStateFlow(ProjectChatsState(projects.value, ChatState()))), readiness, permissions)
 
 fun fixtureHome(
     providers: ProviderModelsClient,

@@ -1,7 +1,7 @@
 package com.zoffl.mybot.stateful.schedule
 
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.util.writeAtomically
 import com.zoffl.mybot.util.handleFailure
@@ -64,7 +64,7 @@ class ScheduleTasks(
     private val alarms: AndroidScheduleAlarms,
     private val deviceControl: AndroidDeviceControl,
     private val ioDispatcher: CoroutineDispatcher,
-    private val projects: StoredProjectRepository,
+    private val projects: ProjectChats,
     private val conversations: ProjectSessionRegistry,
 ) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))

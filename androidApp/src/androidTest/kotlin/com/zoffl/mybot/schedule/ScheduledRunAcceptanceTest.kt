@@ -7,7 +7,7 @@ import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -56,7 +56,7 @@ class ScheduledRunAcceptanceTest {
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
+        fun schedules(projects: ProjectChats = mockk(), conversations: ProjectSessionRegistry = mockk()) =
             ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
 
         override fun close() { root.deleteRecursively() }

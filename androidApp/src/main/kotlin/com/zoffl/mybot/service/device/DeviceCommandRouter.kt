@@ -12,7 +12,7 @@ import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.ProjectManager
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -21,8 +21,10 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -35,7 +37,7 @@ class DeviceCommandRouter(
     private val search: StoredWebSearch,
     private val notifications: UserNotifications,
     private val projectStore: ProjectStore,
-    private val projects: ProjectManager,
+    private val projects: ProjectChats,
     private val schedules: ScheduleTasks,
     private val deviceControl: AndroidDeviceControl,
     private val hiddenApps: HiddenApps,
@@ -136,21 +138,34 @@ class DeviceCommandRouter(
             (args[key] as? JsonPrimitive)?.takeIf { it.isString }?.let { Result.Success(it.content) }
                 ?: Result.Failure(DeviceError("invalid_arguments", "$key must be a string."))
         val result = when (stringField("operation").getOrElse { return Result.Failure(it) }) {
-            "list" -> buildJsonObject { put("projects", JsonArray(projects.state.value.projects.map(::projectJson))) }
+            "list" -> buildJsonObject { put("projects", JsonArray(projects.state.value.projects.projects.map(::projectJson))) }
             "create" -> {
                 val name = stringField("name").getOrElse { return Result.Failure(it) }
                 val folder = stringField("folder").getOrElse { return Result.Failure(it) }
-                val project = projects.createUnselected(name, folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
+                val project = projects.create(name, folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
                 buildJsonObject { put("project", projectJson(project)) }
             }
             "delete" -> {
                 val folder = stringField("id").getOrElse { return Result.Failure(it) }
-                projects.delete(folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
+                deleteProject(folder).getOrElse { return Result.Failure(DeviceError("invalid_arguments", it)) }
                 buildJsonObject { put("deleted", true); put("id", folder) }
             }
             else -> return Result.Failure(DeviceError("invalid_arguments", "Unknown project operation."))
         }
         return Result.Success(result)
+    }
+
+    private suspend fun deleteProject(folder: String): Result<Unit, String> {
+        val project = projects.beginDelete(folder).getOrElse { return Result.Failure(it) }
+        var removed = false
+        return try {
+            schedules.deleteForDirectory(project.cwd).getOrElse { return Result.Failure(it) }
+            projects.completeDelete(project).getOrElse { return Result.Failure(it) }
+            removed = true
+            Result.Success(Unit)
+        } finally {
+            if (!removed) withContext(NonCancellable) { projects.cancelDelete(project) }
+        }
     }
 
     private fun projectJson(project: Project) = buildJsonObject {

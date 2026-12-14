@@ -16,8 +16,7 @@ import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.projects.ProjectManager
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.testDeviceSocketServer
 import java.io.File
@@ -43,8 +42,7 @@ class AgentIdentifierBoundaryTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
         val dependencies = GlobalContext.get()
-        val projects = dependencies.get<ProjectManager>()
-        val repository = dependencies.get<StoredProjectRepository>()
+        val projects = dependencies.get<ProjectChats>()
         val storage = dependencies.get<AgentStorage>()
         val device = dependencies.get<AndroidDeviceControl>()
         val schedules = dependencies.get<ScheduleTasks>()
@@ -53,7 +51,7 @@ class AgentIdentifierBoundaryTest {
         val cwd = "/projects/$folder/child"
         val session = UUID.randomUUID().toString()
         val title = "Identifier boundary $folder"
-        val selected = projects.state.value.selectedFolder
+        val selected = projects.state.value.projects.selectedFolder
         val initialActivities = mutableSetOf<MainActivity>()
         instrumentation.runOnMainSync {
             Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
@@ -61,7 +59,7 @@ class AgentIdentifierBoundaryTest {
         }
         instrumentation.uiAutomation.grantRuntimePermission(context.packageName, Manifest.permission.POST_NOTIFICATIONS)
         testDeviceSocketServer().status().assertSuccess()
-        val project = projects.createUnselected(title, folder).assertSuccess()
+        val project = projects.create(title, folder).assertSuccess()
         var owner: String? = null
 
         try {
@@ -138,10 +136,11 @@ class AgentIdentifierBoundaryTest {
             }
             manager.activeNotifications.filter { it.notification.extras.getString(Notification.EXTRA_TITLE) == title }
                 .forEach { manager.cancel(it.tag, it.id) }
-            repository.select(selected).assertSuccess()
+            projects.select(selected).assertSuccess()
             schedules.deleteForDirectory("/projects/$folder").assertSuccess()
-            for (created in projects.state.value.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
-                projects.delete(created.folder).assertSuccess()
+            for (created in projects.state.value.projects.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
+                val deleting = projects.beginDelete(created.folder).assertSuccess()
+                projects.completeDelete(deleting).assertSuccess()
             }
             File(storage.sessions, session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }
         }

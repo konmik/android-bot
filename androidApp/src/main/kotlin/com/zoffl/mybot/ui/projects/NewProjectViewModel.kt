@@ -6,7 +6,7 @@ import com.zoffl.mybot.util.getOrElse
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.stateful.projects.CreateProject
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -25,14 +25,15 @@ data class NewProjectUiState(
     val saving: Boolean = false,
     val setupRequired: Boolean = false,
     val createdProjectFolder: String? = null,
-) {
-    val canCreateProject: Boolean = projectName.isNotBlank() && projectFolder.isNotBlank()
-}
+)
+
+val NewProjectUiState.canCreateProject: Boolean
+    get() = projectName.isNotBlank() && projectFolder.isNotBlank()
 
 class NewProjectViewModel(
     private val savedState: SavedStateHandle,
     private val readiness: SetupReadiness,
-    private val createProject: CreateProject,
+    private val projects: ProjectChats,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(NewProjectUiState(
         projectName = savedState["project-name"] ?: "",
@@ -67,10 +68,10 @@ class NewProjectViewModel(
         update(draft.copy(saving = true, projectError = null))
         job = viewModelScope.launch {
             try {
-                val folder = createProject(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
+                val project = projects.create(draft.projectName, draft.projectFolder).getOrElse { update(state.value.copy(projectError = it)); return@launch }
                 currentCoroutineContext().ensureActive()
                 if (readiness.canProceed()) {
-                    update(NewProjectUiState(createdProjectFolder = folder))
+                    update(NewProjectUiState(createdProjectFolder = project.folder))
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled

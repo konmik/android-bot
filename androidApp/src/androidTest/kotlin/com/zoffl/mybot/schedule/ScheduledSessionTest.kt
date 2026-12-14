@@ -7,7 +7,7 @@ import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -62,7 +62,7 @@ class ScheduledSessionTest {
 
         fun save(task: ScheduledTask) = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
         fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules(projects: StoredProjectRepository = mockk(), conversations: ProjectSessionRegistry = mockk()) =
+        fun schedules(projects: ProjectChats = mockk(), conversations: ProjectSessionRegistry = mockk()) =
             ScheduleTasks(app, linuxProcesses(app), AndroidScheduleAlarms(app), testDeviceControl(), Dispatchers.IO, projects, conversations)
 
         override fun close() { root.deleteRecursively() }
@@ -157,7 +157,7 @@ class ScheduledSessionTest {
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
                 val location = SessionLocation("canonical-session", fixture.task.cwd, ConversationOrigin.Bot)
-                val projects = mockk<StoredProjectRepository> {
+                val projects = mockk<ProjectChats> {
                     coEvery { forDirectory(location.cwd) } coAnswers {
                         waiting.complete(Unit)
                         release.await()

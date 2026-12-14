@@ -1,16 +1,16 @@
 package com.zoffl.mybot.fixtures
 
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectChangeReservation
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.SessionLocation
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 
-fun mockScheduledProjects(location: SessionLocation): StoredProjectRepository = mockk {
+fun mockScheduledProjects(location: SessionLocation): ProjectChats = mockk {
     coEvery { forDirectory(location.cwd) } returns Result.Success(location)
 }
 

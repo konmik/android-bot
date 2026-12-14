@@ -21,7 +21,6 @@ import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -108,5 +107,5 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, hasMicrophonePermission,
         importAttachment, cameraCaptures, projectStore)
 
-fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, create: CreateProject) =
-    NewProjectViewModel(saved, components.readiness, create)
+fun createNewProjectViewModel(saved: SavedStateHandle, components: TestComponents, projects: ProjectChats) =
+    NewProjectViewModel(saved, components.readiness, projects)

@@ -8,10 +8,10 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.SessionLocation
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.util.Result
 import io.mockk.every
 import io.mockk.mockk
@@ -39,9 +39,9 @@ class ProjectRepositoryTest {
     fun failedProjectLoadCannotBeMistakenForAnEmptyRepository() = runTest {
         val fixture = Fixture(testScheduler, loaded = Result.Failure("Projects are unreadable."))
 
-        assertEquals("Projects are unreadable.", fixture.repository.state.value.error)
-        assertEquals("Projects are unreadable.", fixture.repository.selectedLocation().assertFailure())
-        assertEquals("Projects are unreadable.", fixture.repository.create("Calendar", "calendar").assertFailure())
+        assertEquals("Projects are unreadable.", fixture.projects.state.value.error)
+        assertEquals("Projects are unreadable.", fixture.projects.selectedLocation().assertFailure())
+        assertEquals("Projects are unreadable.", fixture.projects.create("Calendar", "calendar").assertFailure())
         verify(exactly = 0) { fixture.store.save(any()) }
     }
 
@@ -53,12 +53,12 @@ class ProjectRepositoryTest {
         every { fixture.store.save(any()) } returnsMany listOf(Result.Failure("Save rejected."), Result.Failure("Save rejected."), Result.Success(Unit))
         every { fixture.store.deleteDirectory(project) } returnsMany listOf(Result.Success(Unit), Result.Failure("Cleanup rejected."))
 
-        assertEquals("Save rejected.", fixture.repository.create("Calendar", "calendar").assertFailure())
-        assertEquals("Save rejected. Cleanup rejected.", fixture.repository.create("Calendar", "calendar").assertFailure())
-        assertEquals(emptyList<Project>(), fixture.repository.state.value.projects)
+        assertEquals("Save rejected.", fixture.projects.create("Calendar", "calendar").assertFailure())
+        assertEquals("Save rejected. Cleanup rejected.", fixture.projects.create("Calendar", "calendar").assertFailure())
+        assertEquals(emptyList<Project>(), fixture.projects.state.value.projects.projects)
         verify(exactly = 2) { fixture.store.deleteDirectory(project) }
-        assertEquals(project, fixture.repository.create("Calendar", "calendar").assertSuccess())
-        assertEquals(listOf(project), fixture.repository.state.value.projects)
+        assertEquals(project, fixture.projects.create("Calendar", "calendar").assertSuccess())
+        assertEquals(listOf(project), fixture.projects.state.value.projects.projects)
     }
 
     @Test
@@ -70,15 +70,15 @@ class ProjectRepositoryTest {
             listOf(Result.Failure("Folder is unavailable."), Result.Success(files.root), Result.Success(files.root), Result.Success(files.root))
         every { fixture.store.save(any()) } returnsMany listOf(Result.Failure("Save rejected."), Result.Success(Unit))
 
-        assertEquals("Folder is unavailable.", fixture.repository.forDirectory("/projects/calendar/").assertFailure())
-        assertEquals("Save rejected.", fixture.repository.forDirectory("/projects/calendar").assertFailure())
-        assertNull(fixture.repository.project(project.folder).assertSuccess().sessionId)
-        val location = fixture.repository.forDirectory("/projects//calendar").assertSuccess()
+        assertEquals("Folder is unavailable.", fixture.projects.forDirectory("/projects/calendar/").assertFailure())
+        assertEquals("Save rejected.", fixture.projects.forDirectory("/projects/calendar").assertFailure())
+        assertNull(fixture.projects.project(project.folder).assertSuccess().sessionId)
+        val location = fixture.projects.forDirectory("/projects//calendar").assertSuccess()
         assertEquals("/projects/calendar", location.cwd)
         assertEquals(ConversationOrigin.Bot, location.origin)
-        assertEquals(location.id, fixture.repository.project(project.folder).assertSuccess().sessionId)
-        assertEquals(location, fixture.repository.forDirectory("/projects/calendar/").assertSuccess())
-        assertEquals(sibling, fixture.repository.project(sibling.folder).assertSuccess())
+        assertEquals(location.id, fixture.projects.project(project.folder).assertSuccess().sessionId)
+        assertEquals(location, fixture.projects.forDirectory("/projects/calendar/").assertSuccess())
+        assertEquals(sibling, fixture.projects.project(sibling.folder).assertSuccess())
         verify(exactly = 2) { fixture.store.save(any()) }
     }
 
@@ -86,12 +86,12 @@ class ProjectRepositoryTest {
     fun missingSelectionAndInvalidPathsDoNotCreateSessionIdentities() = runTest {
         val fixture = Fixture(testScheduler, Result.Success(ProjectsState(selectedFolder = "deleted")))
 
-        assertEquals("Unknown project.", fixture.repository.selectedLocation().assertFailure())
+        assertEquals("Unknown project.", fixture.projects.selectedLocation().assertFailure())
         for (path in listOf("workspace", "/projects\\calendar", "/projects/./calendar", "/projects/calendar/..")) {
-            assertEquals("Invalid conversation folder.", fixture.repository.forDirectory(path).assertFailure())
+            assertEquals("Invalid conversation folder.", fixture.projects.forDirectory(path).assertFailure())
         }
         assertEquals(SessionLocation("workspace-session", "/workspace", ConversationOrigin.OpenChat),
-            fixture.repository.forDirectory("//workspace/").assertSuccess())
+            fixture.projects.forDirectory("//workspace/").assertSuccess())
         verify(exactly = 0) { fixture.store.save(any()) }
     }
 
@@ -104,9 +104,9 @@ class ProjectRepositoryTest {
         }
         val fixture = Fixture(testScheduler, root = root, realFolderSessions = true)
 
-        fixture.repository.forDirectory("/tmp/report").assertFailure()
+        fixture.projects.forDirectory("/tmp/report").assertFailure()
         assertEquals("corrupt", index.readText())
-        assertEquals("workspace-session", fixture.repository.forDirectory("/workspace").assertSuccess().id)
+        assertEquals("workspace-session", fixture.projects.forDirectory("/workspace").assertSuccess().id)
     }
 
     private inner class Fixture(
@@ -130,6 +130,6 @@ class ProjectRepositoryTest {
         }
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val registry = ProjectSessionRegistry(mockk(), dispatcher, mockk())
-        val repository = StoredProjectRepository(store, dispatcher, registry)
+        val projects = ProjectChats(store, registry, dispatcher)
     }
 }

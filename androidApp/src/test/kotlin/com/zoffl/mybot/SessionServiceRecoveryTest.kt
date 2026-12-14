@@ -18,7 +18,6 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.stateful.chat.ChatState
@@ -558,8 +557,7 @@ class SessionServiceRecoveryTest {
             }
         }
         val registry = ProjectSessionRegistry(ConversationSessionFactory(host, device, dispatcher), dispatcher, mockk())
-        val repository = StoredProjectRepository(ProjectStore(app, storage), dispatcher, registry)
-        val chats = ProjectChats(repository, registry, dispatcher)
+        val chats = ProjectChats(ProjectStore(app, storage), registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
             every { state } returns providersState

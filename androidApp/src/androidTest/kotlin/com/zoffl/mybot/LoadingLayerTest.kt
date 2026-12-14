@@ -49,7 +49,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.settings.CredentialKind
@@ -113,10 +112,10 @@ class LoadingLayerTest {
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)),
             searchSettings = fixtureSearch("fixture"),
         ))
-        val create = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { awaitCancellation() } }
+        val projects = mockk<ProjectChats> { coEvery { create(any(), any()) } coAnswers { awaitCancellation() } }
         compose.setContent {
             val model = viewModel {
-                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.readiness, create)
+                NewProjectViewModel(SavedStateHandle(mapOf("project-name" to "Example", "project-folder" to "example")), service.readiness, projects)
             }
             MaterialTheme(colorScheme = colorScheme) {
                 NewProjectDialog({}, {}, model = model)

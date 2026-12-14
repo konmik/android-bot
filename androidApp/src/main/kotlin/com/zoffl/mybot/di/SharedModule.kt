@@ -2,7 +2,6 @@ package com.zoffl.mybot.di
 
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.AppVisibility
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 
@@ -21,7 +20,6 @@ import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.stateful.backup.ProjectBackup
-import com.zoffl.mybot.stateful.projects.ProjectManager
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.stateful.settings.BackupSettings
@@ -32,7 +30,6 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderCatalogCommands
 import com.zoffl.mybot.stateful.settings.ProviderCatalogRepository
 import com.zoffl.mybot.stateful.settings.ProviderWorker
-import com.zoffl.mybot.stateful.projects.CreateProject
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
@@ -59,12 +56,9 @@ fun sharedModule() = module {
     singleOf(::ScreenCredentials)
     singleOf(::ScreenStatus)
     singleOf(::UserNotifications)
-    singleOf(::StoredProjectRepository)
     singleOf(::ConversationSessionFactory)
     singleOf(::ProjectSessionRegistry)
     singleOf(::ProjectChats)
-    singleOf(::ProjectManager)
-    singleOf(::CreateProject)
     singleOf(::ProjectBackup)
     singleOf(::AndroidScheduleAlarms)
     singleOf(::ScheduleTasks)

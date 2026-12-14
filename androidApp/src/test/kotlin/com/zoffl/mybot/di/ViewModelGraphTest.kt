@@ -15,8 +15,6 @@ import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.projects.CreateProject
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.stateful.settings.BackupSettings
@@ -102,12 +100,13 @@ class ViewModelGraphTest {
     @Test
     fun navigationParametersReachTheirOwnScreensAndProjectCreationUsesTheRepository() = runTest {
         graph { koin, owner, scope ->
-            val id = koin.get<CreateProject>().invoke("Graph project", "graph-project").assertSuccess()
+            val created = koin.get<ProjectChats>().create("Graph project", "graph-project").assertSuccess()
+            val id = created.folder
             runCurrent()
-            val project = koin.get<StoredProjectRepository>().project(id).assertSuccess()
+            val project = koin.get<ProjectChats>().project(id).assertSuccess()
             assertEquals("Graph project", project.name)
             assertEquals("graph-project", project.folder)
-            assertEquals(null, koin.get<StoredProjectRepository>().state.value.selectedFolder)
+            assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
             assertEquals(null, selection.query().method)

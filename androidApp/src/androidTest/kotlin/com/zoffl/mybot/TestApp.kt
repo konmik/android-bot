@@ -32,6 +32,7 @@ import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
@@ -41,7 +42,6 @@ import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.stateful.projects.CreateProject
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -64,8 +64,6 @@ import org.koin.compose.KoinIsolatedContext
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import com.zoffl.mybot.fixtures.mockConversation
-import com.zoffl.mybot.fixtures.mockProjectRepository
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
 import com.zoffl.mybot.fixtures.mockDeviceControl
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
@@ -152,6 +150,11 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             val cwd = firstArg<String>()
             Result.Success(conversations.getOrPut(cwd) { mockConversation(service.chat(cwd), chatActions()) })
         }
+        coEvery { create(any(), any()) } coAnswers {
+            val name = firstArg<String>()
+            val folder = secondArg<String>()
+            actions.create(name, folder).map { Project(name, it) }
+        }
         coEvery { select(any()) } coAnswers {
             val projectFolder = firstArg<String?>()
             when (val result = actions.select(projectFolder)) {
@@ -216,7 +219,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { remove(any()) } returns Result.Success(Unit)
     }
     private fun backupSftp() = mockk<BackupSftp> { coEvery { upload(any(), any()) } coAnswers { actions.backup() } }
-    private fun projectCreator() = mockk<CreateProject> { coEvery { this@mockk.invoke(any(), any()) } coAnswers { actions.create(firstArg(), secondArg()) } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
     }, { actions.loadOlder() }, control = { actions.control(it) })
@@ -242,11 +244,9 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun webSearch() = search
     private fun appPermissions() = service.permissions
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
-    private fun projectRepository(): StoredProjectRepository = mockProjectRepository(service.projects)
     private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
     private fun appVersion() = mockk<AndroidAppVersion> { every { read() } answers { service.state.value.appVersion } }
     val module = module {
-        singleOf(::projectRepository)
         singleOf(::deviceControl)
         singleOf(::appVersion)
         singleOf(::webSearch)
@@ -259,8 +259,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::systemMonitor)
         singleOf(::backupArchive)
         singleOf(::backupSftp)
-        singleOf(::projectCreator)
-
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
     override fun onCleared() { scope.cancel(); container.close() }

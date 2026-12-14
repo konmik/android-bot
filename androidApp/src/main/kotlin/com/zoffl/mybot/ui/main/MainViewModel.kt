@@ -5,7 +5,8 @@ import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import com.zoffl.mybot.stateful.projects.StoredProjectRepository
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -33,7 +34,7 @@ data class MainUiState(
     val modelSetupError: String?,
 )
 
-private fun mainState(projects: ProjectsState, setup: SetupStatus, grant: PermissionGrant): MainUiState {
+private fun mainState(projects: ProjectChatsState, setup: SetupStatus, grant: PermissionGrant): MainUiState {
     val partial = setup as? SetupPartial
     val provider = partial?.provider
     val providerSetup = (provider as? Readiness.Partial)?.state
@@ -44,11 +45,11 @@ private fun mainState(projects: ProjectsState, setup: SetupStatus, grant: Permis
         checkingModel || listOf(provider, device, credential, search).any { it == Readiness.Loading }
     }
     val showModelSetup = !checkingModel && (providerSetup != null || provider == Readiness.NotSetUp)
-    return MainUiState(projects, setup, grant, permissions, loading, showModelSetup, providerSetup?.error)
+    return MainUiState(projects.projects, setup, grant, permissions, loading, showModelSetup, providerSetup?.error)
 }
 
 class MainViewModel(
-    projects: StoredProjectRepository,
+    projects: ProjectChats,
     readiness: SetupReadiness,
     private val permissions: AppPermissions,
 ) : ViewModel() {
