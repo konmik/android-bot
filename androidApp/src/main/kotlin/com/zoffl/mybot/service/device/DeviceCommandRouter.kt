@@ -1,8 +1,11 @@
 package com.zoffl.mybot.service.device
 
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.gateway.device.DeviceActions
+import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.notifications.NotificationFailure
 import com.zoffl.mybot.gateway.notifications.UserNotifications
@@ -17,11 +20,15 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 class DeviceCommandRouter(
@@ -33,17 +40,63 @@ class DeviceCommandRouter(
     private val deviceControl: AndroidDeviceControl,
     private val hiddenApps: HiddenApps,
 ) {
-    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> = when (request.command) {
-        "apps" -> deviceControl.ownerContext(request.owner).flatMap { hiddenApps.lookup(request.owner, it.policy, request.args) }
-        "search-config" -> deviceControl.ownerContext(request.owner).flatMap { readSearchSettings(request.args) }
-        "notification" -> deviceControl.ownerContext(request.owner).flatMap { postNotification(request, it.cwd) }
-        "projects" -> deviceControl.ownerContext(request.owner).flatMap { runProjectCommand(request.args) }
-        "schedule" -> deviceControl.ownerContext(request.owner).flatMap { schedules.command(request.id, request.args) }
-        else -> deviceControl.execute(request)
+    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
+        currentCoroutineContext().ensureActive()
+        return when (request.command) {
+            "apps" -> deviceControl.ownerContext(request.owner).flatMap { hiddenApps.lookup(request.owner, it.policy, request.args) }
+            "search-config" -> deviceControl.ownerContext(request.owner).flatMap { readSearchSettings(request.args) }
+            "notification" -> deviceControl.ownerContext(request.owner).flatMap { postNotification(request, it.cwd) }
+            "projects" -> deviceControl.ownerContext(request.owner).flatMap { runProjectCommand(request.args) }
+            "schedule" -> deviceControl.ownerContext(request.owner).flatMap { schedules.command(request.id, request.args) }
+            "status" -> deviceControl.ownerStatus(request.owner).map {
+                buildJsonObject { put("connected", it.connected); put("active", it.active); put("owned", it.owned); put("stopped", it.stopped) }
+            }
+            "release" -> deviceControl.ownerContext(request.owner).flatMap {
+                deviceControl.finish(request.owner).join()
+                Result.Success(buildJsonObject { put("released", true) })
+            }
+            else -> runControl(request)
+        }
     }
 
+    private suspend fun runControl(request: DeviceRequest): Result<JsonElement, DeviceError> {
+        val policy = deviceControl.displayPolicy(request.owner).getOrElse { return Result.Failure(it) }
+        if (request.timeoutMs !in 1..120_000) return invalidArguments("timeoutMs must be between 1 and 120000.")
+        if (request.command != "batch") {
+            val action = DeviceActions.validate(policy, request.command, request.args).getOrElse { return Result.Failure(it) }
+            return deviceControl.execute(request.owner, DeviceCommand(action, request.args, request.timeoutMs))
+        }
+        val commands = parseBatch(request, policy).getOrElse { return Result.Failure(it) }
+        val results = deviceControl.executeBatch(request.owner, commands, request.timeoutMs).getOrElse { return Result.Failure(it) }
+        return Result.Success(buildJsonObject {
+            put("results", JsonArray(commands.zip(results) { command, result ->
+                buildJsonObject { put("command", command.action.command); put("result", result) }
+            }))
+        })
+    }
+
+    private fun parseBatch(request: DeviceRequest, policy: DisplayPolicy): Result<List<DeviceCommand>, DeviceError> {
+        val actions = request.args["actions"] as? JsonArray ?: return invalidArguments("batch requires an actions array.")
+        if (actions.size !in 1..22) return invalidArguments("A batch requires between 1 and 22 actions.")
+        var duration = 0L
+        return Result.Success(actions.map { value ->
+            val action = value as? JsonObject ?: return invalidArguments("Each batch action must be an object.")
+            val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+                ?: return invalidArguments("Each batch action requires a command.")
+            val args = if ("args" in action) action["args"] as? JsonObject ?: return invalidArguments("Action args must be an object.") else buildJsonObject {}
+            val timeout = if ("timeoutMs" in action) (action["timeoutMs"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+                ?: return invalidArguments("Action timeoutMs must be an integer.") else 10_000L
+            if (timeout !in 1..120_000) return invalidArguments("Action timeoutMs must be between 1 and 120000.")
+            duration += timeout
+            if (duration > request.timeoutMs) return invalidArguments("Batch action timeouts exceed the batch timeout.")
+            DeviceCommand(DeviceActions.validate(policy, command, args).getOrElse { return Result.Failure(it) }, args, timeout)
+        })
+    }
+
+    private fun invalidArguments(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
+
     private suspend fun readSearchSettings(args: JsonObject): Result<JsonElement, DeviceError> {
-        if (args.isNotEmpty()) return Result.Failure(DeviceError("invalid_arguments", "Search settings do not accept arguments."))
+        if (args.isNotEmpty()) return invalidArguments("Search settings do not accept arguments.")
         val selection = search.readDefaultEngine().getOrElse {
             return Result.Failure(when (it) {
                 DefaultSearchEngineFailure.SettingsUnreadable -> DeviceError("search_failed", "Could not read search settings.")

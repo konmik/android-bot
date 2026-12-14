@@ -75,7 +75,7 @@ class AppsLookupRoutingTest {
 
         assertEquals(result, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertSuccess())
         coVerify(exactly = 1) { apps.lookup("owner", DisplayPolicy.VirtualOnly, query) }
-        coVerify(exactly = 0) { device.execute(any()) }
+        coVerify(exactly = 0) { device.execute(any(), any()); device.executeBatch(any(), any(), any()) }
         val error = DeviceError("invalid_owner", "Conversation closed")
         every { device.ownerContext("owner") } returns Result.Failure(error)
         assertEquals(error, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertFailure())

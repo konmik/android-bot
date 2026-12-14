@@ -8,6 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.view.Display
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.assertSuccess
@@ -61,7 +62,7 @@ class HiddenScreenLockIntegrationTest {
             }
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
 
-            val launched = backend.execute(owner, policy, "intent", buildJsonObject {
+            val launched = backend.execute(owner, policy, DeviceAction.Intent, buildJsonObject {
                 put("component", component)
                 put("hidden", true)
             }).assertSuccess().jsonObject
@@ -69,20 +70,20 @@ class HiddenScreenLockIntegrationTest {
             assertTrue("The app must launch on a hidden display", hiddenDisplay > 0)
             assertMainScreenLocked("hidden launch", keyguard, displays)
 
-            val screenshot = backend.execute(owner, policy, "screenshot", buildJsonObject {}).assertSuccess().jsonObject
+            val screenshot = backend.execute(owner, policy, DeviceAction.Screenshot, buildJsonObject {}).assertSuccess().jsonObject
             assertEquals(hiddenDisplay, screenshot.getValue("displayId").jsonPrimitive.int)
             assertMainScreenLocked("hidden screenshot", keyguard, displays)
 
-            backend.execute(owner, policy, "tap", buildJsonObject {
+            backend.execute(owner, policy, DeviceAction.Tap, buildJsonObject {
                 put("x", 1)
                 put("y", 1)
                 put("screenshotId", screenshot.getValue("screenshotId"))
             }).assertSuccess()
             assertMainScreenLocked("hidden tap", keyguard, displays)
-            backend.execute(owner, policy, "press", buildJsonObject { put("action", "back") }).assertSuccess()
+            backend.execute(owner, policy, DeviceAction.Press, buildJsonObject { put("action", "back") }).assertSuccess()
             assertMainScreenLocked("hidden back", keyguard, displays)
 
-            backend.execute(owner, policy, "intent", buildJsonObject {
+            backend.execute(owner, policy, DeviceAction.Intent, buildJsonObject {
                 put("component", component)
                 put("hidden", false)
             }).assertSuccess()

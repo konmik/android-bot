@@ -15,9 +15,11 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.service.device.DeviceCommandRouter
 
 class DisplayPolicyTest {
     private val dispatcher = StandardTestDispatcher()
@@ -58,12 +60,14 @@ class DisplayPolicyTest {
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any<String>()) } returns Unit
             coEvery { execute(any(), any(), any(), any()) } coAnswers {
-                val command = thirdArg<String>()
-                effects += command
+                val action = thirdArg<DeviceAction>()
+                effects += action.command
                 return@coAnswers Result.Success(buildJsonObject { put("performed", true) })
             }
         }
-        val deviceControl = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState(connected = true))).deviceControl
+        val owners = DeviceTestOwners(dispatcher, backend = backend, connectionState = MutableStateFlow(AdbConnectionState(connected = true)))
+        val deviceControl = owners.deviceControl
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), deviceControl, owners.hiddenApps)
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             for (last in listOf(
@@ -73,10 +77,10 @@ class DisplayPolicyTest {
                 """{"command":"swipe","args":{"x1":0,"y1":0,"x2":0}}""",
             )) {
                 val args = Json.parseToJsonElement("""{"actions":[{"command":"intent","args":{"package":"example.app"}},$last]}""").jsonObject
-                deviceControl.execute(DeviceRequest("batch", owner, "batch", args)).assertFailure()
+                router.execute(DeviceRequest("batch", owner, "batch", args)).assertFailure()
                 assertTrue(effects.toString(), effects.isEmpty())
             }
-            deviceControl.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") })).assertSuccess()
+            router.execute(DeviceRequest("launch", owner, "intent", buildJsonObject { put("package", "example.app") })).assertSuccess()
             assertEquals(listOf("intent"), effects)
         } finally {
             deviceControl.unregister(owner)

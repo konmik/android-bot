@@ -28,9 +28,8 @@ class DeviceAdbBackend(
 ) {
     fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
 
-    suspend fun execute(owner: String, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun execute(owner: String, policy: DisplayPolicy, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
         currentCoroutineContext().ensureActive()
-        val action = DeviceActions.validate(policy, command, args).getOrElse { return Result.Failure(it) }
         val display = if (action == DeviceAction.Intent) {
             if (policy == DisplayPolicy.VirtualOnly || args["hidden"]?.jsonPrimitive?.boolean == true) ActionDisplay.Hidden else ActionDisplay.Physical
         } else hiddenApps.resolveDisplay(owner, policy).getOrElse { return Result.Failure(it) }
@@ -55,9 +54,9 @@ class DeviceAdbBackend(
                     return frames.point(owner, args.primitive("screenshotId")?.contentOrNull,
                         displayId, rotation, width, height, first, second)
                 }
-                val first = point(if (command == "swipe") "x1" else "x", if (command == "swipe") "y1" else "y").getOrElse { return Result.Failure(it) }
-                val last = if (command == "swipe") point("x2", "y2").getOrElse { return Result.Failure(it) } else first
-                val default = when (command) { "tap" -> 80; "long-press" -> 650; else -> 400 }
+                val first = point(if (action == DeviceAction.Swipe) "x1" else "x", if (action == DeviceAction.Swipe) "y1" else "y").getOrElse { return Result.Failure(it) }
+                val last = if (action == DeviceAction.Swipe) point("x2", "y2").getOrElse { return Result.Failure(it) } else first
+                val default = when (action) { DeviceAction.Tap -> 80; DeviceAction.LongPress -> 650; else -> 400 }
                 val duration = args["durationMs"]?.jsonPrimitive?.int ?: default
                 hiddenApps.command(owner, policy, action.command, buildJsonObject {
                     put("x", first.first); put("y", first.second); put("x2", last.first); put("y2", last.second)

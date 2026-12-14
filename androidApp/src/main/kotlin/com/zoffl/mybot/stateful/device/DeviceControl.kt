@@ -1,17 +1,16 @@
 package com.zoffl.mybot.stateful.device
 
 import com.zoffl.mybot.gateway.device.AdbAuthorization
-import com.zoffl.mybot.gateway.device.DeviceActions
+import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
+import com.zoffl.mybot.gateway.device.DeviceCommand
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -34,17 +33,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 
 data class DeviceOwnerContext(val policy: DisplayPolicy, val cwd: String? = null)
+
+data class DeviceOwnerStatus(val connected: Boolean, val active: Boolean, val owned: Boolean, val stopped: Boolean)
 
 data class DeviceControlState(val active: Boolean = false, val connected: Boolean = true)
 
@@ -89,8 +85,6 @@ class AndroidDeviceControl(
         val owners: Map<String, RegisteredOwner> = emptyMap(),
         val lease: Lease? = null,
     )
-
-    private data class BatchAction(val command: String, val args: JsonObject, val timeoutMs: Long)
 
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val control = MutableStateFlow(Control())
@@ -220,95 +214,33 @@ class AndroidDeviceControl(
         }
     }
 
-    suspend fun execute(request: DeviceRequest): Result<JsonElement, DeviceError> {
+    fun ownerStatus(owner: String): Result<DeviceOwnerStatus, DeviceError> {
+        val current = control.value
+        val registered = current.owners[owner] ?: return invalidOwner()
+        val active = activeLease(current.lease)
+        return Result.Success(DeviceOwnerStatus(
+            connected = connection.state.value.connected,
+            active = active != null,
+            owned = active?.owner == owner,
+            stopped = registered.status == OwnerState.Stopped,
+        ))
+    }
+
+    suspend fun execute(owner: String, command: DeviceCommand): Result<JsonElement, DeviceError> =
+        executeBatch(owner, listOf(command), command.timeoutMs).map { it.single() }
+
+    suspend fun executeBatch(owner: String, commands: List<DeviceCommand>, timeoutMs: Long): Result<List<JsonElement>, DeviceError> {
         currentCoroutineContext().ensureActive()
-        displayPolicy(request.owner).handleFailure { return Result.Failure(it) }
-        if (request.command == "status") {
-            val current = control.value
-            return Result.Success(buildJsonObject {
-                put("connected", connection.state.value.connected)
-                put("active", activeLease(current.lease) != null)
-                put("owned", activeLease(current.lease)?.owner == request.owner)
-                put("stopped", current.owners[request.owner]?.status == OwnerState.Stopped)
-            })
-        }
-        if (request.command == "release") {
-            finish(request.owner).join()
-            return Result.Success(buildJsonObject { put("released", true) })
-        }
-        return operate(request)
-    }
-
-    suspend fun scheduledIntent(args: JsonObject): Result<JsonElement, DeviceError> {
-        val owner = register(DisplayPolicy.VirtualOnly)
-        try {
-            return operate(DeviceRequest("scheduled-intent", owner, "intent", args, 45_000))
-        } finally {
-            withContext(NonCancellable) { unregister(owner).join() }
-        }
-    }
-
-    private fun acquire(owner: String): Result<Lease.Held, DeviceError> {
-        while (true) {
-            val previous = control.value
-            val registered = previous.owners[owner] ?: return invalidOwner()
-            when (registered.status) {
-                OwnerState.Stopped -> return Result.Failure(DeviceError("cancelled", "Device control was stopped. Send a new message to resume it."))
-                OwnerState.Available, is OwnerState.NeedsAccess -> Unit
-            }
-            val transport = connection.state.value
-            if (!transport.connected) {
-                if (!requiresSetup(transport, setup.state.value)) {
-                    return Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
-                }
-                val updated = registered.copy(status = OwnerState.NeedsAccess(transport.generation))
-                if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to updated)))) continue
-                return Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
-            }
-            when (val lease = previous.lease) {
-                is Lease.Releasing -> return busy()
-                is Lease.Held -> {
-                    if (lease.generation != transport.generation || !lease.job.isActive) {
-                        invalidate(lease)
-                        continue
-                    }
-                    return if (lease.owner == owner) Result.Success(lease) else busy()
-                }
-                is Lease.Invalidated -> {
-                    if (lease.held.owner != owner || !lease.completion.isCompleted) return busy()
-                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
-                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held)
-                    held.job.cancel()
-                }
-                null -> {
-                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
-                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held)
-                    held.job.cancel()
-                }
-            }
-        }
-    }
-
-    private suspend fun operate(request: DeviceRequest): Result<JsonElement, DeviceError> {
-        if (request.timeoutMs !in 1..120_000) return invalidArguments("timeoutMs must be between 1 and 120000.")
-        val policy = displayPolicy(request.owner).getOrElse { return Result.Failure(it) }
-        val batch = if (request.command == "batch") parseBatch(request, policy).getOrElse { return Result.Failure(it) } else null
-        if (batch == null) DeviceActions.validate(policy, request.command, request.args).handleFailure { return Result.Failure(it) }
-        val lease = acquire(request.owner).getOrElse { return Result.Failure(it) }
+        val (lease, policy) = acquire(owner).getOrElse { return Result.Failure(it) }
         if (!lease.action.tryLock()) return busy()
         val operation = lease.operations.async(start = CoroutineStart.LAZY) {
-            withTimeout(request.timeoutMs.milliseconds) {
+            withTimeout(timeoutMs.milliseconds) {
                 checkLease(lease)
-                if (batch == null) dispatch(lease, policy, request.command, request.args)
-                else {
-                    val results = mutableListOf<JsonElement>()
-                    for (action in batch) {
-                        val result = withTimeout(action.timeoutMs.milliseconds) { dispatch(lease, policy, action.command, action.args) }
-                            .getOrElse { return@withTimeout Result.Failure(it) }
-                        results += buildJsonObject { put("command", action.command); put("result", result) }
-                    }
-                    Result.Success(buildJsonObject { put("results", JsonArray(results)) })
-                }
+                commands.map { command ->
+                    withTimeout(command.timeoutMs.milliseconds) {
+                        dispatch(lease, policy, command.action, command.args)
+                    }.getOrElse { return@withTimeout Result.Failure(it) }
+                }.let { Result.Success(it) }
             }
         }
         try {
@@ -330,9 +262,60 @@ class AndroidDeviceControl(
         }
     }
 
-    private suspend fun dispatch(lease: Lease.Held, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun scheduledIntent(args: JsonObject): Result<JsonElement, DeviceError> {
+        val owner = register(DisplayPolicy.VirtualOnly)
+        try {
+            return execute(owner, DeviceCommand(DeviceAction.Intent, args, 45_000))
+        } finally {
+            withContext(NonCancellable) { unregister(owner).join() }
+        }
+    }
+
+    private fun acquire(owner: String): Result<Pair<Lease.Held, DisplayPolicy>, DeviceError> {
+        while (true) {
+            val previous = control.value
+            val registered = previous.owners[owner] ?: return invalidOwner()
+            when (registered.status) {
+                OwnerState.Stopped -> return Result.Failure(DeviceError("cancelled", "Device control was stopped. Send a new message to resume it."))
+                OwnerState.Available, is OwnerState.NeedsAccess -> Unit
+            }
+            val transport = connection.state.value
+            if (!transport.connected) {
+                if (!requiresSetup(transport, setup.state.value)) {
+                    return Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
+                }
+                val updated = registered.copy(status = OwnerState.NeedsAccess(transport.generation))
+                if (!control.compareAndSet(previous, previous.copy(owners = previous.owners + (owner to updated)))) continue
+                return Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
+            }
+            val policy = registered.context.policy
+            when (val lease = previous.lease) {
+                is Lease.Releasing -> return busy()
+                is Lease.Held -> {
+                    if (lease.generation != transport.generation || !lease.job.isActive) {
+                        invalidate(lease)
+                        continue
+                    }
+                    return if (lease.owner == owner) Result.Success(lease to policy) else busy()
+                }
+                is Lease.Invalidated -> {
+                    if (lease.held.owner != owner || !lease.completion.isCompleted) return busy()
+                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
+                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held to policy)
+                    held.job.cancel()
+                }
+                null -> {
+                    val held = Lease.Held(owner, transport.generation, ioDispatcher)
+                    if (control.compareAndSet(previous, previous.copy(lease = held))) return Result.Success(held to policy)
+                    held.job.cancel()
+                }
+            }
+        }
+    }
+
+    private suspend fun dispatch(lease: Lease.Held, policy: DisplayPolicy, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
         checkLease(lease)
-        val result = backend.execute(lease.owner, policy, command, args)
+        val result = backend.execute(lease.owner, policy, action, args)
         checkLease(lease)
         return result
     }
@@ -345,30 +328,7 @@ class AndroidDeviceControl(
         currentCoroutineContext().ensureActive()
     }
 
-    private fun parseBatch(request: DeviceRequest, policy: DisplayPolicy): Result<List<BatchAction>, DeviceError> {
-        val actions = request.args["actions"] as? JsonArray ?: return invalidArguments("batch requires an actions array.")
-        if (actions.size !in 1..22) return invalidArguments("A batch requires between 1 and 22 actions.")
-        val parsed = mutableListOf<BatchAction>()
-        var duration = 0L
-        for (value in actions) {
-            val action = value as? JsonObject ?: return invalidArguments("Each batch action must be an object.")
-            val command = (action["command"] as? JsonPrimitive)?.takeIf { it.isString }?.content
-                ?: return invalidArguments("Each batch action requires a command.")
-            val args = if ("args" in action) action["args"] as? JsonObject ?: return invalidArguments("Action args must be an object.") else buildJsonObject {}
-            val timeout = if ("timeoutMs" in action) (action["timeoutMs"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
-                ?: return invalidArguments("Action timeoutMs must be an integer.") else 10_000L
-            if (timeout !in 1..120_000) return invalidArguments("Action timeoutMs must be between 1 and 120000.")
-            duration += timeout
-            if (duration > request.timeoutMs) return invalidArguments("Batch action timeouts exceed the batch timeout.")
-            DeviceActions.validate(policy, command, args).handleFailure { return Result.Failure(it) }
-            parsed += BatchAction(command, args, timeout)
-        }
-        return Result.Success(parsed)
-    }
-
     private fun invalidOwner() = Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
 
     private fun busy() = Result.Failure(DeviceError("busy", "Another conversation or command owns device control."))
-
-    private fun invalidArguments(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
 }

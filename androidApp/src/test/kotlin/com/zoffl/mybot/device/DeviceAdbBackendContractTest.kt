@@ -54,6 +54,7 @@ import com.zoffl.mybot.gateway.device.AdbTargetState
 import com.zoffl.mybot.gateway.device.AdbTargetStatus
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
+import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -377,7 +378,8 @@ class DeviceAdbBackendContractTest {
 
         suspend fun open() { apps.launch(owner, policy, buildJsonObject {}).assertSuccess() }
 
-        suspend fun execute(command: String, args: JsonObject) = backend.execute(owner, policy, command, args)
+        suspend fun execute(command: String, args: JsonObject) =
+            backend.execute(owner, policy, DeviceAction.entries.first { it.command == command }, args)
     }
 
     private class Connection {

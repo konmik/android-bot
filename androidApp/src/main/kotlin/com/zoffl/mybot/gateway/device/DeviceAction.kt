@@ -1,5 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
+import kotlinx.serialization.json.JsonObject
+
 enum class DeviceAction(val command: String) {
     Intent("intent"),
     Screenshot("screenshot"),
@@ -11,3 +13,5 @@ enum class DeviceAction(val command: String) {
     Press("press"),
     Wait("wait"),
 }
+
+data class DeviceCommand(val action: DeviceAction, val args: JsonObject, val timeoutMs: Long = 10_000)

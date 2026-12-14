@@ -1,10 +1,12 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.device.DeviceAction
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.gateway.device.AdbAuthorization
@@ -140,7 +142,7 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             complete.await()
             Result.Success(buildJsonObject { put("typed", true) })
@@ -163,7 +165,7 @@ class DeviceControlContractTest {
         val commandCleanup = CompletableDeferred<Unit>()
         val releaseEntered = CompletableDeferred<Unit>()
         val hiddenCleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { commandCleanup.await() } }
@@ -202,7 +204,7 @@ class DeviceControlContractTest {
     fun stopCancelsControlAndOnlyANewMessageResumesThatConversation() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             awaitCancellation()
         }
@@ -228,7 +230,7 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { cleanup.await() } }
@@ -250,7 +252,7 @@ class DeviceControlContractTest {
     fun reconnectReturnsAConnectionErrorAndRetainsConversationOwnership() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             awaitCancellation()
         }
@@ -279,7 +281,7 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), "type", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Type, any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { cleanup.await() } }
@@ -358,13 +360,13 @@ class DeviceControlContractTest {
     fun aBatchStopsAtItsFirstFailedAction() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
-        coEvery { fixture.backend.execute(owner, any(), "type", any()) } returns Result.Failure(DeviceError("input_failed", "Input failed."))
+        coEvery { fixture.backend.execute(owner, any(), DeviceAction.Type, any()) } returns Result.Failure(DeviceError("input_failed", "Input failed."))
 
         val result = fixture.execute(owner, "batch", """{"actions":[{"command":"press","args":{"action":"back"}},{"command":"type","args":{"value":"hello"}},{"command":"screenshot"}]}""")
 
         assertEquals("input_failed", result.assertFailure().code)
         assertEquals(listOf("$owner:press"), fixture.effects)
-        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), "screenshot", any()) }
+        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), DeviceAction.Screenshot, any()) }
         fixture.control.unregister(owner).join()
     }
 
@@ -399,7 +401,7 @@ class DeviceControlContractTest {
     fun cancellingAScheduledIntentReleasesItsTemporaryConversation() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Pair<String, DisplayPolicy>>()
-        coEvery { fixture.backend.execute(any(), any(), "intent", any()) } coAnswers {
+        coEvery { fixture.backend.execute(any(), any(), DeviceAction.Intent, any()) } coAnswers {
             entered.complete(firstArg<String>() to secondArg<DisplayPolicy>())
             awaitCancellation()
         }
@@ -429,9 +431,9 @@ class DeviceControlContractTest {
             every { forget(any()) } returns Unit
             coEvery { execute(any(), any(), any(), any()) } coAnswers {
                 val owner = firstArg<String>()
-                val command = thirdArg<String>()
-                effects += "$owner:$command"
-                Result.Success(buildJsonObject { put("performed", command) })
+                val action = thirdArg<DeviceAction>()
+                effects += "$owner:${action.command}"
+                Result.Success(buildJsonObject { put("performed", action.command) })
             }
         }
         private val connection = mockk<AdbConnection> {
@@ -442,8 +444,9 @@ class DeviceControlContractTest {
             every { state } returns setupState.asStateFlow()
         }
         val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, dispatcher)
+        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
-            control.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 120_000))
+            router.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 120_000))
     }
 }
