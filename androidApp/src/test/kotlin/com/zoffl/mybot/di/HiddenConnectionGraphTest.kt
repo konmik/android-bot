@@ -4,6 +4,7 @@ import android.content.Context
 import io.mockk.mockk
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.HiddenApps
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,8 +28,9 @@ class HiddenConnectionGraphTest {
         try {
             val original = container.koin.get<AdbConnection>()
             assertSame(original, container.koin.get<AdbConnection>())
+            assertSame(container.koin.get<AdbTransport>(), container.koin.get<AdbTransport>())
             assertSame(container.koin.get<HiddenApps>(), container.koin.get<HiddenApps>())
-            val replacement = AdbConnection(context, AdbInputLeases(), dispatcher)
+            val replacement = AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher)
             container.koin.declare(replacement, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
             assertSame(replacement, container.koin.get<AdbConnection>())
             container.koin.declare(original, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)

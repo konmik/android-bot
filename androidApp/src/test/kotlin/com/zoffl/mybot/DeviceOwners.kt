@@ -4,6 +4,8 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.gateway.device.AdbTransport
+import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -25,12 +27,23 @@ class DeviceTestOwners(
     val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState()),
 ) {
     private val policies = DeviceOwnerPolicies()
-    private val connection = mockk<AdbConnection> {
-        every { state } returns connectionState.asStateFlow()
+    private val transport = mockk<AdbTransport> {
+        every { snapshot() } answers {
+            val current = connectionState.value
+            AdbTransportSnapshot(
+                connected = current.connected,
+                generation = current.generation,
+                connecting = current.connecting,
+                authorization = current.authorization,
+            )
+        }
         every { forgetTarget(any()) } returns Unit
         coEvery { rpc(any(), any(), any()) } returns Result.Success(buildJsonObject {})
     }
-    val hiddenApps = HiddenApps(connection, policies)
+    private val connection = mockk<AdbConnection> {
+        every { state } returns connectionState.asStateFlow()
+    }
+    val hiddenApps = HiddenApps(transport, policies)
     val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, ioDispatcher), hiddenApps, policies, backend, ioDispatcher)
 }
 

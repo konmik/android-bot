@@ -50,15 +50,15 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbInputLease
+import com.zoffl.mybot.gateway.device.AdbTargetState
+import com.zoffl.mybot.gateway.device.AdbTargetStatus
+import com.zoffl.mybot.gateway.device.AdbTransport
+import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
-import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AdbTargetState
-import com.zoffl.mybot.stateful.device.AdbTargetStatus
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
-import com.zoffl.mybot.stateful.device.AdbConnection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -381,7 +381,7 @@ class DeviceAdbBackendContractTest {
     }
 
     private class Connection {
-        private val mutableState = MutableStateFlow(AdbConnectionState(connected = true))
+        private val mutableState = MutableStateFlow(AdbTransportSnapshot(connected = true))
         val state = mutableState.asStateFlow()
         val replies = ArrayDeque<Result<JsonObject, DeviceError>>()
         val operations = mutableListOf<String>()
@@ -392,11 +392,11 @@ class DeviceAdbBackendContractTest {
                 (owner to AdbTargetState(state.value.generation, 1, AdbTargetStatus.TakenOver)))
         }
 
-        val mock = mockk<AdbConnection> {
-            every { state } returns this@Connection.state
+        val mock = mockk<AdbTransport> {
+            every { snapshot() } answers { this@Connection.state.value }
             every { forgetTarget(any()) } returns Unit
             every { requireConnected() } returns Result.Success(Unit)
-            every { disconnectTransport(any()) } returns Unit
+            every { disconnect(any()) } returns true
             coEvery { rpc(any(), any(), any()) } coAnswers {
                 val operation = secondArg<String>()
                 operations.add(operation)

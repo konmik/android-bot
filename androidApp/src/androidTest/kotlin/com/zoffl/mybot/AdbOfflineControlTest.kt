@@ -68,7 +68,7 @@ class AdbOfflineControlTest {
                     }
                     assertEquals("0", shell("settings get global adb_wifi_enabled").trim())
                     assertEquals(usbDebugging, shell("settings get global adb_enabled").trim())
-                    testAdbConnection().rpc(owner, "ping").assertSuccess()
+                    testAdbTransport().rpc(owner, "ping").assertSuccess()
                     val frame = hidden.command(owner, "capture").assertSuccess()
                     assertTrue(frame.getValue("width").jsonPrimitive.int > 0)
                     assertTrue(frame.getValue("height").jsonPrimitive.int > 0)
@@ -92,7 +92,7 @@ class AdbOfflineControlTest {
                     withTimeout(15.seconds) {
                         while (connectivity.activeNetwork == null) delay(100)
                     }
-                    testAdbConnection().rpc(owner, "ping").assertSuccess()
+                    testAdbTransport().rpc(owner, "ping").assertSuccess()
                     hidden.command(owner, "capture").assertSuccess()
                     assertEquals(generation, testAdbConnection().state.value.generation)
                     assertEquals(pid, helperPid())

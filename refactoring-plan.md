@@ -2,7 +2,6 @@
 
 | Step | Refactoring | Components | Change | Justification |
 | --- | --- | --- | --- | --- |
-| 11 | Split | ADB connection | Split low-level socket and command transport into a device gateway, keeping only connection state in the stateful component. | Keeping raw sockets in a stateful component forces device gateways to depend upward on stateful code. |
 | 12 | Split | ADB setup | Split saved ADB settings and secure pairing into device gateways, keeping setup state and reconnect logic in the stateful component. | Stateful components should not read preferences or run raw pairing connections directly. |
 | 13 | Split | ADB authorization timeout | Split Android system setting reads and change listening into a device gateway, keeping timeout state in the stateful component. | System observers belong in a gateway, not in a stateful component. |
 | 14 | Reclassify | ADB input leases and ADB input session | Move input leases out of gateways into stateful components, and remove the direct reference from input session to the input method service. | Input leases do no external access and accept callbacks, while input session depends upward on a service root. |

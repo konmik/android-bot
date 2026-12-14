@@ -16,6 +16,7 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
@@ -73,7 +74,8 @@ class NativePairingClientTest {
                 app.getSharedPreferences("${directory.name}-${firstArg<String>()}", secondArg())
             }
         }
-        val connection = AdbConnection(isolated, AdbInputLeases(), Dispatchers.IO)
+        val transport = AdbTransport(isolated, Dispatchers.IO)
+        val connection = AdbConnection(transport, AdbInputLeases(), Dispatchers.IO)
         val setup = AndroidAdbSetup(connection, Dispatchers.IO)
         val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(app, Dispatchers.IO), Dispatchers.IO)
         val container = KoinPlatform.getKoin()
@@ -151,7 +153,7 @@ class NativePairingClientTest {
                             }
                             assertEquals(before + fingerprint, paired)
                             assertTrue(connection.state.value.connected)
-                            connection.requireConnected().assertSuccess()
+                            transport.requireConnected().assertSuccess()
                             coverage?.connected(connection.state.value.generation)
                             coverage?.capture()
                             setup.disconnect().assertSuccess()

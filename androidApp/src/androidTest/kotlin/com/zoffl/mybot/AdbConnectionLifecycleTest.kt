@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
@@ -35,7 +36,7 @@ class AdbConnectionLifecycleTest {
         if (Build.VERSION.SDK_INT >= 37) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
-        val connection = AdbConnection(app, AdbInputLeases(), Dispatchers.IO)
+        val connection = AdbConnection(AdbTransport(app, Dispatchers.IO), AdbInputLeases(), Dispatchers.IO)
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val accepted = CompletableDeferred<Unit>()
             val peer = async(Dispatchers.IO) {
@@ -72,6 +73,7 @@ class AdbConnectionLifecycleTest {
             automation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
         val connection = testAdbConnection()
+        val transport = testAdbTransport()
         testAdbSetup().start(helperCoverage.context)
         helperCoverage.connect(port, automation).assertSuccess()
         try {
@@ -79,13 +81,13 @@ class AdbConnectionLifecycleTest {
             val firstGeneration = connection.state.value.generation
             withTimeout(10_000) {
                 coroutineScope {
-                    (1..8).map { index -> async { connection.rpc("owner-$index", "ping").assertSuccess() } }.awaitAll()
+                    (1..8).map { index -> async { transport.rpc("owner-$index", "ping").assertSuccess() } }.awaitAll()
                 }
             }
 
             helperCoverage.disconnect().assertSuccess()
             assertFalse(connection.state.value.connected)
-            assertEquals("adb_disconnected", connection.rpc("owner", "ping").assertFailure().code)
+            assertEquals("adb_disconnected", transport.rpc("owner", "ping").assertFailure().code)
 
             connection.restartHelper().assertSuccess()
             helperCoverage.attachAfterReconnect()
@@ -95,7 +97,7 @@ class AdbConnectionLifecycleTest {
 
             connection.disconnectTransport(expectedGeneration = firstGeneration)
             assertEquals(replacement, connection.state.value)
-            withTimeout(10_000) { connection.rpc("owner", "ping").assertSuccess() }
+            withTimeout(10_000) { transport.rpc("owner", "ping").assertSuccess() }
         } finally {
             helperCoverage.disconnect().assertSuccess()
         }

@@ -24,13 +24,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTargetState
+import com.zoffl.mybot.gateway.device.AdbTargetStatus
+import com.zoffl.mybot.gateway.device.AdbTransport
+import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AdbTargetState
-import com.zoffl.mybot.stateful.device.AdbTargetStatus
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
 
 class HiddenAppsConnectionTest {
@@ -61,7 +62,7 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, policies)
         val launch = async { apps.launch(owner, buildJsonObject {}) }
         connection.bindEntered.await()
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
         binding.complete(Unit)
         assertEquals("adb_disconnected", launch.await().assertFailure().code)
         assertEquals(listOf("bind-owner"), connection.operations)
@@ -78,7 +79,7 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, policies)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         apps.release(owner)
-        assertEquals(AdbConnectionState(connected = true), connection.state.value)
+        assertEquals(AdbTransportSnapshot(connected = true), connection.state.value)
         assertEquals("hidden_target_required", apps.checkAvailable(owner).assertFailure().code)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         apps.checkAvailable(owner).assertSuccess()
@@ -138,7 +139,7 @@ class HiddenAppsConnectionTest {
         val launch = async { apps.launch(owner, buildJsonObject {}) }
         connection.launchEntered.await()
         reply.complete(success("""{"displayId":1,"taskId":2,"generation":1}"""))
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
         connection.reconnect()
         launch.join()
         assertEquals("adb_disconnected", apps.checkAvailable(owner).assertFailure().code)
@@ -184,7 +185,7 @@ class HiddenAppsConnectionTest {
             success("{}"), success("""{"displayId":2,"taskId":3,"generation":1}""")))
         val apps = HiddenApps(connection.mock, policies)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
         connection.reconnect()
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         connection.takeOver(owner, generation = 1, connectionGeneration = 0)
@@ -215,7 +216,7 @@ class HiddenAppsConnectionTest {
         apps.launch(owner, buildJsonObject {}).assertSuccess()
 
         connection.takeOver(owner)
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
         connection.reconnect()
 
         assertEquals("user_takeover", apps.checkAvailable(owner).assertFailure().code)
@@ -232,7 +233,7 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, policies)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         connection.takeOver(owner)
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
 
         apps.release(owner)
 
@@ -252,7 +253,7 @@ class HiddenAppsConnectionTest {
         val release = async { apps.release(owner) }
         connection.clearEntered.await()
         reply.complete(Result.Failure(DeviceError("adb_disconnected", "The old connection closed.")))
-        connection.mock.disconnectTransport()
+        connection.mock.disconnect()
         connection.reconnect()
         val replacement = connection.state.value
         release.await()
@@ -299,7 +300,7 @@ class HiddenAppsConnectionTest {
         val apps = HiddenApps(connection.mock, policies)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         apps.release(owner)
-        assertEquals(AdbConnectionState(connected = true), connection.state.value)
+        assertEquals(AdbTransportSnapshot(connected = true), connection.state.value)
         assertEquals("hidden_target_required", apps.checkAvailable(owner).assertFailure().code)
         apps.launch(owner, buildJsonObject {}).assertSuccess()
         assertEquals(listOf("bind-owner", "launch", "clear", "bind-owner", "launch"), connection.operations)
@@ -307,7 +308,8 @@ class HiddenAppsConnectionTest {
 
     @Test
     fun disconnectOnlyRetiresTheGenerationThatRequestedCleanup() = runTest {
-        val connection = AdbConnection(mockk(), AdbInputLeases(), StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = AdbConnection(AdbTransport(mockk(), dispatcher), AdbInputLeases(), dispatcher)
         val initial = connection.state.value
         connection.disconnectTransport(expectedGeneration = initial.generation)
         val retired = connection.state.value
@@ -321,7 +323,7 @@ class HiddenAppsConnectionTest {
     private class Connection(initialReplies: List<Result<JsonObject, DeviceError>>, private val binding: CompletableDeferred<Unit>? = null,
         private val launchReply: CompletableDeferred<Result<JsonObject, DeviceError>>? = null,
         private val clearReply: CompletableDeferred<Result<JsonObject, DeviceError>>? = null) {
-        private val mutableState = MutableStateFlow(AdbConnectionState(connected = true))
+        private val mutableState = MutableStateFlow(AdbTransportSnapshot(connected = true))
         val state = mutableState.asStateFlow()
         private val replies = ArrayDeque(initialReplies)
         val operations = mutableListOf<String>()
@@ -329,8 +331,8 @@ class HiddenAppsConnectionTest {
         val launchEntered = CompletableDeferred<Unit>()
         val clearEntered = CompletableDeferred<Unit>()
 
-        val mock = mockk<AdbConnection> {
-            every { state } returns this@Connection.state
+        val mock = mockk<AdbTransport> {
+            every { snapshot() } answers { this@Connection.state.value }
             every { forgetTarget(any()) } answers {
                 mutableState.value = this@Connection.state.value.copy(targets = this@Connection.state.value.targets - firstArg<String>())
             }
@@ -367,11 +369,12 @@ class HiddenAppsConnectionTest {
                 }
                 result
             }
-            every { disconnectTransport(any()) } answers {
+            every { disconnect(any()) } answers {
                 val expectedGeneration = firstArg<Long?>()
-                if (expectedGeneration != null && expectedGeneration != this@Connection.state.value.generation) return@answers
+                if (expectedGeneration != null && expectedGeneration != this@Connection.state.value.generation) return@answers false
                 val generation = this@Connection.state.value.generation
                 mutableState.value = this@Connection.state.value.copy(connected = false, generation = generation + 1)
+                true
             }
         }
 

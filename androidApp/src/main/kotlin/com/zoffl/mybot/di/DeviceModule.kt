@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
 import com.zoffl.mybot.ui.chat.DictationSessions
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -29,6 +30,7 @@ fun deviceModule() = module {
     singleOf(::AndroidProviderInteraction)
     singleOf(::AdbInputLeases)
     singleOf(::AdbInputSession)
+    singleOf(::AdbTransport)
     singleOf(::AdbConnection)
     singleOf(::AndroidAdbSetup)
     singleOf(::HiddenApps)

@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.gateway.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.result.assertFailure
@@ -14,18 +15,21 @@ import org.junit.Test
 class AdbConnectionTest {
     @Test
     fun commandsFailWhenNoHelperIsConnected() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val leases = mockk<AdbInputLeases>(relaxed = true)
-        val connection = AdbConnection(mockk(), leases, StandardTestDispatcher(testScheduler))
+        val transport = AdbTransport(mockk(), dispatcher)
+        val connection = AdbConnection(transport, leases, dispatcher)
 
         assertEquals(AdbConnectionState(), connection.state.value)
-        assertEquals("adb_disconnected", connection.requireConnected().assertFailure().code)
-        assertEquals("adb_disconnected", connection.rpc("owner", "ping").assertFailure().code)
+        assertEquals("adb_disconnected", transport.requireConnected().assertFailure().code)
+        assertEquals("adb_disconnected", transport.rpc("owner", "ping").assertFailure().code)
         verify(exactly = 0) { leases.begin(any()) }
     }
 
     @Test
     fun staleCleanupCannotRetireAnotherGeneration() = runTest {
-        val connection = AdbConnection(mockk(), mockk(relaxed = true), StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = AdbConnection(AdbTransport(mockk(), dispatcher), mockk(relaxed = true), dispatcher)
         val initial = connection.state.value
 
         connection.disconnectTransport(expectedGeneration = initial.generation)
@@ -41,7 +45,8 @@ class AdbConnectionTest {
 
     @Test
     fun invalidConnectionDoesNotPublishConnectingOrConnectedState() = runTest {
-        val connection = AdbConnection(mockk(), mockk(relaxed = true), StandardTestDispatcher(testScheduler))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val connection = AdbConnection(AdbTransport(mockk(), dispatcher), mockk(relaxed = true), dispatcher)
 
         connection.connect(0).assertFailure()
         assertEquals(AdbConnectionState(), connection.state.value)

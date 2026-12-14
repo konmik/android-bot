@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.device.AdbTransport
+import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -7,8 +9,6 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.device.DeviceCommandRouter
-import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerContext
 import com.zoffl.mybot.stateful.device.DeviceOwnerPolicies
@@ -35,9 +35,9 @@ class AppsLookupRoutingTest {
     fun virtualOwnerCanLookUpAppsBeforeLaunchingWithoutClaimingControl() = runTest {
         val policies = DeviceOwnerPolicies()
         val owner = policies.register(DisplayPolicy.VirtualOnly)
-        val connectionState = MutableStateFlow(AdbConnectionState(connected = true))
-        val connection = mockk<AdbConnection> {
-            every { state } returns connectionState.asStateFlow()
+        val connectionState = MutableStateFlow(AdbTransportSnapshot(connected = true))
+        val connection = mockk<AdbTransport> {
+            every { snapshot() } answers { connectionState.value }
             every { requireConnected() } returns Result.Success(Unit)
         }
         val query = buildJsonObject { put("query", "Waterfox") }
@@ -48,14 +48,14 @@ class AppsLookupRoutingTest {
 
         assertEquals(result, apps.lookup(owner, query).assertSuccess())
         assertEquals("hidden_target_required", apps.resolveDisplay(owner).assertFailure().code)
-        assertEquals(AdbConnectionState(connected = true), connectionState.value)
+        assertEquals(AdbTransportSnapshot(connected = true), connectionState.value)
         coVerify(exactly = 1) { connection.rpc(owner, "apps", query) }
         coVerify(exactly = 2) { connection.rpc(any(), any(), any()) }
     }
 
     @Test
     fun invalidLookupArgumentsAreRejectedBeforeConnectionOrRpc() = runTest {
-        val connection = mockk<AdbConnection>()
+        val connection = mockk<AdbTransport>()
         val policies = DeviceOwnerPolicies()
         val owner = policies.register(DisplayPolicy.VirtualOnly)
         val apps = HiddenApps(connection, policies)

@@ -46,27 +46,27 @@ class HiddenServerProtocolTest {
 
     @After
     fun releaseOwners(): Unit = runBlocking {
-        for (owner in owners) testAdbConnection().rpc(owner, "clear").assertSuccess()
+        for (owner in owners) testAdbTransport().rpc(owner, "clear").assertSuccess()
     }
 
     @Test
     fun ownersAndDisplayPoliciesAreValidatedWithoutChangingAnExistingPolicy(): Unit = runBlocking {
         for (owner in listOf("", "o".repeat(129))) {
-            assertEquals("adb_failed", testAdbConnection().rpc(owner, "bind-owner",
+            assertEquals("adb_failed", testAdbTransport().rpc(owner, "bind-owner",
                 buildJsonObject { put("policy", "VirtualOnly") }).assertFailure().code)
         }
         val unregistered = UUID.randomUUID().toString()
-        assertEquals("adb_failed", testAdbConnection().rpc(unregistered, "bind-owner",
+        assertEquals("adb_failed", testAdbTransport().rpc(unregistered, "bind-owner",
             buildJsonObject { put("policy", "UnknownPolicy") }).assertFailure().code)
-        assertEquals("invalid_owner", testAdbConnection().rpc(unregistered, "display").assertFailure().code)
+        assertEquals("invalid_owner", testAdbTransport().rpc(unregistered, "display").assertFailure().code)
         val owner = bind("VirtualOnly")
-        testAdbConnection().rpc(owner, "bind-owner", buildJsonObject { put("policy", "VirtualOnly") }).assertSuccess()
-        assertEquals("policy_denied", testAdbConnection().rpc(owner, "bind-owner",
+        testAdbTransport().rpc(owner, "bind-owner", buildJsonObject { put("policy", "VirtualOnly") }).assertSuccess()
+        assertEquals("policy_denied", testAdbTransport().rpc(owner, "bind-owner",
             buildJsonObject { put("policy", "PhysicalAllowed") }).assertFailure().code)
-        assertEquals("policy_denied", testAdbConnection().rpc(owner, "visible-launch").assertFailure().code)
-        assertEquals("policy_denied", testAdbConnection().rpc(owner, "press",
+        assertEquals("policy_denied", testAdbTransport().rpc(owner, "visible-launch").assertFailure().code)
+        assertEquals("policy_denied", testAdbTransport().rpc(owner, "press",
             buildJsonObject { put("action", "home") }).assertFailure().code)
-        assertEquals("hidden_target_required", testAdbConnection().rpc(owner, "capture").assertFailure().code)
+        assertEquals("hidden_target_required", testAdbTransport().rpc(owner, "capture").assertFailure().code)
     }
 
     @Test
@@ -74,10 +74,10 @@ class HiddenServerProtocolTest {
         val owner = bind("PhysicalAllowed")
         val physicalDisplay = app.getSystemService(DisplayManager::class.java).getDisplay(0)
         val physicalState = physicalDisplay.state
-        assertEquals("invalid_arguments", testAdbConnection().rpc(owner, "unknown-operation").assertFailure().code)
-        assertEquals("intent_failed", testAdbConnection().rpc(owner, "visible-launch",
+        assertEquals("invalid_arguments", testAdbTransport().rpc(owner, "unknown-operation").assertFailure().code)
+        assertEquals("intent_failed", testAdbTransport().rpc(owner, "visible-launch",
             buildJsonObject { put("component", "not-a-component") }).assertFailure().code)
-        val geometry = testAdbConnection().rpc(owner, "display").assertSuccess()
+        val geometry = testAdbTransport().rpc(owner, "display").assertSuccess()
         for (field in listOf("screenWidth", "screenHeight", "rotation")) {
             val stale = buildJsonObject {
                 for (key in listOf("screenWidth", "screenHeight", "rotation")) {
@@ -88,7 +88,7 @@ class HiddenServerProtocolTest {
                 put("y", 0)
                 put("durationMs", 1)
             }
-            assertEquals(field, "stale_screenshot", testAdbConnection().rpc(owner, "tap", stale).assertFailure().code)
+            assertEquals(field, "stale_screenshot", testAdbTransport().rpc(owner, "tap", stale).assertFailure().code)
         }
         val width = geometry.getValue("screenWidth").jsonPrimitive.int.toDouble()
         val height = geometry.getValue("screenHeight").jsonPrimitive.int.toDouble()
@@ -106,7 +106,7 @@ class HiddenServerProtocolTest {
                 put(coordinate, JsonPrimitive(value))
                 put("durationMs", 1)
             }
-            assertEquals(coordinate, "invalid_arguments", testAdbConnection().rpc(owner, "tap", arguments).assertFailure().code)
+            assertEquals(coordinate, "invalid_arguments", testAdbTransport().rpc(owner, "tap", arguments).assertFailure().code)
         }
         val empty = buildJsonObject { }
         val xOnly = buildJsonObject { put("x", 0) }
@@ -119,10 +119,10 @@ class HiddenServerProtocolTest {
             "long-press" to position,
             "swipe" to position,
         )) {
-            assertEquals("$operation $arguments", "adb_failed", testAdbConnection().rpc(owner, operation, arguments).assertFailure().code)
-            testAdbConnection().rpc(owner, "ping").assertSuccess()
+            assertEquals("$operation $arguments", "adb_failed", testAdbTransport().rpc(owner, operation, arguments).assertFailure().code)
+            testAdbTransport().rpc(owner, "ping").assertSuccess()
         }
-        testAdbConnection().rpc(owner, "display").assertSuccess()
+        testAdbTransport().rpc(owner, "display").assertSuccess()
         assertEquals(physicalState, physicalDisplay.state)
     }
 
@@ -132,7 +132,7 @@ class HiddenServerProtocolTest {
         val display = app.getSystemService(DisplayManager::class.java).getDisplay(0)
         val before = display.state
         val secret = "must-not-appear-in-the-response"
-        val failure = testAdbConnection().rpc(owner, "unlock-screen", buildJsonObject {
+        val failure = testAdbTransport().rpc(owner, "unlock-screen", buildJsonObject {
             put("kind", "Pin")
             put("secret", secret)
         }).assertFailure()
@@ -140,65 +140,66 @@ class HiddenServerProtocolTest {
         assertEquals("initialization", (failure.details as JsonObject).getValue("stage").jsonPrimitive.content)
         assertFalse(failure.toString().contains(secret))
         assertEquals(before, display.state)
-        assertEquals("hidden_target_required", testAdbConnection().rpc(owner, "capture").assertFailure().code)
+        assertEquals("hidden_target_required", testAdbTransport().rpc(owner, "capture").assertFailure().code)
     }
 
     @Test
     fun malformedPhysicalUnlockRequestsAreSanitizedAndLeaveTheHelperUsable(): Unit = runBlocking {
         val owner = bind("PhysicalAllowed")
-        val connection = testAdbConnection()
-        val before = connection.rpc(owner, "display").assertSuccess()
+        val transport = testAdbTransport()
+        val before = transport.rpc(owner, "display").assertSuccess()
         val secret = "must-not-appear-in-the-response"
         for (arguments in listOf(
             buildJsonObject { put("kind", "Pin") },
             buildJsonObject { put("secret", secret) },
         )) {
-            val failure = connection.rpc(owner, "unlock-screen", arguments).assertFailure()
+            val failure = transport.rpc(owner, "unlock-screen", arguments).assertFailure()
             assertEquals("screen_unlock_failed", failure.code)
             assertEquals("initialization", (failure.details as JsonObject).getValue("stage").jsonPrimitive.content)
             assertFalse(failure.toString().contains(secret))
-            connection.rpc(owner, "ping").assertSuccess()
-            assertEquals(before, connection.rpc(owner, "display").assertSuccess())
+            transport.rpc(owner, "ping").assertSuccess()
+            assertEquals(before, transport.rpc(owner, "display").assertSuccess())
         }
     }
 
     @Test
     fun aMissingVisibleActivityReturnsIntentFailureAndLeavesTheHelperUsable(): Unit = runBlocking {
         val owner = bind("PhysicalAllowed")
-        val connection = testAdbConnection()
-        val before = connection.rpc(owner, "display").assertSuccess()
-        val failure = connection.rpc(owner, "visible-launch", buildJsonObject {
+        val transport = testAdbTransport()
+        val before = transport.rpc(owner, "display").assertSuccess()
+        val failure = transport.rpc(owner, "visible-launch", buildJsonObject {
             put("component", "${app.packageName}/.MissingActivity")
         }).assertFailure()
         assertEquals("intent_failed", failure.code)
-        connection.rpc(owner, "ping").assertSuccess()
-        assertEquals(before, connection.rpc(owner, "display").assertSuccess())
+        transport.rpc(owner, "ping").assertSuccess()
+        assertEquals(before, transport.rpc(owner, "display").assertSuccess())
     }
 
     @Test
     fun anExpiredHiddenTargetCannotFallBackToThePhysicalDisplay(): Unit = runBlocking {
         val owner = bind("PhysicalAllowed")
-        val connection = testAdbConnection()
-        val before = connection.rpc(owner, "display").assertSuccess()
+        val transport = testAdbTransport()
+        val before = transport.rpc(owner, "display").assertSuccess()
         assertEquals(0, before.getValue("displayId").jsonPrimitive.int)
-        val error = connection.rpc(owner, "display", buildJsonObject { put("targetGeneration", 1) }).assertFailure()
+        val error = transport.rpc(owner, "display", buildJsonObject { put("targetGeneration", 1) }).assertFailure()
         assertEquals("hidden_target_required", error.code)
-        assertEquals(before, connection.rpc(owner, "display").assertSuccess())
+        assertEquals(before, transport.rpc(owner, "display").assertSuccess())
     }
 
     @Test
     fun anOversizedUtf8RequestFailsLocallyAndLeavesTheConnectionUsable(): Unit = runBlocking {
         val owner = bind("VirtualOnly")
         val connection = testAdbConnection()
+        val transport = testAdbTransport()
         val before = connection.state.value
         val arguments = buildJsonObject { put("kind", "Pin"); put("secret", "\u00e9".repeat(600_000)) }
         assertTrue(arguments.toString().length < 1_000_000)
         assertTrue(arguments.toString().toByteArray().size > 1_000_000)
         for (operation in listOf("ping", "unlock-screen")) {
-            val error = connection.rpc(owner, operation, arguments).assertFailure()
+            val error = transport.rpc(owner, operation, arguments).assertFailure()
             assertEquals("invalid_arguments", error.code)
             assertEquals(before, connection.state.value)
-            connection.rpc(owner, "ping").assertSuccess()
+            transport.rpc(owner, "ping").assertSuccess()
         }
         assertEquals(before, connection.state.value)
     }
@@ -207,18 +208,20 @@ class HiddenServerProtocolTest {
     fun cleanupForARetiredGenerationKeepsTheCurrentConnectionUsable(): Unit = runBlocking {
         val owner = bind("VirtualOnly")
         val connection = testAdbConnection()
+        val transport = testAdbTransport()
         val current = connection.state.value
         connection.disconnectTransport(expectedGeneration = current.generation - 1)
         assertEquals(current, connection.state.value)
-        connection.rpc(owner, "ping").assertSuccess()
+        transport.rpc(owner, "ping").assertSuccess()
     }
 
     @Test
     fun connectingAgainReusesTheActiveHelper(): Unit = runBlocking {
         val owner = bind("PhysicalAllowed")
         val connection = testAdbConnection()
+        val transport = testAdbTransport()
         val before = connection.state.value
-        val display = connection.rpc(owner, "display").assertSuccess()
+        val display = transport.rpc(owner, "display").assertSuccess()
 
         Socket().use { unlisteningEndpoint ->
             unlisteningEndpoint.bind(InetSocketAddress("127.0.0.1", 0))
@@ -226,12 +229,12 @@ class HiddenServerProtocolTest {
         }
 
         assertEquals(before, connection.state.value)
-        assertEquals(display, connection.rpc(owner, "display").assertSuccess())
+        assertEquals(display, transport.rpc(owner, "display").assertSuccess())
     }
 
     private suspend fun bind(policy: String): String {
         val owner = UUID.randomUUID().toString()
-        testAdbConnection().rpc(owner, "bind-owner", buildJsonObject { put("policy", policy) }).assertSuccess()
+        testAdbTransport().rpc(owner, "bind-owner", buildJsonObject { put("policy", policy) }).assertSuccess()
         owners.add(owner)
         return owner
     }

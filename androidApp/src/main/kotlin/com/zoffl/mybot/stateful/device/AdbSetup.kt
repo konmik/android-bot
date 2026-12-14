@@ -37,6 +37,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 import com.zoffl.mybot.gateway.device.awaitAdbEndpoint
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
