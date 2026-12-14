@@ -1,14 +1,17 @@
 package com.zoffl.mybot.ui.adb
 
 import com.zoffl.mybot.fixtures.fixtureAdb
+import com.zoffl.mybot.fixtures.mockPermissions
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
+import com.zoffl.mybot.stateful.permissions.AppPermission
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
 
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -20,7 +23,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.Before
@@ -59,20 +61,18 @@ class AdbSetupViewModelTest {
         val service = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val enabled = MutableStateFlow(AdbSetupState(enabled = true))
         val pairing = MutableStateFlow(PairingStatus("Connecting", kind = AdbSetupStatusKind.Progress))
-        val first = fixtureAdb(saved, service, enabled, pairing)
-        val actions = mockk<AdbSetupActions>(relaxed = true)
-        every { actions.notificationsEnabled() } returns true
-        every { actions.localNetworkGranted() } returns false
-        first.bind(actions)
+        val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.LocalNetwork)))
+        val permissions = mockPermissions(permissionsState)
+        val launcher = mockk<AdbPairingLauncher>(relaxed = true)
+        val first = fixtureAdb(saved, service, enabled, pairing, permissions = permissions, pairingLauncher = launcher)
         first.requestPairing()
         runCurrent()
-        val restored = fixtureAdb(saved, service, enabled, pairing)
+        val restored = fixtureAdb(saved, service, enabled, pairing, permissions = permissions, pairingLauncher = launcher)
         val blocked = restored.state.value
         assertEquals(AdbSetupConnection.Waiting, blocked.connection)
         assertEquals("Allow local network access in Android Settings to pair this phone.", blocked.status)
         assertEquals(AdbSetupStatusKind.Error, blocked.kind)
-        every { actions.localNetworkGranted() } returns true
-        restored.bind(actions)
+        permissionsState.value = AppPermissionState(emptyList())
         restored.requestPairing()
         runCurrent()
         assertEquals("Connecting", restored.state.value.status)
@@ -98,15 +98,20 @@ class AdbSetupViewModelTest {
 
     @Test
     fun missingPermissionsBlockPairingUntilTheUserRetriesWithAccess() = runTest(dispatcher) {
-        val model = fixtureAdb(SavedStateHandle(), MutableStateFlow<DeviceState>(Readiness.NotSetUp), MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
-        val actions = mockk<AdbSetupActions>(relaxed = true)
-        every { actions.notificationsEnabled() } returns true
-        every { actions.localNetworkGranted() } returns false
-        model.bind(actions)
+        val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.LocalNetwork)))
+        val launcher = mockk<AdbPairingLauncher>(relaxed = true)
+        val model = fixtureAdb(
+            SavedStateHandle(),
+            MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            MutableStateFlow(AdbSetupState()),
+            MutableStateFlow(PairingStatus("")),
+            permissions = mockPermissions(permissionsState),
+            pairingLauncher = launcher,
+        )
         model.requestPairing()
-        verify(exactly = 0) { actions.startPairing() }
-        every { actions.localNetworkGranted() } returns true
+        verify(exactly = 0) { launcher.start() }
+        permissionsState.value = AppPermissionState(emptyList())
         model.requestPairing()
-        verify(exactly = 1) { actions.startPairing() }
+        verify(exactly = 1) { launcher.start() }
     }
 }

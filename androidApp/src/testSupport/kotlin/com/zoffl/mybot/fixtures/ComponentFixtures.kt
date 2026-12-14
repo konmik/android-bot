@@ -17,6 +17,7 @@ import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import java.io.File
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
@@ -139,15 +140,22 @@ fun mockAdbConnection(state: StateFlow<AdbConnectionState> = MutableStateFlow(Ad
     every { this@mockk.state } returns state
 }
 
-fun fixtureAdb(savedState: SavedStateHandle, device: StateFlow<DeviceState>, setup: StateFlow<AdbSetupState>, pairing: StateFlow<PairingStatus>,
-    timeout: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))): AdbSetupViewModel {
+fun fixtureAdb(
+    savedState: SavedStateHandle,
+    device: StateFlow<DeviceState>,
+    setup: StateFlow<AdbSetupState>,
+    pairing: StateFlow<PairingStatus>,
+    timeout: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true)),
+    permissions: AppPermissions = mockPermissions(),
+    pairingLauncher: AdbPairingLauncher = mockk(relaxed = true),
+): AdbSetupViewModel {
     val owner = mockk<AndroidAdbSetup> {
         every { state } returns setup
     }
     val statuses = mockk<AdbPairing> {
         every { state } returns pairing
     }
-    return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses, mockAdbAuthorizationTimeout(timeout))
+    return AdbSetupViewModel(savedState, mockDeviceControl(device), owner, statuses, mockAdbAuthorizationTimeout(timeout), permissions, pairingLauncher)
 }
 
 fun fixtureInformation(appVersion: String?, monitor: DeviceSystemMonitor, operationScope: CoroutineScope? = null) =

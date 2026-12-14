@@ -26,8 +26,11 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.fixtures.mockPermissions
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
+import com.zoffl.mybot.stateful.permissions.AppPermission
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineDialog
@@ -181,12 +184,13 @@ class SettingsMutationContractsTest {
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val setup = MutableStateFlow(AdbSetupState())
         val pairing = MutableStateFlow(PairingStatus(""))
-        val model = fixtureAdb(saved, device, setup, pairing)
+        val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.Notifications)))
+        val permissions = mockPermissions(permissionsState)
+        var starts = 0
+        val launcher = mockk<AdbPairingLauncher> { every { start() } answers { starts++ } }
+        val model = fixtureAdb(saved, device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("adb", model)
         assertEquals(AdbSetupUiState(timeoutDisabled = true), model.state.value)
-        var notifications = false
-        var starts = 0
-        model.bind(AdbSetupActions({ notifications }, { true }, { starts++ }))
         model.requestPairing()
         runCurrent()
         assertEquals(0, starts)
@@ -194,14 +198,14 @@ class SettingsMutationContractsTest {
         assertEquals(notice, model.state.value.status)
         assertEquals(AdbPairingPermission.Notifications, model.state.value.missingPermission)
         assertEquals(AdbSetupStatusKind.Error, model.state.value.kind)
-        val restored = fixtureAdb(saved, device, setup, pairing)
+        val restored = fixtureAdb(saved, device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("restored-adb", restored)
         assertEquals(notice, restored.state.value.status)
         assertEquals(AdbPairingPermission.Notifications, restored.state.value.missingPermission)
         pairing.value = PairingStatus("Ready for the pairing code", kind = AdbSetupStatusKind.Progress)
         runCurrent()
         assertEquals(notice, model.state.value.status)
-        notifications = true
+        permissionsState.value = AppPermissionState(emptyList())
         model.requestPairing()
         runCurrent()
         assertEquals(1, starts)

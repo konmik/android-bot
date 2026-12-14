@@ -28,7 +28,6 @@ import com.zoffl.mybot.ui.projects.NewProjectDialog
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import kotlinx.serialization.modules.SerializersModule
@@ -54,7 +53,6 @@ private val navigationStateConfiguration = SavedStateConfiguration {
 fun App(
     initialDestination: Destination? = null,
     navigationRequests: Flow<Destination.Chat> = emptyFlow(),
-    adbSetupModel: AdbSetupViewModel,
     model: AppViewModel = koinViewModel(),
 ) {
     val setup by model.state.collectAsState()
@@ -128,7 +126,7 @@ fun App(
                 }, onUnavailable = { backStack.removeLastOrNull() })
             }
             entry<Destination.AdbSetup> {
-                AdbSetupScreen(onDone = back, model = adbSetupModel)
+                AdbSetupScreen(onDone = back)
             }
             entry<Destination.Settings> { destination ->
                 SettingsScreen(

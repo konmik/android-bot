@@ -10,7 +10,6 @@ import io.mockk.every
 import io.mockk.coEvery
 import org.koin.core.module.dsl.viewModel
 import kotlinx.coroutines.flow.map
-import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.fixtureReadiness
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -21,12 +20,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.collectLatest
 
-import com.zoffl.mybot.stateful.device.AdbSetupState
-
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.gateway.backup.BackupArchive
@@ -49,9 +45,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.chat.mockChatActions
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -214,9 +208,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         coEvery { ram() } coAnswers { actions.monitor() }
         coEvery { disk() } coAnswers { actions.disk() }
         coEvery { awaitTick() } coAnswers { actions.tick() }
-    }
-    val adb = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus(""))).also {
-        it.bind(AdbSetupActions({ true }, { true }, {}))
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats
@@ -513,6 +504,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(initialDestination, navigationRequests, dependencies.adb)
+        App(initialDestination, navigationRequests)
     }
 }

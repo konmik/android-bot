@@ -1,11 +1,14 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.permissions.AppPermission
+import com.zoffl.mybot.stateful.permissions.AppPermissions
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -32,22 +35,14 @@ data class AdbSetupUiState(
     val timeoutDisabled: Boolean = false,
 )
 
-class AdbSetupActions(
-    private val notificationsEnabled: () -> Boolean,
-    private val localNetworkGranted: () -> Boolean,
-    private val startPairing: () -> Unit,
-) {
-    fun notificationsEnabled() = notificationsEnabled.invoke()
-    fun localNetworkGranted() = localNetworkGranted.invoke()
-    fun startPairing() = startPairing.invoke()
-}
-
 class AdbSetupViewModel(
     private val savedState: SavedStateHandle,
     private val device: AndroidDeviceControl,
     private val setup: AndroidAdbSetup,
     private val pairing: AdbPairing,
     private val timeout: AdbAuthorizationTimeout,
+    private val permissions: AppPermissions,
+    private val pairingLauncher: AdbPairingLauncher,
 ) : ViewModel() {
     private val missingPermission = savedState.getStateFlow<AdbPairingPermission?>("missing-pairing-permission", null)
     val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, timeout.state, missingPermission, ::presentation)
@@ -56,25 +51,21 @@ class AdbSetupViewModel(
             SharingStarted.Eagerly,
             presentation(device.state.value, setup.state.value, pairing.state.value, timeout.state.value, missingPermission.value),
         )
-    private var actions: AdbSetupActions? = null
 
     init {
         viewModelScope.launch { timeout.observe() }
     }
 
-    fun bind(actions: AdbSetupActions) {
-        this.actions = actions
-    }
-
     fun requestPairing() {
-        val current = actions ?: return
+        permissions.refresh()
+        val missing = permissions.state.value.missing
         val blocker = when {
-            !current.notificationsEnabled() -> AdbPairingPermission.Notifications
-            !current.localNetworkGranted() -> AdbPairingPermission.LocalNetwork
+            AppPermission.Notifications in missing -> AdbPairingPermission.Notifications
+            AppPermission.LocalNetwork in missing -> AdbPairingPermission.LocalNetwork
             else -> null
         }
         savedState["missing-pairing-permission"] = blocker
-        if (blocker == null) current.startPairing()
+        if (blocker == null) pairingLauncher.start()
     }
 
     private fun presentation(

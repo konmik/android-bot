@@ -4,6 +4,12 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.provider.Settings
 import com.zoffl.mybot.fixtures.fixtureAdb
+import com.zoffl.mybot.fixtures.mockPermissions
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
+import com.zoffl.mybot.stateful.permissions.AppPermission
+import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import io.mockk.every
+import io.mockk.mockk
 
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -32,7 +38,6 @@ import com.zoffl.mybot.TestApp as App
 import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupActions
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import org.hamcrest.Matchers.allOf
@@ -47,10 +52,17 @@ class DeviceControlSettingsTest {
     @Test
     fun notificationPermissionBlockerIsVisibleAndOpensNotificationSettings() {
         val service = TestComponents()
-        val model = fixtureAdb(SavedStateHandle(), service.device, MutableStateFlow(AdbSetupState()), MutableStateFlow(PairingStatus("")))
-        var notificationsEnabled = false
+        val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.Notifications)))
         var pairingStarts = 0
-        model.bind(AdbSetupActions({ notificationsEnabled }, { true }, { pairingStarts++ }))
+        val launcher = mockk<AdbPairingLauncher> { every { start() } answers { pairingStarts++ } }
+        val model = fixtureAdb(
+            SavedStateHandle(),
+            service.device,
+            MutableStateFlow(AdbSetupState()),
+            MutableStateFlow(PairingStatus("")),
+            permissions = mockPermissions(permissionsState),
+            pairingLauncher = launcher,
+        )
         val packageName = InstrumentationRegistry.getInstrumentation().targetContext.packageName
         val notificationSettings = allOf(hasAction(Settings.ACTION_APP_NOTIFICATION_SETTINGS), hasExtra(Settings.EXTRA_APP_PACKAGE, packageName))
         Intents.init()
@@ -62,7 +74,7 @@ class DeviceControlSettingsTest {
             compose.runOnIdle { assertEquals(0, pairingStarts) }
             compose.onNodeWithText("Open notification settings").assertIsDisplayed().performClick()
             Intents.intended(notificationSettings)
-            compose.runOnIdle { notificationsEnabled = true }
+            compose.runOnIdle { permissionsState.value = AppPermissionState(emptyList()) }
             compose.onNodeWithText("Start pairing").performClick()
             compose.onNodeWithText("Open notification settings").assertDoesNotExist()
             compose.runOnIdle { assertEquals(1, pairingStarts) }
@@ -94,9 +106,15 @@ class DeviceControlSettingsTest {
     fun setupOnlyOffersPairingWhileNotConnected() {
         val service = TestComponents()
         val enabled = MutableStateFlow(AdbSetupState())
-        val model = fixtureAdb(SavedStateHandle(), service.device, enabled, MutableStateFlow(PairingStatus("")))
         var pairingStarted = 0
-        model.bind(AdbSetupActions({ true }, { true }, { pairingStarted++ }))
+        val launcher = mockk<AdbPairingLauncher> { every { start() } answers { pairingStarted++ } }
+        val model = fixtureAdb(
+            SavedStateHandle(),
+            service.device,
+            enabled,
+            MutableStateFlow(PairingStatus("")),
+            pairingLauncher = launcher,
+        )
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)

@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbPairingClient
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbInputSession
@@ -41,6 +42,7 @@ fun deviceModule() = module {
     singleOf(::AdbAuthorizationTimeoutSetting)
     singleOf(::AdbAuthorizationTimeout)
     singleOf(::AdbPairing)
+    singleOf(::AdbPairingLauncher)
 
     singleOf(::ScreenshotFrames)
     singleOf(::DeviceAdbBackend)
