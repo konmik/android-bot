@@ -129,9 +129,9 @@ def main():
         parser.error("--app-name must not be empty")
     variables = MappingProxyType({"APP_NAME": args.app_name})
     output = args.output.resolve()
-    builds = [(ROOT / path).resolve() for path in ("androidApp/build", "rewrite/build")]
-    if not any(output != build and output.is_relative_to(build) for build in builds):
-        raise ValueError("Environment output must be inside androidApp/build or rewrite/build")
+    build = (ROOT / "androidApp/build").resolve()
+    if output == build or not output.is_relative_to(build):
+        raise ValueError("Environment output must be inside androidApp/build")
     manifest_path = CACHE / "environment.json"
     if not manifest_path.exists():
         raise ValueError("Run ./install.ps1 before building the app")

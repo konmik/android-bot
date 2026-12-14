@@ -4,11 +4,8 @@ projectJDK: "21"
 bootstrap: >-
   java -jar gradle/wrapper/gradle-wrapper.jar
   :androidApp:generateDebugBuildConfig
-  :rewrite:generateDebugBuildConfig
   -x :androidApp:prepareEnvironment
   -x :androidApp:prepareConfiguration
-  -x :rewrite:prepareEnvironment
-  -x :rewrite:prepareDebugModelConfiguration
 profile:
   name: qodana.recommended
   inspections:

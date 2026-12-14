@@ -8,17 +8,12 @@ def main():
     parser = argparse.ArgumentParser(description="Verify session notification visibility and idle text on an emulator.")
     parser.add_argument("--serial", required=True)
     parser.add_argument("--avd", required=True)
-    parser.add_argument("--app", choices=("androidapp", "rewrite"), default="androidapp")
+    parser.add_argument("--app", choices=("androidapp",), default="androidapp")
     parser.add_argument("--adb", default="adb")
     arguments = parser.parse_args()
-    package, activity, channel, service, process_name = {
-        "androidapp": (
-            "com.zoffl.mybot", "com.zoffl.mybot.MainActivity", "session", "SessionService", "com.zoffl.mybot",
-        ),
-        "rewrite": (
-            "com.zoffl.mybot.rewrite", "com.zoffl.mybot.app.MainActivity", "pi_process", "PiProcessService", "com.zoffl.mybot.rewrite:pi",
-        ),
-    }[arguments.app]
+    package, activity, channel, service, process_name = (
+        "com.zoffl.mybot", "com.zoffl.mybot.MainActivity", "session", "SessionService", "com.zoffl.mybot",
+    )
 
     def adb(*command):
         result = subprocess.run(

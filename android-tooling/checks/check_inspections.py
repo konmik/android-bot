@@ -221,8 +221,7 @@ def inspect(podman, image, root, output, cache_key, module, *, include_tests):
             "git -C /data/project fetch -q .qodana-source.bundle HEAD && "
             "git -C /data/project reset -q --mixed FETCH_HEAD && "
             "rm /data/project/.qodana-source.bundle && "
-            f"exec /opt/idea/bin/qodana --config android-tooling/inspections/{config} "
-            "--baseline rewrite/qodana-baseline.sarif.json"
+            f"exec /opt/idea/bin/qodana --config android-tooling/inspections/{config}"
         )
         if module is not None:
             command += f" --only-directory {shlex.quote(module)}"
