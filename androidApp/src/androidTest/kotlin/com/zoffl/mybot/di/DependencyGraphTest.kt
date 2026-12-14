@@ -7,8 +7,6 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
-import com.zoffl.mybot.gateway.monitor.ProcessMonitor
-import com.zoffl.mybot.gateway.monitor.DiskMonitor
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -82,10 +80,6 @@ class DependencyGraphTest {
             try {
                 assertSame(first.koin.get<ProviderModelsClient>(), first.koin.get<ProviderModelsClient>())
                 assertNotSame(first.koin.get<ProviderModelsClient>(), second.koin.get<ProviderModelsClient>())
-                assertSame(first.koin.get<ProcessMonitor>(), first.koin.get<ProcessMonitor>())
-                assertNotSame(first.koin.get<ProcessMonitor>(), second.koin.get<ProcessMonitor>())
-                assertSame(first.koin.get<DiskMonitor>(), first.koin.get<DiskMonitor>())
-                assertNotSame(first.koin.get<DiskMonitor>(), second.koin.get<DiskMonitor>())
                 assertSame(first.koin.get<DeviceSystemMonitor>(), first.koin.get<DeviceSystemMonitor>())
                 assertNotSame(first.koin.get<DeviceSystemMonitor>(), second.koin.get<DeviceSystemMonitor>())
             } finally {

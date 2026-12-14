@@ -1,7 +1,5 @@
 package com.zoffl.mybot.monitor
 
-import io.mockk.coEvery
-
 import io.mockk.every
 
 import io.mockk.mockk
@@ -25,10 +23,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.monitor.DiskMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
-import com.zoffl.mybot.gateway.monitor.ProcessMonitor
 import com.zoffl.mybot.gateway.monitor.RamReading
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,12 +38,12 @@ class DeviceSystemMonitorTest {
             val status = File(app, "status").apply { writeText("VmRSS: 5 kB\n") }
             val dispatcher = StandardTestDispatcher(testScheduler)
             val monitor = DeviceSystemMonitor(
-                mockk<ProcessMonitor> { coEvery { load() } coAnswers { ProcessMonitor(dispatcher).load(File(root, "proc"), appPid = 1) } },
-                DiskMonitor(mockk<Context> { every { dataDir } returns File(root, "missing-data"); every { applicationInfo } returns ApplicationInfo().apply {
-                sourceDir = File(File(root, "missing-data"), "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, dispatcher),
+                mockk<Context> { every { dataDir } returns File(root, "missing-data"); every { applicationInfo } returns ApplicationInfo().apply {
+                    sourceDir = File(File(root, "missing-data"), "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
+                } },
+                dispatcher,
             )
-            assertEquals(RamReading.Resident(5), monitor.ram().app)
+            assertEquals(RamReading.Resident(5), monitor.ram(File(root, "proc"), appPid = 1).app)
             assertEquals(DiskSnapshot(DiskReading.Used(0), DiskReading.Used(0),
                 DiskReading.Used(0), DiskReading.Used(0)), monitor.disk())
             val tick = async { monitor.awaitTick() }
@@ -58,7 +54,7 @@ class DeviceSystemMonitorTest {
             runCurrent()
             assertTrue(tick.isCompleted)
             status.writeText("VmRSS: 9 kB\n")
-            assertEquals(RamReading.Resident(9), monitor.ram().app)
+            assertEquals(RamReading.Resident(9), monitor.ram(File(root, "proc"), appPid = 1).app)
             val cancelledTick = async { monitor.awaitTick() }
             runCurrent()
             cancelledTick.cancelAndJoin()

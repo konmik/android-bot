@@ -19,8 +19,6 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
-import com.zoffl.mybot.gateway.monitor.DiskMonitor
-import com.zoffl.mybot.gateway.monitor.ProcessMonitor
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
@@ -45,8 +43,6 @@ fun deviceModule() = module {
     singleOf(::DeviceSocketServer)
     singleOf(::CameraCaptures)
     singleOf(::StoredChatImages)
-    singleOf(::ProcessMonitor)
-    singleOf(::DiskMonitor)
     singleOf(::DeviceSystemMonitor)
     singleOf(::DictationSessions)
 }
