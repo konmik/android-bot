@@ -3,6 +3,7 @@ package com.zoffl.mybot.projects
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
 import com.zoffl.mybot.util.appJson
@@ -28,10 +29,13 @@ import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -41,6 +45,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -458,12 +463,85 @@ class ProjectSessionTest {
         }
     }
 
+    @Test
+    fun botInstructionsLoadOnConfirmedEmptyHistoryAndClearWhenMessagesArrive() = runTest {
+        val store = mockk<ProjectStore> {
+            coEvery { readInstructions(any()) } returnsMany listOf(Result.Success("# Bot instructions"), Result.Success("  "))
+        }
+        val fixture = Fixture(testScheduler, finishStartupAutomatically = false, origin = ConversationOrigin.Bot, cwd = "/projects/first", store = store)
+        try {
+            fixture.session.open().assertSuccess()
+            runCurrent()
+            assertNull(fixture.session.state.value.botInstructions)
+            coVerify(exactly = 0) { store.readInstructions(any()) }
+
+            fixture.ready()
+            runCurrent()
+            assertEquals("# Bot instructions", fixture.session.state.value.botInstructions)
+            coVerify(exactly = 1) { store.readInstructions(any()) }
+
+            fixture.ready(fixture.idle.copy(modelName = "Changed model"))
+            runCurrent()
+            assertEquals("# Bot instructions", fixture.session.state.value.botInstructions)
+            coVerify(exactly = 1) { store.readInstructions(any()) }
+
+            fixture.ready(fixture.idle.copy(messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", "Reply"))))))
+            runCurrent()
+            assertNull(fixture.session.state.value.botInstructions)
+
+            fixture.ready(fixture.idle.copy(historyCursor = "rev-1"))
+            runCurrent()
+            assertNull(fixture.session.state.value.botInstructions)
+            coVerify(exactly = 2) { store.readInstructions(any()) }
+        } finally {
+            fixture.session.retire().assertSuccess()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun replacesAnInstructionsReadWhenTheSameBotHasNewlyEmptyHistory() = runTest {
+        val firstRead = CompletableDeferred<Result<String?, String>>()
+        val secondRead = CompletableDeferred<Result<String?, String>>()
+        var nextRead = firstRead
+        val store = mockk<ProjectStore> {
+            coEvery { readInstructions(any()) } coAnswers {
+                val read = nextRead
+                nextRead = secondRead
+                withContext(NonCancellable) { read.await() }
+            }
+        }
+        val fixture = Fixture(testScheduler, finishStartupAutomatically = false, origin = ConversationOrigin.Bot, cwd = "/projects/first", store = store)
+        try {
+            fixture.session.open().assertSuccess()
+            fixture.ready()
+            runCurrent()
+
+            fixture.ready(fixture.idle.copy(historyCursor = "rev-2"))
+            runCurrent()
+            firstRead.complete(Result.Success("Old instructions"))
+            runCurrent()
+
+            assertNull(fixture.session.state.value.botInstructions)
+            coVerify(exactly = 2) { store.readInstructions(any()) }
+            secondRead.complete(Result.Failure("Could not read instructions"))
+            runCurrent()
+            assertNull(fixture.session.state.value.botInstructions)
+        } finally {
+            firstRead.complete(Result.Success(null))
+            secondRead.complete(Result.Success(null))
+            fixture.session.retire().assertSuccess()
+            runCurrent()
+        }
+    }
+
     private class Fixture(
         scheduler: TestCoroutineScheduler,
         closeResult: Result<Unit, String> = Result.Success(Unit),
         private val finishStartupAutomatically: Boolean = true,
         origin: ConversationOrigin = ConversationOrigin.Scheduled,
         cwd: String = "/workspace",
+        store: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
     ) {
         val requests = mutableListOf<SessionCommand>()
         val commands get() = requests.map { it.type }
@@ -510,7 +588,7 @@ class ProjectSessionTest {
                 closeResult
             }
         }
-        val session = ProjectSession(host, device, dispatcher, SessionLocation("session", cwd, origin))
+        val session = ProjectSession(host, device, store, dispatcher, SessionLocation("session", cwd, origin))
         val runner = ScheduledPromptRunner(mockk(), mockk(), mockk())
 
         fun ready(data: SessionResponseData = idle) = event(SessionEvent(type = "snapshot", data = data))

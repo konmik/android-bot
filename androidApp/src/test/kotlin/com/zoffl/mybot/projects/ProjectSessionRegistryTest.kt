@@ -4,6 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.settings.BackupConnection
@@ -273,6 +274,7 @@ class ProjectSessionRegistryTest {
                 closeWorker(worker)
             }
         }
-        return ProjectSessionRegistry(host, device, dispatcher, lock)
+        val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
+        return ProjectSessionRegistry(host, device, store, dispatcher, lock)
     }
 }

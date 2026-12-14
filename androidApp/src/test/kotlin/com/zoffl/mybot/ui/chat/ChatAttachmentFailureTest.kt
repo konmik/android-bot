@@ -5,25 +5,25 @@ import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -65,83 +65,29 @@ class ChatAttachmentFailureTest {
                 else -> error("Unexpected image URI")
             }
         }
-        model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true, null)
+        assertEquals("Image could not be decoded", model.importCameraCapture(intermediate.path).assertFailure())
         assertFalse(intermediate.exists())
-        assertEquals("Image could not be decoded", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
-        model.onImagePicked(picked, null)
-        assertEquals(listOf(image), model.state.value.composer.draft.attachments)
-        assertNull(model.state.value.composer.attachmentMenu.error)
+        assertEquals(image, model.importAttachment(picked).assertSuccess())
     }
 
     @Test
     fun anUnexpectedImportFailureStillReleasesTheIntermediateFile() = runTest {
         val intermediate = directory.newFile()
-        val picked = Uri.parse("content://fixture/image.png")
-        val model = chat { uri ->
-            when (uri) {
-                Uri.fromFile(intermediate) -> throw IllegalStateException()
-                picked -> throw IllegalArgumentException("Image is too large")
-                else -> error("Unexpected image URI")
-            }
-        }
-        model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true, null)
+        val model = chat { throw IllegalStateException("Disk full") }
+        val failure = runCatching { model.importCameraCapture(intermediate.path) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
         assertFalse(intermediate.exists())
-        assertEquals("Could not attach the image.", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
-        model.onImagePicked(picked, null)
-        assertEquals("Image is too large", model.state.value.composer.attachmentMenu.error)
     }
 
     @Test
-    fun aRetiredImportsFailureCannotReplaceTheCurrentImportsMessage() = runTest {
-        val first = CompletableDeferred<Result<ChatImage, String>>()
-        val second = CompletableDeferred<Result<ChatImage, String>>()
-        val retiredFile = directory.newFile()
-        val picked = Uri.parse("content://fixture/image.png")
-        val model = chat { uri ->
-            when (uri) {
-                Uri.fromFile(retiredFile) -> withContext(NonCancellable) { first.await() }
-                picked -> second.await()
-                else -> error("Unexpected image URI")
-            }
-        }
-        model.onChatContentShown()
-        model.onCameraResult(retiredFile.path, true, null)
-        model.onImagePicked(picked, null)
-        second.complete(Result.Failure("Current failure"))
-        runCurrent()
-        assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
-        first.complete(Result.Failure("Retired failure"))
-        runCurrent()
-        assertEquals("Current failure", model.state.value.composer.attachmentMenu.error)
-        assertFalse(model.state.value.composer.attachmentMenu.isImporting)
-        assertFalse(retiredFile.exists())
-    }
-
-    @Test
-    fun discardingAConversationClearsItsAttachmentErrorDuringRecreation() = runTest {
-        val model = chat { error("Unexpected image import") }
-        model.onChatContentShown()
-        model.onImagePickerLaunchFailed("Previous failure")
-        model.onChatContentDisposed(discardDraft = true, recreatingActivity = true)
-        assertNull(model.state.value.composer.attachmentMenu.error)
-    }
-
-    @Test
-    fun closingTheComposerCancelsImportAndDeletesItsIntermediateFile() = runTest {
+    fun cancellingACameraImportDeletesItsIntermediateFile() = runTest {
         val intermediate = directory.newFile()
         var cancelled = false
         val model = chat {
             try { awaitCancellation() } finally { cancelled = true }
         }
-        model.onChatContentShown()
-        model.onCameraResult(intermediate.path, true, null)
-        assertTrue(model.state.value.composer.attachmentMenu.isImporting)
-        store.clear()
-        runCurrent()
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { model.importCameraCapture(intermediate.path) }
+        job.cancelAndJoin()
         assertTrue(cancelled)
         assertFalse(intermediate.exists())
     }

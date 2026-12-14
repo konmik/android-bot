@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.projects
 
 import android.os.SystemClock
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.PiSessionGateway
 import com.zoffl.mybot.gateway.runtime.SessionEvent
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -75,6 +77,7 @@ data class ProjectSessionState(
     val unloading: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
     val hasConfirmedEmptyHistory: Boolean = false,
+    val botInstructions: String? = null,
 )
 
 private sealed interface WorkerPhase {
@@ -105,6 +108,7 @@ private data class SessionLocalState(
     val unloading: Boolean = false,
     val availability: SessionAvailability = SessionAvailability.Open,
     val touchedAt: Long = 0,
+    val botInstructions: String? = null,
 )
 
 private val SessionLocalState.workerLoaded: Boolean
@@ -187,6 +191,8 @@ private fun SessionLocalState.afterEvent(event: SessionEvent): SessionLocalState
 
 private data class IdleDeadline(val eligible: Boolean, val touchedAt: Long)
 
+private data class EmptyHistoryKey(val empty: Boolean, val revision: Long)
+
 private val ProjectSessionState.canUnloadWhenIdle: Boolean
     get() = availability == SessionAvailability.Open && loaded && !closing && !unloading && scheduled == 0 && !pending &&
         activity != ChatPhase.Starting && activity != ChatPhase.Responding && activity != ChatPhase.Finishing
@@ -229,6 +235,7 @@ private fun projectSessionState(
         unloading = local.unloading,
         availability = local.availability,
         hasConfirmedEmptyHistory = hasConfirmedEmptyHistory,
+        botInstructions = if (hasConfirmedEmptyHistory) local.botInstructions else null,
     )
 }
 
@@ -236,6 +243,7 @@ private fun projectSessionState(
 class ProjectSession(
     private val host: AgentHostGateway,
     private val device: AndroidDeviceControl,
+    private val store: ProjectStore,
     private val dispatcher: CoroutineDispatcher,
     private val location: SessionLocation,
 ) {
@@ -269,6 +277,25 @@ class ProjectSession(
                     }
                     result?.getOrElse { publishFailure(it) }
                 }
+            }
+        }
+        val projectFolder = location.cwd.takeIf { it.startsWith("/projects/") }
+            ?.removePrefix("/projects/")?.takeIf { it.isNotEmpty() && '/' !in it }
+        if (projectFolder != null) {
+            scope.launch {
+                state.map { EmptyHistoryKey(it.hasConfirmedEmptyHistory, it.chat.historyPageRevision) }
+                    .distinctUntilChanged()
+                    .collectLatest { key ->
+                        local.update { if (it.botInstructions == null) it else it.copy(botInstructions = null) }
+                        if (!key.empty) return@collectLatest
+                        val instructions = store.readInstructions(Project("", projectFolder, location.id))
+                            .getOrElse { null }?.takeUnless { it.isBlank() }
+                        currentCoroutineContext().ensureActive()
+                        local.update { current ->
+                            if (current.chat.historyPageRevision != key.revision || !snapshot().hasConfirmedEmptyHistory) current
+                            else current.copy(botInstructions = instructions)
+                        }
+                    }
             }
         }
     }

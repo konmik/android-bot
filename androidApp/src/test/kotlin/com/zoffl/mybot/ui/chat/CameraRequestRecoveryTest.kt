@@ -1,10 +1,5 @@
 package com.zoffl.mybot.ui.chat
 
-import io.mockk.mockkStatic
-import io.mockk.unmockkStatic
-import io.mockk.spyk
-import io.mockk.every
-
 import android.app.Application
 import android.content.ContextWrapper
 import android.net.Uri
@@ -12,9 +7,15 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.spyk
+import io.mockk.unmockkStatic
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,11 +23,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.junit.Before
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -50,6 +50,7 @@ class CameraRequestRecoveryTest {
             Uri.parse("content://" + secondArg<String>() + "/" + thirdArg<File>().name)
         }
     }
+
     private fun captures() = app.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }
 
     @After
@@ -68,13 +69,12 @@ class CameraRequestRecoveryTest {
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
         val model = chat(CameraCaptures(app))
         rejectUri = true
-        assertNull(model.prepareCameraCapture())
-        assertTrue(model.state.value.composer.attachmentMenu.error.orEmpty().isNotBlank())
+        assertTrue(model.createCameraCapture().assertFailure().isNotBlank())
         assertTrue(captures().isEmpty())
         rejectUri = false
-        val capture = requireNotNull(model.prepareCameraCapture())
+        val capture = model.createCameraCapture().assertSuccess()
         assertEquals(listOf(File(capture.path)), captures())
-        model.onCameraResult(capture.path, false, capture.clearId)
+        model.discardCameraCapture(capture.path)
         assertTrue(captures().isEmpty())
     }
 
@@ -85,13 +85,11 @@ class CameraRequestRecoveryTest {
         every { context.cacheDir } returns obstruction
         try {
             val model = chat(CameraCaptures(context))
-            assertNull(model.prepareCameraCapture())
-            assertTrue(model.state.value.composer.attachmentMenu.error.orEmpty().isNotBlank())
+            assertTrue(model.createCameraCapture().assertFailure().isNotBlank())
             assertEquals("occupied", obstruction.readText())
             assertTrue(captures().isEmpty())
         } finally {
             obstruction.delete()
         }
     }
-
 }

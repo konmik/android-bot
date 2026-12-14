@@ -19,7 +19,6 @@ import java.io.File
 import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
@@ -172,7 +171,6 @@ fun fixtureSearchCatalogue(providers: List<SearchEngine>): SearchEngineCatalogue
 fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<ProjectChatsState>, actions: ProjectSession,
     chat: Result<StateFlow<ProjectSessionState>, String>, dictation: Dictation,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>, cameraCaptures: CameraCaptures = CameraCaptures(mockk()),
-    projectStore: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
     openingProjects: ProjectChats? = null): ChatViewModel {
     val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
     val directory = cwd ?: "/workspace"
@@ -184,8 +182,7 @@ fun fixtureChat(saved: SavedStateHandle, cwd: String?, sessions: StateFlow<Proje
     }
     coEvery { projects.select(projectFolder) } returns chat.map { directory }
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, openingProjects ?: projects, dictation, cameraCaptures,
-        projectStore, images, ProjectLock())
+    return ChatViewModel(saved, openingProjects ?: projects, dictation, cameraCaptures, images, ProjectLock())
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

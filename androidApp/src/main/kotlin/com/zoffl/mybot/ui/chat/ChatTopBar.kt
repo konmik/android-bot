@@ -36,6 +36,9 @@ import com.zoffl.mybot.R
 
 @Composable
 fun ChatUiState.ChatTopBar(
+    stopEnabled: Boolean,
+    clearEnabled: Boolean,
+    requestError: String?,
     onBack: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
@@ -92,18 +95,18 @@ fun ChatUiState.ChatTopBar(
             if (history.phase == ChatPhase.Responding) {
                 ChatTopBarButton(
                     onClick = onStop,
-                    enabled = canStopChat(),
+                    enabled = stopEnabled,
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                 ) {
                     Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
                 }
             } else {
-                ChatTopBarButton(onClick = onClear, enabled = canClearChat()) {
+                ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
                     Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
                 }
             }
         }
-        val banner = requests.error ?: context.scheduledRuns.takeIf { it > 0 }
+        val banner = requestError ?: context.scheduledRuns.takeIf { it > 0 }
             ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
         banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }

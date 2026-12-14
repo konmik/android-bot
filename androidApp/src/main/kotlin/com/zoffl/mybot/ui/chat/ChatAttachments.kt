@@ -20,56 +20,71 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.gateway.chat.PreparedCameraCapture
+import com.zoffl.mybot.util.Result
 
 @Composable
-fun ChatUiState.ImageAttachmentMenu(
-    onImagePicked: (Uri, String?) -> Unit,
-    onCameraResult: (String, Boolean, String?) -> Unit,
-    onPrepareCameraCapture: () -> CameraCaptureTarget?,
-    onRestoreCameraCapture: (String, String?) -> Unit,
-    onImagePickerLaunchFailed: (String?) -> Unit,
-    onCameraLaunchFailed: (String, String?) -> Unit,
-): Unit = key(history.cwd) {
-    val state = composer.attachmentMenu
+fun ImageAttachmentMenu(
+    cwd: String?,
+    enabled: Boolean,
+    clearGeneration: Int,
+    pendingCameraPath: String?,
+    error: String?,
+    onPendingCameraPathChange: (String?) -> Unit,
+    onCreateCameraCapture: () -> Result<PreparedCameraCapture, String>,
+    onDiscardCameraCapture: (String) -> Unit,
+    onImportPickedImage: (Uri) -> Unit,
+    onImportCameraCapture: (String) -> Unit,
+    onError: (String) -> Unit,
+): Unit = key(cwd) {
     var menuExpanded by remember { mutableStateOf(false) }
     var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }
-    var pickerLaunchClearId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingCameraOutputPath by rememberSaveable { mutableStateOf<String?>(null) }
-    var cameraLaunchClearId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickerLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
+    var cameraLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
+    val currentClearGeneration by rememberUpdatedState(clearGeneration)
+    val currentPendingCameraPath by rememberUpdatedState(pendingCameraPath)
+    val currentOnPendingCameraPathChange by rememberUpdatedState(onPendingCameraPathChange)
+    val currentOnDiscardCameraCapture by rememberUpdatedState(onDiscardCameraCapture)
+    val currentOnImportPickedImage by rememberUpdatedState(onImportPickedImage)
+    val currentOnImportCameraCapture by rememberUpdatedState(onImportCameraCapture)
 
     SideEffect {
-        pendingCameraOutputPath?.let { onRestoreCameraCapture(it, cameraLaunchClearId) }
-        val clearId = state.clearId
-        if (clearId != null && pickerLaunchClearId != clearId) {
+        if (awaitingImagePickerResult && pickerLaunchGeneration != clearGeneration) {
             awaitingImagePickerResult = false
-            pickerLaunchClearId = null
+            pickerLaunchGeneration = -1
         }
-        if (clearId != null && cameraLaunchClearId != clearId) {
-            pendingCameraOutputPath = null
-            cameraLaunchClearId = null
+        if (pendingCameraPath != null && cameraLaunchGeneration != clearGeneration) {
+            onPendingCameraPathChange(null)
+            cameraLaunchGeneration = -1
         }
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val wasAwaitingPickerResult = awaitingImagePickerResult
-        val clearId = pickerLaunchClearId
+        val launchGeneration = pickerLaunchGeneration
         awaitingImagePickerResult = false
-        pickerLaunchClearId = null
-        if (wasAwaitingPickerResult && uri != null) onImagePicked(uri, clearId)
+        pickerLaunchGeneration = -1
+        if (wasAwaitingPickerResult && uri != null && launchGeneration == currentClearGeneration) {
+            currentOnImportPickedImage(uri)
+        }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
-        val outputPath = pendingCameraOutputPath
-        val clearId = cameraLaunchClearId
-        pendingCameraOutputPath = null
-        cameraLaunchClearId = null
-        if (outputPath != null) onCameraResult(outputPath, photoTaken, clearId)
+        val outputPath = currentPendingCameraPath
+        val launchGeneration = cameraLaunchGeneration
+        currentOnPendingCameraPathChange(null)
+        cameraLaunchGeneration = -1
+        if (outputPath != null) {
+            if (photoTaken && launchGeneration == currentClearGeneration) currentOnImportCameraCapture(outputPath)
+            else currentOnDiscardCameraCapture(outputPath)
+        }
     }
     Box {
-        IconButton(onClick = { menuExpanded = true }, enabled = canAttachImage(), modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = { menuExpanded = true }, enabled = enabled, modifier = Modifier.size(36.dp)) {
             Icon(Icons.Default.Add, contentDescription = "Attach image")
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
@@ -77,30 +92,37 @@ fun ChatUiState.ImageAttachmentMenu(
                 menuExpanded = false
                 if (awaitingImagePickerResult) return@DropdownMenuItem
                 awaitingImagePickerResult = true
-                pickerLaunchClearId = state.clearId
+                pickerLaunchGeneration = clearGeneration
                 try {
                     imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 } catch (failure: Exception) {
                     awaitingImagePickerResult = false
-                    pickerLaunchClearId = null
-                    onImagePickerLaunchFailed(failure.message)
+                    pickerLaunchGeneration = -1
+                    onError(failure.message ?: "Could not open the image picker.")
                 }
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 menuExpanded = false
-                if (pendingCameraOutputPath != null) return@DropdownMenuItem
-                val captureTarget = onPrepareCameraCapture() ?: return@DropdownMenuItem
-                pendingCameraOutputPath = captureTarget.path
-                cameraLaunchClearId = captureTarget.clearId
+                if (pendingCameraPath != null) return@DropdownMenuItem
+                val capture = when (val created = onCreateCameraCapture()) {
+                    is Result.Success -> created.value
+                    is Result.Failure -> {
+                        onError(created.error)
+                        return@DropdownMenuItem
+                    }
+                }
+                onPendingCameraPathChange(capture.path)
+                cameraLaunchGeneration = clearGeneration
                 try {
-                    cameraLauncher.launch(captureTarget.uri)
+                    cameraLauncher.launch(capture.uri)
                 } catch (failure: Exception) {
-                    pendingCameraOutputPath = null
-                    cameraLaunchClearId = null
-                    onCameraLaunchFailed(captureTarget.path, failure.message)
+                    onPendingCameraPathChange(null)
+                    cameraLaunchGeneration = -1
+                    onDiscardCameraCapture(capture.path)
+                    onError(failure.message ?: "Could not open the camera.")
                 }
             })
         }
     }
-    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }

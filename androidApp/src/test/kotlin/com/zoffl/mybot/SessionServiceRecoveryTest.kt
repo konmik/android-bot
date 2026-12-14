@@ -558,8 +558,9 @@ class SessionServiceRecoveryTest {
             }
         }
         val lock = ProjectLock()
-        val registry = ProjectSessionRegistry(host, device, dispatcher, lock)
-        val chats = ProjectChats(ProjectStore(app, storage), lock, registry, dispatcher)
+        val store = ProjectStore(app, storage)
+        val registry = ProjectSessionRegistry(host, device, store, dispatcher, lock)
+        val chats = ProjectChats(store, lock, registry, dispatcher)
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
             every { state } returns providersState

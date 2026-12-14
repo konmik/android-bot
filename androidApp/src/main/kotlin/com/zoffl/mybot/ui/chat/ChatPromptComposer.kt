@@ -56,6 +56,11 @@ import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
 fun ChatUiState.ChatPromptComposer(
+    attachments: List<ChatImage>,
+    isImporting: Boolean,
+    sendEnabled: Boolean,
+    steerEnabled: Boolean,
+    dictationEnabled: Boolean,
     editorValue: TextFieldValue,
     onEditorValueChange: (TextFieldValue) -> Unit,
     onRemoveAttachment: (ChatImage) -> Unit,
@@ -65,9 +70,6 @@ fun ChatUiState.ChatPromptComposer(
     onDictationResumedChanged: (Boolean) -> Unit,
     attachmentMenu: @Composable () -> Unit,
 ) {
-    val attachments = composer.draft.attachments
-    val sendEnabled = canSendDraft()
-    val dictation = composer.dictation
     val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
     val chatShape = RoundedCornerShape(8.dp)
     val composerPadding = 16.dp
@@ -78,7 +80,7 @@ fun ChatUiState.ChatPromptComposer(
             .navigationBarsPadding()
             .padding(composerPadding),
     ) {
-        composer.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        chatError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -87,7 +89,7 @@ fun ChatUiState.ChatPromptComposer(
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
-                if (attachments.isNotEmpty() || composer.attachmentMenu.isImporting) {
+                if (attachments.isNotEmpty() || isImporting) {
                     Box(Modifier.fillMaxWidth()) {
                         if (attachments.isNotEmpty()) {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -99,7 +101,7 @@ fun ChatUiState.ChatPromptComposer(
                                 }
                             }
                         }
-                        ContentReloadProgress(composer.attachmentMenu.isImporting)
+                        ContentReloadProgress(isImporting)
                     }
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -145,13 +147,13 @@ fun ChatUiState.ChatPromptComposer(
                         }
                     }
                     if (history.phase == ChatPhase.Responding) {
-                        TextButton(onClick = onSteer, enabled = canSteerDraft()) { Text("Steer") }
+                        TextButton(onClick = onSteer, enabled = steerEnabled) { Text("Steer") }
                     }
                     attachmentMenu()
                     Spacer(Modifier.width(4.dp))
                     DictationButton(
                         phase = dictation.phase,
-                        enabled = canToggleDictation(),
+                        enabled = dictationEnabled,
                         onToggle = onToggleDictation,
                         onScreenResumedChanged = onDictationResumedChanged,
                     )

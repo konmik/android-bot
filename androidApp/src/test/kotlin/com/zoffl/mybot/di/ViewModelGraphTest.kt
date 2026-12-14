@@ -123,9 +123,6 @@ class ViewModelGraphTest {
             runCurrent()
             assertEquals(cwd, composer.state.value.history.cwd)
             assertEquals("Graph project", composer.state.value.topBar.title)
-            composer.editPrompt("Unsent draft")
-            runCurrent()
-            assertEquals("Unsent draft", composer.state.value.composer.draft.text)
         }
     }
 

@@ -4,6 +4,7 @@ import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectLock
@@ -42,7 +43,8 @@ class ConversationSessionFactoryTest {
                 Result.Failure("The external process is unavailable.")
             }
         }
-        val registry = ProjectSessionRegistry(host, device, dispatcher, ProjectLock())
+        val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
+        val registry = ProjectSessionRegistry(host, device, store, dispatcher, ProjectLock())
         val runner = ScheduledPromptRunner(mockk(), mockk(), registry)
         val workspace = SessionLocation(UUID.randomUUID().toString(), "/workspace", ConversationOrigin.OpenChat)
         val locations = listOf(workspace) + listOf("/projects/calendar", "/other").map { cwd ->
