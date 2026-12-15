@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -273,7 +274,7 @@ class AgentHostGatewayTest {
         private val storage = mockk<AgentStorage> {
             coEvery { prepareSession(any(), any()) } returns Result.Success(Unit)
         }
-        val gateway = AgentHostGateway(processes, storage, dispatcher)
+        val gateway = AgentHostGateway(processes, storage, mockDispatchers(dispatcher))
 
         suspend fun open(id: String, settings: Boolean = false) =
             gateway.openSession(id, "/workspace", id, DisplayPolicy.VirtualOnly, settings).assertSuccess()

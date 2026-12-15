@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -33,7 +34,7 @@ class ChatImageImportBoundaryTest {
         val source = File(app.cacheDir, "selected-image").apply { writeText("caller-owned bytes") }
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         try {
-            val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+            val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
             images.import("../outside", Uri.fromFile(source)).assertFailure()
             assertEquals("caller-owned bytes", source.readText())
             assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
@@ -48,7 +49,7 @@ class ChatImageImportBoundaryTest {
         val uri = Uri.parse("content://images/unavailable")
         assertNull(app.contentResolver.openInputStream(uri))
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
         assertTrue(images.import("current", uri).assertFailure().isNotBlank())
         assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
         assertTrue(File(app.filesDir, "linux/data/sessions/current/attachments").listFiles().isNullOrEmpty())

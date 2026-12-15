@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -58,7 +59,7 @@ class ChatAttachmentLifecycleTest {
     fun cameraImportDeletesTheTemporaryCaptureAfterSucceeding() = runTest {
         val capture = temporary.newFile("capture.jpg")
         val components = TestComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/first"))))
-        val cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns temporary.root }, Dispatchers.Unconfined)
+        val cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns temporary.root }, mockDispatchers(Dispatchers.Unconfined))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", components,
             actions = mockChatActions({}, null, {}), importAttachment = {
                 assertEquals(Uri.fromFile(capture), it)

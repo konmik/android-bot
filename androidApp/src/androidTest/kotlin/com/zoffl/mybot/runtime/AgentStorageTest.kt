@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.result.assertSuccess
@@ -26,7 +27,7 @@ class AgentStorageTest {
     fun storageReleasesItsLockWhenTheCallerFails() = runBlocking {
         val directory = directory()
         try {
-            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO)
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory }, mockDispatchers(Dispatchers.IO))
             val blocker = File(directory, "linux").apply { writeText("block") }
             storage.prepare().assertFailure()
             blocker.delete()
@@ -49,10 +50,10 @@ class AgentStorageTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
         }
         try {
-            val store = ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO)
+            val store = ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
             val first = store.ensureOpenChatSessionId().assertSuccess()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO).ensureOpenChatSessionId().assertSuccess())
+            assertEquals(first, ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureOpenChatSessionId().assertSuccess())
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

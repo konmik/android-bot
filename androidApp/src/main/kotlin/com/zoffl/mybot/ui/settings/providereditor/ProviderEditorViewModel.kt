@@ -13,19 +13,17 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -114,21 +112,21 @@ class ProviderEditorViewModel(
 ) : ViewModel() {
     private val providerId = savedState.get<String>("provider")!!
     private val draftId = savedState.get<String>("draft-id") ?: UUID.randomUUID().toString().also { savedState["draft-id"] = it }
-    private val local = MutableStateFlow(EditorLocal())
+    private val local = AtomicReference(EditorLocal())
     private val keyGate = Mutex()
 
-    val state: StateFlow<ProviderEditorUiState> = combine(session.state, authentication.state, local) { source, auth, own ->
-        buildEditorState(providerId, draftId, source, auth, own)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        buildEditorState(providerId, draftId, session.state.value, authentication.state.value, local.value),
+    private val stateful: Stateful<ProviderEditorUiState> = stateful(
+        scope = viewModelScope,
+        initial = buildEditorState(providerId, draftId, session.state.value, authentication.state.value, local.get()),
+        reduce = { (source, auth) -> buildEditorState(providerId, draftId, source, auth, local.get()) },
+        combined = combine(session.state, authentication.state, ::Pair),
     )
+    val state: StateFlow<ProviderEditorUiState> = stateful.state
 
     init {
         viewModelScope.launch {
             session.load().handleFailure { error ->
-                local.update { it.copy(loading = false, error = error) }
+                updateLocal { it.copy(loading = false, error = error) }
                 return@launch
             }
             val catalog = when (val s = session.state.value) {
@@ -142,7 +140,7 @@ class ProviderEditorViewModel(
             val prompt = if (keyMethod != null && !connected) {
                 authentication.previewPrompt(providerId, keyMethod.id)
             } else Result.Success(null)
-            local.update {
+            updateLocal {
                 it.copy(
                     loading = false,
                     error = if (provider == null || provider.methods.isEmpty()) "This provider setup is no longer available." else null,
@@ -153,8 +151,14 @@ class ProviderEditorViewModel(
         }
     }
 
+    private fun updateLocal(transform: (EditorLocal) -> EditorLocal): EditorLocal {
+        val previous = local.getAndUpdate(transform)
+        stateful.update { buildEditorState(providerId, draftId, session.state.value, authentication.state.value, local.get()) }
+        return previous
+    }
+
     suspend fun connectApiKey(methodId: String, prepared: PreparedAuthAnswer? = null): Result<Unit, String> {
-        val previous = local.getAndUpdate { current ->
+        val previous = updateLocal { current ->
             if (current.loading || current.connectingKey) current
             else current.copy(connectingKey = true, error = null, keyLoadError = null)
         }
@@ -165,10 +169,10 @@ class ProviderEditorViewModel(
                     authentication.signIn(providerId, methodId, draftId, prepared)
                 }.flatMap { it }
                 currentCoroutineContext().ensureActive()
-                if (result is Result.Failure) local.update { it.copy(error = result.error) }
+                if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
                 result
             } finally {
-                local.update { it.copy(connectingKey = false) }
+                updateLocal { it.copy(connectingKey = false) }
             }
         }
     }
@@ -184,23 +188,23 @@ class ProviderEditorViewModel(
             discard(draftConnected = false)
         }
         saved.handleFailure { error ->
-            local.update { it.copy(error = error) }
+            updateLocal { it.copy(error = error) }
             return Result.Failure(error)
         }
         if (shouldSetDefault) {
             session.selectProviderDefault(providerId).handleFailure { error ->
-                local.update { it.copy(error = error) }
+                updateLocal { it.copy(error = error) }
                 return Result.Failure(error)
             }
         }
-        local.update { it.copy(error = null) }
+        updateLocal { it.copy(error = null) }
         return Result.Success(Unit)
     }
 
     suspend fun discard(draftConnected: Boolean): Result<Unit, String> {
-        if (!draftConnected && !local.value.connectingKey) return Result.Success(Unit)
+        if (!draftConnected && !local.get().connectingKey) return Result.Success(Unit)
         val result = session.discardProvider(draftId)
-        if (result is Result.Failure) local.update { it.copy(error = result.error) }
+        if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
         return result
     }
 }

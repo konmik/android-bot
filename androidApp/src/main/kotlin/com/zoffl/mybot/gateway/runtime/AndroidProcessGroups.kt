@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
@@ -34,7 +35,7 @@ interface LinuxProcessIO {
     suspend fun release(id: LinuxProcessId): Result<Unit, String>
 }
 
-class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : LinuxProcessIO {
+class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProcessIO {
     private val children = mutableMapOf<LinuxProcessId, Child>()
 
     private fun child(id: LinuxProcessId): Child? = synchronized(children) { children[id]?.takeUnless { it.stopping } }
@@ -69,12 +70,12 @@ class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : Linu
         val id = LinuxProcessId(UUID.randomUUID())
         var pending: Child? = null
         try {
-            val operation = withContext(ioDispatcher) {
+            val operation = withContext(dispatchers.io) {
                 captureResult({ it.message ?: "Could not start the Linux process." }) {
                     val gate = "printf '%s\\n' \"\$\$\" && IFS= read -r start && [ \"\$start\" = run ] && exec \"\$@\""
                     val builder = ProcessBuilder(listOf("/system/bin/setsid", "/system/bin/sh", "-c", gate, "linux") + arguments)
                     builder.environment().apply { clear(); putAll(environment) }
-                    val child = Child(builder.start(), ioDispatcher)
+                    val child = Child(builder.start(), dispatchers.io)
                     pending = child
                     child.claim().getOrElse { return@withContext Result.Failure(it) }
                     if (startImmediately) child.start(closeInput = false).getOrElse { return@withContext Result.Failure(it) }

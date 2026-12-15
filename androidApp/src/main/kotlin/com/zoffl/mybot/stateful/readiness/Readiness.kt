@@ -14,13 +14,13 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import kotlinx.coroutines.CoroutineDispatcher
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 
 sealed interface Readiness<out R, out P> {
     data object Loading : Readiness<Nothing, Nothing>
@@ -66,9 +66,13 @@ class SetupReadiness(
     credentials: ScreenCredentials,
     search: StoredWebSearch,
     permissions: AppPermissions,
-    dispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
-    val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness)
-        .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value))
+    private val stateful: Stateful<SetupStatus> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value),
+        reduce = { it },
+        combined = combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness),
+    )
+    val state: StateFlow<SetupStatus> = stateful.state
 }

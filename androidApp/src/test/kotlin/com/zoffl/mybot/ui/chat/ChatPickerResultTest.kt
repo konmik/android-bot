@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -46,7 +47,7 @@ class ChatPickerResultTest {
         val uri = Uri.parse("content://picker/photo")
         val input = ImageReadScenario()
         shadowOf(app.contentResolver).registerInputStream(uri, input.mock)
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
         val saved = SavedStateHandle()
         val store = ViewModelStore()
         try {

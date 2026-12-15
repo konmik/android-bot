@@ -15,10 +15,10 @@ import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.stateful.settings.configuredDefaultModel
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface MainUiState {
@@ -80,8 +80,13 @@ class MainViewModel(
     readiness: SetupReadiness,
     private val permissions: AppPermissions,
 ) : ViewModel() {
-    val state: StateFlow<MainUiState> = combine(projects.state, readiness.state, permissions.state, ::mainState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, mainState(projects.state.value, readiness.state.value, permissions.state.value))
+    private val stateful: Stateful<MainUiState> = stateful(
+        scope = viewModelScope,
+        initial = mainState(projects.state.value, readiness.state.value, permissions.state.value),
+        reduce = { it },
+        combined = combine(projects.state, readiness.state, permissions.state, ::mainState),
+    )
+    val state: StateFlow<MainUiState> = stateful.state
 
     suspend fun refreshPermissions() {
         permissions.refresh()

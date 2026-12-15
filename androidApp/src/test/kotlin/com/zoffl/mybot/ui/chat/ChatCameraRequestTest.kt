@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.net.Uri
 import androidx.core.content.FileProvider
@@ -54,7 +55,7 @@ class ChatCameraRequestTest {
     @Test
     fun creatingAndDiscardingACameraCaptureManagesTheTemporaryFile() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val cameraCaptures = CameraCaptures(app, Dispatchers.Unconfined)
+        val cameraCaptures = CameraCaptures(app, mockDispatchers(Dispatchers.Unconfined))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(),
             actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
 

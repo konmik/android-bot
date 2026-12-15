@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.permissions
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.Manifest
 import android.app.AlarmManager
 import android.app.AppOpsManager
@@ -14,7 +15,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.commitChanges
 import com.zoffl.mybot.util.flatMap
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -47,10 +47,10 @@ data class AppPermissionState(
     val runtimeGranted: Set<AppPermission> = emptySet(),
 )
 
-class AndroidPermissions(private val app: Application, private val ioDispatcher: CoroutineDispatcher) {
+class AndroidPermissions(private val app: Application, private val dispatchers: AppDispatchers) {
     private val required = AppPermission.entries.filter { it != AppPermission.LocalNetwork || Build.VERSION.SDK_INT >= 37 }
 
-    suspend fun read(): Result<AppPermissionState, String> = withContext(ioDispatcher) {
+    suspend fun read(): Result<AppPermissionState, String> = withContext(dispatchers.io) {
         captureResult("Could not check permissions.") {
             val preferences = app.getSharedPreferences("permission-requests", Context.MODE_PRIVATE)
             AppPermissionState(
@@ -64,7 +64,7 @@ class AndroidPermissions(private val app: Application, private val ioDispatcher:
         }
     }
 
-    suspend fun markRequested(permission: AppPermission): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun markRequested(permission: AppPermission): Result<Unit, String> = withContext(dispatchers.io) {
         captureResult("Could not save permission state.") {
             app.getSharedPreferences("permission-requests", Context.MODE_PRIVATE)
                 .commitChanges("Could not save permission state.") { putBoolean(permission.name, true) }

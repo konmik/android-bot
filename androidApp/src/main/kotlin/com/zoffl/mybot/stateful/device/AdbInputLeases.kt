@@ -1,15 +1,15 @@
 package com.zoffl.mybot.stateful.device
 
 import android.os.SystemClock
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import java.util.UUID
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 data class AdbInputLease(val token: String, val expiresAt: Long)
@@ -26,11 +26,16 @@ fun isInputLeaseValid(state: AdbInputLeasesState, owner: String, token: String, 
 
 class AdbInputLeases(
     connection: AdbConnection,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val mutableState = MutableStateFlow(AdbInputLeasesState())
-    val state: StateFlow<AdbInputLeasesState> = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateful: Stateful<AdbInputLeasesState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = AdbInputLeasesState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AdbInputLeasesState> = stateful.state
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -45,18 +50,18 @@ class AdbInputLeases(
 
     fun begin(owner: String): AdbInputLease {
         val lease = AdbInputLease(UUID.randomUUID().toString(), SystemClock.uptimeMillis() + 10_000)
-        mutableState.update { it.copy(leases = it.leases + (owner to lease)) }
+        stateful.update { copy(leases = leases + (owner to lease)) }
         return lease
     }
 
     fun revoke(owner: String, token: String? = null) {
-        mutableState.update { current ->
-            if (token == null || current.leases[owner]?.token == token) current.copy(leases = current.leases - owner)
-            else current
+        stateful.update {
+            if (token == null || leases[owner]?.token == token) copy(leases = leases - owner)
+            else this
         }
     }
 
     fun clear() {
-        mutableState.update { AdbInputLeasesState() }
+        stateful.update { AdbInputLeasesState() }
     }
 }

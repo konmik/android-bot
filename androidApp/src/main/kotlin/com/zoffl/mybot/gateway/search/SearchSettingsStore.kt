@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.search
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -7,7 +8,6 @@ import com.zoffl.mybot.util.captureResult
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,11 +18,11 @@ data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Ma
 
 class SearchSettingsStore(
     private val app: Application,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     private val fileLock = Mutex()
 
-    suspend fun read(): Result<SearchConfiguration, String> = withContext(ioDispatcher) {
+    suspend fun read(): Result<SearchConfiguration, String> = withContext(dispatchers.io) {
         fileLock.withLock {
             captureResult("Could not load search settings.") {
                 val file = File(app.noBackupFilesDir, "search.json")
@@ -31,7 +31,7 @@ class SearchSettingsStore(
         }
     }
 
-    suspend fun write(configuration: SearchConfiguration): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun write(configuration: SearchConfiguration): Result<Unit, String> = withContext(dispatchers.io) {
         fileLock.withLock {
             captureResult("Could not save search engine settings.") {
                 val directory = app.noBackupFilesDir

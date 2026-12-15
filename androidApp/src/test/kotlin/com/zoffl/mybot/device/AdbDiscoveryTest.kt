@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.content.Context
 import io.mockk.every
 import io.mockk.mockk
@@ -29,7 +31,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 import com.zoffl.mybot.gateway.device.AdbEndpoint
 
@@ -37,8 +38,8 @@ import com.zoffl.mybot.gateway.device.AdbEndpoint
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbDiscoveryTest {
-    @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
-    @After fun restoreMainDispatcher() { Dispatchers.resetMain() }
+    @Before fun ownDiscoveryCallbacksOnTheAppDispatchers() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun restoreAppDispatchers() { Dispatchers.resetMain() }
 
     @Test
     fun publishesOnlyLocalValidEndpointsAndRemovesLostServices() = runTest {
@@ -48,7 +49,7 @@ class AdbDiscoveryTest {
         }
         val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("_adb-tls-connect._tcp.").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("_adb-tls-connect._tcp.").collect { results += it }
         }
         assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         val listener = checkNotNull(manager.listener)
@@ -86,7 +87,7 @@ class AdbDiscoveryTest {
         }
         val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("connect").collect { results += it }
         }
         val listener = checkNotNull(manager.listener)
         val service = service("phone", 1234, "127.0.0.1")
@@ -122,7 +123,7 @@ class AdbDiscoveryTest {
         }
         val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("connect").collect { results += it }
         }
         val listener = checkNotNull(manager.listener)
         val service = service("phone", 1234, "127.0.0.1")
@@ -148,7 +149,7 @@ class AdbDiscoveryTest {
         }
         val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("connect").collect { results += it }
         }
         checkNotNull(manager.listener).onStartDiscoveryFailed("connect", 7)
         assertTrue(results.last().assertFailure().contains("7"))
@@ -165,7 +166,7 @@ class AdbDiscoveryTest {
         manager.registrationFailure = IllegalStateException("registration unavailable")
         manager.cleanupFailure = IllegalStateException("cleanup unavailable")
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("connect").collect { results += it }
         }
         checkNotNull(manager.listener).onServiceFound(service("phone", 1234, "127.0.0.1"))
         assertEquals("registration unavailable", results.last().assertFailure())
@@ -174,7 +175,7 @@ class AdbDiscoveryTest {
         results.clear()
         manager.discoveryFailure = IllegalStateException("discovery unavailable")
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
+            AdbDiscovery(context, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate)).endpoints("connect").collect { results += it }
         }
         assertEquals("discovery unavailable", results.first().assertFailure())
     }

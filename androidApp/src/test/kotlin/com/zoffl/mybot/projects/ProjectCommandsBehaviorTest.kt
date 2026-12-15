@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.fixtures.releaseAtomicFileMocks
@@ -71,14 +72,14 @@ class ProjectCommandsBehaviorTest {
     fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val storage = AgentStorage(app, dispatcher).also { it.prepare().assertSuccess() }
+        val storage = AgentStorage(app, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         val backup = File(storage.sessionsDirectory(), "folders.json.bak")
         backup.writeText("""{"/projects/notes":"notes-session","/projects/notes/nested":"nested-session","/projects/notes-other":"sibling-session"}""")
-        val ids = ProjectStore(app, storage, dispatcher)
+        val ids = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertEquals("notes-session", ids.ensureSessionIdForCwd("/projects/notes").assertSuccess())
         assertEquals("nested-session", ids.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         ids.removeFolderSessionIds("/projects/notes").assertSuccess()
-        val restored = ProjectStore(app, storage, dispatcher)
+        val restored = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertNull(restored.sessionIdForCwd("/projects/notes").assertSuccess())
         assertNull(restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         assertEquals("sibling-session", restored.sessionIdForCwd("/projects/notes-other").assertSuccess())
@@ -89,17 +90,17 @@ class ProjectCommandsBehaviorTest {
     fun folderSessionsReuseTheirIdentityAfterReloadAndDeletionPreservesSiblings() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val storage = AgentStorage(app, dispatcher).also { it.prepare().assertSuccess() }
-        val ids = ProjectStore(app, storage, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
+        val ids = ProjectStore(app, storage, mockDispatchers(dispatcher))
         val manual = ids.ensureSessionIdForCwd("/projects/notes").assertSuccess()
         assertEquals(manual, ids.ensureSessionIdForCwd("/projects/notes").assertSuccess())
         val nested = ids.ensureSessionIdForCwd("/projects/notes/nested").assertSuccess()
         val sibling = ids.ensureSessionIdForCwd("/projects/notes-other").assertSuccess()
-        val restored = ProjectStore(app, storage, dispatcher)
+        val restored = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertEquals(manual, restored.ensureSessionIdForCwd("/projects/notes").assertSuccess())
         assertEquals(nested, restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         restored.removeFolderSessionIds("/projects/notes").assertSuccess()
-        val afterDeletion = ProjectStore(app, storage, dispatcher)
+        val afterDeletion = ProjectStore(app, storage, mockDispatchers(dispatcher))
         assertNull(afterDeletion.sessionIdForCwd("/projects/notes").assertSuccess())
         assertNull(afterDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         assertEquals(sibling, afterDeletion.sessionIdForCwd("/projects/notes-other").assertSuccess())
@@ -119,7 +120,7 @@ class ProjectCommandsBehaviorTest {
             assertEquals("notes", id)
             val stored = fixture.projects.state.value.projects.projects.single()
             assertEquals(stored.folder, id)
-            assertEquals(StoredProject(stored.name, stored.folder), ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher).load().assertSuccess().projects.single())
+            assertEquals(StoredProject(stored.name, stored.folder), ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, mockDispatchers(fixture.dispatcher)).load().assertSuccess().projects.single())
             assertEquals(null, fixture.projects.state.value.projects.selectedFolder)
             val marker = fixture.marker(stored)
             val listed = fixture.command("list").getValue("projects").jsonArray
@@ -221,14 +222,14 @@ class ProjectCommandsBehaviorTest {
             val retained = fixture.marker(notes)
             val calendarSession = fixture.projects.forDirectory("/projects/calendar/nested").assertSuccess().id
             val notesSession = fixture.projects.forDirectory("/projects/notes/nested").assertSuccess().id
-            val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher)
+            val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, mockDispatchers(fixture.dispatcher))
             assertEquals(calendarSession, beforeDeletion.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
             assertEquals(notesSession, beforeDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
             fixture.deleteCommand(calendar.folder).assertSuccess()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
             assertEquals(listOf(notes), fixture.projects.state.value.projects.projects)
-            val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher)
+            val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, mockDispatchers(fixture.dispatcher))
             assertNull(folders.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
             assertEquals(notesSession, folders.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         }
@@ -279,15 +280,15 @@ class ProjectCommandsBehaviorTest {
     ) {
         private val app = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(scheduler)
-        val storage = AgentStorage(app, dispatcher)
-        private val store = ProjectStore(app, storage, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
+        private val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
             coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
-        private val lock = ProjectLock()
-        private val registry = ProjectSessionRegistry(host, device, store, dispatcher, lock)
-        val projects = ProjectChats(store, lock, registry, dispatcher)
+        private val lock = ProjectLock(mockDispatchers())
+        private val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        val projects = ProjectChats(store, lock, registry, mockDispatchers(dispatcher))
         private val router: DeviceCommandRouter
         private val owner: String
         val cancelledDirectories = mutableListOf<String>()

@@ -1,14 +1,14 @@
 package com.zoffl.mybot.stateful.device
 
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
-import kotlinx.coroutines.CoroutineDispatcher
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,12 +17,17 @@ data class AdbAuthorizationTimeoutState(val disabled: Boolean = false)
 
 class AdbAuthorizationTimeout(
     private val setting: AdbAuthorizationTimeoutSetting,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
-    private val mutableState = MutableStateFlow(AdbAuthorizationTimeoutState())
-    val state: StateFlow<AdbAuthorizationTimeoutState> = mutableState.asStateFlow()
+    private val stateful: Stateful<AdbAuthorizationTimeoutState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = AdbAuthorizationTimeoutState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AdbAuthorizationTimeoutState> = stateful.state
     private var observing = false
 
     fun startObserving() {
@@ -32,7 +37,7 @@ class AdbAuthorizationTimeout(
             }
             if (!shouldStart) return@launch
             setting.observeDisabled().collect { disabled ->
-                gate.withLock { mutableState.update { AdbAuthorizationTimeoutState(disabled) } }
+                gate.withLock { stateful.update { AdbAuthorizationTimeoutState(disabled) } }
             }
         }
     }
@@ -40,7 +45,7 @@ class AdbAuthorizationTimeout(
     suspend fun refresh() {
         gate.withLock {
             val disabled = setting.isDisabled()
-            mutableState.update { AdbAuthorizationTimeoutState(disabled) }
+            stateful.update { AdbAuthorizationTimeoutState(disabled) }
         }
     }
 }

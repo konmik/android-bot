@@ -13,10 +13,10 @@ import android.provider.Settings
 import android.util.Log
 import androidx.core.net.toUri
 import com.zoffl.mybot.R
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -28,9 +28,9 @@ import kotlinx.coroutines.launch
 class AdbPairingService(
     private val pairing: AdbPairing,
     private val setup: AndroidAdbSetup,
-    mainDispatcher: MainDispatcher,
+    dispatchers: AppDispatchers,
 ) : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private var attempt: Job? = null
 
     override fun onCreate() {

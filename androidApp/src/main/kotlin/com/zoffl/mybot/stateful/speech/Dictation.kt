@@ -1,22 +1,20 @@
 package com.zoffl.mybot.stateful.speech
 
-import android.util.Log
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 data class DictationTranscript(val id: String, val text: String)
@@ -31,11 +29,16 @@ sealed interface DictationState {
 class Dictation(
     private val gateway: SpeechGateway,
     private val permissions: AppPermissions,
-    mainDispatcher: MainDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
-    private val mutableState = MutableStateFlow<DictationState>(DictationState.Idle())
-    val state: StateFlow<DictationState> = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private val stateful: Stateful<DictationState> = stateful(
+        scope = scope,
+        initial = DictationState.Idle(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<DictationState> = stateful.state
     @Volatile private var microphoneGranted = AppPermission.Microphone !in permissions.state.value.missing
 
     init {
@@ -51,36 +54,41 @@ class Dictation(
 
     private fun receive(event: SpeechEvent) {
         when (event) {
-            SpeechEvent.EndOfSpeech -> mutableState.update { current ->
-                if (current is DictationState.Listening) DictationState.Finishing(current.requestId, current.error) else current
+            SpeechEvent.EndOfSpeech -> stateful.update {
+                if (this is DictationState.Listening) DictationState.Finishing(requestId, error) else this
             }
-            is SpeechEvent.Transcript -> mutableState.update { current ->
-                val id = when (current) {
-                    is DictationState.Listening -> current.requestId
-                    is DictationState.Finishing -> current.requestId
-                    is DictationState.Idle -> return@update current
+            is SpeechEvent.Transcript -> stateful.update {
+                val id = when (this) {
+                    is DictationState.Listening -> requestId
+                    is DictationState.Finishing -> requestId
+                    is DictationState.Idle -> return@update this
                 }
-                DictationState.Idle(error = event.error ?: current.error, transcript = DictationTranscript(id, event.text))
+                DictationState.Idle(error = event.error ?: error, transcript = DictationTranscript(id, event.text))
             }
-            is SpeechEvent.Error -> mutableState.update { current ->
-                if (current is DictationState.Idle) current else DictationState.Idle(error = event.message)
+            is SpeechEvent.Error -> stateful.update {
+                if (this is DictationState.Idle) this else DictationState.Idle(error = event.message)
             }
         }
     }
 
     suspend fun toggle() {
-        when (val current = mutableState.value) {
+        when (val current = state.value) {
             is DictationState.Idle -> startListening()
             is DictationState.Listening -> {
-                val previous = mutableState.getAndUpdate { state ->
-                    if (state is DictationState.Listening && state.requestId == current.requestId) {
-                        DictationState.Finishing(state.requestId, state.error)
-                    } else state
+                var transitioned = false
+                stateful.update {
+                    if (this is DictationState.Listening && requestId == current.requestId) {
+                        transitioned = true
+                        DictationState.Finishing(requestId, error)
+                    } else {
+                        transitioned = false
+                        this
+                    }
                 }
-                if (previous !is DictationState.Listening || previous.requestId != current.requestId) return
+                if (!transitioned) return
                 gateway.stop().handleFailure { message ->
-                    mutableState.update { state ->
-                        if (state is DictationState.Finishing && state.requestId == current.requestId) DictationState.Idle(error = message) else state
+                    stateful.update {
+                        if (this is DictationState.Finishing && requestId == current.requestId) DictationState.Idle(error = message) else this
                     }
                 }
             }
@@ -90,44 +98,62 @@ class Dictation(
 
     private suspend fun startListening() {
         val available = gateway.isAvailable().getOrElse { message ->
-            mutableState.update { if (it is DictationState.Idle) it.copy(error = message) else it }
+            stateful.update { if (this is DictationState.Idle) copy(error = message) else this }
             return
         }
         if (!available) {
-            mutableState.update { if (it is DictationState.Idle) it.copy(error = "Offline dictation is not available on this device.") else it }
+            stateful.update { if (this is DictationState.Idle) copy(error = "Offline dictation is not available on this device.") else this }
             return
         }
         if (!microphoneGranted) {
-            mutableState.update { if (it is DictationState.Idle) it.copy(error = "Grant microphone access on the main screen to use dictation.") else it }
+            stateful.update { if (this is DictationState.Idle) copy(error = "Grant microphone access on the main screen to use dictation.") else this }
             return
         }
-        val requestId = UUID.randomUUID().toString()
-        val previous = mutableState.getAndUpdate { state ->
-            if (state is DictationState.Idle) DictationState.Listening(requestId) else state
+        val id = UUID.randomUUID().toString()
+        var started = false
+        stateful.update {
+            if (this is DictationState.Idle) {
+                started = true
+                DictationState.Listening(id)
+            } else {
+                started = false
+                this
+            }
         }
-        if (previous !is DictationState.Idle) return
+        if (!started) return
         gateway.start().handleFailure { message ->
-            mutableState.update { state ->
-                if (state is DictationState.Listening && state.requestId == requestId) DictationState.Idle(error = message) else state
+            stateful.update {
+                if (this is DictationState.Listening && requestId == id) DictationState.Idle(error = message) else this
             }
         }
     }
 
     fun cancel() {
-        val previous = mutableState.getAndUpdate { DictationState.Idle() }
-        if (previous !is DictationState.Idle) {
+        var wasActive = false
+        stateful.update {
+            wasActive = this !is DictationState.Idle
+            DictationState.Idle()
+        }
+        if (wasActive) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 gateway.cancel().handleFailure { message ->
-                    mutableState.update { if (it is DictationState.Idle) it.copy(error = message) else it }
+                    stateful.update { if (this is DictationState.Idle) copy(error = message) else this }
                 }
             }
         }
     }
 
     fun consumeTranscript(id: String): Boolean {
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is DictationState.Idle && current.transcript?.id == id) current.copy(transcript = null) else current
+        var consumed = false
+        stateful.update {
+            if (this is DictationState.Idle && transcript?.id == id) {
+                consumed = true
+                copy(transcript = null)
+            } else {
+                consumed = false
+                this
+            }
         }
-        return previous is DictationState.Idle && previous.transcript?.id == id
+        return consumed
     }
 }

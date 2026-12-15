@@ -1,5 +1,6 @@
 package com.zoffl.mybot.service
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -41,7 +42,7 @@ class SessionNotificationTrackerTest {
         val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val device = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val adb = MutableStateFlow(AdbSetupState(enabled = true))
-        val visibility = AppVisibility()
+        val visibility = AppVisibility(mockDispatchers())
         val tracker = tracker(projects, providers, device, adb, visibility)
 
         backgroundScope.launch { tracker.track() }
@@ -94,7 +95,7 @@ class SessionNotificationTrackerTest {
         val providers = MutableStateFlow<ProviderState>(Readiness.Loading)
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val adb = MutableStateFlow(AdbSetupState())
-        val visibility = AppVisibility().apply { setVisible(true) }
+        val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
         val tracker = tracker(projects, providers, device, adb, visibility)
 
         backgroundScope.launch { tracker.track() }
@@ -139,5 +140,6 @@ class SessionNotificationTrackerTest {
         deviceControl = mockk<AndroidDeviceControl> { every { state } returns device },
         adbSetup = mockk<AndroidAdbSetup> { every { state } returns adb },
         visibility = visibility,
+    mockDispatchers(),
     )
 }

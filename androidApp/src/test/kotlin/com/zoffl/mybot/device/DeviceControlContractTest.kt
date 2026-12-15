@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
@@ -468,7 +469,7 @@ class DeviceControlContractTest {
         private val inputLeases = mockk<AdbInputLeases>(relaxUnitFun = true) {
             every { begin(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, dispatcher)
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, mockDispatchers(dispatcher))
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

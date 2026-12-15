@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.gateway.chat.StoredChatImages
@@ -41,7 +42,7 @@ class ChatImageMalformedInputTest {
         val malformed = listOf(byteArrayOf(), byteArrayOf(1, 2, 3), signature,
             signature + chunk(-1, "IHDR"), signature + chunk(12, "IHDR"),
             signature + chunk(0, "IEND"), signature + chunk(0, "IDAT"))
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
         val source = File(app.cacheDir, "malformed-source")
         try {
             for (bytes in malformed) {
@@ -60,7 +61,7 @@ class ChatImageMalformedInputTest {
         val source = File(app.cacheDir, "removed-source")
         assertTrue(!source.exists())
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
         assertTrue(images.import("current", Uri.fromFile(source)).assertFailure().isNotBlank())
         assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
         assertTrue(File(app.filesDir, "linux/data/sessions/current/attachments").listFiles().isNullOrEmpty())
@@ -78,7 +79,7 @@ class ChatImageMalformedInputTest {
             }
         shadowOf(app.contentResolver).registerInputStream(uri, input)
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
-        val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val images = StoredChatImages(app, dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler)))
         assertEquals("Could not import the image.", images.import("current", uri).assertFailure())
         assertTrue(closed)
         assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())

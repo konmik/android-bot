@@ -8,11 +8,10 @@ import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface AppUiState {
@@ -29,9 +28,13 @@ class AppViewModel(
     permissions: AppPermissions,
     projects: ProjectChats,
 ) : ViewModel() {
-    val state: StateFlow<AppUiState> = readiness.state
-        .map(::appUiState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, appUiState(readiness.state.value))
+    private val stateful: Stateful<AppUiState> = stateful(
+        scope = viewModelScope,
+        initial = appUiState(readiness.state.value),
+        reduce = { appUiState(it) },
+        combined = readiness.state,
+    )
+    val state: StateFlow<AppUiState> = stateful.state
 
     init {
         permissions.initialize()

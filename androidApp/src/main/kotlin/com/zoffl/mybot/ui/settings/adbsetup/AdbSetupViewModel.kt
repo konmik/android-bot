@@ -17,10 +17,10 @@ import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 
 enum class AdbPairingPermission(val message: String) {
     Notifications("Allow notifications to enter the pairing code while Settings is open."),
@@ -89,13 +89,13 @@ class AdbSetupViewModel(
     private val permissions: AppPermissions,
     private val pairingLauncher: AdbPairingLauncher,
 ) : ViewModel() {
-    val state: StateFlow<AdbSetupUiState> = combine(
-        device.state, setup.state, pairing.state, timeout.state, permissions.state, ::adbSetupPresentation
-    ).stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        adbSetupPresentation(device.state.value, setup.state.value, pairing.state.value, timeout.state.value, permissions.state.value),
+    private val stateful: Stateful<AdbSetupUiState> = stateful(
+        scope = viewModelScope,
+        initial = adbSetupPresentation(device.state.value, setup.state.value, pairing.state.value, timeout.state.value, permissions.state.value),
+        reduce = { it },
+        combined = combine(device.state, setup.state, pairing.state, timeout.state, permissions.state, ::adbSetupPresentation),
     )
+    val state: StateFlow<AdbSetupUiState> = stateful.state
 
     init {
         timeout.startObserving()

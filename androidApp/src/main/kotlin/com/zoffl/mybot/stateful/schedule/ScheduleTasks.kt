@@ -6,18 +6,21 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskRun
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.stateful
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -46,14 +49,20 @@ private fun finishRun(task: ScheduledTask, run: TaskRun, status: String, now: In
 class ScheduleTasks(
     private val store: ScheduledTaskStore,
     private val alarms: AndroidScheduleAlarms,
+    dispatchers: AppDispatchers,
 ) {
     companion object {
         const val EXACT_ALARM_REQUIRED = "EXACT_ALARM_REQUIRED"
     }
 
     private val operations = Mutex()
-    private val mutableState = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
-    val state: StateFlow<ScheduleState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ScheduleState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = ScheduleState.Loading,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ScheduleState> = stateful.state
 
     suspend fun tasks(): Result<List<ScheduledTask>, String> = operations.withLock {
         ensureLoadedLocked().map { it.values.toList() }
@@ -97,7 +106,7 @@ class ScheduleTasks(
 
     suspend fun resume(): Result<Unit, String> = operations.withLock {
         val current = ensureLoadedLocked().getOrElse { return@withLock Result.Failure(it) }
-        val ready = mutableState.value as? ScheduleState.Ready
+        val ready = state.value as? ScheduleState.Ready
         if (ready == null || !ready.alarmsRestored) return@withLock restoreLocked(current)
         val allowed = alarms.canSchedule().getOrElse { return@withLock Result.Failure(it) }
         if (allowed) {
@@ -172,7 +181,7 @@ class ScheduleTasks(
     }
 
     private suspend fun restoreLocked(current: Map<String, ScheduledTask>): Result<Unit, String> {
-        mutableState.update { if (it is ScheduleState.Ready) it.copy(alarmsRestored = false) else it }
+        stateful.update { if (this is ScheduleState.Ready) copy(alarmsRestored = false) else this }
         val now = alarms.currentTime()
         val allowed = alarms.canSchedule().getOrElse { return Result.Failure(it) }
         val restored = current.toMutableMap()
@@ -206,14 +215,14 @@ class ScheduleTasks(
     }
 
     private suspend fun ensureLoadedLocked(): Result<Map<String, ScheduledTask>, String> {
-        when (val state = mutableState.value) {
-            is ScheduleState.Ready -> return Result.Success(state.tasks)
-            is ScheduleState.Failed -> return Result.Failure(state.error)
+        when (val current = state.value) {
+            is ScheduleState.Ready -> return Result.Success(current.tasks)
+            is ScheduleState.Failed -> return Result.Failure(current.error)
             ScheduleState.Loading -> Unit
         }
         return when (val loaded = store.load()) {
             is Result.Failure -> {
-                mutableState.update { ScheduleState.Failed(loaded.error) }
+                stateful.update { ScheduleState.Failed(loaded.error) }
                 Result.Failure(loaded.error)
             }
             is Result.Success -> {
@@ -231,11 +240,11 @@ class ScheduleTasks(
                 }
                 if (recovered != original) {
                     saveLocked(recovered, alarmsRestored = false).handleFailure { error ->
-                        mutableState.update { ScheduleState.Failed(error) }
+                        stateful.update { ScheduleState.Failed(error) }
                         return Result.Failure(error)
                     }
                 } else {
-                    mutableState.update { ScheduleState.Ready(tasks = recovered, alarmsRestored = false) }
+                    stateful.update { ScheduleState.Ready(tasks = recovered, alarmsRestored = false) }
                 }
                 Result.Success(recovered)
             }
@@ -248,10 +257,10 @@ class ScheduleTasks(
 
     private suspend fun saveLocked(
         next: Map<String, ScheduledTask>,
-        alarmsRestored: Boolean = (mutableState.value as? ScheduleState.Ready)?.alarmsRestored == true,
+        alarmsRestored: Boolean = (state.value as? ScheduleState.Ready)?.alarmsRestored == true,
     ): Result<Unit, String> {
         store.save(next.values.toList()).handleFailure { return Result.Failure(it) }
-        mutableState.update { ScheduleState.Ready(tasks = next, alarmsRestored = alarmsRestored) }
+        stateful.update { ScheduleState.Ready(tasks = next, alarmsRestored = alarmsRestored) }
         return Result.Success(Unit)
     }
 

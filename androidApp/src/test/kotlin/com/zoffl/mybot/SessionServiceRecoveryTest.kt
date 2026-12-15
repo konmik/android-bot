@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.chatMessageText
@@ -122,7 +123,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun changingAutoConnectRefreshesTheRestartPolicyBeforeTheIdleNotificationExpires() = runTest {
-        val visibility = AppVisibility().apply { setVisible(true) }
+        val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
         service(false, visibility = visibility) { controller, setup, _, _, _ ->
             val service = controller.get()
             val manager = service.getSystemService(NotificationManager::class.java)
@@ -201,7 +202,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun returningToTheAppHidesTheNotificationAndRestartsTheNextBackgroundTimeout() = runTest {
-        val visibility = AppVisibility()
+        val visibility = AppVisibility(mockDispatchers())
         service(true, visibility = visibility) { controller, _, _, _, _ ->
             val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
             advanceTimeBy(5.minutes)
@@ -239,7 +240,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun aBriefAppVisitRestartsTheBackgroundGrace() = runTest {
-        val visibility = AppVisibility()
+        val visibility = AppVisibility(mockDispatchers())
         service(true, visibility = visibility) { controller, _, _, _, _ ->
             val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
             advanceTimeBy(5.minutes)
@@ -264,7 +265,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun theIdleVisibleAppHidesItsNotificationWithoutAdb() = runTest {
-        val visibility = AppVisibility().apply { setVisible(true) }
+        val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
         service(false, visibility = visibility) { controller, _, _, _, _ ->
             val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
             advanceTimeBy(10.minutes)
@@ -284,7 +285,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun visibleAppKeepsTheNotificationHiddenDuringAnyWorkAndHidesItImmediatelyOnReturn() = runTest {
-        val visibility = AppVisibility().apply { setVisible(true) }
+        val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
         val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.Ready()))
         val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         service(true, visibility = visibility, projectState = projects, providerState = providers) { controller, _, device, _, _ ->
@@ -466,7 +467,7 @@ class SessionServiceRecoveryTest {
 
     @Test
     fun destroyingTheServiceCancelsNotificationTrackingAndItsIdleTimeout() = runTest {
-        val visibility = AppVisibility()
+        val visibility = AppVisibility(mockDispatchers())
         service(true, visibility = visibility) { controller, _, device, _, _ ->
             val service = controller.get()
             val notifications = shadowOf(service.getSystemService(NotificationManager::class.java))
@@ -508,7 +509,7 @@ class SessionServiceRecoveryTest {
             coEvery { start() } answers { enabled.value.enabled }
         }
         val app = RuntimeEnvironment.getApplication()
-        val receiver = DeviceControlRecoveryReceiver(setup, UnconfinedTestDispatcher(testScheduler))
+        val receiver = DeviceControlRecoveryReceiver(setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull(shadowOf(app).nextStartedService)
         enabled.value = AdbSetupState(enabled = true)
@@ -533,7 +534,7 @@ class SessionServiceRecoveryTest {
             every { packageName } returns "com.zoffl.mybot"
             every { startForegroundService(any()) } throws ForegroundServiceStartNotAllowedException("Blocked")
         }
-        val receiver = DeviceControlRecoveryReceiver(setup, UnconfinedTestDispatcher(testScheduler))
+        val receiver = DeviceControlRecoveryReceiver(setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         verify(exactly = 1) { context.startForegroundService(any()) }
     }
@@ -543,7 +544,7 @@ class SessionServiceRecoveryTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
         val workers = mutableMapOf<HostSessionKey, Channel<Result<JsonObject, String>>>()
         val owners = mutableMapOf<HostSessionKey, String>()
         val device = DeviceTestOwners(dispatcher).deviceControl
@@ -569,10 +570,10 @@ class SessionServiceRecoveryTest {
                 Result.Success(Unit)
             }
         }
-        val lock = ProjectLock()
-        val store = ProjectStore(app, storage, dispatcher)
-        val registry = ProjectSessionRegistry(host, device, store, dispatcher, lock)
-        val chats = ProjectChats(store, lock, registry, dispatcher)
+        val lock = ProjectLock(mockDispatchers())
+        val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        val chats = ProjectChats(store, lock, registry, mockDispatchers(dispatcher))
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
             every { state } returns providersState
@@ -585,7 +586,7 @@ class SessionServiceRecoveryTest {
             coEvery { start() } returns false
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
-        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, MainDispatcher(), dispatcher, AppVisibility()), Intent())
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
         var originalDestroyed = false
         var recreated: ServiceController<SessionService>? = null
         try {
@@ -602,7 +603,7 @@ class SessionServiceRecoveryTest {
             verify(exactly = 1) { host.release(retention) }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chatMessageText(chats.state.value.chat.data.messages.single()))
-            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, MainDispatcher(), dispatcher, AppVisibility()), Intent())
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
             recreated.create()
             runCurrent()
             chats.providerContext().assertSuccess()
@@ -619,7 +620,7 @@ class SessionServiceRecoveryTest {
 
     private suspend fun TestScope.service(
         enabled: Boolean,
-        visibility: AppVisibility = AppVisibility(),
+        visibility: AppVisibility = AppVisibility(mockDispatchers()),
         projectState: MutableStateFlow<ProjectChatsState> = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted())),
         providerState: MutableStateFlow<ProviderState> = MutableStateFlow<ProviderState>(Readiness.NotSetUp),
         action: suspend (ServiceController<SessionService>, MutableStateFlow<AdbSetupState>, MutableStateFlow<DeviceState>, AndroidDeviceControl, AndroidAdbSetup) -> Unit,
@@ -651,7 +652,7 @@ class SessionServiceRecoveryTest {
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
         val controller = ServiceController.of(
-            SessionService(projects, providers, credentials, device, setup, host, socketServer, MainDispatcher(), UnconfinedTestDispatcher(testScheduler), visibility),
+            SessionService(projects, providers, credentials, device, setup, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility),
             Intent(),
         )
         try {

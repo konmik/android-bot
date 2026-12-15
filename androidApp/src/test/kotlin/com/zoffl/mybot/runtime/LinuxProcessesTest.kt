@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -36,10 +37,10 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
         val groups = mockk<AndroidProcessGroups>()
-        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, mockDispatchers(dispatcher))
 
         val error = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
@@ -53,11 +54,11 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
         check(storage.deviceControlSocketFile().mkdirs())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
         val groups = mockk<AndroidProcessGroups>()
-        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, mockDispatchers(dispatcher))
 
         val error = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
@@ -71,7 +72,7 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app, dispatcher)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
         check(storage.deviceControlDirectory().mkdirs())
         check(storage.deviceControlSocketFile().createNewFile())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
@@ -85,7 +86,7 @@ class LinuxProcessesTest {
             coEvery { collect(expectedId, any()) } returns Result.Success(expectedOutput)
             coEvery { release(expectedId) } returns Result.Success(Unit)
         }
-        val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
+        val processes = LinuxProcesses(app, storage, installer, groups, mockDispatchers(dispatcher))
 
         val actualOutput = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertSuccess()
 

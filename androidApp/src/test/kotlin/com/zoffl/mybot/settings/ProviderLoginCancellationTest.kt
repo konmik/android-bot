@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -137,7 +138,7 @@ class ProviderLoginCancellationTest {
             context = { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
-            host = ProviderHostGateway(agentHost, dispatcher),
+            host = ProviderHostGateway(agentHost, mockDispatchers(dispatcher)),
         )
 
         fun respond(command: JsonObject) {

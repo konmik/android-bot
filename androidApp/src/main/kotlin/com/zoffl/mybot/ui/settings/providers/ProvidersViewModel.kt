@@ -11,11 +11,10 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class ConfiguredProviderRow(
@@ -85,9 +84,13 @@ private fun providersUiState(source: ProviderState): ProvidersUiState {
 }
 
 class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    val state: StateFlow<ProvidersUiState> = session.state
-        .map(::providersUiState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, providersUiState(session.state.value))
+    private val stateful: Stateful<ProvidersUiState> = stateful(
+        scope = viewModelScope,
+        initial = providersUiState(session.state.value),
+        reduce = { providersUiState(it) },
+        combined = session.state,
+    )
+    val state: StateFlow<ProvidersUiState> = stateful.state
 
     init {
         viewModelScope.launch { session.load().handleFailure { } }

@@ -1,16 +1,15 @@
 package com.zoffl.mybot.stateful.device
 
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,13 +48,18 @@ data class AdbInputMethodState(
 
 class AdbInputSession(
     private val leases: AdbInputLeases,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val sequence = AtomicLong(0L)
-    private val mutableState = MutableStateFlow(AdbInputMethodState())
-    val state: StateFlow<AdbInputMethodState> = mutableState.asStateFlow()
+    private val stateful: Stateful<AdbInputMethodState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = AdbInputMethodState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AdbInputMethodState> = stateful.state
 
     @Volatile private var latestLeases: AdbInputLeasesState = leases.state.value
     private val replyLock = Any()
@@ -71,28 +75,35 @@ class AdbInputSession(
                 val cancelled = synchronized(replyLock) {
                     if (pendingReply != null && !isInputLeaseValid(snapshot, pendingOwner, pendingToken)) pendingReply else null
                 }
-                cancelled?.trySend(AdbInputReply.Failed("cancelled", mutableState.value.generation))
+                cancelled?.trySend(AdbInputReply.Failed("cancelled", state.value.generation))
             }
         }
     }
 
     fun setAttached(attached: Boolean) {
-        mutableState.update { it.copy(editorAttached = attached) }
+        stateful.update { copy(editorAttached = attached) }
         if (!attached) {
             val channel = synchronized(replyLock) { pendingReply }
-            channel?.trySend(AdbInputReply.Failed("stale_input", mutableState.value.generation))
+            channel?.trySend(AdbInputReply.Failed("stale_input", state.value.generation))
         }
     }
 
-    fun advanceGeneration(): Long = mutableState.updateAndGet { it.copy(generation = it.generation + 1) }.generation
+    fun advanceGeneration(): Long {
+        var next = 0L
+        stateful.update {
+            next = generation + 1
+            copy(generation = next)
+        }
+        return next
+    }
 
     fun requestRecovery(previous: String) {
         val id = sequence.incrementAndGet()
-        mutableState.update { it.copy(recovery = PendingKeyboardRecovery(id, previous)) }
+        stateful.update { copy(recovery = PendingKeyboardRecovery(id, previous)) }
     }
 
     fun clearRecovery(id: Long) {
-        mutableState.update { if (it.recovery?.id == id) it.copy(recovery = null) else it }
+        stateful.update { if (recovery?.id == id) copy(recovery = null) else this }
     }
 
     fun completeRequest(id: Long, reply: AdbInputReply) {
@@ -101,7 +112,7 @@ class AdbInputSession(
     }
 
     suspend fun execute(owner: String, token: String, command: AdbInputCommand): AdbInputReply = operations.withLock {
-        val current = mutableState.value
+        val current = state.value
         if (!isInputLeaseValid(latestLeases, owner, token)) return@withLock AdbInputReply.Failed("cancelled", current.generation)
         if (!current.editorAttached) {
             return@withLock AdbInputReply.Failed(if (command is AdbInputCommand.Session) "input_pending" else "stale_input", current.generation)
@@ -114,9 +125,9 @@ class AdbInputSession(
             pendingToken = token
             pendingReply = channel
         }
-        mutableState.update { it.copy(activeRequest = PendingInputRequest(id, command)) }
+        stateful.update { copy(activeRequest = PendingInputRequest(id, command)) }
         try {
-            if (!isInputLeaseValid(latestLeases, owner, token)) return@withLock AdbInputReply.Failed("cancelled", mutableState.value.generation)
+            if (!isInputLeaseValid(latestLeases, owner, token)) return@withLock AdbInputReply.Failed("cancelled", state.value.generation)
             channel.receive()
         } finally {
             synchronized(replyLock) {
@@ -127,7 +138,7 @@ class AdbInputSession(
                     pendingReply = null
                 }
             }
-            mutableState.update { if (it.activeRequest?.id == id) it.copy(activeRequest = null) else it }
+            stateful.update { if (activeRequest?.id == id) copy(activeRequest = null) else this }
         }
     }
 }

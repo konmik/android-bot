@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.handleFailure
@@ -23,20 +23,20 @@ sealed interface SpeechEvent {
     data class Error(val message: String) : SpeechEvent
 }
 
-class SpeechGateway(context: Context, private val mainDispatcher: MainDispatcher) {
+class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     private val applicationContext = context.applicationContext
     private var activeId = 0L
     private var recognizer: SpeechRecognizer? = null
     private val eventStream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: Flow<SpeechEvent> = eventStream.asSharedFlow()
 
-    suspend fun isAvailable(): Result<Boolean, String> = withContext(mainDispatcher) {
+    suspend fun isAvailable(): Result<Boolean, String> = withContext(dispatchers.mainImmediate) {
         captureResult("Could not check offline dictation availability.") {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
         }
     }
 
-    suspend fun start(): Result<Unit, String> = withContext(mainDispatcher) {
+    suspend fun start(): Result<Unit, String> = withContext(dispatchers.mainImmediate) {
         cancelOnMain().handleFailure { }
         val requestId = ++activeId
         val result = captureResult("Could not start offline dictation.") {
@@ -56,7 +56,7 @@ class SpeechGateway(context: Context, private val mainDispatcher: MainDispatcher
         result
     }
 
-    suspend fun stop(): Result<Unit, String> = withContext(mainDispatcher) {
+    suspend fun stop(): Result<Unit, String> = withContext(dispatchers.mainImmediate) {
         val current = recognizer ?: return@withContext Result.Success(Unit)
         val result = captureResult("Could not finish dictation.") { current.stopListening() }
         if (result is Result.Failure) {
@@ -66,7 +66,7 @@ class SpeechGateway(context: Context, private val mainDispatcher: MainDispatcher
         result
     }
 
-    suspend fun cancel(): Result<Unit, String> = withContext(mainDispatcher) { cancelOnMain() }
+    suspend fun cancel(): Result<Unit, String> = withContext(dispatchers.mainImmediate) { cancelOnMain() }
 
     private fun cancelOnMain(): Result<Unit, String> {
         activeId++

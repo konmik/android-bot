@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Context
 import com.zoffl.mybot.gateway.projects.ProjectStore
@@ -123,9 +124,9 @@ class ProjectRepositoryTest {
     ) {
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val context = mockk<Context> { every { filesDir } returns root }
-        private val storage = AgentStorage(context, dispatcher)
+        private val storage = AgentStorage(context, mockDispatchers(dispatcher))
         val store: ProjectStore = if (realFolderSessions) {
-            spyk(ProjectStore(context, storage, dispatcher)) {
+            spyk(ProjectStore(context, storage, mockDispatchers(dispatcher))) {
                 coEvery { load() } returns loaded
                 coEvery { ensureOpenChatSessionId() } returns Result.Success("workspace-session")
                 coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
@@ -137,8 +138,8 @@ class ProjectRepositoryTest {
                 coEvery { ensureSessionIdForCwd("/workspace") } returns Result.Success("workspace-session")
             }
         }
-        private val lock = ProjectLock()
-        private val registry = ProjectSessionRegistry(mockk(), mockk(), store, dispatcher, lock)
-        val projects = ProjectChats(store, lock, registry, dispatcher)
+        private val lock = ProjectLock(mockDispatchers())
+        private val registry = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock)
+        val projects = ProjectChats(store, lock, registry, mockDispatchers(dispatcher))
     }
 }

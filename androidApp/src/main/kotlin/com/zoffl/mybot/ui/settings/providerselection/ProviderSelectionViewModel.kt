@@ -7,15 +7,15 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 sealed interface ProviderSelectionUiState {
@@ -25,8 +25,13 @@ sealed interface ProviderSelectionUiState {
 }
 
 class ProviderSelectionViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val mutableState = MutableStateFlow<ProviderSelectionUiState>(ProviderSelectionUiState.Loading)
-    val state: StateFlow<ProviderSelectionUiState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProviderSelectionUiState> = stateful(
+        scope = viewModelScope,
+        initial = ProviderSelectionUiState.Loading,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProviderSelectionUiState> = stateful.state
     private val generation = AtomicLong(0L)
     @Volatile private var activeSearch: String = ""
 
@@ -44,11 +49,11 @@ class ProviderSelectionViewModel(private val session: ProviderModelsClient) : Vi
         }.flatMap { it }
         currentCoroutineContext().ensureActive()
         if (generation.get() != stamp) return
-        mutableState.update { current ->
+        stateful.update {
             when (result) {
                 is Result.Success -> ProviderSelectionUiState.Loaded(matchingProviders(result.value))
-                is Result.Failure -> when (current) {
-                    is ProviderSelectionUiState.Loaded -> current.copy(error = result.error)
+                is Result.Failure -> when (this) {
+                    is ProviderSelectionUiState.Loaded -> copy(error = result.error)
                     ProviderSelectionUiState.Loading, is ProviderSelectionUiState.Failed -> ProviderSelectionUiState.Failed(result.error)
                 }
             }

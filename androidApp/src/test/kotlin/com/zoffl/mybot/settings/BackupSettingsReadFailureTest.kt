@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.gateway.settings.BackupConnection
@@ -44,7 +45,7 @@ class BackupSettingsReadFailureTest {
         val bytes = file.readBytes()
         mockkConstructor(AtomicFile::class)
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
-        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
+        val settings = BackupSettings(BackupSettingsStore(app(), mockDispatchers(StandardTestDispatcher(testScheduler))), mockDispatchers())
         assertEquals("Could not load the backup settings.", settings.load().assertFailure())
         assertEquals(BackupSettingsState.Failed(error = "Could not load the backup settings."), settings.state.value)
         assertEquals(bytes.toList(), file.readBytes().toList())
@@ -58,7 +59,7 @@ class BackupSettingsReadFailureTest {
     fun aLaterReadFailureKeepsThePreviouslyPublishedConnection() = runTest {
         val file = savedFile()
         mockkConstructor(AtomicFile::class)
-        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
+        val settings = BackupSettings(BackupSettingsStore(app(), mockDispatchers(StandardTestDispatcher(testScheduler))), mockDispatchers())
         val loaded = settings.load().assertSuccess()
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
         val error = settings.load().assertFailure()
@@ -74,7 +75,7 @@ class BackupSettingsReadFailureTest {
         val cancelled = CancellationException("Owner closed")
         mockkConstructor(AtomicFile::class)
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws cancelled
-        val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
+        val settings = BackupSettings(BackupSettingsStore(app(), mockDispatchers(StandardTestDispatcher(testScheduler))), mockDispatchers())
         try {
             settings.load().assertSuccess()
             fail("A cancelled read must remain cancelled")

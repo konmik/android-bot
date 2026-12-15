@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
@@ -42,7 +43,7 @@ class DirectSearchRuntimeTest {
             every { assets } returns original.assets
             every { applicationInfo } returns original.applicationInfo
         }
-        val storage = AgentStorage(app, Dispatchers.IO)
+        val storage = AgentStorage(app, mockDispatchers(Dispatchers.IO))
         val device = testDeviceControl()
         try {
             storage.prepare().assertSuccess()
@@ -67,17 +68,17 @@ class DirectSearchRuntimeTest {
                   ]}});
                 };
             """.trimIndent())
-            val catalogue = SearchEngineCatalogue(app, Dispatchers.IO)
+            val catalogue = SearchEngineCatalogue(app, mockDispatchers(Dispatchers.IO))
             val providers = catalogue.load().assertSuccess()
             assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
             assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
-            val settings = StoredWebSearch(SearchSettingsStore(app, Dispatchers.IO), catalogue)
+            val settings = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(Dispatchers.IO)), catalogue, mockDispatchers())
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
+            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk()), mockDispatchers(Dispatchers.IO))
             socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
-                AgentInstaller(app, storage, Dispatchers.IO), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+                AgentInstaller(app, storage, mockDispatchers(Dispatchers.IO)), AndroidProcessGroups(mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"

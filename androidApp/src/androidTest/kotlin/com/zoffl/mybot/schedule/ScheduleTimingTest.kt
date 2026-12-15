@@ -1,6 +1,6 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -56,7 +56,7 @@ class ScheduleTimingTest {
             }
         }
         var executions = 0
-        private val store = ScheduledTaskStore(app, Dispatchers.IO)
+        private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
         private val session = mockk<ProjectSession> {
             coEvery { runScheduledTurn("Check calendar") } coAnswers {
                 executions++
@@ -66,8 +66,8 @@ class ScheduleTimingTest {
         private val projects = mockk<ProjectChats> {
             coEvery { sessionForScheduled("/workspace") } returns Result.Success(session)
         }
-        val schedules = ScheduleTasks(store, alarms)
-        private val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO)
+        val schedules = ScheduleTasks(store, alarms, mockDispatchers())
+        private val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
 
         suspend fun add(cron: Boolean = false): Armed {
             val next = if (cron) now.plusSeconds(60) else now.plusSeconds(5)

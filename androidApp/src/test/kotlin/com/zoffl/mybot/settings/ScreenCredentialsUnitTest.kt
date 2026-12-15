@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -99,12 +100,12 @@ class ScreenCredentialsUnitTest {
         }
         var screenUnlocked = false
         val screen = mockk<ScreenStatus> { coEvery { unlocked() } coAnswers { Result.Success(screenUnlocked) } }
-        val credentials = ScreenCredentials(store, hiddenApps, screen)
+        val credentials = ScreenCredentials(store, hiddenApps, screen, mockDispatchers())
 
         fun deviceControl(dispatcher: CoroutineDispatcher): AndroidDeviceControl {
             val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
             val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), mockk(), credentials, dispatcher)
+            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), mockk(), credentials, mockDispatchers(dispatcher))
         }
     }
 

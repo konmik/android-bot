@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.settings
 
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
@@ -13,7 +14,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -237,10 +237,10 @@ private fun decodeAuthProgress(wire: WireHostFrame): Result<DecodedHostEvent?, S
 }
 
 @OptIn(ExperimentalUuidApi::class)
-class ProviderHostGateway(private val host: AgentHostGateway, ioDispatcher: CoroutineDispatcher) {
+class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDispatchers) {
     private class ActiveSession(val key: HostSessionKey, val reader: Job)
 
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val requests = Mutex()
     private val lock = Any()
     private val eventStream = MutableSharedFlow<ProviderHostEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)

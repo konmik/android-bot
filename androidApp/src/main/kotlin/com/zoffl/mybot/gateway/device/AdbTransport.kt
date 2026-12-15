@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.os.Build
 import com.zoffl.mybot.gateway.settings.CredentialKind
@@ -25,7 +26,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -76,9 +76,9 @@ sealed interface AdbTransportEvent {
 class AdbTransport(
     private val context: Context,
     private val identityStore: AdbIdentityStore,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val lock = ReentrantLock()
     private val adbLock = Mutex()
     private val mutableEvents = MutableSharedFlow<AdbTransportEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -101,7 +101,7 @@ class AdbTransport(
     suspend fun restartHelper(): Result<Unit, String> =
         if (current is AdbTransportStatus.Connected) Result.Success(Unit) else startHelper(null, false)
 
-    suspend fun disconnect(expectedGeneration: Long? = null): Boolean = withContext(ioDispatcher) {
+    suspend fun disconnect(expectedGeneration: Long? = null): Boolean = withContext(dispatchers.io) {
         closeSession(expectedGeneration, unsolicited = false)
     }
 
@@ -180,7 +180,7 @@ class AdbTransport(
             }
         }
 
-    private suspend fun startHelper(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> = withContext(ioDispatcher) {
+    private suspend fun startHelper(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> = withContext(dispatchers.io) {
         if (port == null && !adbLock.withLock { adbManager?.isConnected == true }) {
             return@withContext Result.Failure("Android debugging disconnected.")
         }
@@ -260,9 +260,9 @@ class AdbTransport(
         val socket = runInterruptible { listener.accept() }
         connecting.own(socket)
         socket.soTimeout = 10_000
-        authenticateHelper(socket, secret, ioDispatcher).getOrElse { return Result.Failure(it) }
+        authenticateHelper(socket, secret, dispatchers.io).getOrElse { return Result.Failure(it) }
         val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
-        val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
+        val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
             .getOrElse { return Result.Failure(it.message) }
             ?: return Result.Failure("The Android debugging helper stopped.")
         val event = Json.parseToJsonElement(ready).jsonObject
@@ -311,7 +311,7 @@ class AdbTransport(
     }
 
     private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> =
-        withContext(ioDispatcher) {
+        withContext(dispatchers.io) {
             val id = UUID.randomUUID().toString()
             val encoded = buildJsonObject {
                 put("id", id); put("owner", owner); put("operation", operation); put("args", args)
@@ -385,7 +385,7 @@ class AdbTransport(
     private suspend fun read(active: Session) {
         try {
             while (true) {
-                val line = readBoundedLine(active.reader, 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), ioDispatcher)
+                val line = readBoundedLine(active.reader, 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
                     .getOrElse { continue } ?: break
                 val value = try { Json.parseToJsonElement(line) as? JsonObject } catch (_: SerializationException) { null } ?: continue
                 lock.withLock {

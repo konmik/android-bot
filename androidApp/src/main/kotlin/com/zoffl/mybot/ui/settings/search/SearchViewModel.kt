@@ -5,11 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 data class SearchEngineRow(val id: String, val name: String, val description: String)
@@ -39,8 +39,13 @@ private fun searchRows(settings: SearchSettings, defaultEngine: String?) = Searc
 }, defaultEngine)
 
 class SearchViewModel(private val settings: StoredWebSearch) : ViewModel() {
-    val state = settings.state.map(::searchScreenState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, searchScreenState(settings.state.value))
+    private val stateful: Stateful<SearchScreenState> = stateful(
+        scope = viewModelScope,
+        initial = searchScreenState(settings.state.value),
+        reduce = { searchScreenState(it) },
+        combined = settings.state,
+    )
+    val state: StateFlow<SearchScreenState> = stateful.state
 
     init {
         viewModelScope.launch { settings.load().handleFailure { } }

@@ -10,16 +10,18 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.gateway.device.encodeDeviceResponse
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -28,9 +30,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -41,37 +42,42 @@ import kotlinx.coroutines.withTimeout
 class DeviceSocketServer(
     private val storage: AgentStorage,
     private val router: DeviceCommandRouter,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    private var scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private var scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
     private val clients = AtomicInteger()
-    private val mutableState = MutableStateFlow<Result<Unit, String>>(Result.Failure("Device control has not started."))
-    val state: StateFlow<Result<Unit, String>> = mutableState.asStateFlow()
+    private val stateful: Stateful<Result<Unit, String>> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = Result.Failure("Device control has not started."),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<Result<Unit, String>> = stateful.state
 
-    fun status(): Result<Unit, String> = mutableState.value
+    fun status(): Result<Unit, String> = state.value
 
-    suspend fun start(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun start(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val result = bindLocked()
-            mutableState.value = result
+            stateful.update { result }
             result
         }
     }
 
-    suspend fun close() = withContext(ioDispatcher) {
+    suspend fun close() = withContext(dispatchers.io) {
         gate.withLock {
             val server = listener
             val socket = boundSocket
             listener = null
             boundSocket = null
             scope.cancel()
-            scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+            scope = CoroutineScope(SupervisorJob() + dispatchers.io)
             server?.let { captureResult("Could not close server socket.") { it.close() }.handleFailure { Log.w("DeviceSocketServer", it) } }
             socket?.let { captureResult("Could not close bound socket.") { it.close() }.handleFailure { Log.w("DeviceSocketServer", it) } }
-            mutableState.value = Result.Failure("Device control stopped.")
+            stateful.update { Result.Failure("Device control stopped.") }
         }
     }
 
@@ -117,7 +123,7 @@ class DeviceSocketServer(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (listener === server) mutableState.value = Result.Failure(error.message ?: "Device control socket stopped.")
+                if (listener === server) stateful.update { Result.Failure(error.message ?: "Device control socket stopped.") }
                 return
             }
             if (clients.incrementAndGet() > 32) {
@@ -161,7 +167,7 @@ class DeviceSocketServer(
                     Result.Failure(DeviceError("failed", error.message ?: "The device command failed."))
                 }
             }
-            val disconnected = launch(ioDispatcher) {
+            val disconnected = launch(dispatchers.io) {
                 try { socket.inputStream.read() } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { }
                 peerDisconnected = true
                 operation.cancel()

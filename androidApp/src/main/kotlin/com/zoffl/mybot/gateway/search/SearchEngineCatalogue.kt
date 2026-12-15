@@ -1,10 +1,10 @@
 package com.zoffl.mybot.gateway.search
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -28,9 +28,9 @@ private enum class BundledSearchEngine(id: String, displayName: String, hasApiKe
 
 class SearchEngineCatalogue(
     private val context: Context,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    suspend fun load(): Result<List<SearchEngine>, String> = withContext(ioDispatcher) {
+    suspend fun load(): Result<List<SearchEngine>, String> = withContext(dispatchers.io) {
         captureResult("Could not load search engines.") {
             context.assets.open("search-providers.json").bufferedReader().use { reader ->
                 appJson.decodeFromString<List<BundledSearchEngine>>(reader.readText()).map(BundledSearchEngine::engine)

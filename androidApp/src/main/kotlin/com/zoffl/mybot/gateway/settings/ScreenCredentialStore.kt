@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.settings
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -19,7 +20,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -41,7 +41,7 @@ sealed interface ReserveCredentialFailure {
 
 class ScreenCredentialStore(
     private val context: Context,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     private class StoredRecord(val kind: CredentialKind, val secret: CharArray, val attempt: ScreenCredentialAttempt) {
         fun clear() { secret.fill('\u0000') }
@@ -52,14 +52,14 @@ class ScreenCredentialStore(
     private val alias = "${context.packageName}.screen-credential"
     private var version = 0L
 
-    suspend fun readStatus(): Result<StoredCredentialStatus?, String> = withContext(ioDispatcher) {
+    suspend fun readStatus(): Result<StoredCredentialStatus?, String> = withContext(dispatchers.io) {
         gate.withLock {
             val record = readLocked().getOrElse { return@withLock Result.Failure(it) } ?: return@withLock Result.Success(null)
             try { Result.Success(StoredCredentialStatus(record.kind, record.attempt)) } finally { record.clear() }
         }
     }
 
-    suspend fun save(kind: CredentialKind, secret: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun save(kind: CredentialKind, secret: String): Result<Unit, String> = withContext(dispatchers.io) {
         val chars = secret.toCharArray()
         try {
             validateChars(kind, chars).handleFailure { return@withContext Result.Failure(it) }
@@ -73,7 +73,7 @@ class ScreenCredentialStore(
         }
     }
 
-    suspend fun delete(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun delete(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val removed = captureResult("Could not remove the screen credential.") { file.delete(); !file.baseFile.exists() }
             if (removed is Result.Success && removed.value) { version++; Result.Success(Unit) }
@@ -81,7 +81,7 @@ class ScreenCredentialStore(
         }
     }
 
-    suspend fun requireArmed(): Result<CredentialKind, ReserveCredentialFailure> = withContext(ioDispatcher) {
+    suspend fun requireArmed(): Result<CredentialKind, ReserveCredentialFailure> = withContext(dispatchers.io) {
         gate.withLock {
             val record = readLocked().getOrElse { return@withLock Result.Failure(ReserveCredentialFailure.Damaged) }
                 ?: return@withLock Result.Failure(ReserveCredentialFailure.Missing)
@@ -92,7 +92,7 @@ class ScreenCredentialStore(
         }
     }
 
-    suspend fun reserve(): Result<ReservedScreenCredential, ReserveCredentialFailure> = withContext(ioDispatcher) {
+    suspend fun reserve(): Result<ReservedScreenCredential, ReserveCredentialFailure> = withContext(dispatchers.io) {
         gate.withLock {
             val record = readLocked().getOrElse { return@withLock Result.Failure(ReserveCredentialFailure.Damaged) }
                 ?: return@withLock Result.Failure(ReserveCredentialFailure.Missing)
@@ -106,7 +106,7 @@ class ScreenCredentialStore(
         }
     }
 
-    suspend fun confirm(reserved: ReservedScreenCredential): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun confirm(reserved: ReservedScreenCredential): Result<Unit, String> = withContext(dispatchers.io) {
         val chars = reserved.secret.toCharArray()
         try {
             gate.withLock {

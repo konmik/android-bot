@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -19,8 +20,8 @@ class HiddenLaunchFailureContractTest {
         for (policy in DisplayPolicy.entries) {
             val owner = "owner"
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val transport = AdbTransport(mockk(), mockk(), dispatcher)
-            val apps = HiddenApps(transport, dispatcher)
+            val transport = AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher))
+            val apps = HiddenApps(transport, mockDispatchers(dispatcher))
             val failure = apps.launch(owner, policy, IntentLaunchSpec()).assertFailure()
             assertEquals("adb_disconnected", failure.code)
             assertEquals(failure, apps.checkAvailable(owner, policy).assertFailure())
@@ -37,8 +38,8 @@ class HiddenLaunchFailureContractTest {
         for (policy in DisplayPolicy.entries) {
             val owner = "owner"
             val dispatcher = StandardTestDispatcher(testScheduler)
-            val transport = AdbTransport(mockk(), mockk(), dispatcher)
-            val apps = HiddenApps(transport, dispatcher)
+            val transport = AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher))
+            val apps = HiddenApps(transport, mockDispatchers(dispatcher))
             val failure = apps.launch(owner, policy, IntentLaunchSpec()).assertFailure()
             assertEquals("adb_disconnected", apps.launchVisible(owner, policy, IntentLaunchSpec()).assertFailure().code)
             assertEquals(failure, apps.checkAvailable(owner, policy).assertFailure())

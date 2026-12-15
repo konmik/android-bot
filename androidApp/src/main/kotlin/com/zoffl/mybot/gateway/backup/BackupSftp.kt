@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.backup
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.jcraft.jsch.ChannelSftp
@@ -17,7 +18,6 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,12 +25,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class BackupSftp(app: Application, private val dispatcher: CoroutineDispatcher) {
+class BackupSftp(app: Application, private val dispatchers: AppDispatchers) {
     private val cache = app.cacheDir
     private val knownHosts = AtomicFile(File(app.noBackupFilesDir, "backup-known-hosts"))
     private val uploads = Mutex()
 
-    suspend fun upload(connection: BackupConnection, artifact: BackupArtifact): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun upload(connection: BackupConnection, artifact: BackupArtifact): Result<Unit, String> = withContext(dispatchers.io) {
         connection.validationError()?.let { return@withContext Result.Failure(it) }
         val name = artifact.name
         val archive = File(cache, name)

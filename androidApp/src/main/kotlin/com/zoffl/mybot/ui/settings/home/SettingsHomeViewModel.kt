@@ -14,11 +14,11 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface BackupRowState {
@@ -82,12 +82,13 @@ class SettingsHomeViewModel(
     private val settings: BackupSettings,
     private val backup: ProjectBackup,
 ) : ViewModel() {
-    val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device.state, settings.state, backup.state, ::settingsHomeState)
-        .stateIn(
-            viewModelScope,
-            SharingStarted.Eagerly,
-            settingsHomeState(providers.state.value, device.state.value, settings.state.value, backup.state.value),
-        )
+    private val stateful: Stateful<SettingsHomeUiState> = stateful(
+        scope = viewModelScope,
+        initial = settingsHomeState(providers.state.value, device.state.value, settings.state.value, backup.state.value),
+        reduce = { it },
+        combined = combine(providers.state, device.state, settings.state, backup.state, ::settingsHomeState),
+    )
+    val state: StateFlow<SettingsHomeUiState> = stateful.state
 
     init {
         if (settings.state.value is BackupSettingsState.Unloaded) {

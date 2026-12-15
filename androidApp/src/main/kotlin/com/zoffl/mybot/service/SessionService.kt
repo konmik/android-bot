@@ -14,7 +14,6 @@ import android.util.Log
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.R
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.service.device.DeviceSocketServer
@@ -24,10 +23,10 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -48,21 +47,21 @@ class SessionService(
     private val adbSetup: AndroidAdbSetup,
     private val host: AgentHostGateway,
     private val socketServer: DeviceSocketServer,
-    private val mainDispatcher: MainDispatcher,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
     private val visibility: AppVisibility,
 ) : Service() {
     companion object {
         const val RECOVER_DEVICE_CONTROL = "com.zoffl.mybot.RECOVER_DEVICE_CONTROL"
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val notificationTracker = SessionNotificationTracker(
         session,
         providerSessions,
         deviceControl,
         adbSetup,
         visibility,
+        dispatchers,
     )
     private val collectors = mutableListOf<Job>()
     private var foreground = false
@@ -74,9 +73,9 @@ class SessionService(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
         if (adbSetup.state.value.enabled) showForeground(R.string.device_control_connecting, false)
-        scope.launch(ioDispatcher) { socketServer.start().handleFailure { Log.w("SessionService", it) } }
-        scope.launch(ioDispatcher) { adbSetup.start() }
-        runtime = scope.launch(ioDispatcher) {
+        scope.launch(dispatchers.io) { socketServer.start().handleFailure { Log.w("SessionService", it) } }
+        scope.launch(dispatchers.io) { adbSetup.start() }
+        runtime = scope.launch(dispatchers.io) {
             val retention: HostRetentionId = host.retain().getOrElse {
                 Log.w("SessionService", it)
                 return@launch

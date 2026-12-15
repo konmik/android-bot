@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.content.Context
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
@@ -26,7 +27,7 @@ class AgentStorageIoFailureTest {
 
     @Test
     fun aRelativeWorkspaceIsCreatedUnderProjectsAndCanBeRetried() = runTest {
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val workspace = File(storage.projectsDirectory(), "notes")
         val sessionId = UUID.randomUUID().toString()
         check(storage.projectsDirectory().mkdirs())
@@ -44,7 +45,7 @@ class AgentStorageIoFailureTest {
     fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() = runTest {
         val lock = File(temporary.root, "linux/installation.lock").apply { mkdirs() }
         val marker = File(lock, "keep.txt").apply { writeText("keep this directory") }
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
         storage.prepare().assertFailure()
         assertEquals("keep this directory", marker.readText())
         assertTrue(marker.delete())
@@ -54,7 +55,7 @@ class AgentStorageIoFailureTest {
 
     @Test
     fun failedNativeIoReleasesTheInstallationLockForTheNextAttempt() = runTest {
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val blocker = storage.projectsDirectory().apply { parentFile!!.mkdirs(); writeText("blocker") }
         storage.prepare().assertFailure()
         assertTrue(blocker.delete())
@@ -63,7 +64,7 @@ class AgentStorageIoFailureTest {
 
     @Test
     fun cancellationRemainsCancellationAndReleasesTheInstallationLock() = runTest {
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val cancelled = CancellationException("installation cancelled")
         val thrown = runCatching {
             val job = Job().apply { cancel(cancelled) }

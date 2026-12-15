@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -43,7 +44,7 @@ class ConversationSessionFactoryTest {
             }
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
-        val registry = ProjectSessionRegistry(host, device, store, dispatcher, ProjectLock())
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), ProjectLock(mockDispatchers()))
         val workspace = SessionLocation(UUID.randomUUID().toString(), "/workspace", ConversationOrigin.OpenChat)
         val locations = listOf(workspace) + listOf("/projects/calendar", "/other").map { cwd ->
             SessionLocation(UUID.randomUUID().toString(), cwd, ConversationOrigin.Bot)

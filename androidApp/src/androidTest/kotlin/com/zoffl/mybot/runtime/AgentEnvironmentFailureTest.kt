@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.result.assertSuccess
@@ -44,10 +45,10 @@ class AgentEnvironmentFailureTest {
                 val blocker = File(directory, path)
                 blocker.parentFile!!.mkdirs()
                 blocker.writeText("keep")
-                AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO).prepare().assertFailure()
+                AgentStorage(mockk<Context> { every { filesDir } returns directory }, mockDispatchers(Dispatchers.IO)).prepare().assertFailure()
                 assertEquals("keep", blocker.readText())
                 blocker.delete()
-                AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO).prepare().assertSuccess()
+                AgentStorage(mockk<Context> { every { filesDir } returns directory }, mockDispatchers(Dispatchers.IO)).prepare().assertSuccess()
             } finally {
                 directory.deleteRecursively()
             }
@@ -73,7 +74,7 @@ class AgentEnvironmentFailureTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); rejected }
         }
         try {
-            ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO).ensureOpenChatSessionId().assertFailure()
+            ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureOpenChatSessionId().assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()

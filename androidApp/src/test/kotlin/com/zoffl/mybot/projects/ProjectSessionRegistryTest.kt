@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.backup.BackupArchive
@@ -52,7 +53,7 @@ import org.robolectric.annotation.Config
 class ProjectSessionRegistryTest {
     @Test
     fun snapshotAndDeletionExcludeOneAnotherUntilTheOwnerReleasesAdmission() = runTest {
-        val lock = ProjectLock()
+        val lock = ProjectLock(mockDispatchers())
         val registry = registry(testScheduler, lock)
         val first = lock.reserveBackup().assertSuccess()
         registry.beginDeletion("/projects/calendar").assertFailure()
@@ -68,7 +69,7 @@ class ProjectSessionRegistryTest {
 
     @Test
     fun cancellingCaptureReleasesSessionsAndProjectChanges() = runTest {
-        val lock = ProjectLock()
+        val lock = ProjectLock(mockDispatchers())
         val registry = registry(testScheduler, lock)
         val location = project("calendar", "/projects/calendar")
         val session = registry.resolve(location).assertSuccess()
@@ -86,7 +87,7 @@ class ProjectSessionRegistryTest {
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
         val sftp = mockk<BackupSftp> { coEvery { upload(any(), any()) } returns Result.Success(Unit) }
-        val backup = ProjectBackup(settings, lock, registry, archive, sftp)
+        val backup = ProjectBackup(settings, lock, registry, archive, sftp, mockDispatchers())
         val capture = async { backup.run() }
         entered.await()
         try {
@@ -103,14 +104,14 @@ class ProjectSessionRegistryTest {
             coEvery { create() } returns Result.Success(BackupArtifact("backup.zip"))
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
-        assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp).run().assertFailure())
+        assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp, mockDispatchers()).run().assertFailure())
     }
 
     @Test
     fun captureRejectsOngoingProjectChangesAndClosingWorkers() = runTest {
         val closing = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
-        val lock = ProjectLock()
+        val lock = ProjectLock(mockDispatchers())
         val registry = registry(testScheduler, lock) {
             closing.complete(Unit)
             release.await()
@@ -134,7 +135,7 @@ class ProjectSessionRegistryTest {
 
     @Test
     fun shutdownWaitsForCaptureToReleaseAnIdleSession() = runTest {
-        val lock = ProjectLock()
+        val lock = ProjectLock(mockDispatchers())
         val registry = registry(testScheduler, lock)
         val location = project("calendar", "/projects/calendar")
         registry.resolve(location).assertSuccess()
@@ -254,7 +255,7 @@ class ProjectSessionRegistryTest {
 
     private fun registry(
         scheduler: TestCoroutineScheduler,
-        lock: ProjectLock = ProjectLock(),
+        lock: ProjectLock = ProjectLock(mockDispatchers()),
         closeWorker: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) },
     ): ProjectSessionRegistry {
         val dispatcher = StandardTestDispatcher(scheduler)
@@ -279,6 +280,6 @@ class ProjectSessionRegistryTest {
             }
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
-        return ProjectSessionRegistry(host, device, store, dispatcher, lock)
+        return ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
     }
 }

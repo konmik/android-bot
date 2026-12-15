@@ -5,10 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
 sealed interface DeviceControlUiState {
     data object Connected : DeviceControlUiState
@@ -20,7 +19,11 @@ private fun deviceControlUiState(device: DeviceState): DeviceControlUiState =
     else DeviceControlUiState.Disconnected
 
 class DeviceControlViewModel(device: AndroidDeviceControl) : ViewModel() {
-    val state: StateFlow<DeviceControlUiState> = device.state
-        .map(::deviceControlUiState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, deviceControlUiState(device.state.value))
+    private val stateful: Stateful<DeviceControlUiState> = stateful(
+        scope = viewModelScope,
+        initial = deviceControlUiState(device.state.value),
+        reduce = { deviceControlUiState(it) },
+        combined = device.state,
+    )
+    val state: StateFlow<DeviceControlUiState> = stateful.state
 }

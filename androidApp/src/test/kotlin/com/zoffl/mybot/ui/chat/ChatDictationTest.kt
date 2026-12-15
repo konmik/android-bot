@@ -1,9 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
@@ -57,7 +57,7 @@ class ChatDictationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
-        val dictation = Dictation(gateway.mock, service.permissions, MainDispatcher())
+        val dictation = Dictation(gateway.mock, service.permissions, AppDispatchers())
         service.update { it.copy(chat = ChatState.Responding(it.chat.data)) }
         val receipt = CompletableDeferred<Boolean>()
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
@@ -92,7 +92,7 @@ class ChatDictationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
-        val dictation = Dictation(gateway.mock, service.permissions, MainDispatcher())
+        val dictation = Dictation(gateway.mock, service.permissions, AppDispatchers())
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
         try {
@@ -121,7 +121,7 @@ class ChatDictationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
-        val dictation = Dictation(gateway.mock, service.permissions, MainDispatcher())
+        val dictation = Dictation(gateway.mock, service.permissions, AppDispatchers())
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
@@ -144,7 +144,7 @@ class ChatDictationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
-        val dictation = Dictation(gateway.mock, service.permissions, MainDispatcher())
+        val dictation = Dictation(gateway.mock, service.permissions, AppDispatchers())
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}),
             dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }
@@ -165,7 +165,7 @@ class ChatDictationTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
-        val dictation = Dictation(gateway.mock, service.permissions, MainDispatcher())
+        val dictation = Dictation(gateway.mock, service.permissions, AppDispatchers())
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}), dictation = dictation)
         val store = ViewModelStore().apply { put("chat", model) }

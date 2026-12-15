@@ -13,18 +13,22 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface SessionNotification {
@@ -47,9 +51,15 @@ class SessionNotificationTracker(
     private val deviceControl: AndroidDeviceControl,
     private val adbSetup: AndroidAdbSetup,
     private val visibility: AppVisibility,
+    dispatchers: AppDispatchers,
 ) {
-    private val mutableState = MutableStateFlow(notificationFor(currentSnapshot()))
-    val state: StateFlow<SessionNotification> = mutableState.asStateFlow()
+    private val stateful: Stateful<SessionNotification> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = notificationFor(currentSnapshot()),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<SessionNotification> = stateful.state
 
     suspend fun track(): Unit {
         coroutineScope {
@@ -64,11 +74,11 @@ class SessionNotificationTracker(
                     ::sessionNotificationSnapshot,
                 ).distinctUntilChanged().collect { snapshot ->
                     latest.value = snapshot
-                    mutableState.update { current ->
-                        if (current is SessionNotification.Visible && snapshot.phase != SessionNotificationPhase.AppVisible) {
+                    stateful.update {
+                        if (this is SessionNotification.Visible && snapshot.phase != SessionNotificationPhase.AppVisible) {
                             SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive)
                         } else {
-                            current
+                            this
                         }
                     }
                 }
@@ -77,14 +87,14 @@ class SessionNotificationTracker(
                 latest.map { it.phase to it.visibilityRevision }.distinctUntilChanged().collectLatest { (phase, _) ->
                     val snapshot = latest.value
                     when (phase) {
-                        SessionNotificationPhase.AppVisible -> mutableState.update { SessionNotification.Hidden }
-                        SessionNotificationPhase.BackgroundWorking -> mutableState.update {
+                        SessionNotificationPhase.AppVisible -> stateful.update { SessionNotification.Hidden }
+                        SessionNotificationPhase.BackgroundWorking -> stateful.update {
                             SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive)
                         }
                         SessionNotificationPhase.BackgroundIdle -> {
-                            mutableState.update { SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive) }
+                            stateful.update { SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive) }
                             delay(5.minutes)
-                            mutableState.update { SessionNotification.Hidden }
+                            stateful.update { SessionNotification.Hidden }
                         }
                     }
                 }

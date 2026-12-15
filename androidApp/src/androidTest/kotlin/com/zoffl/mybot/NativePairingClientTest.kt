@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.spyk
 import io.mockk.every
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
@@ -12,7 +13,6 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
@@ -79,11 +79,11 @@ class NativePairingClientTest {
                 app.getSharedPreferences("${directory.name}-${firstArg<String>()}", secondArg())
             }
         }
-        val identityStore = AdbIdentityStore(isolated, Dispatchers.IO)
-        val transport = AdbTransport(isolated, identityStore, Dispatchers.IO)
-        val connection = AdbConnection(transport, Dispatchers.IO)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated, Dispatchers.IO), AdbPairingClient(identityStore, Dispatchers.IO), AdbDiscovery(isolated, Dispatchers.IO, MainDispatcher()), Dispatchers.IO)
-        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, Dispatchers.IO), Dispatchers.IO), Dispatchers.IO)
+        val identityStore = AdbIdentityStore(isolated, mockDispatchers(Dispatchers.IO))
+        val transport = AdbTransport(isolated, identityStore, mockDispatchers(Dispatchers.IO))
+        val connection = AdbConnection(transport, mockDispatchers(Dispatchers.IO))
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated, mockDispatchers(Dispatchers.IO)), AdbPairingClient(identityStore, mockDispatchers(Dispatchers.IO)), AdbDiscovery(isolated, mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate)), mockDispatchers(Dispatchers.IO))
+        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()

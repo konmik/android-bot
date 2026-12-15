@@ -1,6 +1,6 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
@@ -57,11 +57,11 @@ class ScheduledSessionTest {
             TaskAction.Pi("Check calendar"), "/projects/calendar", generation = UUID.randomUUID().toString(),
             requestId = "fixture", nextRunAt = Instant.now().minusSeconds(1).toString(),
         )
-        private val store = ScheduledTaskStore(app, Dispatchers.IO)
+        private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
 
         suspend fun save(task: ScheduledTask) = store.save(listOf(task)).assertSuccess()
         suspend fun saved(): ScheduledTask = store.load().assertSuccess().single()
-        fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, Dispatchers.IO))
+        fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, mockDispatchers(Dispatchers.IO)), mockDispatchers())
 
         override fun close() { root.deleteRecursively() }
     }
@@ -82,7 +82,7 @@ class ScheduledSessionTest {
             }
             val schedules = fixture.schedules()
             fun runner(target: ScheduleTasks) = ScheduleService(
-                target, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO,
+                target, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
             )
             val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
             val firstRun = requireNotNull(first.lastRun)
@@ -127,9 +127,9 @@ class ScheduledSessionTest {
                     coEvery { ensureOpenChatSessionId() } returns Result.Success("open-chat")
                     coEvery { ensureSessionIdForCwd("/projects/calendar") } returns Result.Success("canonical-session")
                 }
-                val projects = ProjectChats(store, ProjectLock(), conversations, Dispatchers.IO)
+                val projects = ProjectChats(store, ProjectLock(mockDispatchers()), conversations, mockDispatchers(Dispatchers.IO))
                 val schedules = fixture.schedules()
-                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO)
+                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
                 val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!).assertSuccess())
                 assertEquals("completed" to "done", runner.execute(claimed).assertSuccess())
                 coVerify(exactly = 1) { conversations.resolve(location) }
@@ -165,7 +165,7 @@ class ScheduledSessionTest {
                     }
                 }
                 val schedules = fixture.schedules()
-                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO)
+                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
                 try {
                     val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
                     val execution = async { runner.execute(claimed).assertSuccess() }

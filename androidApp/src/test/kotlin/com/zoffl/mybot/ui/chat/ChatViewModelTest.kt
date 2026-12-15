@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.util.AppDispatchers
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.fixtures.mockProjects
 import com.zoffl.mybot.gateway.chat.ChatImage
@@ -249,7 +249,7 @@ class ChatViewModelTest {
             coEvery { isAvailable() } returns Result.Success(true)
             coEvery { start() } returns Result.Success(Unit)
             coEvery { cancel() } returns Result.Success(Unit)
-        }, service.permissions, MainDispatcher())
+        }, service.permissions, AppDispatchers())
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions(sent::add, null, {}),
             chat = Result.Success(session), dictation = dictation)
         model.send(ChatPrompt("", emptyList())).assertFailure()
@@ -279,7 +279,7 @@ class ChatViewModelTest {
             every { events } returns emptyFlow()
             coEvery { isAvailable() } returns Result.Success(false)
             coEvery { cancel() } returns Result.Success(Unit)
-        }, service.permissions, MainDispatcher())
+        }, service.permissions, AppDispatchers())
         val first = fixtureChat(SavedStateHandle(), "/projects/first", service.sessions, mockChatActions({}, null, {}),
             Result.Success(service.chat("/projects/first")), dictation, { Result.Failure("unused") }, openingProjects = projects)
         val second = fixtureChat(SavedStateHandle(), "/projects/second", service.sessions, mockChatActions({}, null, {}),

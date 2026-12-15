@@ -7,13 +7,12 @@ import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.map
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
 sealed interface NewProjectUiState {
     data object SetupRequired : NewProjectUiState
@@ -27,9 +26,13 @@ class NewProjectViewModel(
     readiness: SetupReadiness,
     private val projects: ProjectChats,
 ) : ViewModel() {
-    val state: StateFlow<NewProjectUiState> = readiness.state
-        .map(::newProjectState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, newProjectState(readiness.state.value))
+    private val stateful: Stateful<NewProjectUiState> = stateful(
+        scope = viewModelScope,
+        initial = newProjectState(readiness.state.value),
+        reduce = { newProjectState(it) },
+        combined = readiness.state,
+    )
+    val state: StateFlow<NewProjectUiState> = stateful.state
 
     suspend fun create(name: String, folder: String): Result<String, String> {
         if (name.isBlank() || folder.isBlank()) return Result.Failure("")

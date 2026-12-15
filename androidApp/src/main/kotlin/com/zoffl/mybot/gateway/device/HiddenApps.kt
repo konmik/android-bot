@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
@@ -8,7 +9,6 @@ import com.zoffl.mybot.util.map
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -23,14 +23,14 @@ enum class ActionDisplay { Physical, Hidden }
 
 data class LaunchResult(val hidden: Boolean, val displayId: Int? = null, val taskId: Int? = null)
 
-class HiddenApps(private val transport: AdbTransport, ioDispatcher: CoroutineDispatcher) {
+class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatchers) {
     private sealed interface Target {
         data class Hidden(val connectionGeneration: Long, val generation: Long) : Target
         data class TakenOver(val connectionGeneration: Long, val generation: Long) : Target
         data class Unavailable(val code: String, val message: String) : Target
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val launchLock = Mutex()
     private val bindLock = Mutex()
     private val targets = ConcurrentHashMap<String, Target>()

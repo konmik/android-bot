@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
@@ -53,7 +54,7 @@ class ProviderAuthenticationFlowTest {
                 Result.Success(ProviderCatalog())
             }
         }
-        val authentication = ProviderAuthentication(coordinator, dispatcher)
+        val authentication = ProviderAuthentication(coordinator, mockDispatchers(dispatcher))
         try {
             assertEquals(prompt, authentication.previewPrompt("added", "api_key").assertSuccess())
             assertTrue(!discardedDraft.isNullOrBlank())
@@ -87,7 +88,7 @@ class ProviderAuthenticationFlowTest {
                 Result.Success(ProviderCatalog(connectedDraftId = "draft"))
             }
         }
-        val authentication = ProviderAuthentication(coordinator, dispatcher)
+        val authentication = ProviderAuthentication(coordinator, mockDispatchers(dispatcher))
         try {
             val signingIn = async(start = CoroutineStart.UNDISPATCHED) {
                 authentication.signIn("added", "api_key", "draft", PreparedAuthAnswer(preview, "secret-value"))
@@ -126,7 +127,7 @@ class ProviderAuthenticationFlowTest {
                 Result.Failure("Rejected")
             }
         }
-        val authentication = ProviderAuthentication(coordinator, dispatcher)
+        val authentication = ProviderAuthentication(coordinator, mockDispatchers(dispatcher))
         try {
             val signingIn = async(start = CoroutineStart.UNDISPATCHED) {
                 authentication.signIn("added", "api_key", "draft", PreparedAuthAnswer(preview, "stale-value"))

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.schedule
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
@@ -12,7 +13,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 class WakeLockTicket
@@ -41,16 +41,16 @@ data class ScheduleAccess(
     val settingsData: String,
 )
 
-class AndroidScheduleAlarms(private val app: Application, private val ioDispatcher: CoroutineDispatcher) {
+class AndroidScheduleAlarms(private val app: Application, private val dispatchers: AppDispatchers) {
     private val manager = app.getSystemService(AlarmManager::class.java)
 
     fun currentTime(): Instant = Instant.now()
 
-    suspend fun canSchedule(): Result<Boolean, String> = withContext(ioDispatcher) {
+    suspend fun canSchedule(): Result<Boolean, String> = withContext(dispatchers.io) {
         captureResult("Could not check exact alarm permission.") { manager.canScheduleExactAlarms() }
     }
 
-    suspend fun access(): Result<ScheduleAccess, String> = withContext(ioDispatcher) {
+    suspend fun access(): Result<ScheduleAccess, String> = withContext(dispatchers.io) {
         captureResult("Could not check schedule permissions.") {
             ScheduleAccess(
                 exactAlarmsAllowed = manager.canScheduleExactAlarms(),
@@ -61,7 +61,7 @@ class AndroidScheduleAlarms(private val app: Application, private val ioDispatch
         }
     }
 
-    suspend fun arm(id: String, generation: String, nextRunAt: String?, now: Instant): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun arm(id: String, generation: String, nextRunAt: String?, now: Instant): Result<Unit, String> = withContext(dispatchers.io) {
         val due = nextRunAt ?: return@withContext Result.Failure("The scheduled occurrence is missing.")
         captureResult({ it.message ?: "Could not schedule the task." }) {
             val pending = PendingIntent.getBroadcast(app, 0, intent(id, generation, nextRunAt), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -69,7 +69,7 @@ class AndroidScheduleAlarms(private val app: Application, private val ioDispatch
         }
     }
 
-    suspend fun cancel(id: String, generation: String, nextRunAt: String?): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun cancel(id: String, generation: String, nextRunAt: String?): Result<Unit, String> = withContext(dispatchers.io) {
         captureResult({ it.message ?: "Could not cancel the task alarm." }) {
             val pending = PendingIntent.getBroadcast(app, 0, intent(id, generation, nextRunAt), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             if (pending != null) { manager.cancel(pending); pending.cancel() }

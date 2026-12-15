@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 
 
 
@@ -57,7 +58,7 @@ class ProviderConnectionFailureTest {
             { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = ProviderHostGateway(agentHost, ioDispatcher),
+            host = ProviderHostGateway(agentHost, mockDispatchers(ioDispatcher)),
         )
         try {
             val observed = try {
@@ -85,7 +86,7 @@ class ProviderConnectionFailureTest {
             { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = ProviderHostGateway(agentHost, ioDispatcher),
+            host = ProviderHostGateway(agentHost, mockDispatchers(ioDispatcher)),
         )
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
@@ -119,7 +120,7 @@ class ProviderConnectionFailureTest {
             { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = ProviderHostGateway(agentHost, ioDispatcher),
+            host = ProviderHostGateway(agentHost, mockDispatchers(ioDispatcher)),
         )
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
@@ -162,7 +163,7 @@ class ProviderConnectionFailureTest {
             { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = ProviderHostGateway(agentHost, ioDispatcher),
+            host = ProviderHostGateway(agentHost, mockDispatchers(ioDispatcher)),
         )
         try {
             val waiting = backgroundScope.async { client.refresh() }

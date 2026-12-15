@@ -1,11 +1,11 @@
 package com.zoffl.mybot.schedule
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.app.Service
 import android.content.Intent
 import android.provider.Settings
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.fixtures.releaseAtomicFileMocks
 import com.zoffl.mybot.fixtures.replaceAtomicFileWrites
@@ -159,7 +159,7 @@ class ScheduleFailureBoundaryTest {
         val app = spyk(RuntimeEnvironment.getApplication()) {
             every { filesDir } returns root
         }
-        val store = ScheduledTaskStore(app, dispatcher)
+        val store = ScheduledTaskStore(app, mockDispatchers(dispatcher))
         val control = DeviceTestOwners(dispatcher).deviceControl
         private val owner = control.register(DisplayPolicy.VirtualOnly)
         val launcher = mockk<LinuxProcesses>()
@@ -205,7 +205,7 @@ class ScheduleFailureBoundaryTest {
             coEvery { sessionForScheduled("/workspace") } returns Result.Success(session)
         }
 
-        fun schedules() = ScheduleTasks(ScheduledTaskStore(app, dispatcher), alarms)
+        fun schedules() = ScheduleTasks(ScheduledTaskStore(app, mockDispatchers(dispatcher)), alarms, mockDispatchers())
         suspend fun command(schedules: ScheduleTasks, requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
             val raw = buildJsonObject {
                 put("id", requestId); put("owner", owner); put("command", "schedule"); put("args", args)
@@ -236,7 +236,7 @@ class ScheduleFailureBoundaryTest {
         })
         suspend fun list(schedules: ScheduleTasks) = command(schedules, "list", buildJsonObject { put("operation", "list") })
             .assertSuccess().getValue("tasks").jsonArray
-        suspend fun task(schedules: ScheduleTasks): ScheduledTask = ScheduledTaskStore(app, dispatcher).load().assertSuccess().single()
+        suspend fun task(schedules: ScheduleTasks): ScheduledTask = ScheduledTaskStore(app, mockDispatchers(dispatcher)).load().assertSuccess().single()
         suspend fun alter(schedules: ScheduleTasks, operation: String, id: String) = command(schedules, operation, buildJsonObject {
             put("operation", operation); put("id", TaskReference.encode(id))
         })
@@ -253,7 +253,7 @@ class ScheduleFailureBoundaryTest {
         val controller = ServiceController.of(
             ScheduleService(
                 schedules, setup, fixture.projects, fixture.launcher, fixture.control,
-                ProjectLock(), ScheduleWakeLock(fixture.app), MainDispatcher(), dispatcher,
+                ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
             ),
             Intent(),
         )

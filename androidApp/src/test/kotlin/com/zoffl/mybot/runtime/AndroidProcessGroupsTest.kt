@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.system.ErrnoException
 import android.system.Os
@@ -53,7 +54,7 @@ class AndroidProcessGroupsTest {
     @Test
     fun aPreparedProcessCanStartOnceAndExposeItsStreamsUntilRelease() = runTest {
         val process = Child("message\n", "diagnostic")
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         val id = groups.open(listOf("fixture"), mapOf("LANG" to "C"), startImmediately = false).assertSuccess()
         assertEquals("", process.input.toString(Charsets.UTF_8.name()))
         groups.start(id, closeInput = false).assertSuccess()
@@ -80,7 +81,7 @@ class AndroidProcessGroupsTest {
     @Test
     fun collectionKeepsTheOutputTailAndReturnsTheExitStatus() = runTest {
         val process = Child("prefix-tail", "diagnostic", exitCode = 7)
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         val id = groups.open(listOf("fixture"), emptyMap(), startImmediately = true).assertSuccess()
         val output = groups.collect(id, 4).assertSuccess()
         assertEquals("tail", output.output)
@@ -92,7 +93,7 @@ class AndroidProcessGroupsTest {
     @Test
     fun malformedProcessGroupIdentityDiscardsTheUnclaimedProcess() = runTest {
         val process = Child("", "", identity = "1")
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         groups.open(listOf("fixture"), emptyMap(), startImmediately = true).assertFailure()
         assertFalse(process.alive)
         verify(exactly = 1) { process.process.destroy() }
@@ -108,7 +109,7 @@ class AndroidProcessGroupsTest {
             every { close() } just Runs
         }
         every { process.process.outputStream } returns pipe
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         groups.open(listOf("fixture"), emptyMap(), startImmediately = true).assertFailure()
         assertFalse(process.alive)
         verify(exactly = 1) { Os.kill(-process.group, OsConstants.SIGTERM) }
@@ -119,7 +120,7 @@ class AndroidProcessGroupsTest {
     fun failedReleaseKeepsTheHandleClosedToCommandsUntilCleanupCanBeRetried() = runTest {
         val process = Child("", "")
         every { Os.kill(-process.group, OsConstants.SIGTERM) } throws ErrnoException("kill", OsConstants.EACCES)
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         val id = groups.open(listOf("fixture"), emptyMap(), startImmediately = true).assertSuccess()
         groups.release(id).assertFailure()
         groups.send(id, "late request").assertFailure()
@@ -136,7 +137,7 @@ class AndroidProcessGroupsTest {
         val process = Child("", "")
         every { Os.kill(-process.group, OsConstants.SIGTERM) } just Runs
         every { Os.kill(-process.group, OsConstants.SIGKILL) } just Runs
-        val groups = AndroidProcessGroups(StandardTestDispatcher(testScheduler))
+        val groups = AndroidProcessGroups(mockDispatchers(StandardTestDispatcher(testScheduler)))
         val id = groups.open(listOf("fixture"), emptyMap(), startImmediately = true).assertSuccess()
         groups.release(id).assertSuccess()
         assertFalse(process.alive)

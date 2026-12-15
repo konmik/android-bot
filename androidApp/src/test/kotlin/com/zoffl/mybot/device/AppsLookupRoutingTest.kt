@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportStatus
 import com.zoffl.mybot.gateway.device.DeviceError
@@ -44,7 +45,7 @@ class AppsLookupRoutingTest {
         val result = emptyList<InstalledApp>()
         coEvery { connection.bindOwner(owner, DisplayPolicy.VirtualOnly) } returns Result.Success(Unit)
         coEvery { connection.apps(owner, "Waterfox") } returns Result.Success(result)
-        val apps = HiddenApps(connection, StandardTestDispatcher(testScheduler))
+        val apps = HiddenApps(connection, mockDispatchers(StandardTestDispatcher(testScheduler)))
 
         assertEquals(result, apps.lookup(owner, DisplayPolicy.VirtualOnly, "Waterfox").assertSuccess())
         assertEquals("hidden_target_required", apps.resolveDisplay(owner, DisplayPolicy.VirtualOnly).assertFailure().code)

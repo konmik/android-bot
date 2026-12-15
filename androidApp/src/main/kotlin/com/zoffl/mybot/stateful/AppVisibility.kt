@@ -1,19 +1,28 @@
 package com.zoffl.mybot.stateful
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 
 data class AppVisibilityState(val visible: Boolean = false, val revision: Long = 0L)
 
-class AppVisibility {
-    private val mutableState = MutableStateFlow(AppVisibilityState())
-    val state = mutableState.asStateFlow()
+class AppVisibility(dispatchers: AppDispatchers) {
+    private val stateful: Stateful<AppVisibilityState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = AppVisibilityState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AppVisibilityState> = stateful.state
 
     fun setVisible(visible: Boolean) {
-        mutableState.update { current ->
-            if (current.visible == visible) current
-            else current.copy(visible = visible, revision = current.revision + 1L)
+        stateful.update {
+            if (this.visible == visible) this
+            else copy(visible = visible, revision = revision + 1L)
         }
     }
 }

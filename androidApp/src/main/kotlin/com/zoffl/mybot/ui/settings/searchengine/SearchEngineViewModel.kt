@@ -10,16 +10,15 @@ import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface SearchEngineUiState {
@@ -60,26 +59,26 @@ private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<Stri
 class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
     private val engineId = savedState.get<String>("engine-id")!!
     private val adding = savedState.get<Boolean>("adding")!!
-    private val mutableState = MutableStateFlow<SearchEngineUiState>(SearchEngineUiState.Loading(adding))
-    val state: StateFlow<SearchEngineUiState> = mutableState.asStateFlow()
+    private val stateful: Stateful<SearchEngineUiState> = stateful(
+        scope = viewModelScope,
+        initial = SearchEngineUiState.Loading(adding),
+        reduce = { source ->
+            if (this is SearchEngineUiState.Loaded) {
+                val (ids, defaultEngine, description) = deleteDetail(engineId, source)
+                copy(engineIds = ids, defaultEngine = defaultEngine, deleteDescription = description)
+            } else this
+        },
+        combined = settings.state,
+    )
+    val state: StateFlow<SearchEngineUiState> = stateful.state
 
     init {
-        viewModelScope.launch {
-            settings.state.collect { source ->
-                val (ids, defaultEngine, description) = deleteDetail(engineId, source)
-                mutableState.update { current ->
-                    if (current is SearchEngineUiState.Loaded) {
-                        current.copy(engineIds = ids, defaultEngine = defaultEngine, deleteDescription = description)
-                    } else current
-                }
-            }
-        }
         viewModelScope.launch {
             val result = captureResult({ error ->
                 (error as? IllegalArgumentException)?.message ?: "Could not load search engine settings."
             }) { loadEngine() }.flatMap { it }
             currentCoroutineContext().ensureActive()
-            mutableState.update {
+            stateful.update {
                 when (result) {
                     is Result.Success -> result.value
                     is Result.Failure -> SearchEngineUiState.Failed(adding, result.error)
@@ -113,7 +112,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, String> {
         val result = settings.saveEngine(engineId, apiKey, useAsDefault)
         if (result is Result.Success) {
-            mutableState.update { if (it is SearchEngineUiState.Loaded) it.copy(savedKey = "") else it }
+            stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }
         }
         return result
     }
@@ -122,12 +121,12 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         if (adding) return Result.Failure("")
         val result = settings.deleteEngine(engineId)
         if (result is Result.Success) {
-            mutableState.update { if (it is SearchEngineUiState.Loaded) it.copy(savedKey = "") else it }
+            stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }
         }
         return result
     }
 
     override fun onCleared() {
-        mutableState.update { if (it is SearchEngineUiState.Loaded) it.copy(savedKey = "") else it }
+        stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }
     }
 }

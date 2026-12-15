@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
@@ -20,7 +21,7 @@ import org.junit.Assert.assertEquals
 import org.koin.core.context.GlobalContext
 
 fun agentEnvironment(app: Application): AgentHostGateway =
-    AgentHostGateway(linuxProcesses(app), AgentStorage(app, Dispatchers.IO), Dispatchers.IO)
+    AgentHostGateway(linuxProcesses(app), AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
 
 suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: HostSessionKey): SessionSnapshot = withTimeout(30_000) {
     val snapshot = host.events(worker).first { decodeSessionWireEvent(it.assertSuccess()).assertSuccess() is DecodedWireEvent.Snapshot }.assertSuccess()
@@ -28,9 +29,9 @@ suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: HostSessionKey):
 }
 
 fun linuxProcesses(app: Application): LinuxProcesses {
-    val storage = AgentStorage(app, Dispatchers.IO)
-    return LinuxProcesses(app, storage, AgentInstaller(app, storage, Dispatchers.IO),
-        AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+    val storage = AgentStorage(app, mockDispatchers(Dispatchers.IO))
+    return LinuxProcesses(app, storage, AgentInstaller(app, storage, mockDispatchers(Dispatchers.IO)),
+        AndroidProcessGroups(mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
 }
 
 suspend fun runGuestCommand(processes: LinuxProcesses, cwd: String, owner: String, command: String, timeout: Long): String =

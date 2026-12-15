@@ -20,19 +20,17 @@ import com.zoffl.mybot.stateful.projects.projectCwd
 import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class BotChatDetails(val workingFolder: String, val instructions: String?)
@@ -175,15 +173,19 @@ class ChatViewModel(
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
-    private val openPhase = MutableStateFlow<OpenPhase>(OpenPhase.Opening)
-
-    val state: StateFlow<ChatUiState> = combine(openPhase, projectChats.state, dictation.state) { phase, projects, dict ->
-        buildChatUiState(cwd, phase, projects, dict)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        buildChatUiState(cwd, openPhase.value, projectChats.state.value, dictation.state.value),
+    private val stateful: Stateful<ChatUiState> = stateful(
+        scope = viewModelScope,
+        initial = buildChatUiState(cwd, OpenPhase.Opening, projectChats.state.value, dictation.state.value),
+        reduce = { (projects, dict) ->
+            val phase = when (this) {
+                is ChatUiState.Failed -> OpenPhase.Failed(error)
+                is ChatUiState.Conversation -> if (opening) OpenPhase.Opening else OpenPhase.Ready
+            }
+            buildChatUiState(cwd, phase, projects, dict)
+        },
+        combined = combine(projectChats.state, dictation.state, ::Pair),
     )
+    val state: StateFlow<ChatUiState> = stateful.state
 
     val rejectedPrompts: Flow<ChatPrompt> = projectChats.rejectedPrompts.filter { it.first == cwd }.map { it.second }
 
@@ -195,16 +197,16 @@ class ChatViewModel(
         try {
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
-                openPhase.update { OpenPhase.Failed(error) }
+                stateful.update { ChatUiState.Failed(cwd, error) }
                 return
             }
             currentCoroutineContext().ensureActive()
-            openPhase.update { OpenPhase.Ready }
+            stateful.update { buildChatUiState(cwd, OpenPhase.Ready, projectChats.state.value, dictation.state.value) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            openPhase.update { OpenPhase.Failed(error.message ?: "Could not open the project.") }
+            stateful.update { ChatUiState.Failed(cwd, error.message ?: "Could not open the project.") }
         }
     }
 

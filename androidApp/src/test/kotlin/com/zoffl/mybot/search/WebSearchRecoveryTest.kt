@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 
 import io.mockk.mockk
@@ -41,10 +42,10 @@ class WebSearchRecoveryTest {
             every { assets } returns bundledAssets
             every { noBackupFilesDir } returns directory.root
         }
-        val catalogue = SearchEngineCatalogue(app, dispatcher)
-        val search = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)
+        val catalogue = SearchEngineCatalogue(app, mockDispatchers(dispatcher))
+        val search = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(dispatcher)), catalogue, mockDispatchers())
         search.saveEngine("braveapi", "saved-key", true).assertSuccess()
-        val reopened = StoredWebSearch(SearchSettingsStore(app, dispatcher), catalogue)
+        val reopened = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(dispatcher)), catalogue, mockDispatchers())
         val result = reopened.readDefaultEngine().assertSuccess()
 
         assertEquals("braveapi", result.id)
@@ -57,8 +58,8 @@ class WebSearchRecoveryTest {
         val file = File(directory.root, "search.json")
         val saved = """{"engines":["free"],"defaultEngine":"free"}"""
         file.writeText(saved)
-        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
-            fixtureSearchCatalogue(engines))
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+            fixtureSearchCatalogue(engines), mockDispatchers())
         search.load().assertSuccess()
         file.writeText("""{"engines":["free"]}""")
         assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())

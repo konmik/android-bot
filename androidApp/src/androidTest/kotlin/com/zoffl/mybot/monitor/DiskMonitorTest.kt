@@ -1,5 +1,6 @@
 package com.zoffl.mybot.monitor
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.mockk
 
 import android.content.pm.ApplicationInfo
@@ -44,7 +45,7 @@ class DiskMonitorTest {
             every { root.absolutePath } throws SecurityException("Path access denied")
             assertEquals(DiskSnapshot(), DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess())
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess())
         } finally { unmockkObject(root) }
     }
 
@@ -56,7 +57,7 @@ class DiskMonitorTest {
             every { root.listFiles() } throws SecurityException("Directory access denied")
             assertEquals(DiskSnapshot(), DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess())
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess())
         } finally {
             unmockkObject(root)
             root.deleteRecursively()
@@ -101,7 +102,7 @@ class DiskMonitorTest {
 
             val snapshot = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(data, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (listOf(installation, apk, installation)).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess()
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess()
 
             assertEquals(DiskReading.Used(allocated(sessions, projects, workspace, conversation, project, work)), snapshot.bots)
             val piBytes = allocated(installedPi, piCode, integration, host, previousPi, previousAgent, pi, configuration)
@@ -136,7 +137,7 @@ class DiskMonitorTest {
 
             val snapshot = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(data, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess()
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess()
 
             assertTrue(allocated(sparse) < sparse.length())
             assertEquals(DiskReading.Used(allocated(workspace, sparse, link, cycle)), snapshot.bots)
@@ -164,12 +165,12 @@ class DiskMonitorTest {
             assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
                 sandbox = DiskReading.Used(0), other = DiskReading.Used(allocated(data, files, linux))), DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(data, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess())
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess())
             assertEquals(DiskSnapshot(bots = DiskReading.Used(0), pi = DiskReading.Used(0),
                 sandbox = DiskReading.Used(0), other = DiskReading.Used(0)),
                 DeviceSystemMonitor(mockk<Context> { every { dataDir } returns File(root, "missing"); every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(File(root, "missing"), "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess())
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess())
         } finally {
             File(root, "data/files/linux").delete()
             root.deleteRecursively()
@@ -192,7 +193,7 @@ class DiskMonitorTest {
 
             val snapshot = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(data, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess()
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess()
 
             assertEquals(DiskReading.Used(0), snapshot.pi)
             assertEquals(DiskReading.Used(allocated(environments, environment, runtime, link)), snapshot.sandbox)
@@ -215,7 +216,7 @@ class DiskMonitorTest {
                 Os.chmod(blocked.absolutePath, 0)
                 val snapshot = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess()
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess()
                 assertEquals(DiskReading.Unavailable, snapshot.pi)
                 assertEquals(DiskReading.Unavailable, snapshot.sandbox)
                 Os.chmod(blocked.absolutePath, 448)
@@ -223,7 +224,7 @@ class DiskMonitorTest {
             Os.chmod(usr.absolutePath, 0)
             val snapshot = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess()
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess()
             assertEquals(DiskReading.Used(allocated(pi)), snapshot.pi)
             assertEquals(DiskReading.Unavailable, snapshot.sandbox)
         } finally {
@@ -240,7 +241,7 @@ class DiskMonitorTest {
             Os.chmod(sessions.absolutePath, 0)
             assertEquals(DiskReading.Unavailable, DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk().assertSuccess().bots)
+            } }, mockDispatchers(Dispatchers.IO)).disk().assertSuccess().bots)
             Os.chmod(sessions.absolutePath, 448)
             repeat(2000) { File(sessions, it.toString()).writeText("bot") }
             val started = CompletableDeferred<Unit>()
@@ -249,7 +250,7 @@ class DiskMonitorTest {
                 started.complete(Unit)
                 try { fail("Scan completed before cancellation: ${DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root; every { applicationInfo } returns ApplicationInfo().apply {
                 sourceDir = File(root, "missing-package").path; nativeLibraryDir = sourceDir; splitSourceDirs = (emptyList<File>()).map { it.path }.toTypedArray()
-            } }, Dispatchers.IO).disk()}") }
+            } }, mockDispatchers(Dispatchers.IO)).disk()}") }
                 catch (error: CancellationException) { cancelled = true; throw error }
             }
             started.await()

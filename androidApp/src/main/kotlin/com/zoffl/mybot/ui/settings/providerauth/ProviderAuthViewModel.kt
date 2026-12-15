@@ -12,21 +12,22 @@ import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface ProviderAuthUiState {
@@ -90,7 +91,7 @@ class ProviderAuthViewModel(
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
     private val draftId = savedState.get<String>("draft-id")
-    private val flow = MutableStateFlow(
+    private val progress = AtomicReference(
         FlowProgress(
             finished = savedState.get<Boolean>("finished") == true,
             error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true) {
@@ -100,59 +101,70 @@ class ProviderAuthViewModel(
     )
     private var signInJob: Job? = null
 
-    val state: StateFlow<ProviderAuthUiState> = combine(session.state, authentication.state, flow) { source, auth, local ->
-        providerAuthUiState(providerId, source, auth, local)
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.Eagerly,
-        providerAuthUiState(providerId, session.state.value, authentication.state.value, flow.value),
+    private val stateful: Stateful<ProviderAuthUiState> = stateful(
+        scope = viewModelScope,
+        initial = providerAuthUiState(providerId, session.state.value, authentication.state.value, progress.get()),
+        reduce = { (source, auth) -> providerAuthUiState(providerId, source, auth, progress.get()) },
+        combined = combine(session.state, authentication.state, ::Pair),
     )
+    val state: StateFlow<ProviderAuthUiState> = stateful.state
 
     init {
-        viewModelScope.launch {
-            combine(flow.map { it.active }.distinctUntilChanged(), authentication.state) { active, auth ->
-                val activeAuth = if (active) auth as? ProviderAuthState.Active else null
-                if (activeAuth?.eventType == "auth_url") activeAuth.url else null
-            }.distinctUntilChanged().collect { url ->
-                if (url != null) {
-                    val result = openBrowser(url)
-                    if (result is Result.Failure) flow.update { it.copy(linkError = result.error) }
-                }
-            }
-        }
         if (savedState.get<Boolean>("finished") != true && savedState.get<Boolean>("started") != true) {
             savedState["started"] = true
             signInJob = viewModelScope.launch { runSignIn() }
         }
     }
 
+    private fun updateProgress(transform: (FlowProgress) -> FlowProgress) {
+        progress.updateAndGet(transform)
+        stateful.update { providerAuthUiState(providerId, session.state.value, authentication.state.value, progress.get()) }
+    }
+
     private suspend fun runSignIn() {
         try {
             session.load().handleFailure { error ->
-                flow.update { it.copy(error = error) }
+                updateProgress { it.copy(error = error) }
                 return
             }
-            flow.update { it.copy(loaded = true, active = true, error = null) }
-            val result = captureResult({ it.message ?: "Sign-in failed." }) {
-                authentication.signIn(providerId, method, draftId)
-            }.flatMap { it }
+            updateProgress { it.copy(loaded = true, active = true, error = null) }
+            val result = coroutineScope {
+                val urlOpener = launch(start = CoroutineStart.UNDISPATCHED) {
+                    authentication.state
+                        .map { auth -> (auth as? ProviderAuthState.Active)?.takeIf { it.eventType == "auth_url" }?.url }
+                        .distinctUntilChanged()
+                        .collect { url ->
+                            if (url != null) {
+                                val opened = openBrowser(url)
+                                if (opened is Result.Failure) updateProgress { it.copy(linkError = opened.error) }
+                            }
+                        }
+                }
+                try {
+                    captureResult({ it.message ?: "Sign-in failed." }) {
+                        authentication.signIn(providerId, method, draftId)
+                    }.flatMap { it }
+                } finally {
+                    urlOpener.cancel()
+                }
+            }
             currentCoroutineContext().ensureActive()
             when (result) {
                 is Result.Success -> {
                     savedState["finished"] = true
-                    flow.update { it.copy(finished = true, active = false) }
+                    updateProgress { it.copy(finished = true, active = false) }
                 }
-                is Result.Failure -> flow.update { it.copy(error = result.error, active = false) }
+                is Result.Failure -> updateProgress { it.copy(error = result.error, active = false) }
             }
         } finally {
-            flow.update { it.copy(active = false) }
+            updateProgress { it.copy(active = false) }
         }
     }
 
     suspend fun cancel(): Result<Unit, String> {
         val job = signInJob
         savedState["finished"] = false
-        flow.update { it.copy(finished = false, error = null) }
+        updateProgress { it.copy(finished = false, error = null) }
         job?.cancelAndJoin()
         return if (draftId == null) Result.Success(Unit) else session.discardProvider(draftId)
     }

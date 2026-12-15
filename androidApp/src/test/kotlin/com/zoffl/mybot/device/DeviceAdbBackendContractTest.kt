@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.ContextWrapper
 import android.graphics.Bitmap
@@ -357,7 +358,7 @@ class DeviceAdbBackendContractTest {
             every { noBackupFilesDir } returns root
         }
         val connection = Connection()
-        val apps = HiddenApps(connection.mock, UnconfinedTestDispatcher())
+        val apps = HiddenApps(connection.mock, mockDispatchers(UnconfinedTestDispatcher()))
         val frames = ScreenshotFrames()
         private val adbConnection = mockk<AdbConnection> {
             every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 0)).asStateFlow()
@@ -365,9 +366,9 @@ class DeviceAdbBackendContractTest {
         private val setup = mockk<AndroidAdbSetup> {
             every { state } returns MutableStateFlow(AdbSetupState(enabled = true)).asStateFlow()
         }
-        val backend = DeviceAdbBackend(context, frames, apps, dispatcher)
-        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, leases ?: AdbInputLeases(adbConnection, dispatcher),
-            ScreenCredentials(ScreenCredentialStore(context, dispatcher), apps, ScreenStatus(context, dispatcher)), dispatcher)
+        val backend = DeviceAdbBackend(context, frames, apps, mockDispatchers(dispatcher))
+        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, leases ?: AdbInputLeases(adbConnection, mockDispatchers(dispatcher)),
+            ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers()), mockDispatchers(dispatcher))
         val owner = control.register(policy)
 
         suspend fun open() { apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess() }

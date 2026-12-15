@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -40,7 +41,7 @@ private data class HostEnvelope(val sessionId: String, val event: JsonObject)
 class AgentHostGateway(
     private val processes: LinuxProcesses,
     private val storage: AgentStorage,
-    private val dispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     private class Host(val process: LinuxProcessId, dispatcher: CoroutineDispatcher) {
         val pumps = CoroutineScope(Job() + dispatcher)
@@ -67,7 +68,7 @@ class AgentHostGateway(
         class Waiting(val session: Session) : Open
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val lock = Any()
     private val nextKey = AtomicLong(0L)
     private val nextRetention = AtomicLong(0L)
@@ -245,7 +246,7 @@ class AgentHostGateway(
                     when (process) {
                         is Result.Failure -> lastStartupResult = process
                         is Result.Success -> {
-                            val host = Host(process.value, dispatcher)
+                            val host = Host(process.value, dispatchers.io)
                             current = host
                             startPumps(host)
                             lastStartupResult = Result.Success(Unit)

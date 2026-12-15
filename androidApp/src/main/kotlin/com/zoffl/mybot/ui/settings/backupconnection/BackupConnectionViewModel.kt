@@ -8,13 +8,12 @@ import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 sealed interface BackupConnectionUiState {
@@ -34,9 +33,13 @@ private fun backupConnectionUiState(state: BackupSettingsState): BackupConnectio
 }
 
 class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel() {
-    val state: StateFlow<BackupConnectionUiState> = store.state
-        .map(::backupConnectionUiState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, backupConnectionUiState(store.state.value))
+    private val stateful: Stateful<BackupConnectionUiState> = stateful(
+        scope = viewModelScope,
+        initial = backupConnectionUiState(store.state.value),
+        reduce = { backupConnectionUiState(it) },
+        combined = store.state,
+    )
+    val state: StateFlow<BackupConnectionUiState> = stateful.state
 
     init {
         viewModelScope.launch { store.load().handleFailure { } }

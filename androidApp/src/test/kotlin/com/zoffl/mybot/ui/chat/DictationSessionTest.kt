@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
@@ -56,7 +56,7 @@ class DictationSessionTest {
     @Before
     fun observeSession() {
         Dispatchers.setMain(dispatcher)
-        session = Dictation(gateway.mock, permissions, MainDispatcher())
+        session = Dictation(gateway.mock, permissions, AppDispatchers())
         observers.launch {
             var previous = session.state.value
             session.state.collect { current ->
@@ -93,7 +93,7 @@ class DictationSessionTest {
     @Test
     fun transcriptBeforeACollectorIsRetained() = runTest {
         val localGateway = SpeechGatewayScenario()
-        val pending = Dictation(localGateway.mock, permissions, MainDispatcher())
+        val pending = Dictation(localGateway.mock, permissions, AppDispatchers())
         pending.toggle()
         localGateway.transcript("Retained words")
         assertEquals("Retained words", assertIs<DictationState.Idle>(pending.state.value).transcript?.text)
@@ -102,7 +102,7 @@ class DictationSessionTest {
     @Test
     fun cancellingBufferedDictationKeepsItOutOfTheNextRecording() = runTest {
         val localGateway = SpeechGatewayScenario()
-        val pending = Dictation(localGateway.mock, permissions, MainDispatcher())
+        val pending = Dictation(localGateway.mock, permissions, AppDispatchers())
         pending.toggle()
         localGateway.transcript("Cancelled words")
         pending.cancel()

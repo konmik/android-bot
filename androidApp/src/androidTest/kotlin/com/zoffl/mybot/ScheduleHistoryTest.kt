@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.spyk
 import com.zoffl.mybot.result.assertSuccess
@@ -37,7 +38,7 @@ class ScheduleHistoryTest {
             every { filesDir } answers { root }
         }
         private val containers = mutableListOf<KoinApplication>()
-        private val store = ScheduledTaskStore(app, Dispatchers.IO)
+        private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
         val task = ScheduledTask(UUID.randomUUID().toString(), "Calendar", TaskSchedule.Cron("* * * * *", "UTC"),
             TaskAction.Pi("Check calendar"), "/projects/calendar", generation = UUID.randomUUID().toString(), requestId = "fixture",
             nextRunAt = Instant.now().minusSeconds(1).toString())

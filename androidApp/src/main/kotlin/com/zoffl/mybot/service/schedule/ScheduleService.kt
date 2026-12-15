@@ -13,7 +13,6 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
@@ -28,13 +27,13 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.schedule.ScheduleState
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -50,7 +49,7 @@ import kotlinx.coroutines.withTimeout
 class ScheduleReceiver(
     private val schedules: ScheduleTasks,
     private val installer: AgentInstaller,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
@@ -64,7 +63,7 @@ class ScheduleReceiver(
             return
         }
         val pending = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         scope.launch {
             try {
                 if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
@@ -89,10 +88,9 @@ class ScheduleService(
     private val deviceControl: AndroidDeviceControl,
     private val projectLock: ProjectLock,
     private val wakeLock: ScheduleWakeLock,
-    private val mainDispatcher: MainDispatcher,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private var latestStartId = 0
     private val running = mutableMapOf<Job, ActiveRunKey?>()
 
@@ -135,14 +133,14 @@ class ScheduleService(
             return START_NOT_STICKY
         }
         lateinit var work: Job
-        work = scope.launch(ioDispatcher) {
+        work = scope.launch(dispatchers.io) {
             try {
                 val task = schedules.claim(id, generation, due).getOrElse {
                     Log.w("ScheduleService", it)
                     return@launch
                 } ?: return@launch
                 val runKey = task.lastRun?.let { ActiveRunKey(task.id, task.generation, it.id) }
-                withContext(mainDispatcher) { if (work in running) running[work] = runKey }
+                withContext(dispatchers.mainImmediate) { if (work in running) running[work] = runKey }
                 val ticket = wakeLock.acquire((task.timeoutSeconds + 15) * 1000)
                 try {
                     val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
@@ -167,7 +165,7 @@ class ScheduleService(
                     wakeLock.release(ticket)
                 }
             } finally {
-                withContext(NonCancellable + mainDispatcher) {
+                withContext(NonCancellable + dispatchers.mainImmediate) {
                     running.remove(work)
                     stopIfIdle()
                 }
@@ -193,7 +191,7 @@ class ScheduleService(
     private suspend fun executeShell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> {
         val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
         return try {
-            withContext(ioDispatcher) {
+            withContext(dispatchers.io) {
                 val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
                 try {
                     currentCoroutineContext().ensureActive()

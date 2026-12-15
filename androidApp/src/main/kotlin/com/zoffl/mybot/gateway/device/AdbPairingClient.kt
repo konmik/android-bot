@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
@@ -20,7 +21,6 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -30,10 +30,10 @@ import kotlinx.coroutines.withTimeout
 
 class AdbPairingClient(
     private val identityStore: AdbIdentityStore,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = try {
-        withContext(ioDispatcher) {
+        withContext(dispatchers.io) {
             val keys = identityStore.load().getOrElse { return@withContext Result.Failure(it) }
             val sockets = CopyOnWriteArrayList<Socket>()
             var pairing: PairingConnectionCtx? = null

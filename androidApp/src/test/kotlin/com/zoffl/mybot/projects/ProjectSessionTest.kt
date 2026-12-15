@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.chat.ChatImage
@@ -599,7 +600,7 @@ class ProjectSessionTest {
                 closeResult
             }
         }
-        val session = ProjectSession(host, device, store, dispatcher, SessionLocation("session", cwd, origin))
+        val session = ProjectSession(host, device, store, mockDispatchers(dispatcher), SessionLocation("session", cwd, origin))
 
         fun textMessage(role: String, text: String, id: String? = null) = buildJsonObject {
             put("role", role)

@@ -1,15 +1,16 @@
 package com.zoffl.mybot.stateful.settings
 
-import android.util.Log
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.stateful
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -20,13 +21,10 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -50,11 +48,16 @@ sealed interface ProviderAuthState {
 @OptIn(ExperimentalUuidApi::class)
 class ProviderAuthentication(
     private val coordinator: ProviderSessionCoordinator,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val mutableState = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
-    val state: StateFlow<ProviderAuthState> = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateful: Stateful<ProviderAuthState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = ProviderAuthState.Idle,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProviderAuthState> = stateful.state
 
     @Volatile private var preparedAnswer: PreparedAuthAnswer? = null
 
@@ -63,41 +66,43 @@ class ProviderAuthentication(
             coordinator.state.collect { coord ->
                 if (!coord.available) {
                     preparedAnswer = null
-                    mutableState.update { ProviderAuthState.Closed }
+                    stateful.update { ProviderAuthState.Closed }
                     scope.cancel()
                 } else if (!coord.connected) {
                     preparedAnswer = null
-                    mutableState.update { current ->
-                        if (current is ProviderAuthState.Active) current.copy(prompt = null, submitting = false) else current
+                    stateful.update {
+                        if (this is ProviderAuthState.Active) copy(prompt = null, submitting = false) else this
                     }
                 }
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.authEvents.collect { update ->
-                when (update) {
+            coordinator.authEvents.collect { event ->
+                when (event) {
                     is ProviderAuthUpdate.Prompt -> {
                         val prepared = preparedAnswer
-                        val matched = prepared != null && prepared.prompt == update.value
+                        val matched = prepared != null && prepared.prompt == event.value
                         if (prepared != null) preparedAnswer = null
-                        val previous = mutableState.getAndUpdate { current ->
-                            if (current !is ProviderAuthState.Active) current
-                            else current.copy(prompt = update.value, submitting = matched, error = null)
+                        var wasActive = false
+                        stateful.update {
+                            wasActive = this is ProviderAuthState.Active
+                            if (this !is ProviderAuthState.Active) this
+                            else copy(prompt = event.value, submitting = matched, error = null)
                         }
-                        if (previous is ProviderAuthState.Active && matched) {
+                        if (wasActive && matched) {
                             deliverAnswer(prepared.answer)
                         }
                     }
-                    ProviderAuthUpdate.PromptClosed -> mutableState.update { current ->
-                        if (current is ProviderAuthState.Active) current.copy(prompt = null, submitting = false) else current
+                    ProviderAuthUpdate.PromptClosed -> stateful.update {
+                        if (this is ProviderAuthState.Active) copy(prompt = null, submitting = false) else this
                     }
-                    is ProviderAuthUpdate.Progress -> mutableState.update { current ->
-                        if (current !is ProviderAuthState.Active) current
-                        else current.copy(
-                            message = update.message,
-                            url = update.url ?: current.url,
-                            eventType = update.type?.takeIf { it == "auth_url" || it == "device_code" } ?: current.eventType,
-                            userCode = update.userCode ?: current.userCode,
+                    is ProviderAuthUpdate.Progress -> stateful.update {
+                        if (this !is ProviderAuthState.Active) this
+                        else copy(
+                            message = event.message,
+                            url = event.url ?: url,
+                            eventType = event.type?.takeIf { it == "auth_url" || it == "device_code" } ?: eventType,
+                            userCode = event.userCode ?: userCode,
                         )
                     }
                 }
@@ -112,8 +117,10 @@ class ProviderAuthentication(
         prepared: PreparedAuthAnswer? = null,
     ): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ProviderAuthState.Idle) ProviderAuthState.Active() else current
+        var previous: ProviderAuthState = ProviderAuthState.Idle
+        stateful.update {
+            previous = this
+            if (this is ProviderAuthState.Idle) ProviderAuthState.Active() else this
         }
         when (previous) {
             ProviderAuthState.Closed -> return Result.Failure("Provider settings are closed.")
@@ -125,7 +132,7 @@ class ProviderAuthentication(
             coordinator.login(provider, method, draftId).map { }
         } finally {
             preparedAnswer = null
-            mutableState.update { current -> if (current is ProviderAuthState.Active) ProviderAuthState.Idle else current }
+            stateful.update { if (this is ProviderAuthState.Active) ProviderAuthState.Idle else this }
         }
     }
 
@@ -156,39 +163,46 @@ class ProviderAuthentication(
     }
 
     fun respond(answer: String): Result<Unit, String> {
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is ProviderAuthState.Active && current.prompt != null && !current.submitting) {
-                current.copy(submitting = true)
-            } else current
+        var accepted = false
+        stateful.update {
+            if (this is ProviderAuthState.Active && prompt != null && !submitting) {
+                accepted = true
+                copy(submitting = true)
+            } else {
+                accepted = false
+                this
+            }
         }
-        if (previous !is ProviderAuthState.Active || previous.prompt == null || previous.submitting) return Result.Success(Unit)
+        if (!accepted) return Result.Success(Unit)
         return deliverAnswer(answer)
     }
 
     fun choose(optionId: String): Result<Unit, String> {
-        val previous = mutableState.getAndUpdate { current ->
-            val prompt = (current as? ProviderAuthState.Active)?.prompt
-            if (current is ProviderAuthState.Active && prompt != null && !current.submitting &&
-                prompt.type == "select" && prompt.options.any { it.id == optionId }
+        var accepted = false
+        stateful.update {
+            val currentPrompt = (this as? ProviderAuthState.Active)?.prompt
+            if (this is ProviderAuthState.Active && currentPrompt != null && !submitting &&
+                currentPrompt.type == "select" && currentPrompt.options.any { it.id == optionId }
             ) {
-                current.copy(submitting = true)
-            } else current
+                accepted = true
+                copy(submitting = true)
+            } else {
+                accepted = false
+                this
+            }
         }
-        val prompt = (previous as? ProviderAuthState.Active)?.prompt
-        if (previous !is ProviderAuthState.Active || prompt == null || previous.submitting ||
-            prompt.type != "select" || prompt.options.none { it.id == optionId }
-        ) return Result.Success(Unit)
+        if (!accepted) return Result.Success(Unit)
         return deliverAnswer(optionId)
     }
 
     private fun deliverAnswer(answer: String): Result<Unit, String> {
         val sent = coordinator.answerAuthentication(answer)
-        mutableState.update { current ->
-            if (current !is ProviderAuthState.Active || !current.submitting) current
-            else current.copy(
+        stateful.update {
+            if (this !is ProviderAuthState.Active || !submitting) this
+            else copy(
                 submitting = false,
-                prompt = if (sent is Result.Success) null else current.prompt,
-                message = if (sent is Result.Success) "Submitting response..." else current.message,
+                prompt = if (sent is Result.Success) null else prompt,
+                message = if (sent is Result.Success) "Submitting response..." else message,
                 error = (sent as? Result.Failure)?.error,
             )
         }

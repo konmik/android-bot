@@ -4,13 +4,12 @@ import android.content.Context
 import android.net.Network
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import java.net.NetworkInterface
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -26,8 +25,7 @@ data class AdbEndpoint(val identity: String, val port: Int)
 
 class AdbDiscovery(
     private val context: Context,
-    private val ioDispatcher: CoroutineDispatcher,
-    private val mainDispatcher: MainDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     fun endpoints(type: String): Flow<Result<List<AdbEndpoint>, String>> = callbackFlow {
         val manager = context.getSystemService(NsdManager::class.java)
@@ -61,7 +59,7 @@ class AdbDiscovery(
                         val hosts = service.hostAddresses.toList()
                         val self = this
                         launch {
-                            val local = withContext(ioDispatcher) {
+                            val local = withContext(dispatchers.io) {
                                 captureResult("Wireless debugging discovery failed.") {
                                     NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }.toSet()
                                 }
@@ -102,7 +100,7 @@ class AdbDiscovery(
             callbacks.clear()
             endpoints.clear()
         }
-    }.buffer(1, BufferOverflow.DROP_OLDEST).distinctUntilChanged().flowOn(mainDispatcher)
+    }.buffer(1, BufferOverflow.DROP_OLDEST).distinctUntilChanged().flowOn(dispatchers.mainImmediate)
 
     suspend fun awaitEndpoint(type: String): Result<AdbEndpoint, String> = endpoints(type).awaitAdbEndpoint()
 }

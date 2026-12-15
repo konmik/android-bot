@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -52,7 +53,7 @@ class AdbPairingAttemptTest {
                 Result.Success(Unit)
             }
         }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, timeout, StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, timeout, mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         coEvery { timeout.refresh() } coAnswers {
@@ -82,7 +83,7 @@ class AdbPairingAttemptTest {
                 Result.Success(Unit)
             }
         }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
@@ -105,7 +106,7 @@ class AdbPairingAttemptTest {
             released.await()
         }
         val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()) }
-        val pairing = AdbPairing(mockAdbConnection(), setup, timeout, StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, timeout, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val first = launch { pairing.start() }
         entered.await()
         coEvery { timeout.refresh() } returns Unit
@@ -125,7 +126,7 @@ class AdbPairingAttemptTest {
         val timeout = mockAdbAuthorizationTimeout()
         coEvery { timeout.refresh() } coAnswers { awaitCancellation() }
         val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()) }
-        val pairing = AdbPairing(mockAdbConnection(), setup, timeout, StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, timeout, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val start = launch { pairing.start() }
         runCurrent()
         assertTrue(pairing.state.value is PairingStatus.CheckingTimeout)
@@ -140,7 +141,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected())
         val timeoutState = MutableStateFlow(AdbAuthorizationTimeoutState())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         assertTrue(pairing.state.value is PairingStatus.DisablingTimeout)
@@ -158,7 +159,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val timeoutState = MutableStateFlow(AdbAuthorizationTimeoutState())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         assertTrue(pairing.state.value.message.startsWith("Turn on Disable adb authorization timeout"))
@@ -177,7 +178,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected())
         val timeoutState = MutableStateFlow(AdbAuthorizationTimeoutState())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         connectionState.value = AdbConnectionState.Disconnected()
@@ -195,7 +196,7 @@ class AdbPairingAttemptTest {
             val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected())
             val timeoutState = MutableStateFlow(AdbAuthorizationTimeoutState())
             val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-            val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), StandardTestDispatcher(testScheduler))
+            val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
             pairing.start()
             runCurrent()
             val token = (pairing.state.value as PairingStatus.DisablingTimeout).replyToken
@@ -216,7 +217,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         launch {
             setupState.value = setupState.value.copy(setupGeneration = 1)
             pairing.start()
@@ -234,7 +235,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         runCurrent()
         pairing.start()
         setupState.value = setupState.value.copy(setupGeneration = 1)
@@ -256,7 +257,7 @@ class AdbPairingAttemptTest {
             coEvery { pair(any(), any()) } returns Result.Success(Unit)
             coEvery { connect(any()) } returns Result.Success(Unit)
         }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         val token = (pairing.state.value as PairingStatus.Waiting).replyToken
@@ -275,7 +276,7 @@ class AdbPairingAttemptTest {
     fun cancellingFinishesWithoutDisconnectingDeviceControl() = runTest {
         val setupState = MutableStateFlow(AdbSetupState())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
 
@@ -293,7 +294,7 @@ class AdbPairingAttemptTest {
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val setup = mockk<AndroidAdbSetup> { every { state } returns setupState }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         connectionState.value = AdbConnectionState.Connected()
@@ -328,7 +329,7 @@ class AdbPairingAttemptTest {
                 Result.Success(Unit)
             }
         }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         var returned = false
@@ -366,7 +367,7 @@ class AdbPairingAttemptTest {
                 }
                 coEvery { connect(12345) } coAnswers { waitForCancellation() }
             }
-            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
             pairing.start()
             runCurrent()
             val operation = launch { pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456") }
@@ -393,7 +394,7 @@ class AdbPairingAttemptTest {
                 Result.Success(Unit)
             }
         }
-        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "000000")
@@ -412,7 +413,7 @@ class AdbPairingAttemptTest {
             every { state } returns setupState
             coEvery { discoverEndpoint(any()) } coAnswers { awaitCancellation() }
         }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
@@ -431,7 +432,7 @@ class AdbPairingAttemptTest {
             coEvery { pair(any(), any()) } returns Result.Success(Unit)
             coEvery { connect(any()) } returns Result.Failure("Connection refused")
         }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
@@ -449,7 +450,7 @@ class AdbPairingAttemptTest {
             coEvery { pair(any(), any()) } returns Result.Success(Unit)
             coEvery { connect(any()) } coAnswers { awaitCancellation() }
         }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
@@ -471,7 +472,7 @@ class AdbPairingAttemptTest {
                 }
                 coEvery { connect(any()) } coAnswers { withTimeout(1000) { awaitCancellation() } }
             }
-            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
             pairing.start()
             runCurrent()
             pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
@@ -496,7 +497,7 @@ class AdbPairingAttemptTest {
                 }
                 coEvery { connect(any()) } coAnswers { awaitCancellation() }
             }
-            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
             pairing.start()
             runCurrent()
             val result = withTimeoutOrNull(1000) {
@@ -531,7 +532,7 @@ class AdbPairingAttemptTest {
                     Result.Success(Unit)
                 }
             }
-            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+            val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
             pairing.start()
             runCurrent()
             val old = launch { pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456") }
@@ -560,7 +561,7 @@ class AdbPairingAttemptTest {
                 awaitCancellation()
             }
         }
-        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), StandardTestDispatcher(testScheduler))
+        val pairing = AdbPairing(mockAdbConnection(), setup, mockAdbAuthorizationTimeout(), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
         val token = (pairing.state.value as PairingStatus.Waiting).replyToken

@@ -20,4 +20,4 @@ fun conversationSession(
     savedId: String = UUID.randomUUID().toString(),
     cwd: String = "/workspace",
     store: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
-): ProjectSession = ProjectSession(host, deviceControl, store, ioDispatcher, SessionLocation(savedId, cwd, origin))
+): ProjectSession = ProjectSession(host, deviceControl, store, mockDispatchers(ioDispatcher), SessionLocation(savedId, cwd, origin))

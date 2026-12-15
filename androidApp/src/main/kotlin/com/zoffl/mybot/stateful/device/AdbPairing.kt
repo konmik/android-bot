@@ -1,14 +1,17 @@
 package com.zoffl.mybot.stateful.device
 
 import android.util.Log
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.stateful
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -16,16 +19,11 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -99,12 +97,17 @@ class AdbPairing(
     private val connection: AdbConnection,
     private val setup: AndroidAdbSetup,
     private val timeout: AdbAuthorizationTimeout,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val local = MutableStateFlow(LocalPairing(setupGeneration = setup.state.value.setupGeneration))
-    val state: StateFlow<PairingStatus> = combine(local, setup.state, connection.state, timeout.state, ::project)
-        .stateIn(scope, SharingStarted.Eagerly, project(local.value, setup.state.value, connection.state.value, timeout.state.value))
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val local = AtomicReference(LocalPairing(setupGeneration = setup.state.value.setupGeneration))
+    private val stateful: Stateful<PairingStatus> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = project(local.get(), setup.state.value, connection.state.value, timeout.state.value),
+        reduce = { (setupState, connState, timeoutState) -> project(local.get(), setupState, connState, timeoutState) },
+        combined = combine(setup.state, connection.state, timeout.state, ::Triple),
+    )
+    val state: StateFlow<PairingStatus> = stateful.state
 
     init {
         timeout.startObserving()
@@ -119,7 +122,7 @@ class AdbPairing(
                 if (entry == null) return@collectLatest
                 val (token, waiting) = entry
                 delay(5.minutes)
-                local.update { current ->
+                updateLocal { current ->
                     val status = current.status
                     val matches = status is PairingStatus.Active && status.replyToken == token &&
                         (if (waiting) status is PairingStatus.Waiting else status is PairingStatus.DisablingTimeout || status is PairingStatus.Waiting)
@@ -137,7 +140,7 @@ class AdbPairing(
     fun prepareAttempt(): String {
         val token = Uuid.random().toString()
         val generation = setup.state.value.setupGeneration
-        local.update {
+        updateLocal {
             LocalPairing(
                 status = PairingStatus.CheckingTimeout(token, "Checking Android debugging setup...", false, AdbSetupStatusKind.Progress),
                 setupGeneration = generation,
@@ -147,7 +150,7 @@ class AdbPairing(
     }
 
     suspend fun start(): Boolean {
-        val token = (local.value.status as? PairingStatus.CheckingTimeout)?.replyToken ?: prepareAttempt()
+        val token = (local.get().status as? PairingStatus.CheckingTimeout)?.replyToken ?: prepareAttempt()
         try {
             timeout.refresh()
         } catch (cancelled: CancellationException) {
@@ -155,18 +158,18 @@ class AdbPairing(
             throw cancelled
         }
         val disabled = timeout.state.value.disabled
-        local.update { current ->
+        updateLocal { current ->
             val status = current.status
             if (status is PairingStatus.CheckingTimeout && status.replyToken == token) {
                 current.copy(status = PairingStatus.Waiting(token, waitingMessage(disabled), false, AdbSetupStatusKind.Info))
             } else current
         }
-        return project(local.value, setup.state.value, connection.state.value, timeout.state.value) !is PairingStatus.Finished
+        return project(local.get(), setup.state.value, connection.state.value, timeout.state.value) !is PairingStatus.Finished
     }
 
     fun cancel(replyToken: String?) {
         if (replyToken == null) return
-        local.update { current ->
+        updateLocal { current ->
             val status = current.status
             if (status is PairingStatus.Active && status.replyToken == replyToken) {
                 current.copy(status = PairingStatus.Finished("Pairing cancelled.", true, AdbSetupStatusKind.Info))
@@ -203,7 +206,7 @@ class AdbPairing(
             val connected = try {
                 withTimeoutOrNull(45_000.milliseconds) {
                     val endpoint = setup.discoverEndpoint("_adb-tls-connect._tcp.").getOrElse { return@withTimeoutOrNull Result.Failure(it) }
-                    withContext(ioDispatcher) { setup.connect(endpoint.port) }
+                    withContext(dispatchers.io) { setup.connect(endpoint.port) }
                 }
             } catch (_: TimeoutCancellationException) {
                 currentCoroutineContext().ensureActive()
@@ -224,8 +227,14 @@ class AdbPairing(
         }
     }
 
+    private fun updateLocal(transform: (LocalPairing) -> LocalPairing): LocalPairing {
+        val updated = local.updateAndGet(transform)
+        stateful.update { project(local.get(), setup.state.value, connection.state.value, timeout.state.value) }
+        return updated
+    }
+
     private fun finishIfActive(token: String, message: String) {
-        local.update { current ->
+        updateLocal { current ->
             val status = current.status
             if (status is PairingStatus.Active && status.replyToken == token) {
                 current.copy(status = PairingStatus.Finished(message, true, AdbSetupStatusKind.Info))
@@ -234,7 +243,7 @@ class AdbPairing(
     }
 
     private fun transition(expectedToken: String, next: PairingStatus): Boolean {
-        val updated = local.updateAndGet { current ->
+        val updated = updateLocal { current ->
             val status = current.status
             if (status is PairingStatus.Active && status.replyToken == expectedToken) current.copy(status = next) else current
         }

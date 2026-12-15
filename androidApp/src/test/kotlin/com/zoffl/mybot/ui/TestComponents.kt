@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
@@ -105,10 +106,10 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
         every { events } returns emptyFlow()
         coEvery { isAvailable() } returns Result.Success(false)
         coEvery { cancel() } returns Result.Success(Unit)
-    }, components.permissions, MainDispatcher()),
+    }, components.permissions, AppDispatchers()),
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
     importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },
-    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), Dispatchers.Unconfined)) =
+    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers(Dispatchers.Unconfined))) =
     fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures)
 
 fun createNewProjectViewModel(components: TestComponents, projects: ProjectChats) =

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -43,11 +44,11 @@ class ProjectValidationTest {
 
     @Test
     fun aProjectWithoutASavedConversationDoesNotReuseAnotherProjectsSession() = runBlocking {
-        ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).save(StoredProjectsSnapshot(listOf(
+        ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).save(StoredProjectsSnapshot(listOf(
             StoredProject("First", "first", " "), StoredProject("Second", "second", "second-session"),
         ), "first")).assertSuccess()
 
-        val restored = ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).load().assertSuccess()
+        val restored = ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).load().assertSuccess()
 
         assertEquals("first", restored.selectedFolder)
         assertEquals(null, restored.projects.firstOrNull { it.folder == restored.selectedFolder }?.sessionId)
@@ -56,15 +57,15 @@ class ProjectValidationTest {
 
     @Test
     fun changingTheSelectedProjectSurvivesReloadWithoutChangingItsFilesOrConversations() = runBlocking {
-        val storage = AgentStorage(context, Dispatchers.IO)
-        val store = ProjectStore(context, storage, Dispatchers.IO)
+        val storage = AgentStorage(context, mockDispatchers(Dispatchers.IO))
+        val store = ProjectStore(context, storage, mockDispatchers(Dispatchers.IO))
         val first = store.create("First", "first", emptySet()).assertSuccess().copy(sessionId = "first-session")
         val second = store.create("Second", "second", setOf(first.folder)).assertSuccess().copy(sessionId = "second-session")
         val note = File(storage.projectsDirectory(), "${first.folder}/notes.txt").apply { writeText("Keep my notes") }
         store.save(StoredProjectsSnapshot(listOf(first, second), first.folder)).assertSuccess()
 
         store.save(StoredProjectsSnapshot(listOf(first, second), second.folder)).assertSuccess()
-        val restored = ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).load().assertSuccess()
+        val restored = ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).load().assertSuccess()
         val selected = restored.projects.firstOrNull { it.folder == restored.selectedFolder }
 
         assertEquals("Second", selected?.name)
@@ -75,7 +76,7 @@ class ProjectValidationTest {
 
     @Test
     fun invalidProjectNamesAndFoldersDoNotCreateFiles() = runBlocking {
-        val store = ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO)
+        val store = ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
         for ((name, folder) in listOf(" " to "folder", "Name" to "bad\u0000folder", "Name" to "../outside", "Name" to "a/b")) {
             store.create(name, folder, emptySet()).assertFailure()
 
@@ -88,16 +89,16 @@ class ProjectValidationTest {
     fun creatingAProjectNeverOverwritesAnExistingFolder() = runBlocking {
         val note = File(temporary.root, "linux/data/projects/existing/notes.txt").apply { parentFile!!.mkdirs(); writeText("Keep my notes") }
 
-        ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).create("Name", "existing", emptySet()).assertFailure()
+        ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).create("Name", "existing", emptySet()).assertFailure()
 
         assertEquals("Keep my notes", note.readText())
-        assertEquals(emptyList<StoredProject>(), ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).load().assertSuccess().projects)
+        assertEquals(emptyList<StoredProject>(), ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).load().assertSuccess().projects)
     }
 
     @Test
     fun retryingProjectDeletionDoesNotRemoveOtherProjectsFiles() = runBlocking {
-        val storage = AgentStorage(context, Dispatchers.IO)
-        val store = ProjectStore(context, storage, Dispatchers.IO)
+        val storage = AgentStorage(context, mockDispatchers(Dispatchers.IO))
+        val store = ProjectStore(context, storage, mockDispatchers(Dispatchers.IO))
         val first = store.create("First", "first", emptySet()).assertSuccess()
         val second = store.create("Second", "second", setOf(first.folder)).assertSuccess()
         File(storage.projectsDirectory(), "${first.folder}/nested/notes.txt").apply { parentFile!!.mkdirs(); writeText("Delete this") }
@@ -114,7 +115,7 @@ class ProjectValidationTest {
     fun openingAProjectNeverReplacesAFileWithADirectory() = runBlocking {
         val blocked = File(temporary.root, "linux/data/projects/blocked").apply { parentFile!!.mkdirs(); writeText("Keep this file") }
 
-        ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).ensureProjectDirectory("blocked").assertFailure()
+        ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).ensureProjectDirectory("blocked").assertFailure()
 
         assertEquals("Keep this file", blocked.readText())
     }
@@ -127,7 +128,7 @@ class ProjectValidationTest {
         check(link.parentFile!!.mkdirs())
         Os.symlink(outside.path, link.path)
         try {
-            ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).create("Name", "new", emptySet()).assertFailure()
+            ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).create("Name", "new", emptySet()).assertFailure()
 
             assertEquals("Keep this", note.readText())
             assertFalse(File(outside, "new").exists())

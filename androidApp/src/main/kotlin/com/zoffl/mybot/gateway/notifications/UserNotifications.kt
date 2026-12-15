@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.notifications
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.R.drawable.stat_notify_chat
 import android.app.Application
 import android.app.Notification
@@ -11,7 +12,6 @@ import android.net.Uri
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 sealed interface NotificationFailure {
@@ -19,9 +19,9 @@ sealed interface NotificationFailure {
     data class Failed(val message: String) : NotificationFailure
 }
 
-class UserNotifications(private val app: Application, private val ioDispatcher: CoroutineDispatcher) {
+class UserNotifications(private val app: Application, private val dispatchers: AppDispatchers) {
     suspend fun post(id: String, title: String, body: String, projectFolder: String? = null): Result<Unit, NotificationFailure> =
-        withContext(ioDispatcher) {
+        withContext(dispatchers.io) {
             captureResult({ NotificationFailure.Failed(it.message ?: "Could not post the notification.") }) {
                 val manager = app.getSystemService(NotificationManager::class.java)
                 val channel = "user-notifications"

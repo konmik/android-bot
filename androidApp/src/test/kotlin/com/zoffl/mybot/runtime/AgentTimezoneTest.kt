@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Intent
 import android.content.BroadcastReceiver
@@ -49,7 +50,7 @@ class AgentTimezoneTest {
     @Before
     fun selectTimezone() {
         every { app.filesDir } returns temporary.root
-        installer = AgentInstaller(app, AgentStorage(app, Dispatchers.Unconfined), Dispatchers.Unconfined)
+        installer = AgentInstaller(app, AgentStorage(app, mockDispatchers(Dispatchers.Unconfined)), mockDispatchers(Dispatchers.Unconfined))
         TimeZone.setDefault(TimeZone.getTimeZone("Europe/Amsterdam"))
     }
 
@@ -106,7 +107,7 @@ class AgentTimezoneTest {
     fun timezoneBroadcastUsesCurrentPhoneTimezoneAndRestoresSchedules() = runTest {
         val root = environment("first")
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
-        val receiver = ScheduleReceiver(schedules, installer, StandardTestDispatcher(testScheduler))
+        val receiver = ScheduleReceiver(schedules, installer, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 
@@ -129,7 +130,7 @@ class AgentTimezoneTest {
         val root = environment("first")
         File(root, "usr/share/zoneinfo/Europe/Amsterdam").delete()
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
-        val receiver = ScheduleReceiver(schedules, installer, StandardTestDispatcher(testScheduler))
+        val receiver = ScheduleReceiver(schedules, installer, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 

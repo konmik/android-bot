@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 
 
@@ -59,8 +60,8 @@ class SearchCatalogueScreenTest {
     @After fun close() { compose.runOnUiThread { store.clear() } }
 
     @Test fun availableEnginesCanBeFoundByNameOrIdAndSelectedForAdding() {
-        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
-            fixtureSearchCatalogue(catalogue))
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+            fixtureSearchCatalogue(catalogue), mockDispatchers())
         runBlocking { search.saveEngine("saved", "", true).assertSuccess() }
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
@@ -94,8 +95,8 @@ class SearchCatalogueScreenTest {
 
     @Test fun unreadableSettingsKeepTheirErrorWhenTheUserFilters() {
         val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
-        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
-            fixtureSearchCatalogue(catalogue))
+        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+            fixtureSearchCatalogue(catalogue), mockDispatchers())
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }

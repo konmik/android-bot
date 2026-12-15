@@ -9,16 +9,18 @@ import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 
 data class SearchCatalogueRow(
     val id: String,
@@ -32,9 +34,7 @@ sealed interface SearchCatalogueUiState {
     data class Failed(val message: String) : SearchCatalogueUiState
 }
 
-private fun buildCatalogueState(providers: List<SearchEngine>?, loadError: String?, search: SearchState): SearchCatalogueUiState {
-    if (loadError != null) return SearchCatalogueUiState.Failed(loadError)
-    if (providers == null) return SearchCatalogueUiState.Loading
+private fun buildCatalogueState(providers: List<SearchEngine>, search: SearchState): SearchCatalogueUiState {
     val saved = when (search) {
         is Readiness.Ready -> searchEngineIds(search.state.settings)
         is Readiness.Partial -> search.state.settings?.let(::searchEngineIds)
@@ -58,34 +58,27 @@ class SearchCatalogueViewModel(
     private val settings: StoredWebSearch,
     private val catalogue: SearchEngineCatalogue,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow<SearchCatalogueUiState>(SearchCatalogueUiState.Loading)
-    val state: StateFlow<SearchCatalogueUiState> = mutableState.asStateFlow()
-    @Volatile private var loadedProviders: List<SearchEngine>? = null
-    @Volatile private var loadError: String? = null
+    private val stateful: Stateful<SearchCatalogueUiState> = stateful(
+        scope = viewModelScope,
+        initial = SearchCatalogueUiState.Loading,
+        reduce = { it },
+        combined = loadCatalogue(),
+    )
+    val state: StateFlow<SearchCatalogueUiState> = stateful.state
 
-    init {
-        viewModelScope.launch {
-            settings.state.collect { search ->
-                mutableState.update { buildCatalogueState(loadedProviders, loadError, search) }
+    private fun loadCatalogue(): Flow<SearchCatalogueUiState> = flow {
+        val providers = captureResult("Could not load search engines.") { catalogue.load() }
+            .flatMap { it }
+            .getOrElse { error ->
+                emit(SearchCatalogueUiState.Failed(error))
+                return@flow
             }
-        }
-        viewModelScope.launch {
-            val providers = captureResult("Could not load search engines.") { catalogue.load() }
-                .flatMap { it }
-                .getOrElse { error ->
-                    loadError = error
-                    mutableState.update { SearchCatalogueUiState.Failed(error) }
-                    return@launch
-                }
-            val result = captureResult("Could not load search engines.") { settings.load() }.flatMap { it }
-            currentCoroutineContext().ensureActive()
-            loadedProviders = providers
-            if (result is Result.Failure) {
-                loadError = "Could not load search engines."
-                mutableState.update { SearchCatalogueUiState.Failed("Could not load search engines.") }
-            } else {
-                mutableState.update { buildCatalogueState(providers, null, settings.state.value) }
-            }
+        val result = captureResult("Could not load search engines.") { settings.load() }.flatMap { it }
+        currentCoroutineContext().ensureActive()
+        if (result is Result.Failure) {
+            emit(SearchCatalogueUiState.Failed("Could not load search engines."))
+        } else {
+            emitAll(settings.state.map { search -> buildCatalogueState(providers, search) })
         }
     }
 }

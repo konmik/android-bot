@@ -1,5 +1,6 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.jcraft.jsch.ChannelSftp
 import com.jcraft.jsch.HostKey
@@ -242,13 +243,13 @@ class ProjectBackupBehaviorTest {
     private class Fixture(scheduler: TestCoroutineScheduler) {
         val app: Application = RuntimeEnvironment.getApplication()
         private val dispatcher = StandardTestDispatcher(scheduler)
-        val storage = AgentStorage(app, dispatcher)
-        val store = ProjectStore(app, storage, dispatcher)
-        val archive = BackupArchive(app, storage, store, dispatcher)
-        val settingsStore = BackupSettingsStore(app, dispatcher)
-        val settings = BackupSettings(settingsStore)
-        val lock = ProjectLock()
-        val sessions = ProjectSessionRegistry(mockk(), mockk(), store, dispatcher, lock)
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
+        val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
+        val archive = BackupArchive(app, storage, store, mockDispatchers(dispatcher))
+        val settingsStore = BackupSettingsStore(app, mockDispatchers(dispatcher))
+        val settings = BackupSettings(settingsStore, mockDispatchers())
+        val lock = ProjectLock(mockDispatchers())
+        val sessions = ProjectSessionRegistry(mockk(), mockk(), store, mockDispatchers(dispatcher), lock)
         val upload = ByteArrayOutputStream()
         val key = serverKey(1)
         val channel = mockk<ChannelSftp>(relaxUnitFun = true) {
@@ -258,7 +259,7 @@ class ProjectBackupBehaviorTest {
             every { hostKey } returns key
             every { openChannel("sftp") } returns channel
         }
-        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, dispatcher))
+        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, mockDispatchers(dispatcher)), mockDispatchers())
         val backup = backupUsing(archive)
 
         init {

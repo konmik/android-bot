@@ -14,15 +14,15 @@ import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.StoredChatImages
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.getOrElse
-import kotlinx.coroutines.CoroutineDispatcher
 import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
 class MyBotApplication : Application(), SingletonImageLoader.Factory {
     private lateinit var chatImages: StoredChatImages
-    private lateinit var ioDispatcher: CoroutineDispatcher
+    private lateinit var dispatchers: AppDispatchers
 
     override fun onCreate() {
         super.onCreate()
@@ -31,11 +31,11 @@ class MyBotApplication : Application(), SingletonImageLoader.Factory {
             modules(sharedModule(), deviceModule(), viewModelModule(), componentModule())
         }
         chatImages = started.koin.get()
-        ioDispatcher = started.koin.get()
+        dispatchers = started.koin.get()
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
-        .interceptorCoroutineContext(ioDispatcher)
+        .interceptorCoroutineContext(dispatchers.io)
         .components {
             add(Fetcher.Factory<ChatImage> { image, options, _ ->
                 Fetcher {

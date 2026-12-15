@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.result.assertSuccess
 
 import android.app.Activity
@@ -121,7 +122,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(runBlocking { StoredChatImages(context, Dispatchers.IO).resolveFile(sent[1].second.single()) }.assertSuccess().isFile)
+                assertTrue(runBlocking { StoredChatImages(context, mockDispatchers(Dispatchers.IO)).resolveFile(sent[1].second.single()) }.assertSuccess().isFile)
             }
         } finally {
             resolver.delete(uri, null, null)
@@ -184,7 +185,7 @@ class ChatAttachmentsTest {
             assertTrue("The reply must remain fully visible after attaching a photo", reply.boundsInRoot.height >= reply.size.height - 1f)
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = runBlocking { StoredChatImages(context, Dispatchers.IO).resolveFile(sent.single()) }.assertSuccess()
+                val file = runBlocking { StoredChatImages(context, mockDispatchers(Dispatchers.IO)).resolveFile(sent.single()) }.assertSuccess()
                 assertTrue(file.isFile)
                 val decoded = BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)

@@ -7,18 +7,20 @@ import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 
 sealed interface ProjectBackupState {
     data object Idle : ProjectBackupState
@@ -33,13 +35,23 @@ class ProjectBackup(
     private val sessions: ProjectSessionRegistry,
     private val archive: BackupArchive,
     private val sftp: BackupSftp,
+    dispatchers: AppDispatchers,
 ) {
-    private val mutableState = MutableStateFlow<ProjectBackupState>(ProjectBackupState.Idle)
-    val state: StateFlow<ProjectBackupState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProjectBackupState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = ProjectBackupState.Idle,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProjectBackupState> = stateful.state
 
     suspend fun run(): Result<String, String> {
-        val previous = mutableState.getAndUpdate { ProjectBackupState.Running }
-        if (previous is ProjectBackupState.Running) return Result.Failure("A backup is already running.")
+        var alreadyRunning = false
+        stateful.update {
+            alreadyRunning = this is ProjectBackupState.Running
+            ProjectBackupState.Running
+        }
+        if (alreadyRunning) return Result.Failure("A backup is already running.")
         var attempted: BackupConnection? = null
         return try {
             val result = settings.load().flatMap { connection ->
@@ -47,7 +59,7 @@ class ProjectBackup(
                 createAndUploadBackup(connection)
             }
             currentCoroutineContext().ensureActive()
-            mutableState.update {
+            stateful.update {
                 when (result) {
                     is Result.Success -> ProjectBackupState.Saved(result.value)
                     is Result.Failure -> ProjectBackupState.Failed(attempted)
@@ -57,10 +69,10 @@ class ProjectBackup(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            mutableState.update { ProjectBackupState.Failed(attempted) }
+            stateful.update { ProjectBackupState.Failed(attempted) }
             Result.Failure("Could not complete the backup.")
         } finally {
-            mutableState.update { if (it is ProjectBackupState.Running) ProjectBackupState.Idle else it }
+            stateful.update { if (this is ProjectBackupState.Running) ProjectBackupState.Idle else this }
         }
     }
 

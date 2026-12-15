@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.chat
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -12,13 +13,12 @@ import com.zoffl.mybot.util.getOrElse
 import java.io.DataInputStream
 import java.io.File
 import java.security.MessageDigest
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 data class ChatImage(val path: String, val mimeType: String)
 
-class StoredChatImages(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
-    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(ioDispatcher) {
+class StoredChatImages(private val context: Context, private val dispatchers: AppDispatchers) {
+    suspend fun import(sessionId: String, uri: Uri): Result<ChatImage, String> = withContext(dispatchers.io) {
         if (!sessionId.matches(SESSION_ID)) return@withContext Result.Failure("Invalid conversation ID.")
         captureResult({ it.message ?: "Could not import the image." }) {
             val intermediate = File.createTempFile("image-import-", ".tmp", context.cacheDir)
@@ -88,7 +88,7 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
     }
 
     suspend fun save(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> =
-        withContext(ioDispatcher) { saveBlocking(sessionId, pending, extension, mimeType) }
+        withContext(dispatchers.io) { saveBlocking(sessionId, pending, extension, mimeType) }
 
     private fun saveBlocking(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> {
         if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
@@ -108,7 +108,7 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
         }
     }
 
-    suspend fun resolveFile(image: ChatImage): Result<File, String> = withContext(ioDispatcher) {
+    suspend fun resolveFile(image: ChatImage): Result<File, String> = withContext(dispatchers.io) {
         if (image.path.startsWith("/run-images/")) {
             val name = image.path.removePrefix("/run-images/")
             if (!name.matches(RUN_IMAGE_HASH)) return@withContext Result.Failure("Invalid image path.")

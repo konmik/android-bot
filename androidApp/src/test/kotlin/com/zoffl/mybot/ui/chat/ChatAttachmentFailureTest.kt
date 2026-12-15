@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
@@ -56,7 +57,7 @@ class ChatAttachmentFailureTest {
     private fun chat(importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel =
         createChatViewModel(SavedStateHandle(), "/projects/current", TestComponents(),
             actions = mockChatActions({}, null, {}), importAttachment = importAttachment,
-            cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns directory.root }, Dispatchers.Unconfined))
+            cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns directory.root }, mockDispatchers(Dispatchers.Unconfined)))
             .also { store.put("chat", it) }
 
     @Test

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.settings.AuthPrompt
@@ -99,13 +100,13 @@ class ProviderInitializationTest {
         }
         val coordinator = ProviderSessionCoordinator(
             testDeviceControl(dispatcher),
-            dispatcher,
-            ProviderHostGateway(agentHost, dispatcher),
+            mockDispatchers(dispatcher),
+            ProviderHostGateway(agentHost, mockDispatchers(dispatcher)),
             mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) },
-            ProjectLock(),
-            AppVisibility(),
+            ProjectLock(mockDispatchers()),
+            AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, dispatcher)
+        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
         try {
             assertEquals(Readiness.Loading, client.state.value)
             assertEquals(0, connections)
@@ -890,7 +891,7 @@ class ProviderInitializationTest {
                 context,
                 deviceControl = deviceControl,
                 ioDispatcher = ioDispatcher,
-                host = ProviderHostGateway(agentHost, ioDispatcher),
+                host = ProviderHostGateway(agentHost, mockDispatchers(ioDispatcher)),
             )
         }
 

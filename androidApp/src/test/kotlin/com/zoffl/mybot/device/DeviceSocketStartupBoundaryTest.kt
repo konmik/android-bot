@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import org.junit.After
 import org.junit.Before
 import io.mockk.mockkStatic
@@ -117,7 +118,7 @@ class DeviceSocketStartupBoundaryTest {
             every { filesDir } returns root
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        try { block(DeviceSocketServer(AgentStorage(context, dispatcher), mockk(), dispatcher), context) }
+        try { block(DeviceSocketServer(AgentStorage(context, mockDispatchers(dispatcher)), mockk(), mockDispatchers(dispatcher)), context) }
         finally { check(root.deleteRecursively()) }
     }
 

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -37,9 +38,9 @@ class ScreenCredentialIoTest {
             every { packageName } returns "${app.packageName}.$name"
         }
 
-    private fun backing() = ScreenCredentialStore(context, Dispatchers.IO)
+    private fun backing() = ScreenCredentialStore(context, mockDispatchers(Dispatchers.IO))
     private fun credentials(store: ScreenCredentialStore = backing()) =
-        ScreenCredentials(store, mockk(), mockk<ScreenStatus> { coEvery { unlocked() } returns Result.Success(false) })
+        ScreenCredentials(store, mockk(), mockk<ScreenStatus> { coEvery { unlocked() } returns Result.Success(false) }, mockDispatchers())
 
     @After
     fun clean() {

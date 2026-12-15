@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
@@ -11,7 +12,6 @@ import com.zoffl.mybot.util.map
 import java.io.File
 import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -29,7 +29,7 @@ class DeviceAdbBackend(
     private val context: Context,
     private val frames: ScreenshotFrames,
     private val hiddenApps: HiddenApps,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     fun forget(owner: String) { frames.forget(owner) }
 
@@ -40,7 +40,7 @@ class DeviceAdbBackend(
         else hiddenApps.launchVisible(owner, policy, spec)
     }
 
-    suspend fun screenshot(owner: String, policy: DisplayPolicy): Result<ScreenshotResult, DeviceError> = withContext(ioDispatcher) {
+    suspend fun screenshot(owner: String, policy: DisplayPolicy): Result<ScreenshotResult, DeviceError> = withContext(dispatchers.io) {
         val capture = hiddenApps.capture(owner, policy).getOrElse { return@withContext Result.Failure(it) }
         val geom = capture.geometry
         val frame = ScreenshotGeometry(UUID.randomUUID().toString(), geom.displayId, geom.rotation, geom.screenWidth, geom.screenHeight, capture.width, capture.height)
@@ -95,7 +95,7 @@ class DeviceAdbBackend(
         while (true) {
             currentCoroutineContext().ensureActive()
             val capture = hiddenApps.capture(owner, policy).getOrElse { return Result.Failure(it) }
-            val current = sampleScreenshot(capture.pngBase64, ioDispatcher).getOrElse { return Result.Failure(it) }
+            val current = sampleScreenshot(capture.pngBase64, dispatchers.io).getOrElse { return Result.Failure(it) }
             val baseline = previous
             if (baseline == null || screenshotSamplesDiffer(current, baseline)) {
                 previous = current

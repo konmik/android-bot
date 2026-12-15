@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.os.Looper
 import android.provider.Settings
@@ -43,13 +44,13 @@ class AdbAuthorizationTimeoutTest {
         val uri = Settings.Global.getUriFor(AdbAuthorizationTimeoutSetting.SETTING)
         Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "0")
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setting = AdbAuthorizationTimeoutSetting(app, dispatcher)
+        val setting = AdbAuthorizationTimeoutSetting(app, mockDispatchers(dispatcher))
         val observation = launch { setting.observeDisabled().collect {} }
         runCurrent()
         assertEquals(1, shadowOf(resolver).getContentObservers(uri).size)
         observation.cancelAndJoin()
         assertTrue(shadowOf(resolver).getContentObservers(uri).isEmpty())
-        val timeout = AdbAuthorizationTimeout(setting, dispatcher)
+        val timeout = AdbAuthorizationTimeout(setting, mockDispatchers(dispatcher))
         assertFalse(timeout.state.value.disabled)
         timeout.startObserving()
         runCurrent()

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -24,15 +25,14 @@ import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.Certificate
 import java.util.Date
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class AdbIdentityStore(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
+class AdbIdentityStore(private val context: Context, private val dispatchers: AppDispatchers) {
     private val gate = Mutex()
 
-    suspend fun load(): Result<Pair<PrivateKey, Certificate>, String> = withContext(ioDispatcher) {
+    suspend fun load(): Result<Pair<PrivateKey, Certificate>, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult({ it.message ?: "Could not read Android debugging identity." }) {
                 val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))

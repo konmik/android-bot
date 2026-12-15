@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.settings
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.util.Result
@@ -11,7 +12,6 @@ import com.zoffl.mybot.util.writeAtomically
 import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -22,11 +22,11 @@ private data class StoredBackupConnection(
     val host: String, val port: String, val username: String, val password: String, val folder: String,
 )
 
-class BackupSettingsStore(app: Application, private val ioDispatcher: CoroutineDispatcher) {
+class BackupSettingsStore(app: Application, private val dispatchers: AppDispatchers) {
     private val file = AtomicFile(File(app.noBackupFilesDir, "backup-connection.json"))
     private val operations = Mutex()
 
-    suspend fun read(): Result<BackupConnection, String> = withContext(ioDispatcher) {
+    suspend fun read(): Result<BackupConnection, String> = withContext(dispatchers.io) {
         operations.withLock {
             val bytes = try {
                 file.readFully()
@@ -46,7 +46,7 @@ class BackupSettingsStore(app: Application, private val ioDispatcher: CoroutineD
         }
     }
 
-    suspend fun write(value: BackupConnection): Result<BackupConnection, String> = withContext(ioDispatcher) {
+    suspend fun write(value: BackupConnection): Result<BackupConnection, String> = withContext(dispatchers.io) {
         operations.withLock {
             val connection = value.normalized()
             connection.validationError()?.let { return@withLock Result.Failure(it) }

@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.adb
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.fixtures.mockAdbAuthorizationTimeout
 
@@ -119,8 +120,8 @@ class AdbPairingServiceLifecycleTest {
             coEvery { start() } returns true
         }
         val connection = mockk<AdbConnection> { every { state } returns connectionState }
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), dispatcher)
-        val controller = ServiceController.of(AdbPairingService(pairing, setup, MainDispatcher()), Intent())
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(dispatcher))
+        val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers()), Intent())
         try {
             controller.create()
             start(controller.get())
@@ -247,7 +248,7 @@ class AdbPairingServiceLifecycleTest {
     @Test
     fun recreatedServiceExpiresItsNewAttemptAndRejectsThePreviousReply() = runTest {
         withPairing { pairing, setup ->
-            val first = ServiceController.of(AdbPairingService(pairing, setup, MainDispatcher()), Intent())
+            val first = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers()), Intent())
             val previous = try {
                 first.create()
                 start(first.get())
@@ -257,7 +258,7 @@ class AdbPairingServiceLifecycleTest {
                 first.destroy()
                 runCurrent()
             }
-            val second = ServiceController.of(AdbPairingService(pairing, setup, MainDispatcher()), Intent())
+            val second = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers()), Intent())
             try {
                 second.create()
                 start(second.get())
@@ -317,7 +318,7 @@ class AdbPairingServiceLifecycleTest {
 
     private suspend fun <T> TestScope.withService(action: suspend (AdbPairingService, AndroidAdbSetup, AdbPairing) -> T): T =
         withPairing { pairing, setup ->
-            val controller = ServiceController.of(AdbPairingService(pairing, setup, MainDispatcher()), Intent())
+            val controller = ServiceController.of(AdbPairingService(pairing, setup, AppDispatchers()), Intent())
             try {
                 controller.create()
                 runCurrent()
@@ -332,10 +333,10 @@ class AdbPairingServiceLifecycleTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().clear().commit())
-        val identity = AdbIdentityStore(app, dispatcher)
-        val connection = AdbConnection(AdbTransport(app, identity, dispatcher), dispatcher)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(app, dispatcher), AdbPairingClient(identity, dispatcher), AdbDiscovery(app, dispatcher, MainDispatcher()), dispatcher)
-        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), dispatcher)
+        val identity = AdbIdentityStore(app, mockDispatchers(dispatcher))
+        val connection = AdbConnection(AdbTransport(app, identity, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(app, mockDispatchers(dispatcher)), AdbPairingClient(identity, mockDispatchers(dispatcher)), AdbDiscovery(app, mockDispatchers(dispatcher, Dispatchers.Main.immediate)), mockDispatchers(dispatcher))
+        val pairing = AdbPairing(connection, setup, mockAdbAuthorizationTimeout(), mockDispatchers(dispatcher))
         return try {
             action(pairing, setup)
         } finally {

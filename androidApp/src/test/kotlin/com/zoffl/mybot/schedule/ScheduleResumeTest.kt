@@ -1,7 +1,8 @@
 package com.zoffl.mybot.schedule
 
+import kotlinx.coroutines.Dispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -75,14 +76,14 @@ class ScheduleResumeTest {
         }
 
         suspend fun seed(): Fixture {
-            ScheduledTaskStore(app, dispatcher).save(listOf(task)).assertSuccess()
+            ScheduledTaskStore(app, mockDispatchers(dispatcher)).save(listOf(task)).assertSuccess()
             return this
         }
 
-        fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app, dispatcher), alarms)
+        fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app, mockDispatchers(dispatcher)), alarms, mockDispatchers())
 
         fun service(schedules: ScheduleTasks): ScheduleService = ScheduleService(
-            schedules, mockk(), projects, mockk(), deviceControl, ProjectLock(), mockk(), MainDispatcher(), dispatcher,
+            schedules, mockk(), projects, mockk(), deviceControl, ProjectLock(mockDispatchers()), mockk(), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
         )
     }
 

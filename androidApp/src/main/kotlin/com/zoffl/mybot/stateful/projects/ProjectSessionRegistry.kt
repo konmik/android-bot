@@ -5,12 +5,14 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -19,12 +21,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -48,10 +47,10 @@ class ProjectSessionRegistry(
     private val host: AgentHostGateway,
     private val device: AndroidDeviceControl,
     private val store: ProjectStore,
-    private val dispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
     private val lock: ProjectLock,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private val stateLock = Any()
     private val sequence = AtomicLong(0L)
@@ -62,23 +61,18 @@ class ProjectSessionRegistry(
     private val deletingReservations = mutableMapOf<String, ProjectChangeReservation>()
     private val backupReservations = mutableMapOf<Long, List<ProjectSession>>()
     private var phase = RegistryPhase.Available
-    private var backupActive = lock.state.value.backupActive
 
-    private val mutableState = MutableStateFlow(buildState())
-    val state: StateFlow<ProjectSessionRegistryState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProjectSessionRegistryState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = buildState(lock.state.value.backupActive),
+        reduce = { lockState -> buildState(lockState.backupActive) },
+        combined = lock.state,
+    )
+    val state: StateFlow<ProjectSessionRegistryState> = stateful.state
     private val mutableRejected = MutableSharedFlow<Pair<String, ChatPrompt>>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val rejectedPrompts: Flow<Pair<String, ChatPrompt>> = mutableRejected.asSharedFlow()
 
-    init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            lock.state.collect { lockState ->
-                synchronized(stateLock) { backupActive = lockState.backupActive }
-                publish()
-            }
-        }
-    }
-
-    private fun buildState(): ProjectSessionRegistryState = synchronized(stateLock) {
+    private fun buildState(backupActive: Boolean = lock.state.value.backupActive): ProjectSessionRegistryState = synchronized(stateLock) {
         ProjectSessionRegistryState(
             sessions = sessionStates.toMap(),
             phase = phase,
@@ -90,7 +84,7 @@ class ProjectSessionRegistry(
 
     private fun publish() {
         val next = buildState()
-        mutableState.update { next }
+        stateful.update { next }
     }
 
     fun context(cwd: String): Result<ProjectSession, String> = synchronized(stateLock) {
@@ -98,7 +92,7 @@ class ProjectSessionRegistry(
     }
 
     fun acceptsDirectory(cwd: String): Boolean = synchronized(stateLock) {
-        phase == RegistryPhase.Available && !backupActive && deletingReservations.keys.none { withinDirectory(cwd, it) }
+        phase == RegistryPhase.Available && !lock.state.value.backupActive && deletingReservations.keys.none { withinDirectory(cwd, it) }
     }
 
     fun reserveAllForBackup(): Result<SessionBackupReservation, String> {
@@ -149,7 +143,7 @@ class ProjectSessionRegistry(
                 synchronized(stateLock) { entries[location.cwd] }?.let { return@withLock Result.Success(it) }
                 val idConflict = synchronized(stateLock) { sessionStates.values.any { it.id == location.id } }
                 if (idConflict) return@withLock Result.Failure("The conversation belongs to a different folder.")
-                val entry = ProjectSession(host, device, store, dispatcher, location)
+                val entry = ProjectSession(host, device, store, dispatchers, location)
                 synchronized(stateLock) {
                     entries[location.cwd] = entry
                     sessionStates[location.cwd] = entry.state.value

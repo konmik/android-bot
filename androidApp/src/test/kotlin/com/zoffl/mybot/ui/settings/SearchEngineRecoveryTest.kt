@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
@@ -61,7 +62,7 @@ class SearchEngineRecoveryTest {
             store.clear()
             cancelled.await()
             assertIs<SearchEngineUiState.Loading>(model.state.value)
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun unreadableSettingsPreventDeletion() = runTest(dispatcher) {
@@ -69,8 +70,9 @@ class SearchEngineRecoveryTest {
         val store = ViewModelStore()
         val saved = File(directory.root, "search.json").apply { writeText("invalid JSON") }
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
+        mockDispatchers(),
         )
         try {
             val model = fixtureSearchEngine(search, "keyed", false)
@@ -80,15 +82,16 @@ class SearchEngineRecoveryTest {
             model.delete().assertFailure()
             assertEquals("Could not load search settings.", assertIs<SearchEngineUiState.Failed>(model.state.value).error)
             assertEquals("invalid JSON", saved.readText())
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun clearingTheViewModelClearsProjectedSavedKeyWithoutChangingStoredCredentials() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
+        mockDispatchers(),
         )
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
@@ -102,15 +105,16 @@ class SearchEngineRecoveryTest {
 
             assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.value).savedKey)
             assertEquals("saved-key", search.readApiKey("keyed").assertSuccess())
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun unavailableSettingsKeepTheLoadedEngineMetadata() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
+        mockDispatchers(),
         )
         try {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
@@ -127,6 +131,6 @@ class SearchEngineRecoveryTest {
             assertEquals("Keyed", unavailable.engine.displayName)
             assertEquals("saved-key", unavailable.savedKey)
             assertEquals("keyed", unavailable.engine.id)
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

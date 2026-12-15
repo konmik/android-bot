@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.spyk
 import android.app.Application
@@ -29,7 +30,7 @@ class ChatAttachmentStoreContractTest {
     private fun store(root: File): StoredChatImages = StoredChatImages(spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
         every { filesDir } returns File(root, "files")
         every { cacheDir } returns File(root, "cache")
-    }, Dispatchers.IO)
+    }, mockDispatchers(Dispatchers.IO))
 
     @Test
     fun invalidOrBlockedAttachmentDestinationsPreserveThePendingImage() = runTest {

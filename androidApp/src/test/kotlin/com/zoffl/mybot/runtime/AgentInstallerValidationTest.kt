@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.content.Context
 
 import io.mockk.every
@@ -191,7 +192,7 @@ class AgentInstallerValidationTest {
         }
     }
 
-    private fun installer() = AgentInstaller(app, AgentStorage(app, Dispatchers.Unconfined), Dispatchers.Unconfined)
+    private fun installer() = AgentInstaller(app, AgentStorage(app, mockDispatchers(Dispatchers.Unconfined)), mockDispatchers(Dispatchers.Unconfined))
 
     private fun addTimezone(root: File) {
         File(root, "etc").mkdirs()

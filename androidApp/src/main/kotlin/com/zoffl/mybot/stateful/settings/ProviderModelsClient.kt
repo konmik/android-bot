@@ -7,24 +7,24 @@ import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private data class CachedProviderQuery(val context: ProviderContext, val query: ProviderQuery, val catalog: ProviderCatalog)
@@ -40,14 +40,19 @@ private data class ClientSnapshot(
 
 class ProviderModelsClient(
     private val coordinator: ProviderSessionCoordinator,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val lock = Any()
     private var snapshot = ClientSnapshot(coord = coordinator.state.value)
     private var activeLoad: Deferred<Result<Unit, String>>? = null
-    private val mutableState = MutableStateFlow(project(snapshot))
-    val state: StateFlow<ProviderState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProviderState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = project(snapshot),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProviderState> = stateful.state
     private val observerJob: Job
 
     init {
@@ -73,7 +78,7 @@ class ProviderModelsClient(
             snapshot = updated
             updated
         }
-        mutableState.update { project(next) }
+        stateful.update { project(next) }
         return next
     }
 
@@ -173,7 +178,7 @@ class ProviderModelsClient(
     private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? = synchronized(lock) {
         val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return@synchronized null
         snapshot = snapshot.copy(queries = snapshot.queries.filterNot { it == cached } + cached)
-        val projected = when (val current = mutableState.value) {
+        val projected = when (val current = state.value) {
             is Readiness.Ready -> current.state.catalog
             is Readiness.Partial -> current.state.catalog
             else -> snapshot.coord.catalog

@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Intent
 import android.hardware.display.DisplayManager
@@ -7,7 +9,6 @@ import android.view.Display
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.InputConnection
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.stateful.device.AdbInputCommand
@@ -214,10 +215,10 @@ class InputEditorBoundaryTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val editor = NativeEditor()
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val session = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         val lease = leases.begin("owner")
-        val service = AdbInputMethod(session, MainDispatcher())
+        val service = AdbInputMethod(session, AppDispatchers())
         val controller = ServiceController.of(service, Intent()).create()
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)

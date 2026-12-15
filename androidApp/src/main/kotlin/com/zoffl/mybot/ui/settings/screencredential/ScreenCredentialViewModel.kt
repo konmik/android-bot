@@ -7,14 +7,13 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 
 sealed interface ScreenCredentialUiState {
     data object Loading : ScreenCredentialUiState
@@ -31,9 +30,13 @@ private fun screenCredentialUiState(status: CredentialStatus): ScreenCredentialU
 }
 
 class ScreenCredentialViewModel(private val credentials: ScreenCredentials) : ViewModel() {
-    val state: StateFlow<ScreenCredentialUiState> = credentials.state
-        .map(::screenCredentialUiState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, screenCredentialUiState(credentials.state.value))
+    private val stateful: Stateful<ScreenCredentialUiState> = stateful(
+        scope = viewModelScope,
+        initial = screenCredentialUiState(credentials.state.value),
+        reduce = { screenCredentialUiState(it) },
+        combined = credentials.state,
+    )
+    val state: StateFlow<ScreenCredentialUiState> = stateful.state
 
     suspend fun save(kind: CredentialKind, secret: String): Result<String, String> {
         val result = captureResult(SAVE_ERROR) { credentials.save(kind, secret) }.flatMap { saved ->

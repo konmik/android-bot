@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -34,17 +35,17 @@ class ProviderTestClient(
     ioDispatcher: CoroutineDispatcher,
     host: ProviderHostGateway,
 ) : Closeable {
-    val visibility = AppVisibility()
+    val visibility = AppVisibility(mockDispatchers())
     val coordinator = ProviderSessionCoordinator(
         deviceControl,
-        ioDispatcher,
+        mockDispatchers(ioDispatcher),
         host,
         mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } },
-        ProjectLock(),
+        ProjectLock(mockDispatchers()),
         visibility,
     )
-    val authentication = ProviderAuthentication(coordinator, ioDispatcher)
-    private val client = ProviderModelsClient(coordinator, ioDispatcher)
+    val authentication = ProviderAuthentication(coordinator, mockDispatchers(ioDispatcher))
+    private val client = ProviderModelsClient(coordinator, mockDispatchers(ioDispatcher))
     val state = client.state
     suspend fun load() = client.load()
     suspend fun query(query: ProviderQuery) = client.query(query)

@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
@@ -254,7 +255,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         Readiness.Loading, Readiness.NotSetUp -> null
     }
     private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply { mkdirs() }
-    private val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.Main.immediate).apply {
+    private val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, mockDispatchers(Dispatchers.Main.immediate)).apply {
         searchSettings?.let { settings ->
             val defaultEngine = (initialSearch as? Readiness.Ready)?.state?.defaultEngine
             val config = SearchConfiguration(engines = searchEngineIds(settings), defaultEngine = defaultEngine)
@@ -264,6 +265,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val search = fixtureSearch ?: StoredWebSearch(
         searchStore,
         fixtureSearchCatalogue(searchSettings?.providers.orEmpty()),
+    mockDispatchers(),
     )
     private fun webSearch() = search
     private fun appPermissions() = service.permissions

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.os.Build
 import android.system.Os
@@ -23,7 +24,6 @@ import java.security.DigestInputStream
 import java.security.MessageDigest
 import java.util.TimeZone
 import java.util.zip.ZipInputStream
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
@@ -59,12 +59,12 @@ data class EnvironmentEntry(val path: String, val kind: String, val mode: Int, v
 class AgentInstaller(
     private val app: Application,
     private val storage: AgentStorage,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     private val installationLock = Mutex()
     private var installedRoot: File? = null
 
-    suspend fun prepare(): Result<File, String> = withContext(ioDispatcher) {
+    suspend fun prepare(): Result<File, String> = withContext(dispatchers.io) {
         installationLock.withLock {
             storage.prepare().getOrElse { return@withLock Result.Failure(it) }
             val root = cachedInstalledRoot() ?: install().getOrElse { return@withLock Result.Failure(it) }
@@ -74,7 +74,7 @@ class AgentInstaller(
         }
     }
 
-    suspend fun refreshTimezones(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun refreshTimezones(): Result<Unit, String> = withContext(dispatchers.io) {
         installationLock.withLock {
             storage.prepare().getOrElse { return@withLock Result.Failure(it) }
             val timezone = TimeZone.getDefault().id
@@ -113,7 +113,7 @@ class AgentInstaller(
     }
 
     private suspend fun install(): Result<File, String> = captureResult({ it.message ?: "Could not install the agent environment." }) {
-        val manifest = runInterruptible(ioDispatcher) {
+        val manifest = runInterruptible(dispatchers.io) {
             BufferedReader(app.assets.open("runtime/environment/manifest.json").reader()).use {
                 appJson.decodeFromString<EnvironmentManifest>(it.readText())
             }
@@ -125,12 +125,12 @@ class AgentInstaller(
             ?: return Result.Failure("This device architecture is not supported by the agent environment.")
         val architecture = manifest.architectures.getValue(abi)
         val environments = app.filesDir.toPath().resolve("linux/environments")
-        runInterruptible(ioDispatcher) { Files.createDirectories(environments) }
+        runInterruptible(dispatchers.io) { Files.createDirectories(environments) }
         val rootPath = environments.resolve("${manifest.environmentId}-$abi")
         val root = rootPath.toFile()
-        val channel = runInterruptible(ioDispatcher) { FileChannel.open(environments.resolve(".install.lock"), CREATE, WRITE) }
+        val channel = runInterruptible(dispatchers.io) { FileChannel.open(environments.resolve(".install.lock"), CREATE, WRITE) }
         channel.use { opened ->
-            val fileLock = runInterruptible(ioDispatcher) { opened.lock() }
+            val fileLock = runInterruptible(dispatchers.io) { opened.lock() }
             fileLock.use {
                 val ready = File(root, ".ready")
                 if (ready.isFile && ready.readText() == architecture.sha256) return Result.Success(root)
@@ -145,7 +145,7 @@ class AgentInstaller(
 
     private suspend fun extractToRoot(environments: Path, root: Path, architecture: EnvironmentArchitecture): Result<Unit, String> {
         val stage = environments.resolve("${root.fileName}.installing")
-        runInterruptible(ioDispatcher) {
+        runInterruptible(dispatchers.io) {
             deleteDirectory(stage)
             Files.createDirectories(stage)
         }
@@ -157,7 +157,7 @@ class AgentInstaller(
             if (!(File(stageDir, "usr/local/bin/node").isFile && File(stageDir, "bin/bash").isFile)) {
                 return Result.Failure("Missing agent executable.")
             }
-            runInterruptible(ioDispatcher) {
+            runInterruptible(dispatchers.io) {
                 File(stageDir, ".ready").outputStream().use { it.write(architecture.sha256.toByteArray()); it.fd.sync() }
                 Files.move(stage, root, ATOMIC_MOVE)
             }

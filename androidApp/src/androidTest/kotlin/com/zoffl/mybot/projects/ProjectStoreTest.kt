@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -30,8 +31,8 @@ class ProjectStoreTest {
         val outside = File(directory, "outside").apply { mkdirs() }
         val marker = File(outside, "keep").apply { writeText("keep") }
         try {
-            val storage = AgentStorage(context, Dispatchers.IO)
-            val store = ProjectStore(context, storage, Dispatchers.IO)
+            val storage = AgentStorage(context, mockDispatchers(Dispatchers.IO))
+            val store = ProjectStore(context, storage, mockDispatchers(Dispatchers.IO))
             val bot = store.create("Bot", "bot", emptySet()).assertSuccess()
             Os.symlink(outside.path, File(storage.projectsDirectory(), "${bot.folder}/link").path)
             store.deleteDirectory(bot.folder).assertSuccess()
@@ -56,8 +57,8 @@ class ProjectStoreTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); base.getSharedPreferences("$token-$name", mode) }
         }
         try {
-            val storage = AgentStorage(context, Dispatchers.IO)
-            val store = ProjectStore(context, storage, Dispatchers.IO)
+            val storage = AgentStorage(context, mockDispatchers(Dispatchers.IO))
+            val store = ProjectStore(context, storage, mockDispatchers(Dispatchers.IO))
             val first = store.create(" First ", " first ", emptySet()).assertSuccess().copy(sessionId = "first-session")
             val second = store.create("Second", "second", setOf(first.folder)).assertSuccess().copy(sessionId = "second-session")
             val state = StoredProjectsSnapshot(listOf(first, second), first.folder)
@@ -66,10 +67,10 @@ class ProjectStoreTest {
             File(firstDirectory, "note.txt").writeText("project file")
             assertTrue(firstDirectory != secondDirectory)
             store.save(state).assertSuccess()
-            assertEquals(state, ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).load().assertSuccess())
+            assertEquals(state, ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).load().assertSuccess())
             assertEquals("First", first.name)
             store.save(state.copy(projects = listOf(first.copy(sessionId = null), second))).assertSuccess()
-            val preserved = ProjectStore(context, AgentStorage(context, Dispatchers.IO), Dispatchers.IO).load().assertSuccess()
+            val preserved = ProjectStore(context, AgentStorage(context, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)).load().assertSuccess()
             assertEquals("first-session", preserved.projects.single { it.folder == preserved.selectedFolder }.sessionId)
             assertEquals("second-session", preserved.projects[1].sessionId)
             assertEquals("project file", File(firstDirectory, "note.txt").readText())

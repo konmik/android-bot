@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 
 import com.zoffl.mybot.result.assertSuccess
 
@@ -7,7 +8,6 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import java.util.UUID
@@ -73,7 +73,7 @@ class AdbReconnectTest {
         try {
             val service = withTimeout(10_000) { registered.await() }
             withTimeout(10_000) {
-                AdbDiscovery(app, Dispatchers.IO, MainDispatcher()).endpoints(endpoint.serviceType).first { endpoints ->
+                AdbDiscovery(app, mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate)).endpoints(endpoint.serviceType).first { endpoints ->
                     endpoints.assertSuccess().any { it.identity == service.serviceName && it.port == port }
                 }
             }

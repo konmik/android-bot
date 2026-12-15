@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.content.Context
 
 import com.zoffl.mybot.gateway.settings.ScreenStatus
@@ -55,17 +56,17 @@ class ScreenCredentialsTest {
     }
     private val file get() = File(context.noBackupFilesDir, "screen-credential")
 
-    private fun backing() = ScreenCredentialStore(context, Dispatchers.IO)
+    private fun backing() = ScreenCredentialStore(context, mockDispatchers(Dispatchers.IO))
     private fun credentials(
         hiddenApps: HiddenApps = mockk(),
         store: ScreenCredentialStore = backing(),
         screen: ScreenStatus = mockk { coEvery { unlocked() } returns Result.Success(false) },
-    ) = ScreenCredentials(store, hiddenApps, screen)
+    ) = ScreenCredentials(store, hiddenApps, screen, mockDispatchers())
 
     private fun unlocker(credentials: ScreenCredentials, unlock: HiddenApps): AndroidDeviceControl {
         val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
         val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-        return AndroidDeviceControl(connection, setup, unlock, mockk(), mockk(), credentials, Dispatchers.IO)
+        return AndroidDeviceControl(connection, setup, unlock, mockk(), mockk(), credentials, mockDispatchers(Dispatchers.IO))
     }
 
     @After

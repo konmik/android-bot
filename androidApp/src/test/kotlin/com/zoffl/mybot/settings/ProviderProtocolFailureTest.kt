@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
@@ -245,13 +246,13 @@ class ProviderProtocolFailureTest {
         }
         val coordinator = ProviderSessionCoordinator(
             deviceControl,
-            dispatcher,
-            ProviderHostGateway(agentHost, dispatcher),
+            mockDispatchers(dispatcher),
+            ProviderHostGateway(agentHost, mockDispatchers(dispatcher)),
             sessions,
-            ProjectLock(),
-            AppVisibility(),
+            ProjectLock(mockDispatchers()),
+            AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, dispatcher)
+        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working

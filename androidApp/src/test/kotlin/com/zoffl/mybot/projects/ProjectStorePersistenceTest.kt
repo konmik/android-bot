@@ -1,5 +1,6 @@
 package com.zoffl.mybot.projects
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
@@ -35,8 +36,8 @@ class ProjectStorePersistenceTest {
     fun instructionsAreOptionalAndFollowTheProjectFile() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = mockk<Context> { every { filesDir } returns temporary.root }
-        val storage = AgentStorage(context, dispatcher)
-        val store = ProjectStore(context, storage, dispatcher)
+        val storage = AgentStorage(context, mockDispatchers(dispatcher))
+        val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
         store.ensureProjectDirectory("notes").assertSuccess()
         val instructions = File(File(storage.projectsDirectory(), "notes"), "AGENTS.md")
 
@@ -57,7 +58,7 @@ class ProjectStorePersistenceTest {
         val context = spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
             every { getSharedPreferences(any(), any()) } throws IOException("Storage unavailable.")
         }
-        val store = ProjectStore(context, storage = AgentStorage(context, dispatcher), ioDispatcher = dispatcher)
+        val store = ProjectStore(context, storage = AgentStorage(context, mockDispatchers(dispatcher)), dispatchers = mockDispatchers(dispatcher))
         assertEquals("Storage unavailable.", store.save(StoredProjectsSnapshot()).assertFailure())
     }
 
@@ -65,11 +66,11 @@ class ProjectStorePersistenceTest {
     fun creatingProjectStoreDoesNotReadPreferencesOrFolderSessions() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = mockk<Context> { every { filesDir } returns temporary.root }
-        val storage = AgentStorage(context, dispatcher)
+        val storage = AgentStorage(context, mockDispatchers(dispatcher))
         storage.sessionsDirectory().mkdirs()
         val index = File(storage.sessionsDirectory(), "folders.json").apply { writeText("corrupt") }
 
-        val store = ProjectStore(context, storage, dispatcher)
+        val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 
         verify(exactly = 0) { context.getSharedPreferences(any(), any()) }
         store.ensureFolderSessionId("/projects/notes").assertFailure()
@@ -80,8 +81,8 @@ class ProjectStorePersistenceTest {
     fun createCreatesFolderAtomicallyAndRejectsExistingDirectory() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val context = mockk<Context> { every { filesDir } returns temporary.root }
-        val storage = AgentStorage(context, dispatcher)
-        val store = ProjectStore(context, storage, dispatcher)
+        val storage = AgentStorage(context, mockDispatchers(dispatcher))
+        val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 
         val created = store.create("Alpha", "alpha", emptySet()).assertSuccess()
         assertEquals("Alpha", created.name)

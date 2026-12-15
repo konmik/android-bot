@@ -1,5 +1,6 @@
 package com.zoffl.mybot.notifications
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -58,11 +59,11 @@ class UserNotificationContractsTest {
 
     private fun notifications(dispatcher: CoroutineDispatcher, service: NotificationManager = manager) = UserNotifications(
         spyk(app) { every { getSystemService(Context.NOTIFICATION_SERVICE) } returns service },
-        dispatcher,
+        mockDispatchers(dispatcher),
     )
 
     private fun router(device: AndroidDeviceControl, dispatcher: CoroutineDispatcher, service: NotificationManager = manager): DeviceCommandRouter {
-        val store = ProjectStore(app, AgentStorage(app, dispatcher), dispatcher)
+        val store = ProjectStore(app, AgentStorage(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val registry = mockk<ProjectSessionRegistry> {
             every { state } returns MutableStateFlow(ProjectSessionRegistryState())
             every { rejectedPrompts } returns emptyFlow()
@@ -70,7 +71,7 @@ class UserNotificationContractsTest {
         return DeviceCommandRouter(
             mockk(),
             notifications(dispatcher, service),
-            ProjectChats(store, ProjectLock(), registry, dispatcher),
+            ProjectChats(store, ProjectLock(mockDispatchers()), registry, mockDispatchers(dispatcher)),
             mockk(),
             mockk(),
             mockk(),

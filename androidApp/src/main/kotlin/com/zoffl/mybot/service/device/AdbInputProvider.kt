@@ -13,11 +13,11 @@ import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.isInputLeasesIdle
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
@@ -29,16 +29,16 @@ class AdbInputProvider(
     private val inputSession: Lazy<AdbInputSession>,
     private val inputLeases: Lazy<AdbInputLeases>,
     private val recoveryStore: Lazy<AdbInputRecoveryStore>,
-    private val ioDispatcher: Lazy<CoroutineDispatcher>,
+    private val dispatchers: Lazy<AppDispatchers>,
 ) : ContentProvider() {
     constructor(
         session: AdbInputSession,
         leases: AdbInputLeases,
         store: AdbInputRecoveryStore,
-        dispatcher: CoroutineDispatcher,
-    ) : this(lazyOf(session), lazyOf(leases), lazyOf(store), lazyOf(dispatcher))
+        dispatchers: AppDispatchers,
+    ) : this(lazyOf(session), lazyOf(leases), lazyOf(store), lazyOf(dispatchers))
 
-    private val scope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher.value) }
+    private val scope by lazy { CoroutineScope(SupervisorJob() + dispatchers.value.io) }
 
     override fun onCreate(): Boolean = true
 
@@ -59,7 +59,7 @@ class AdbInputProvider(
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
         if (Thread.currentThread().isInterrupted) return failure("Input action was interrupted.")
         return try {
-            runBlocking(ioDispatcher.value) {
+            runBlocking(dispatchers.value.io) {
                 try {
                     withTimeout(3.seconds) { handleShellCall(method, extras) }
                 } catch (_: TimeoutCancellationException) {

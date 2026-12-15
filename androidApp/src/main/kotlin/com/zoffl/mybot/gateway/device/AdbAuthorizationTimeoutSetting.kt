@@ -1,11 +1,11 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.database.ContentObserver
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -18,9 +18,9 @@ fun isAdbAuthorizationTimeoutDisabled(rawValue: String?): Boolean = rawValue?.tr
 
 class AdbAuthorizationTimeoutSetting(
     private val context: Context,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    suspend fun isDisabled(): Boolean = withContext(ioDispatcher) { readDisabled() }
+    suspend fun isDisabled(): Boolean = withContext(dispatchers.io) { readDisabled() }
 
     fun observeDisabled(): Flow<Boolean> = callbackFlow {
         val resolver = context.contentResolver
@@ -32,7 +32,7 @@ class AdbAuthorizationTimeoutSetting(
         resolver.registerContentObserver(Settings.Global.getUriFor(SETTING), false, observer)
         trySend(Unit)
         awaitClose { resolver.unregisterContentObserver(observer) }
-    }.conflate().map { readDisabled() }.flowOn(ioDispatcher)
+    }.conflate().map { readDisabled() }.flowOn(dispatchers.io)
 
     private fun readDisabled(): Boolean =
         isAdbAuthorizationTimeoutDisabled(Settings.Global.getString(context.contentResolver, SETTING))

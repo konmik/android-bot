@@ -2,12 +2,15 @@ package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.map
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 
 sealed interface BackupSettingsState {
     data object Unloaded : BackupSettingsState
@@ -21,22 +24,30 @@ fun backupConnectionOf(state: BackupSettingsState): BackupConnection? = when (st
     is BackupSettingsState.Failed -> state.connection
 }
 
-class BackupSettings(private val store: BackupSettingsStore) {
-    private val mutableState = MutableStateFlow<BackupSettingsState>(BackupSettingsState.Unloaded)
-    val state: StateFlow<BackupSettingsState> = mutableState.asStateFlow()
+class BackupSettings(
+    private val store: BackupSettingsStore,
+    dispatchers: AppDispatchers,
+) {
+    private val stateful: Stateful<BackupSettingsState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = BackupSettingsState.Unloaded,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<BackupSettingsState> = stateful.state
 
     suspend fun load(): Result<BackupConnection, String> {
         val result = store.read()
-        mutableState.update { current ->
+        stateful.update {
             when (result) {
                 is Result.Success -> BackupSettingsState.Loaded(result.value)
-                is Result.Failure -> BackupSettingsState.Failed(backupConnectionOf(current), result.error)
+                is Result.Failure -> BackupSettingsState.Failed(backupConnectionOf(this), result.error)
             }
         }
         return result
     }
 
     suspend fun save(value: BackupConnection): Result<Unit, String> = store.write(value).map { saved ->
-        mutableState.update { BackupSettingsState.Loaded(saved) }
+        stateful.update { BackupSettingsState.Loaded(saved) }
     }
 }

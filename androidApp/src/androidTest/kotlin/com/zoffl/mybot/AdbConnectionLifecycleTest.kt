@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
@@ -37,7 +38,7 @@ class AdbConnectionLifecycleTest {
         if (Build.VERSION.SDK_INT >= 37) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
-        val connection = AdbConnection(AdbTransport(app, AdbIdentityStore(app, Dispatchers.IO), Dispatchers.IO), Dispatchers.IO)
+        val connection = AdbConnection(AdbTransport(app, AdbIdentityStore(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val accepted = CompletableDeferred<Unit>()
             val peer = async(Dispatchers.IO) {

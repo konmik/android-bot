@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureAdb
@@ -64,8 +65,9 @@ class SettingsMutationContractsTest {
     fun anInvalidKeyFailsAndCanBeCorrectedAndSaved() = test { store ->
         val engines = listOf(SearchEngine("keyed", "Keyed", true, true))
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, StandardTestDispatcher(testScheduler)),
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFolder() }, mockDispatchers(StandardTestDispatcher(testScheduler))),
             fixtureSearchCatalogue(engines),
+        mockDispatchers(),
         )
         val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)

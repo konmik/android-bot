@@ -1,6 +1,6 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.gateway.speech.SpeechGateway
@@ -131,7 +131,7 @@ class ChatInputTest {
                         every { events } returns emptyFlow()
                         coEvery { isAvailable() } returns Result.Success(false)
                         coEvery { cancel() } returns Result.Success(Unit)
-                    }, mockPermissions(), MainDispatcher()),
+                    }, mockPermissions(), AppDispatchers()),
                     importAttachment = { Result.Failure("Images are unavailable.") })
             }
             UiChatScreen(onBack = { returns++ }, model = model)

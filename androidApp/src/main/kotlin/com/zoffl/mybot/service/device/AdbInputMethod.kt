@@ -6,10 +6,10 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.TextView
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.stateful.device.AdbInputCommand
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
+import com.zoffl.mybot.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -18,9 +18,9 @@ import kotlinx.coroutines.launch
 
 class AdbInputMethod(
     private val inputSession: AdbInputSession,
-    mainDispatcher: MainDispatcher,
+    dispatchers: AppDispatchers,
 ) : InputMethodService() {
-    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private var handledRequestId = 0L
     private var handledRecoveryId = 0L
 

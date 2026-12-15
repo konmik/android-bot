@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.projects
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.util.AtomicFile
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -21,7 +22,6 @@ import java.nio.file.Path
 import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.UUID
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,19 +35,19 @@ data class StoredProjectsSnapshot(val projects: List<StoredProject> = emptyList(
 class ProjectStore(
     private val context: Context,
     private val storage: AgentStorage,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
     private val root = storage.projectsDirectory()
     private val folderSessionsFile = AtomicFile(File(storage.sessionsDirectory(), "folders.json"))
     private val gate = Mutex()
     private var loadedFolderSessions: MutableMap<String, String>? = null
 
-    suspend fun load(): Result<StoredProjectsSnapshot, String> = withContext(ioDispatcher) {
+    suspend fun load(): Result<StoredProjectsSnapshot, String> = withContext(dispatchers.io) {
         storage.prepare().getOrElse { return@withContext Result.Failure(it) }
         saved()
     }
 
-    suspend fun saved(): Result<StoredProjectsSnapshot, String> = withContext(ioDispatcher) {
+    suspend fun saved(): Result<StoredProjectsSnapshot, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult({ it.message ?: "Could not read projects." }) {
                 val preferences = projectPreferences()
@@ -60,7 +60,7 @@ class ProjectStore(
         }
     }
 
-    suspend fun save(state: StoredProjectsSnapshot): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun save(state: StoredProjectsSnapshot): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult({ it.message ?: "Could not save projects." }) {
                 val existingIds = appJson.decodeFromString<List<StoredProject>>(projectPreferences().getString("items", "[]") ?: "[]")
@@ -74,7 +74,7 @@ class ProjectStore(
         }
     }
 
-    suspend fun savedChatSessionId(): Result<String?, String> = withContext(ioDispatcher) {
+    suspend fun savedChatSessionId(): Result<String?, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult("Could not read the chat identity.") {
                 chatPreferences().getString("session-id", null)?.takeIf { it.isNotBlank() }
@@ -82,15 +82,15 @@ class ProjectStore(
         }
     }
 
-    suspend fun ensureOpenChatSessionId(): Result<String, String> = withContext(ioDispatcher) {
+    suspend fun ensureOpenChatSessionId(): Result<String, String> = withContext(dispatchers.io) {
         gate.withLock { ensureChatSessionIdLocked() }
     }
 
-    suspend fun ensureFolderSessionId(cwd: String): Result<String, String> = withContext(ioDispatcher) {
+    suspend fun ensureFolderSessionId(cwd: String): Result<String, String> = withContext(dispatchers.io) {
         gate.withLock { ensureFolderSessionIdLocked(cwd) }
     }
 
-    suspend fun ensureSessionIdForCwd(cwd: String): Result<String, String> = withContext(ioDispatcher) {
+    suspend fun ensureSessionIdForCwd(cwd: String): Result<String, String> = withContext(dispatchers.io) {
         gate.withLock {
             if (cwd == "/workspace") return@withLock ensureChatSessionIdLocked()
             val folder = cwd.removePrefix("/projects/").takeIf { cwd.startsWith("/projects/") && '/' !in it && it.isNotEmpty() }
@@ -113,7 +113,7 @@ class ProjectStore(
         }
     }
 
-    suspend fun sessionIdForCwd(cwd: String): Result<String?, String> = withContext(ioDispatcher) {
+    suspend fun sessionIdForCwd(cwd: String): Result<String?, String> = withContext(dispatchers.io) {
         gate.withLock {
             if (cwd == "/workspace") {
                 return@withLock captureResult("Could not read the chat identity.") {
@@ -132,11 +132,11 @@ class ProjectStore(
         }
     }
 
-    suspend fun checkFolderSessionsWithin(cwd: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun checkFolderSessionsWithin(cwd: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock { folderSessions().let { if (it is Result.Failure) it else Result.Success(Unit) } }
     }
 
-    suspend fun removeFolderSessionIds(cwd: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun removeFolderSessionIds(cwd: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val ids = folderSessions().getOrElse { return@withLock Result.Failure(it) }
             val next = ids.filterKeys { it != cwd && !it.startsWith("$cwd/") }
@@ -147,7 +147,7 @@ class ProjectStore(
         }
     }
 
-    suspend fun create(name: String, folder: String, existingFolders: Set<String>): Result<StoredProject, String> = withContext(ioDispatcher) {
+    suspend fun create(name: String, folder: String, existingFolders: Set<String>): Result<StoredProject, String> = withContext(dispatchers.io) {
         gate.withLock {
             val cleanName = name.trim()
             val cleanFolder = folder.trim()
@@ -161,15 +161,15 @@ class ProjectStore(
         }
     }
 
-    suspend fun ensureProjectDirectory(folder: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun ensureProjectDirectory(folder: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock { ensureDirectoryLocked(folder).let { if (it is Result.Failure) it else Result.Success(Unit) } }
     }
 
-    suspend fun checkProjectDirectory(folder: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun checkProjectDirectory(folder: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock { checkedDirectoryLocked(folder).let { if (it is Result.Failure) it else Result.Success(Unit) } }
     }
 
-    suspend fun readInstructions(folder: String): Result<String?, String> = withContext(ioDispatcher) {
+    suspend fun readInstructions(folder: String): Result<String?, String> = withContext(dispatchers.io) {
         val directory = checkedDirectoryLocked(folder).getOrElse { return@withContext Result.Failure(it) }
         val path = directory.toPath().resolve("AGENTS.md")
         val error = "Could not read AGENTS.md."
@@ -183,7 +183,7 @@ class ProjectStore(
         }
     }
 
-    suspend fun deleteDirectory(folder: String): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun deleteDirectory(folder: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val directory = checkedDirectoryLocked(folder).getOrElse { return@withLock Result.Failure(it) }
             if (!directory.exists()) return@withLock Result.Success(Unit)

@@ -27,13 +27,15 @@ import com.zoffl.mybot.stateful.chat.restoreDraft
 import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.stateful
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -46,12 +48,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -164,7 +164,7 @@ class ProjectSession(
     private val host: AgentHostGateway,
     private val device: AndroidDeviceControl,
     private val store: ProjectStore,
-    private val dispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
     private val location: SessionLocation,
 ) {
     private class Worker(
@@ -178,7 +178,7 @@ class ProjectSession(
         @Volatile var closure: Result<Unit, String> = Result.Success(Unit)
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private val scheduledTurnGate = Mutex()
     private val lock = Any()
@@ -193,8 +193,13 @@ class ProjectSession(
     private var idleRevision: Long = 0L
     private var scheduledIdleRevision: Long = -1L
 
-    private val mutableState = MutableStateFlow(projectState(location, local))
-    val state: StateFlow<ProjectSessionState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProjectSessionState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = projectState(location, local),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProjectSessionState> = stateful.state
     private val mutableRejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val rejectedPrompts: Flow<ChatPrompt> = mutableRejected.asSharedFlow()
 
@@ -204,7 +209,7 @@ class ProjectSession(
             local = next
             next to projectState(location, next)
         }
-        mutableState.update { result.second }
+        stateful.update { result.second }
         scheduleIdleCheck(result.second)
         scheduleInstructionsLoad(result.first, result.second)
         return result
@@ -276,7 +281,7 @@ class ProjectSession(
         synchronized(lock) { local = local.copy(backupHeld = false) }
     }
 
-    private suspend fun <T> withAdmission(block: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatcher) {
+    private suspend fun <T> withAdmission(block: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatchers.io) {
         if (currentLocal().backupHeld) Result.Failure("A project backup is being captured.") else block()
     }
 
@@ -334,8 +339,8 @@ class ProjectSession(
     private fun startWorker(origin: ConversationOrigin): Worker {
         val workerLocation = location.copy(origin = origin)
         val directory = projectFolder?.let(::File)
-        val gateway = PiSessionGateway(host, dispatcher)
-        val lease = ConversationDeviceLease(device, workerLocation, dispatcher)
+        val gateway = PiSessionGateway(host, dispatchers.io)
+        val lease = ConversationDeviceLease(device, workerLocation, dispatchers)
         val worker = Worker(gateway, lease, origin)
         synchronized(lock) { activeWorker = worker }
         updateLocal {
@@ -763,7 +768,7 @@ class ProjectSession(
             val output = newMessages.filter { it.role == ChatRole.Assistant }.joinToString("\n\n", transform = ::chatMessageText).ifBlank { null }
             Result.Success(output)
         } finally {
-            withContext(NonCancellable + dispatcher) {
+            withContext(NonCancellable + dispatchers.io) {
                 gate.withLock {
                     if (currentLocal().activeScheduledId == turnId) {
                         closeLoadedLocked().getOrElse { publishFailure(it) }
@@ -826,7 +831,7 @@ class ProjectSession(
         if (currentLocal().availability == SessionAvailability.Suspended) updateLocal { it.copy(availability = SessionAvailability.Open) }
     }
 
-    suspend fun unload(): Result<Unit, String> = withContext(dispatcher) {
+    suspend fun unload(): Result<Unit, String> = withContext(dispatchers.io) {
         updateLocal { it.copy(unloading = true) }
         try {
             state.first { it.scheduled == 0 }

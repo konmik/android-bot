@@ -1,5 +1,6 @@
 package com.zoffl.mybot.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import coil3.SingletonImageLoader
 import coil3.decode.DataSource
 import coil3.request.ErrorResult
@@ -34,7 +35,7 @@ class ChatImagesTest {
             Triple("avif", "image/avif", "AAAAIGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZk1BMUIAAAGGbWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAcGljdAAAAAAAAAAAAAAAAAAAAAAOcGl0bQAAAAAAAQAAACxpbG9jAAAAAEQAAAIAAQAAAAEAAAHDAAAAKAACAAAAAQAAAa4AAAAVAAAAQmlpbmYAAAAAAAIAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAABppbmZlAgAAAAACAABhdjAxQWxwaGEAAAAAGmlyZWYAAAAAAAAADmF1eGwAAgABAAEAAADDaXBycAAAAJ1pcGNvAAAAFGlzcGUAAAAAAAAAEAAAABAAAAAQcGl4aQAAAAADCAgIAAAADGF2MUOBAAwAAAAAE2NvbHJuY2x4AAEADQAGgAAAAA5waXhpAAAAAAEIAAAADGF2MUOBABwAAAAAOGF1eEMAAAAAdXJuOm1wZWc6bXBlZ0I6Y2ljcDpzeXN0ZW1zOmF1eGlsaWFyeTphbHBoYQAAAAAeaXBtYQAAAAAAAAACAAEEAQKDBAACBAEFhgcAAABFbWRhdBIACgUYDP/YVDIKFAAMMQABfuuP8BIACgkYDP/aICGg0IAyGRTHh4ZlAgggnlAAAAA63EF+Ykjlby/+M6A="),
             Triple("img", "image/x-ico", "AAABAAEAEBAAAAAAIABdAAAAFgAAAIlQTkcNChoKAAAADUlIRFIAAAAQAAAAEAgGAAAAH/P/YQAAACRJREFUeJxj5BKRY6AEMFGke9QAMGBioBAwjRrAMBoGDJSHAQA4UwBcoIkqsAAAAABJRU5ErkJggg=="),
         )
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         val session = "image-test-${System.nanoTime()}"
         for ((extension, mime, encoded) in fixtures) {
             val source = File.createTempFile("transparent-", ".$extension", context.cacheDir)
@@ -52,7 +53,7 @@ class ChatImagesTest {
     @Test
     fun oversizedStillImagesFailWithoutSavingAnAttachment() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         for ((extension, format) in listOf("png" to Bitmap.CompressFormat.PNG, "webp" to Bitmap.CompressFormat.WEBP_LOSSLESS)) {
             val source = File.createTempFile("oversized-", ".$extension", context.cacheDir)
             val bitmap = Bitmap.createBitmap(4097, 4096, Bitmap.Config.ARGB_8888)
@@ -75,7 +76,7 @@ class ChatImagesTest {
     @Test
     fun imagePresentationsHaveBoundedDimensionsWithoutUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("display-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -101,7 +102,7 @@ class ChatImagesTest {
     @Test
     fun opaquePngBecomesJpegWithAspectRatioAndNoUpscaling() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         for ((width, height) in listOf(2000 to 1000, 20 to 10)) {
             val source = File.createTempFile("opaque-", ".png", context.cacheDir)
             val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -124,7 +125,7 @@ class ChatImagesTest {
     @Test
     fun transparentPngAndAnimatedGifKeepTheirOriginalBytes() = runBlocking {
         val session = "image-test-${System.nanoTime()}"
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         val png = File.createTempFile("alpha-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(1600, 10, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(Color.WHITE)
@@ -153,7 +154,7 @@ class ChatImagesTest {
 
     @Test
     fun finalImageSurvivesAnotherFailedImportAndPreviewUsesMemory() = runBlocking {
-        val images = StoredChatImages(context, Dispatchers.IO)
+        val images = StoredChatImages(context, mockDispatchers(Dispatchers.IO))
         val session = "image-test-${System.nanoTime()}"
         val source = File.createTempFile("cache-", ".png", context.cacheDir)
         val bitmap = Bitmap.createBitmap(8, 4, Bitmap.Config.ARGB_8888)

@@ -12,7 +12,6 @@ import android.os.Looper
 import android.os.Process
 import android.system.Os
 import android.util.Log
-import com.zoffl.mybot.di.IoDispatcher
 import com.zoffl.mybot.gateway.device.AndroidKeyguard
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -32,6 +31,7 @@ import com.zoffl.mybot.gateway.device.UnlockPhase
 import com.zoffl.mybot.gateway.device.authenticateHelperApp
 import com.zoffl.mybot.gateway.device.readBoundedLine
 import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
@@ -67,7 +67,7 @@ import org.json.JSONObject
 
 @SuppressLint("PrivateApi")
 class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.service.device.AdbInputMethod") {
-    private val ioDispatcher = IoDispatcher()
+    private val ioDispatcher = AppDispatchers().io
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val commandMutex = Mutex()
     private val writeLock = Any()

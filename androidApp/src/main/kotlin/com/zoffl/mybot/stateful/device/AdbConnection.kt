@@ -5,15 +5,15 @@ import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportEvent
 import com.zoffl.mybot.gateway.device.AdbTransportStatus
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.CoroutineDispatcher
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 sealed interface AdbConnectionState {
@@ -35,11 +35,16 @@ sealed interface AdbConnectionState {
 
 class AdbConnection(
     private val transport: AdbTransport,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val mutableState = MutableStateFlow(toState(transport.status()))
-    val state: StateFlow<AdbConnectionState> = mutableState.asStateFlow()
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateful: Stateful<AdbConnectionState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = toState(transport.status()),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AdbConnectionState> = stateful.state
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -69,7 +74,7 @@ class AdbConnection(
 
     private fun applyStatus(status: AdbTransportStatus) {
         val next = toState(status)
-        mutableState.update { current -> if (next.generation >= current.generation) next else current }
+        stateful.update { if (next.generation >= generation) next else this }
     }
 
     private fun toState(status: AdbTransportStatus): AdbConnectionState = when (status) {

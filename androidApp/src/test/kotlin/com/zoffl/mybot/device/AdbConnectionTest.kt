@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.stateful.device.AdbConnection
@@ -14,8 +15,8 @@ class AdbConnectionTest {
     @Test
     fun commandsFailWhenNoHelperIsConnected() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val transport = AdbTransport(mockk(), mockk(), dispatcher)
-        val connection = AdbConnection(transport, dispatcher)
+        val transport = AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher))
+        val connection = AdbConnection(transport, mockDispatchers(dispatcher))
 
         assertEquals(AdbConnectionState.Disconnected(), connection.state.value)
         assertEquals("adb_disconnected", transport.requireConnected().assertFailure().code)
@@ -25,7 +26,7 @@ class AdbConnectionTest {
     @Test
     fun staleCleanupCannotRetireAnotherGeneration() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(mockk(), mockk(), dispatcher), dispatcher)
+        val connection = AdbConnection(AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val initial = connection.state.value
 
         connection.disconnectTransport(expectedGeneration = initial.generation)
@@ -42,7 +43,7 @@ class AdbConnectionTest {
     @Test
     fun invalidConnectionDoesNotPublishConnectingOrConnectedState() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(mockk(), mockk(), dispatcher), dispatcher)
+        val connection = AdbConnection(AdbTransport(mockk(), mockk(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
 
         connection.connect(0).assertFailure()
         assertEquals(AdbConnectionState.Disconnected(), connection.state.value)

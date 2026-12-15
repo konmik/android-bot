@@ -61,6 +61,7 @@ import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import io.mockk.Runs
@@ -79,6 +80,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+
+fun mockDispatchers(
+    io: CoroutineDispatcher = Dispatchers.Unconfined,
+    main: CoroutineDispatcher = io,
+    mainImmediate: CoroutineDispatcher = main,
+): AppDispatchers = mockk {
+    every { this@mockk.io } returns io
+    every { this@mockk.main } returns main
+    every { this@mockk.mainImmediate } returns mainImmediate
+}
 
 fun mockDeviceControl(state: StateFlow<DeviceState>): AndroidDeviceControl = mockk {
     every { this@mockk.state } returns state
@@ -106,7 +117,7 @@ fun mockPermissions(state: StateFlow<AppPermissionState> = MutableStateFlow(AppP
 
 fun fixtureReadiness(providers: StateFlow<ProviderState>, device: StateFlow<DeviceState>, credentials: StateFlow<CredentialStatus>, search: StateFlow<SearchState>, dispatcher: CoroutineDispatcher,
     permissions: AppPermissions = mockPermissions()): SetupReadiness =
-    SetupReadiness(mockProviders(providers), mockDeviceControl(device), mockCredentials(credentials), mockSearch(search), permissions, dispatcher)
+    SetupReadiness(mockProviders(providers), mockDeviceControl(device), mockCredentials(credentials), mockSearch(search), permissions, mockDispatchers(dispatcher))
 
 fun mockProjects(state: StateFlow<ProjectChatsState>): ProjectChats = mockk {
     every { this@mockk.state } returns state
@@ -139,7 +150,7 @@ fun fixtureHome(
     providers,
     mockDeviceControl(device),
     settings,
-    ProjectBackup(settings, lock, sessions, archive, sftp),
+    ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers()),
 )
 
 fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))
@@ -209,7 +220,7 @@ fun fixtureChat(
     chat: Result<StateFlow<ProjectSessionState>, String>,
     dictation: Dictation,
     importAttachment: suspend (Uri) -> Result<ChatImage, String>,
-    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), Dispatchers.Unconfined),
+    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers()),
     openingProjects: ProjectChats? = null,
 ): ChatViewModel {
     val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
@@ -237,7 +248,7 @@ fun fixtureChat(
     }
     val registry = mockk<ProjectSessionRegistry> { every { state } returns registryState }
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
-    val attachmentStore = ChatAttachmentStore(registry, ProjectLock(), store, images, cameraCaptures)
+    val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
     return ChatViewModel(saved, projects, dictation, attachmentStore)
 }

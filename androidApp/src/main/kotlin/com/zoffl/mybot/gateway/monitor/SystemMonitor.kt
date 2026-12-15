@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.monitor
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.os.Process
 import android.system.ErrnoException
@@ -14,7 +15,6 @@ import java.io.FileInputStream
 import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
-class DeviceSystemMonitor(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
+class DeviceSystemMonitor(private val context: Context, private val dispatchers: AppDispatchers) {
     private enum class DiskCategory { Bots, Pi, Sandbox, Other }
 
     fun observeRam(waitFirst: Boolean = false): Flow<Result<MonitorSnapshot, String>> = flow {
@@ -36,7 +36,7 @@ class DeviceSystemMonitor(private val context: Context, private val ioDispatcher
         }
     }
 
-    suspend fun ram(): Result<MonitorSnapshot, String> = withContext(ioDispatcher) {
+    suspend fun ram(): Result<MonitorSnapshot, String> = withContext(dispatchers.io) {
         captureResult("Could not read memory usage.") {
             readRam(File("/proc"), Process.myPid(), Process.myUid())
         }
@@ -73,7 +73,7 @@ class DeviceSystemMonitor(private val context: Context, private val ioDispatcher
         )
     }
 
-    suspend fun disk(): Result<DiskSnapshot, String> = withContext(ioDispatcher) {
+    suspend fun disk(): Result<DiskSnapshot, String> = withContext(dispatchers.io) {
         captureResult("Could not read storage usage.") { readDisk() }
     }
 

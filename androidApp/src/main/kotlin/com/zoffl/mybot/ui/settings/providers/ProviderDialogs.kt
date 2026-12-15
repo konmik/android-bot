@@ -30,10 +30,9 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import com.zoffl.mybot.ui.viewModelArguments
-import kotlinx.coroutines.flow.SharingStarted
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import org.koin.compose.viewmodel.koinViewModel
 
 sealed interface ProviderDialogUiState {
@@ -90,9 +89,13 @@ class ProviderDialogViewModel(session: ProviderModelsClient, savedState: SavedSt
     private val methodId = savedState.get<String>("method")
     private val isSetup = savedState.get<Boolean>("is-setup") == true
 
-    val state: StateFlow<ProviderDialogUiState> = session.state
-        .map { buildDialogState(providerId, methodId, isSetup, it) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, buildDialogState(providerId, methodId, isSetup, session.state.value))
+    private val stateful: Stateful<ProviderDialogUiState> = stateful(
+        scope = viewModelScope,
+        initial = buildDialogState(providerId, methodId, isSetup, session.state.value),
+        reduce = { buildDialogState(providerId, methodId, isSetup, it) },
+        combined = session.state,
+    )
+    val state: StateFlow<ProviderDialogUiState> = stateful.state
 }
 
 @Composable

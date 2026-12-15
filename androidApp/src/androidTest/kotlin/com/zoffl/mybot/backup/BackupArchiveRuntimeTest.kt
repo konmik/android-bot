@@ -1,5 +1,6 @@
 package com.zoffl.mybot.backup
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import android.system.Os
@@ -99,12 +100,12 @@ class BackupArchiveRuntimeTest {
             every { cacheDir } returns cache
             every { filesDir } returns files
         }
-        val storage = AgentStorage(app, Dispatchers.IO)
+        val storage = AgentStorage(app, mockDispatchers(Dispatchers.IO))
         private val projects = mockk<ProjectStore> {
             coEvery { saved() } returns Result.Success(StoredProjectsSnapshot(listOf(StoredProject("Example", "example")), "example"))
             coEvery { savedChatSessionId() } returns Result.Success("conversation-id")
         }
-        val archive = BackupArchive(app, storage, projects, Dispatchers.IO)
+        val archive = BackupArchive(app, storage, projects, mockDispatchers(Dispatchers.IO))
 
         init {
             listOf(storage.sessionsDirectory(), storage.projectsDirectory(), storage.workspaceDirectory()).forEach { assertTrue(it.mkdirs()) }

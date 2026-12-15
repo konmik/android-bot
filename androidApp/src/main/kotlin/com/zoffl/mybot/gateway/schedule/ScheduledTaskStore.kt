@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.schedule
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
@@ -11,7 +12,6 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.writeAtomically
 import java.io.File
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -59,11 +59,11 @@ private data class WireScheduledTask(
     val lastRun: TaskRun? = null, val priorRuns: List<TaskRun> = emptyList(),
 )
 
-class ScheduledTaskStore(app: Application, private val ioDispatcher: CoroutineDispatcher) {
+class ScheduledTaskStore(app: Application, private val dispatchers: AppDispatchers) {
     private val file = AtomicFile(File(app.filesDir, "scheduled-tasks.json"))
     private val gate = Mutex()
 
-    suspend fun load(): Result<List<ScheduledTask>, String> = withContext(ioDispatcher) {
+    suspend fun load(): Result<List<ScheduledTask>, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult({ it.message ?: "Could not read scheduled tasks." }) {
                 if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
@@ -86,7 +86,7 @@ class ScheduledTaskStore(app: Application, private val ioDispatcher: CoroutineDi
         }
     }
 
-    suspend fun save(tasks: List<ScheduledTask>): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun save(tasks: List<ScheduledTask>): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             file.writeAtomically({ it.message ?: "Could not save scheduled tasks." }) { output ->
                 val serialized = tasks.map { task ->

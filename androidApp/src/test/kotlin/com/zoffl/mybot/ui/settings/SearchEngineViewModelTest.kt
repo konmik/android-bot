@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Rule
@@ -49,8 +51,9 @@ class SearchEngineViewModelTest {
     )
     private val search by lazy {
         StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
+            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(catalogue),
+        mockDispatchers(),
         )
     }
 
@@ -77,7 +80,7 @@ class SearchEngineViewModelTest {
             assertIs<SearchEngineUiState.Loaded>(
                 model.state.first { it is SearchEngineUiState.Loaded && it.defaultEngine == "free" && it.engineIds == setOf("free") }
             )
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun failedSavePreservesStoredKeyAndSaveAndDeletePersistChanges() = runTest(dispatcher) {
@@ -107,7 +110,7 @@ class SearchEngineViewModelTest {
             edit.delete().assertSuccess()
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
             assertEquals("", search.readApiKey("keyed").assertSuccess())
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun reenteredCatalogueUsesLoadedSettingsImmediately() = runTest(dispatcher) {
@@ -129,7 +132,7 @@ class SearchEngineViewModelTest {
             assertTrue(reenteredList.state.value is SearchScreenState.Loaded)
             val pickerState = assertIs<SearchCatalogueUiState.Loaded>(reenteredPicker.state.first { it is SearchCatalogueUiState.Loaded })
             assertEquals(catalogue.map { it.id }, pickerState.rows.map { it.id })
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun failedMutationKeepsSavedSettingsAndTheBundledCatalogueAvailable() = runTest(dispatcher) {
@@ -142,7 +145,7 @@ class SearchEngineViewModelTest {
             val picker = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker", picker)
             assertEquals(catalogue.drop(1).map { it.id }, assertIs<SearchCatalogueUiState.Loaded>(picker.state.first { it is SearchCatalogueUiState.Loaded }).rows.map { it.id })
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun anUnavailableEngineShowsAnErrorAndCannotBeSaved() = runTest(dispatcher) {
@@ -154,7 +157,7 @@ class SearchEngineViewModelTest {
             val failed = assertIs<SearchEngineUiState.Failed>(model.state.first { it !is SearchEngineUiState.Loading })
             assertEquals("This search engine is unavailable.", failed.error)
             model.save("any", false).assertFailure()
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun reopeningEditorReadsPreferencesAfterTheyBecomeReadable() = runTest(dispatcher) {
@@ -173,7 +176,7 @@ class SearchEngineViewModelTest {
             assertEquals("free", ready.engine.id)
             assertEquals("", ready.savedKey)
             assertTrue(ready.savedDefault)
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
     @Test fun loadingStaysInLoadingStateWhileSettingsLoadSuspends() = runTest(dispatcher) {
@@ -190,6 +193,7 @@ class SearchEngineViewModelTest {
             assertEquals(SearchEngineUiState.Loading(adding = false), model.state.value)
         } finally {
             store.clear()
+            runCurrent()
             Dispatchers.resetMain()
         }
     }
@@ -204,6 +208,6 @@ class SearchEngineViewModelTest {
             store.put("picker", model)
             val failed = assertIs<SearchCatalogueUiState.Failed>(model.state.first { it !is SearchCatalogueUiState.Loading })
             assertEquals("Could not load search engines.", failed.message)
-        } finally { store.clear(); Dispatchers.resetMain() }
+        } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -9,7 +10,6 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import java.io.File
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -21,7 +21,7 @@ class LinuxProcesses(
     private val storage: AgentStorage,
     private val installer: AgentInstaller,
     private val groups: AndroidProcessGroups,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) : LinuxProcessIO by groups {
     @Serializable
     private data class ModelConfiguration(val apiKey: String? = null)
@@ -49,7 +49,7 @@ class LinuxProcesses(
     }
 
     private suspend fun open(program: Program): Result<LinuxProcessId, String> {
-        val invocation = withContext(ioDispatcher) {
+        val invocation = withContext(dispatchers.io) {
             captureResult({ it.message ?: "Could not prepare the Linux environment." }) {
                 val root = installer.prepare().getOrElse { return@withContext Result.Failure(it) }
                 val native = app.applicationInfo.nativeLibraryDir

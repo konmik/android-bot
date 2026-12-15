@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.backup
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.zoffl.mybot.gateway.projects.ProjectStore
@@ -22,7 +23,6 @@ import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.nio.file.attribute.BasicFileAttributes
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -45,15 +45,15 @@ class BackupArchive(
     private val app: Application,
     private val storage: AgentStorage,
     private val projects: ProjectStore,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    suspend fun create(): Result<BackupArtifact, String> = withContext(ioDispatcher) {
+    suspend fun create(): Result<BackupArtifact, String> = withContext(dispatchers.io) {
         captureResult({ it.message ?: "Could not create the backup archive." }) {
             createArchive()
         }.getOrElse { Result.Failure(it) }
     }
 
-    suspend fun remove(artifact: BackupArtifact): Result<Unit, String> = withContext(NonCancellable + ioDispatcher) {
+    suspend fun remove(artifact: BackupArtifact): Result<Unit, String> = withContext(NonCancellable + dispatchers.io) {
         captureResult("Could not remove the backup file.") {
             Files.deleteIfExists(File(app.cacheDir, artifact.name).toPath())
         }.map { }

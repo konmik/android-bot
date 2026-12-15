@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.os.SystemClock
 import com.zoffl.mybot.fixtures.mockAdbConnection
@@ -54,20 +55,20 @@ class AdbInputLeaseBoundaryTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val transport = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected())
         val connection = mockk<AdbConnection> { every { state } returns transport.asStateFlow() }
-        val leases = AdbInputLeases(connection, dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(connection, mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         attachKeyboard(backgroundScope, dispatcher, input)
         val apps = mockk<HiddenApps> {
             every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
             coEvery { release(any()) } returns Unit
         }
-        val backend = spyk(DeviceAdbBackend(mockk(), ScreenshotFrames(), apps, dispatcher))
+        val backend = spyk(DeviceAdbBackend(mockk(), ScreenshotFrames(), apps, mockDispatchers(dispatcher)))
         coEvery { backend.screenshot(any(), any()) } returns Result.Success(ScreenshotResult("s1", 0, 0, "/p.png", 10, 10, 10, 10, 1.0, 1.0))
         val credentials = mockk<ScreenCredentials> { coEvery { requireUnlocked(any()) } returns Result.Success(Unit) }
         val control = AndroidDeviceControl(
             connection,
-            AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), dispatcher),
-            apps, backend, leases, credentials, dispatcher,
+            AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockDispatchers(dispatcher)),
+            apps, backend, leases, credentials, mockDispatchers(dispatcher),
         )
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.executeStep(owner, ControlStep.Screenshot, ActionDisplay.Physical, 1000).assertSuccess()
@@ -80,7 +81,7 @@ class AdbInputLeaseBoundaryTest {
 
     @Test
     fun expiredLeasesDoNotBlockRecoveryButLiveLeasesDo() = runTest {
-        val leases = AdbInputLeases(mockAdbConnection(), UnconfinedTestDispatcher(testScheduler))
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         val expired = leases.begin("expired")
         ShadowSystemClock.advanceBy(Duration.ofSeconds(5))
         val live = leases.begin("live")
@@ -94,8 +95,8 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun acquiringBeforeTheKeyboardStartsIsPendingAndBecomesReadyWithoutReplacingTheLease() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         val lease = leases.begin("owner")
         assertEquals("input_pending", (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Failed).error)
         var applied = 0
@@ -109,8 +110,8 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun expiredAndRevokedQueriesNeverReachTheKeyboard() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val expired = leases.begin("expired")
@@ -125,8 +126,8 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun aRenewedOwnerCannotUseItsOldLeaseOrAnotherOwnersLease() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val first = leases.begin("first")
@@ -143,8 +144,8 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun revokingTheLeaseAlsoBlocksAQueuedEdit() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val lease = leases.begin("owner")
@@ -158,8 +159,8 @@ class AdbInputLeaseBoundaryTest {
     @Test
     fun aKeyboardDetachedAfterAcquisitionCannotReceiveTheQueuedEdit() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val input = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val lease = leases.begin("owner")

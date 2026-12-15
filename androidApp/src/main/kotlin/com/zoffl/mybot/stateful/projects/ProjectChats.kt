@@ -10,21 +10,18 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
-import kotlinx.coroutines.CoroutineDispatcher
+import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -46,43 +43,40 @@ private data class ChatsSnapshot(
     val error: String? = null,
     val loaded: Boolean = false,
     val loadError: String? = null,
-    val registry: ProjectSessionRegistryState = ProjectSessionRegistryState(),
 )
 
-private fun projectChatsState(s: ChatsSnapshot): ProjectChatsState {
+private fun projectChatsState(s: ChatsSnapshot, registry: ProjectSessionRegistryState): ProjectChatsState {
     val projects = s.projects
     val cwd = if (projects.selectedFolder == null) OPEN_CHAT_CWD else selectedProject(projects)?.let(::projectCwd)
-    val chat = cwd?.let { s.registry.sessions[it]?.chat } ?: ChatState.NotStarted(ChatConversationData(cwd = cwd))
+    val chat = cwd?.let { registry.sessions[it]?.chat } ?: ChatState.NotStarted(ChatConversationData(cwd = cwd))
     val activity = when {
-        s.registry.sessions.values.any { it.activity == ChatPhase.Starting } -> ChatPhase.Starting
-        s.registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
-        s.registry.closing || s.registry.sessions.values.any { it.activity == ChatPhase.Finishing } -> ChatPhase.Finishing
+        registry.sessions.values.any { it.activity == ChatPhase.Starting } -> ChatPhase.Starting
+        registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
+        registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Finishing } -> ChatPhase.Finishing
         else -> null
     }
-    return ProjectChatsState(projects, s.registry.sessions, chat, activity, s.error ?: s.loadError ?: projects.error, s.registry.closing, s.loaded)
+    return ProjectChatsState(projects, registry.sessions, chat, activity, s.error ?: s.loadError ?: projects.error, registry.closing, s.loaded)
 }
 
 class ProjectChats(
     private val store: ProjectStore,
     private val lock: ProjectLock,
     private val registry: ProjectSessionRegistry,
-    private val dispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val gate = Mutex()
     private val selection = Mutex()
     private val stateLock = Any()
 
-    private var snapshot = ChatsSnapshot(registry = registry.state.value)
-    private val mutableState = MutableStateFlow(projectChatsState(snapshot))
-    val state: StateFlow<ProjectChatsState> = mutableState.asStateFlow()
+    private var snapshot = ChatsSnapshot()
+    private val stateful: Stateful<ProjectChatsState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = projectChatsState(snapshot, registry.state.value),
+        reduce = { reg -> projectChatsState(synchronized(stateLock) { snapshot }, reg) },
+        combined = registry.state,
+    )
+    val state: StateFlow<ProjectChatsState> = stateful.state
     val rejectedPrompts: Flow<Pair<String, ChatPrompt>> = registry.rejectedPrompts
-
-    init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            registry.state.collect { reg -> updateSnapshot { it.copy(registry = reg) } }
-        }
-    }
 
     private fun updateSnapshot(transform: (ChatsSnapshot) -> ChatsSnapshot): ChatsSnapshot {
         val next = synchronized(stateLock) {
@@ -90,7 +84,7 @@ class ProjectChats(
             snapshot = updated
             updated
         }
-        mutableState.update { projectChatsState(next) }
+        stateful.update { projectChatsState(next, registry.state.value) }
         return next
     }
 
@@ -195,7 +189,7 @@ class ProjectChats(
 
     suspend fun providerContext(): Result<ProviderContext, String> {
         val location = selectedLocation().getOrElse { return Result.Failure(it) }
-        val model = synchronized(stateLock) { snapshot.registry.sessions[location.cwd]?.chat?.data?.model }
+        val model = registry.state.value.sessions[location.cwd]?.chat?.data?.model
         return Result.Success(ProviderContext(location.cwd, model))
     }
 
@@ -228,7 +222,7 @@ class ProjectChats(
     private suspend fun <T> change(operation: suspend () -> Result<T, String>): Result<T, String> {
         val reservation = lock.reserveProjectChange().getOrElse { return Result.Failure(it) }
         return try {
-            withContext(dispatcher) { gate.withLock { operation() } }
+            withContext(dispatchers.io) { gate.withLock { operation() } }
         } finally {
             lock.releaseProjectChange(reservation)
         }

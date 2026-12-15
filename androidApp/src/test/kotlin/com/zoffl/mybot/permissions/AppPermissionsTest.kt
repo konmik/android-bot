@@ -1,5 +1,6 @@
 package com.zoffl.mybot.permissions
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.Manifest
 import android.app.AppOpsManager
 import android.app.Application
@@ -42,7 +43,7 @@ class AppPermissionsTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val app = RuntimeEnvironment.getApplication()
         ShadowAlarmManager.setCanScheduleExactAlarms(false)
-        val access = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         val expected = buildList {
             add(AppPermission.Notifications)
             add(AppPermission.Microphone)
@@ -61,7 +62,7 @@ class AppPermissionsTest {
             "android.permission.ACCESS_LOCAL_NETWORK")
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(true)
         storage.granted = true
-        val access = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         assertTrue(access.state.value.missing.isEmpty())
         shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
         access.refresh()
@@ -78,10 +79,10 @@ class AppPermissionsTest {
     @Test fun requestHistoryDoesNotCountAsAGrant() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val app = RuntimeEnvironment.getApplication()
-        val access = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         access.requested(AppPermission.Notifications)
         assertTrue(AppPermission.Notifications in access.state.value.missing)
-        val reopened = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val reopened = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         assertTrue(AppPermission.Notifications in reopened.state.value.requested)
     }
 
@@ -97,7 +98,7 @@ class AppPermissionsTest {
         val app = spyk(application) {
             every { getSystemService(Context.APP_OPS_SERVICE) } returns appOps
         }
-        val access = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         assertTrue(AppPermission.AllFilesAccess in access.state.value.missing)
         storage.granted = true
         changed.captured.onOpChanged(operation, app.packageName)
@@ -110,7 +111,7 @@ class AppPermissionsTest {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
-        val access = AppPermissions(AndroidPermissions(app, dispatcher), dispatcher).apply { initialize() }
+        val access = AppPermissions(AndroidPermissions(app, mockDispatchers(dispatcher)), mockDispatchers(dispatcher)).apply { initialize() }
         assertTrue(AppPermission.Notifications in access.state.value.missing)
         assertTrue(AppPermission.Notifications in access.state.value.runtimeGranted)
     }

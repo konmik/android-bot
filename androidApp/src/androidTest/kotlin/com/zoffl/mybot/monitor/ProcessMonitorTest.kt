@@ -1,5 +1,6 @@
 package com.zoffl.mybot.monitor
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import kotlinx.coroutines.Dispatchers
 
 import android.os.Process
@@ -35,7 +36,7 @@ class ProcessMonitorTest {
 
     @Test
     fun readsLiveAppResidentMemory() = runBlocking {
-        val snapshot = DeviceSystemMonitor(mockk(), Dispatchers.IO).ram().assertSuccess()
+        val snapshot = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).ram().assertSuccess()
         assertTrue(snapshot.app is RamReading.Resident)
         assertTrue((snapshot.app as RamReading.Resident).kibibytes > 0)
         for (reading in listOf(snapshot.other, snapshot.pi)) {
@@ -63,9 +64,9 @@ class ProcessMonitorTest {
             process(6, "4096", "/bin/bash", "-c", "node /opt/mybot/host.mjs")
             process(8, "128", "/usr/bin/unknown-command")
             process(9, "256", "com.zoffl.mybot:service")
-            val snapshot = DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(proc, appPid = 1)
+            val snapshot = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(proc, appPid = 1)
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Resident(8064), RamReading.Resident(4096)), snapshot)
-            val monitor = DeviceSystemMonitor(mockk(), Dispatchers.IO)
+            val monitor = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO))
             List(8) { async { monitor.readRam(proc, appPid = 1) } }.awaitAll().forEach { assertEquals(snapshot, it) }
             process(7, "256", "node", "/opt/mybot/host.mjs")
             assertEquals(RamReading.Resident(4352), monitor.readRam(proc, appPid = 1).pi)
@@ -76,17 +77,17 @@ class ProcessMonitorTest {
             File(proc, "10").deleteRecursively()
             assertEquals(snapshot, monitor.readRam(proc, appPid = 1))
             assertEquals(MonitorSnapshot(RamReading.Resident(2048), RamReading.Stopped, RamReading.Stopped),
-                DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(proc, appPid = 1, appUid = Process.myUid() + 1))
+                DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(proc, appPid = 1, appUid = Process.myUid() + 1))
             File(proc, "8/status").writeText("VmRSS:\tinvalid kB\n")
             assertEquals(RamReading.Unavailable, monitor.readRam(proc, appPid = 1).other)
             assertEquals(RamReading.Resident(4096), monitor.readRam(proc, appPid = 1).pi)
             process(8, "128", "/usr/bin/unknown-command")
             File(proc, "3/status").writeText("VmRSS:\tinvalid kB\n")
-            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(proc, appPid = 1).pi)
+            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(proc, appPid = 1).pi)
             assertEquals(RamReading.Resident(8064), monitor.readRam(proc, appPid = 1).other)
             File(proc, "3/cmdline").delete()
-            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(proc, appPid = 1).other)
-            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(proc, appPid = 1).pi)
+            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(proc, appPid = 1).other)
+            assertEquals(RamReading.Unavailable, DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(proc, appPid = 1).pi)
         } finally {
             proc.deleteRecursively()
         }
@@ -99,7 +100,7 @@ class ProcessMonitorTest {
         val app = File(proc, "1").apply { mkdirs() }
         val node = File(proc, "2").apply { mkdirs() }
         File(node, "status").writeText("VmRSS: 4096 kB\n")
-        val monitor = DeviceSystemMonitor(mockk(), Dispatchers.IO)
+        val monitor = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO))
         try {
             for (padding in listOf(509, 510, 511, 512, 1023)) {
                 File(app, "status").writeText("x".repeat(padding - 1) + "\nVmRSS:" + " ".repeat(1500) + "2048 kB")
@@ -139,7 +140,7 @@ class ProcessMonitorTest {
         val proc = File(context.cacheDir, "monitor-${System.nanoTime()}").apply { mkdirs() }
         val app = File(proc, Process.myPid().toString()).apply { mkdirs() }
         File(app, "status").writeText("VmRSS: 2048 kB\n")
-        val monitor = DeviceSystemMonitor(mockk(), Dispatchers.IO)
+        val monitor = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO))
         var child: JavaProcess? = null
         var link: File? = null
         try {

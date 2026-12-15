@@ -1,6 +1,6 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -41,13 +41,13 @@ class ScheduledRunAcceptanceTest {
             UUID.randomUUID().toString(), "Calendar", TaskSchedule.At(due), TaskAction.Pi("Check calendar"),
             "/projects/calendar", generation = UUID.randomUUID().toString(), requestId = "fixture", nextRunAt = due,
         )
-        private val store = ScheduledTaskStore(app, Dispatchers.IO)
+        private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
 
         suspend fun save() = store.save(listOf(task)).assertSuccess()
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
         suspend fun saved(): ScheduledTask = store.load().assertSuccess().single()
-        fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, Dispatchers.IO))
+        fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, mockDispatchers(Dispatchers.IO)), mockDispatchers())
 
         override fun close() { root.deleteRecursively() }
     }
@@ -81,7 +81,7 @@ class ScheduledRunAcceptanceTest {
                 coEvery { sessionForScheduled(fixture.task.cwd) } returns Result.Success(session)
             }
             val schedules = fixture.schedules()
-            val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO)
+            val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
             val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
             val result = runner.execute(claimed).assertSuccess()
             schedules.finish(claimed, result.first, result.second).assertSuccess()

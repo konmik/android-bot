@@ -1,5 +1,6 @@
 package com.zoffl.mybot.monitor
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import kotlinx.coroutines.Dispatchers
 
 import android.os.Process
@@ -30,7 +31,7 @@ class ProcessMonitorReadingsTest {
     @Test
     fun absentProcessDirectoryReportsUnavailableMemory() = runBlocking {
         val missing = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "missing-proc-${UUID.randomUUID()}")
-        val reading = DeviceSystemMonitor(mockk(), Dispatchers.IO).readRam(missing, appPid = 1)
+        val reading = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO)).readRam(missing, appPid = 1)
 
         assertEquals(RamReading.Unavailable, reading.app)
         assertEquals(RamReading.Unavailable, reading.pi)
@@ -42,7 +43,7 @@ class ProcessMonitorReadingsTest {
         val root = File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "proc-coverage-${UUID.randomUUID()}")
         val app = File(root, "1").apply { mkdirs() }
         try {
-            val monitor = DeviceSystemMonitor(mockk(), Dispatchers.IO)
+            val monitor = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO))
             for (status in listOf("Name: app\nVmRSS:\t0\t kB \t\r\n", "VmRSS: 0 kB")) {
                 File(app, "status").writeText(status)
                 assertEquals(MonitorSnapshot(RamReading.Resident(0), RamReading.Stopped, RamReading.Stopped), monitor.readRam(root, appPid = 1))
@@ -64,7 +65,7 @@ class ProcessMonitorReadingsTest {
             File(app, "status").writeText("VmRSS: 1 kB\n")
             File(root, "self").mkdirs()
             File(root, "not-a-pid").writeText("ignore")
-            val monitor = DeviceSystemMonitor(mockk(), Dispatchers.IO)
+            val monitor = DeviceSystemMonitor(mockk(), mockDispatchers(Dispatchers.IO))
             assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Stopped, RamReading.Stopped), monitor.readRam(root, appPid = 1))
             File(root, "2").mkdirs()
             assertEquals(MonitorSnapshot(RamReading.Resident(1), RamReading.Unavailable, RamReading.Unavailable), monitor.readRam(root, appPid = 1))

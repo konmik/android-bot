@@ -1,5 +1,6 @@
 package com.zoffl.mybot.monitor
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import androidx.test.platform.app.InstrumentationRegistry
@@ -43,7 +44,7 @@ class DeviceSystemMonitorTest {
                         splitSourceDirs = emptyArray()
                     }
                 },
-                dispatcher,
+                mockDispatchers(dispatcher),
             )
             assertEquals(
                 DiskSnapshot(DiskReading.Used(0), DiskReading.Used(0), DiskReading.Used(0), DiskReading.Used(0)),

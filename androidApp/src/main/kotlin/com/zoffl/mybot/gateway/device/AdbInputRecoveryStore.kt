@@ -1,31 +1,31 @@
 package com.zoffl.mybot.gateway.device
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.commitChanges
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class InputRecoveryRecord(val previous: String, val enabled: String)
 
-class AdbInputRecoveryStore(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
+class AdbInputRecoveryStore(private val context: Context, private val dispatchers: AppDispatchers) {
     private val gate = Mutex()
 
     fun expectedImeComponent(): String =
         ComponentName(context.packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString()
 
-    suspend fun currentDefaultIme(): Result<String?, String> = withContext(ioDispatcher) {
+    suspend fun currentDefaultIme(): Result<String?, String> = withContext(dispatchers.io) {
         captureResult("Could not read default input method.") {
             Settings.Secure.getString(context.contentResolver, "default_input_method")
         }
     }
 
-    suspend fun read(): Result<InputRecoveryRecord, String> = withContext(ioDispatcher) {
+    suspend fun read(): Result<InputRecoveryRecord, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult("Could not read input recovery.") {
                 val prefs = context.getSharedPreferences("adb-input-recovery", 0)
@@ -34,7 +34,7 @@ class AdbInputRecoveryStore(private val context: Context, private val ioDispatch
         }
     }
 
-    suspend fun save(previous: String?, enabled: String?): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun save(previous: String?, enabled: String?): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult("Could not save input recovery.") { context.getSharedPreferences("adb-input-recovery", 0) }.let { res ->
                 when (res) {
@@ -48,7 +48,7 @@ class AdbInputRecoveryStore(private val context: Context, private val ioDispatch
         }
     }
 
-    suspend fun clear(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun clear(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult("Could not clear input recovery.") { context.getSharedPreferences("adb-input-recovery", 0) }.let { res ->
                 when (res) {

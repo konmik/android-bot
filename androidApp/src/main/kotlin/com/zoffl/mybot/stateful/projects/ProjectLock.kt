@@ -1,12 +1,14 @@
 package com.zoffl.mybot.stateful.projects
 
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 
 data class BackupReservation(val id: Long)
 
@@ -19,48 +21,62 @@ data class ProjectLockState(
     val changeIds: Set<Long> = emptySet(),
 )
 
-class ProjectLock {
+class ProjectLock(dispatchers: AppDispatchers) {
     private val sequence = AtomicLong(0L)
-    private val mutableState = MutableStateFlow(ProjectLockState())
-    val state: StateFlow<ProjectLockState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProjectLockState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = ProjectLockState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProjectLockState> = stateful.state
 
     fun reserveProjectChange(): Result<ProjectChangeReservation, String> {
         val id = sequence.incrementAndGet()
-        val previous = mutableState.getAndUpdate { current ->
-            if (current.backupId != null) current
-            else {
-                val next = current.changeIds + id
-                current.copy(activeProjectChanges = next.size, changeIds = next)
+        var blocked = false
+        stateful.update {
+            if (backupId != null) {
+                blocked = true
+                this
+            } else {
+                blocked = false
+                val next = changeIds + id
+                copy(activeProjectChanges = next.size, changeIds = next)
             }
         }
-        return if (previous.backupId != null) Result.Failure("A project backup is being captured.")
+        return if (blocked) Result.Failure("A project backup is being captured.")
         else Result.Success(ProjectChangeReservation(id))
     }
 
     fun releaseProjectChange(reservation: ProjectChangeReservation) {
-        mutableState.update { current ->
-            if (reservation.id !in current.changeIds) current
+        stateful.update {
+            if (reservation.id !in changeIds) this
             else {
-                val next = current.changeIds - reservation.id
-                current.copy(activeProjectChanges = next.size, changeIds = next)
+                val next = changeIds - reservation.id
+                copy(activeProjectChanges = next.size, changeIds = next)
             }
         }
     }
 
     fun reserveBackup(): Result<BackupReservation, String> {
         val id = sequence.incrementAndGet()
-        val previous = mutableState.getAndUpdate { current ->
-            if (current.backupId != null || current.changeIds.isNotEmpty()) current
-            else current.copy(backupActive = true, backupId = id)
+        var blocked = false
+        stateful.update {
+            if (backupId != null || changeIds.isNotEmpty()) {
+                blocked = true
+                this
+            } else {
+                blocked = false
+                copy(backupActive = true, backupId = id)
+            }
         }
-        return if (previous.backupId != null || previous.changeIds.isNotEmpty()) {
-            Result.Failure("Projects are unavailable for backup.")
-        } else Result.Success(BackupReservation(id))
+        return if (blocked) Result.Failure("Projects are unavailable for backup.")
+        else Result.Success(BackupReservation(id))
     }
 
     fun releaseBackup(reservation: BackupReservation) {
-        mutableState.update { current ->
-            if (current.backupId == reservation.id) current.copy(backupActive = false, backupId = null) else current
+        stateful.update {
+            if (backupId == reservation.id) copy(backupActive = false, backupId = null) else this
         }
     }
 }

@@ -13,12 +13,14 @@ import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import kotlin.time.Duration.Companion.minutes
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -30,14 +32,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -60,16 +60,21 @@ private data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long
 
 class ProviderSessionCoordinator(
     private val deviceControl: AndroidDeviceControl,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
     private val host: ProviderHostGateway,
     private val sessions: ProjectChats,
     private val projectLock: ProjectLock,
     private val visibility: AppVisibility,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
-    private val mutableState = MutableStateFlow(ProviderCoordinatorState())
-    val state: StateFlow<ProviderCoordinatorState> = mutableState.asStateFlow()
+    private val stateful: Stateful<ProviderCoordinatorState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = ProviderCoordinatorState(),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<ProviderCoordinatorState> = stateful.state
     private val mutableAuthEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val authEvents: Flow<ProviderAuthUpdate> = mutableAuthEvents.asSharedFlow()
 
@@ -80,11 +85,11 @@ class ProviderSessionCoordinator(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             host.events.collect { event ->
                 when (event) {
-                    is ProviderHostEvent.Catalog -> mutableState.update { current ->
-                        val nextRevision = if (current.refreshing || event.value.refreshing) current.activityRevision + 1 else current.activityRevision
-                        current.copy(
+                    is ProviderHostEvent.Catalog -> stateful.update {
+                        val nextRevision = if (refreshing || event.value.refreshing) activityRevision + 1 else activityRevision
+                        copy(
                             catalog = event.value,
-                            catalogVersion = current.catalogVersion + 1,
+                            catalogVersion = catalogVersion + 1,
                             refreshing = event.value.refreshing,
                             activityRevision = nextRevision,
                         )
@@ -95,7 +100,7 @@ class ProviderSessionCoordinator(
             }
         }
         scope.launch {
-            combine(mutableState, visibility.state) { coord, vis ->
+            combine(state, visibility.state) { coord, vis ->
                 if (coord.available && coord.connected && !vis.visible && !coord.working && !coord.refreshing) {
                     IdleDisconnectKey(coord.connectionEpoch, coord.activityRevision, vis.revision)
                 } else null
@@ -104,7 +109,7 @@ class ProviderSessionCoordinator(
                 delay(15.minutes)
                 currentCoroutineContext().ensureActive()
                 operations.withLock {
-                    val coord = mutableState.value
+                    val coord = state.value
                     val vis = visibility.state.value
                     val stillIdle = coord.available && coord.connected && !vis.visible && !coord.working && !coord.refreshing &&
                         coord.connectionEpoch == key.epoch && coord.activityRevision == key.activityRevision && vis.revision == key.visibilityRevision
@@ -116,7 +121,7 @@ class ProviderSessionCoordinator(
 
     suspend fun resolveContext(): Result<ProviderContext, String> = withRequestTracking {
         operations.withLock {
-            if (!mutableState.value.available) return@withLock Result.Failure("Provider settings are closed.")
+            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
             sessions.providerContext()
         }
     }
@@ -132,11 +137,11 @@ class ProviderSessionCoordinator(
 
     suspend fun queryCatalog(context: ProviderContext, query: ProviderQuery): Result<ProviderQueryResult, String> = withRequestTracking {
         operations.withLock {
-            if (!mutableState.value.available) return@withLock Result.Failure("Provider settings are closed.")
+            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
             val epoch = ensureConnectedLocked(context).getOrElse { return@withLock Result.Failure(it) }
-            val startVersion = mutableState.value.catalogVersion
+            val startVersion = state.value.catalogVersion
             val catalog = host.queryCatalog(context, query).getOrElse { return@withLock Result.Failure(it) }
-            val now = mutableState.value
+            val now = state.value
             if (!now.available || !now.connected || now.connectionEpoch != epoch) {
                 return@withLock Result.Failure("Provider settings stopped.")
             }
@@ -147,7 +152,7 @@ class ProviderSessionCoordinator(
     fun answerAuthentication(answer: String): Result<Unit, String> = host.answerAuthentication(answer)
 
     fun beginClose() {
-        mutableState.update { it.copy(available = false, refreshing = false, working = false) }
+        stateful.update { copy(available = false, refreshing = false, working = false) }
     }
 
     suspend fun close() {
@@ -162,31 +167,31 @@ class ProviderSessionCoordinator(
     private suspend fun runCatalogOperation(action: suspend (ProviderContext) -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> =
         withRequestTracking {
             operations.withLock {
-                if (!mutableState.value.available) return@withLock Result.Failure("Provider settings are closed.")
+                if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
                 val context = sessions.providerContext().getOrElse { return@withLock Result.Failure(it) }
                 currentCoroutineContext().ensureActive()
                 val epoch = ensureConnectedLocked(context).getOrElse { return@withLock Result.Failure(it) }
-                val startVersion = mutableState.value.catalogVersion
-                val catalog = action(context).getOrElse { return@withLock Result.Failure(it) }
-                val now = mutableState.value
+                val startVersion = state.value.catalogVersion
+                val fetched = action(context).getOrElse { return@withLock Result.Failure(it) }
+                val now = state.value
                 if (!now.available || !now.connected || now.connectionEpoch != epoch) {
                     return@withLock Result.Failure("Provider settings stopped.")
                 }
                 if (now.catalogVersion == startVersion) {
-                    mutableState.update { current ->
-                        if (current.connectionEpoch != epoch) current
+                    stateful.update {
+                        if (connectionEpoch != epoch) this
                         else {
-                            val nextRev = if (current.refreshing || catalog.refreshing) current.activityRevision + 1 else current.activityRevision
-                            current.copy(catalog = catalog, refreshing = catalog.refreshing, activityRevision = nextRev)
+                            val nextRev = if (refreshing || fetched.refreshing) activityRevision + 1 else activityRevision
+                            copy(catalog = fetched, refreshing = fetched.refreshing, activityRevision = nextRev)
                         }
                     }
                 }
-                Result.Success(catalog)
+                Result.Success(fetched)
             }
         }
 
     private suspend fun ensureConnectedLocked(context: ProviderContext): Result<Long, String> {
-        val current = mutableState.value
+        val current = state.value
         if (!current.available) return Result.Failure("Provider settings are closed.")
         if (current.connected && host.isConnected()) return Result.Success(current.connectionEpoch)
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly, context.cwd)
@@ -199,10 +204,10 @@ class ProviderSessionCoordinator(
                 projectLock.releaseProjectChange(reservation)
             }
             currentCoroutineContext().ensureActive()
-            if (!mutableState.value.available) return Result.Failure("Provider settings are closed.")
+            if (!state.value.available) return Result.Failure("Provider settings are closed.")
             activeOwner = owner
-            val nextEpoch = mutableState.value.connectionEpoch + 1
-            mutableState.update { it.copy(connected = true, connectionEpoch = nextEpoch, refreshing = false) }
+            val nextEpoch = state.value.connectionEpoch + 1
+            stateful.update { copy(connected = true, connectionEpoch = nextEpoch, refreshing = false) }
             connected = true
             return Result.Success(nextEpoch)
         } finally {
@@ -231,11 +236,11 @@ class ProviderSessionCoordinator(
     private fun detachState(message: String): String? {
         val owner = activeOwner
         activeOwner = null
-        mutableState.update { current ->
-            val cat = current.catalog
-            current.copy(
+        stateful.update {
+            val cat = catalog
+            copy(
                 connected = false,
-                connectionEpoch = current.connectionEpoch + 1,
+                connectionEpoch = connectionEpoch + 1,
                 refreshing = false,
                 catalog = cat?.copy(refreshing = false, refreshError = if (cat.refreshing) message else cat.refreshError, connectedDraftId = null),
             )
@@ -245,12 +250,12 @@ class ProviderSessionCoordinator(
 
     private suspend fun <T> withRequestTracking(block: suspend () -> Result<T, String>): Result<T, String> {
         currentCoroutineContext().ensureActive()
-        if (!mutableState.value.available) return Result.Failure("Provider settings are closed.")
+        if (!state.value.available) return Result.Failure("Provider settings are closed.")
         val admitted = synchronized(this) {
-            if (!mutableState.value.available) false
+            if (!state.value.available) false
             else {
                 inFlightRequests++
-                mutableState.update { it.copy(working = it.available, activityRevision = it.activityRevision + 1) }
+                stateful.update { copy(working = available, activityRevision = activityRevision + 1) }
                 true
             }
         }
@@ -261,7 +266,7 @@ class ProviderSessionCoordinator(
             synchronized(this) {
                 inFlightRequests--
                 val stillWorking = inFlightRequests > 0
-                mutableState.update { it.copy(working = it.available && stillWorking) }
+                stateful.update { copy(working = available && stillWorking) }
             }
         }
     }

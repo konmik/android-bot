@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureReadiness
@@ -80,10 +81,10 @@ class AppViewModelTest {
     }
 
     @Test fun rootLoadsPersistedSearchWithoutAHomeOrChatViewModel() = runTest(dispatcher) {
-        val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher)
+        val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher))
         searchStore.write(SearchConfiguration(engines = setOf("fixture"), defaultEngine = "fixture"))
         val components = readyComponents()
-        val settings = StoredWebSearch(searchStore, fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))))
+        val settings = StoredWebSearch(searchStore, fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))), mockDispatchers())
         val readiness = fixtureReadiness(components.providers, components.device, components.credentials, settings.state, dispatcher)
         val model = createModel(components, readiness, settings)
         store.put("app", model)

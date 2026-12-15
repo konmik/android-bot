@@ -4,27 +4,32 @@ import android.util.Log
 import com.zoffl.mybot.gateway.permissions.AndroidPermissions
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 class AppPermissions(
     private val gateway: AndroidPermissions,
-    ioDispatcher: CoroutineDispatcher,
+    dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val revision = AtomicLong(0L)
-    private val mutableState = MutableStateFlow(AppPermissionState(missing = emptyList()))
-    val state: StateFlow<AppPermissionState> = mutableState.asStateFlow()
+    private val stateful: Stateful<AppPermissionState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = AppPermissionState(missing = emptyList()),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<AppPermissionState> = stateful.state
     @Volatile private var started = false
 
     fun initialize() {
@@ -43,15 +48,15 @@ class AppPermissions(
             return
         }
         if (revision.get() == stamp) {
-            mutableState.update { current ->
-                snapshot.copy(requested = snapshot.requested + current.requested)
+            stateful.update {
+                snapshot.copy(requested = snapshot.requested + requested)
             }
         }
     }
 
     suspend fun requested(permission: AppPermission) {
         revision.incrementAndGet()
-        mutableState.update { it.copy(requested = it.requested + permission) }
+        stateful.update { copy(requested = requested + permission) }
         gateway.markRequested(permission).handleFailure { Log.w("AppPermissions", it) }
     }
 }

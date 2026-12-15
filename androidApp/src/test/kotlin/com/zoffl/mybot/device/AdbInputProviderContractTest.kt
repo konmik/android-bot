@@ -1,5 +1,6 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
@@ -63,9 +64,9 @@ class AdbInputProviderContractTest {
     @Test
     fun failedInitializationReturnsAnErrorInsteadOfThrowing() {
         val dispatcher = Dispatchers.Unconfined
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), dispatcher)
-        val provider = AdbInputProvider(lazy { throw IllegalStateException("Input unavailable") }, lazyOf(leases), lazyOf(store), lazyOf(dispatcher))
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
+        val provider = AdbInputProvider(lazy { throw IllegalStateException("Input unavailable") }, lazyOf(leases), lazyOf(store), lazyOf(mockDispatchers(dispatcher)))
         provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
         ShadowBinder.setCallingUid(2000)
         assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
@@ -104,10 +105,10 @@ class AdbInputProviderContractTest {
     private fun provider(): AdbInputProvider {
         val dispatcher = Dispatchers.Unconfined
         val app = RuntimeEnvironment.getApplication()
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val session = AdbInputSession(leases, dispatcher)
-        val store = AdbInputRecoveryStore(app, dispatcher)
-        return AdbInputProvider(session, leases, store, dispatcher).apply {
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
+        val store = AdbInputRecoveryStore(app, mockDispatchers(dispatcher))
+        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher)).apply {
             attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }

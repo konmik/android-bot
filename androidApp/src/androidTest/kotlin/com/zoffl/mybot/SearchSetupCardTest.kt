@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 
 
@@ -39,8 +40,8 @@ class SearchSetupCardTest {
     @get:Rule val directory = TemporaryFolder()
     private val service = TestComponents(TestComponentState(device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog())))
-    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, Dispatchers.IO),
-            SearchEngineCatalogue(InstrumentationRegistry.getInstrumentation().targetContext, Dispatchers.IO)) }
+    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+            SearchEngineCatalogue(InstrumentationRegistry.getInstrumentation().targetContext, mockDispatchers(Dispatchers.IO)), mockDispatchers()) }
     private fun open() {
         compose.setContent { App(components = service, search = search, onSend = {}) }
         compose.waitUntil {

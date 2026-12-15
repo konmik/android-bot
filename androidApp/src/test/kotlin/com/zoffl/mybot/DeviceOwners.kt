@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportStatus
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
@@ -56,15 +57,15 @@ class DeviceTestOwners(
     private val credentials = mockk<ScreenCredentials> {
         coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
     }
-    val hiddenApps = HiddenApps(transport, ioDispatcher)
+    val hiddenApps = HiddenApps(transport, mockDispatchers(ioDispatcher))
     val deviceControl = AndroidDeviceControl(
         connection,
-        AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), ioDispatcher),
+        AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockDispatchers(ioDispatcher)),
         hiddenApps,
         backend,
-        AdbInputLeases(connection, ioDispatcher),
+        AdbInputLeases(connection, mockDispatchers(ioDispatcher)),
         credentials,
-        ioDispatcher,
+        mockDispatchers(ioDispatcher),
     )
 }
 

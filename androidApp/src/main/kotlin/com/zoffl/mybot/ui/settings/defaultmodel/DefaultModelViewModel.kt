@@ -9,20 +9,18 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.stateful
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface DefaultModelUiState {
@@ -50,8 +48,17 @@ private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): Provider
 )
 
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val mutableState = MutableStateFlow<DefaultModelUiState>(DefaultModelUiState.Loading)
-    val state: StateFlow<DefaultModelUiState> = mutableState.asStateFlow()
+    private val stateful: Stateful<DefaultModelUiState> = stateful(
+        scope = viewModelScope,
+        initial = DefaultModelUiState.Loading,
+        reduce = { provider ->
+            val canonical = providerCatalog(provider)
+            if (canonical != null && this is DefaultModelUiState.Loaded) copy(catalog = catalog.withCanonical(canonical))
+            else this
+        },
+        combined = session.state,
+    )
+    val state: StateFlow<DefaultModelUiState> = stateful.state
     private val generation = AtomicLong(0L)
     @Volatile private var activeSearch: String = ""
     @Volatile private var activeScope: String? = null
@@ -59,20 +66,11 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
     init {
         viewModelScope.launch {
             session.refresh().handleFailure { error ->
-                mutableState.update { current ->
-                    when (current) {
-                        is DefaultModelUiState.Loaded -> current.copy(error = error)
+                stateful.update {
+                    when (this) {
+                        is DefaultModelUiState.Loaded -> copy(error = error)
                         DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error)
                     }
-                }
-            }
-        }
-        viewModelScope.launch {
-            session.state.collect { provider ->
-                val canonical = providerCatalog(provider) ?: return@collect
-                mutableState.update { current ->
-                    if (current is DefaultModelUiState.Loaded) current.copy(catalog = current.catalog.withCanonical(canonical))
-                    else current
                 }
             }
         }
@@ -95,11 +93,11 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         currentCoroutineContext().ensureActive()
         if (generation.get() != stamp) return
         val canonical = providerCatalog(session.state.value)
-        mutableState.update { current ->
+        stateful.update {
             when (result) {
                 is Result.Success -> DefaultModelUiState.Loaded(result.value.withCanonical(canonical))
-                is Result.Failure -> when (current) {
-                    is DefaultModelUiState.Loaded -> current.copy(error = result.error)
+                is Result.Failure -> when (this) {
+                    is DefaultModelUiState.Loaded -> copy(error = result.error)
                     DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(result.error)
                 }
             }

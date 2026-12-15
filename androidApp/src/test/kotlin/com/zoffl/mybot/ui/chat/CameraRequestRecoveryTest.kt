@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.ContextWrapper
 import android.net.Uri
@@ -67,7 +68,7 @@ class CameraRequestRecoveryTest {
 
     @Test
     fun aRejectedCameraUriDoesNotLeaveACaptureAndAnotherRequestCanSucceed() = runTest {
-        val model = chat(CameraCaptures(app, Dispatchers.Unconfined))
+        val model = chat(CameraCaptures(app, mockDispatchers(Dispatchers.Unconfined)))
         rejectUri = true
         assertTrue(model.createCameraCapture().assertFailure().isNotBlank())
         assertTrue(captures().isEmpty())
@@ -84,7 +85,7 @@ class CameraRequestRecoveryTest {
         val context = spyk(ContextWrapper(app))
         every { context.cacheDir } returns obstruction
         try {
-            val model = chat(CameraCaptures(context, Dispatchers.Unconfined))
+            val model = chat(CameraCaptures(context, mockDispatchers(Dispatchers.Unconfined)))
             assertTrue(model.createCameraCapture().assertFailure().isNotBlank())
             assertEquals("occupied", obstruction.readText())
             assertTrue(captures().isEmpty())

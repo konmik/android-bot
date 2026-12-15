@@ -1,16 +1,16 @@
 package com.zoffl.mybot.gateway.runtime
 
+import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import java.io.File
 import java.io.RandomAccessFile
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class AgentStorage(context: Context, private val ioDispatcher: CoroutineDispatcher) {
+class AgentStorage(context: Context, private val dispatchers: AppDispatchers) {
     private val files = context.filesDir
     private val root = File(files, "linux/data")
     private val sessions = File(root, "sessions")
@@ -31,11 +31,11 @@ class AgentStorage(context: Context, private val ioDispatcher: CoroutineDispatch
     fun deviceControlDirectory(): File = deviceControl
     fun deviceControlSocketFile(): File = deviceControlSocket
 
-    suspend fun prepare(): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun prepare(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock { ensureDirectoriesLocked() }
     }
 
-    suspend fun prepareSession(sessionId: String, directory: File? = null): Result<Unit, String> = withContext(ioDispatcher) {
+    suspend fun prepareSession(sessionId: String, directory: File? = null): Result<Unit, String> = withContext(dispatchers.io) {
         if (!sessionId.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
             return@withContext Result.Failure("Invalid conversation ID.")
         }

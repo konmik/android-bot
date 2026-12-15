@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.main
 
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -60,8 +61,8 @@ class MainViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", false, false))
-    private val searchStore by lazy { SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher) }
-    private val settings by lazy { StoredWebSearch(searchStore, fixtureSearchCatalogue(catalogue)) }
+    private val searchStore by lazy { SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)) }
+    private val settings by lazy { StoredWebSearch(searchStore, fixtureSearchCatalogue(catalogue), mockDispatchers()) }
 
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }
     @After fun close() { store.clear(); Dispatchers.resetMain() }

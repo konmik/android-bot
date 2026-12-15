@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import kotlinx.coroutines.CoroutineDispatcher
+import com.zoffl.mybot.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -14,12 +14,12 @@ import kotlinx.coroutines.launch
 
 class DeviceControlRecoveryReceiver(
     private val setup: AndroidAdbSetup,
-    private val ioDispatcher: CoroutineDispatcher,
+    private val dispatchers: AppDispatchers,
 ) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         val pending = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         scope.launch {
             try {
                 if (setup.start()) {

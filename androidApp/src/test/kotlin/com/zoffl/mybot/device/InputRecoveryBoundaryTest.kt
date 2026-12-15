@@ -1,10 +1,11 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Process
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.gateway.device.InputRecoveryRecord
@@ -47,7 +48,7 @@ class InputRecoveryBoundaryTest {
 
     @Test
     fun recoveryRestoresTheMainKeyboardAndIgnoresADestroyedService() {
-        val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), dispatcher), dispatcher)
+        val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val native = withInput(session) {
             session.requestRecovery("previous/.Keyboard")
             assertEquals(listOf("previous/.Keyboard"), it.switched)
@@ -58,8 +59,8 @@ class InputRecoveryBoundaryTest {
 
     @Test
     fun recoveryDoesNotReplaceAnUnrelatedKeyboardOrUseAnAbsentPreviousKeyboard() {
-        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
-        val session = AdbInputSession(leases, dispatcher)
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         var currentIme: String? = null
         var previousIme = "previous/.Keyboard"
         val store = mockk<AdbInputRecoveryStore> {
@@ -67,7 +68,7 @@ class InputRecoveryBoundaryTest {
             coEvery { currentDefaultIme() } answers { Result.Success(currentIme) }
             coEvery { read() } answers { Result.Success(InputRecoveryRecord(previousIme, "")) }
         }
-        val provider = AdbInputProvider(session, leases, store, dispatcher)
+        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
         ShadowBinder.setCallingUid(Process.myUid())
         withInput(session) { native ->
             currentIme = null; provider.call("recover", null, null)
@@ -84,7 +85,7 @@ class InputRecoveryBoundaryTest {
 
     @Test
     fun aRejectedKeyboardSwitchDoesNotCrashRecoveryOrPreventAnotherAttempt() {
-        val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), dispatcher), dispatcher)
+        val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         withInput(session) { native ->
             native.failure = SecurityException("The keyboard is unavailable")
             session.requestRecovery("previous/.Keyboard")
@@ -98,7 +99,7 @@ class InputRecoveryBoundaryTest {
     fun aVirtualDisplayKeyboardCannotChangeTheMainKeyboard() {
         val display = ShadowDisplayManager.addDisplay("w320dp-h480dp")
         try {
-            val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), dispatcher), dispatcher)
+            val session = AdbInputSession(AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
             withInput(session, display) { native ->
                 session.requestRecovery("previous/.Keyboard")
                 assertTrue(native.switched.isEmpty())
@@ -108,7 +109,7 @@ class InputRecoveryBoundaryTest {
 
     private fun withInput(session: AdbInputSession, displayId: Int = 0, block: (NativeSwitch) -> Unit): NativeSwitch {
         val native = NativeSwitch()
-        val service = AdbInputMethod(session, MainDispatcher())
+        val service = AdbInputMethod(session, AppDispatchers())
         val controller = ServiceController.of(service, Intent()).create()
         try {
             val display = service.getSystemService(DisplayManager::class.java).getDisplay(displayId)

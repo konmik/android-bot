@@ -1,5 +1,7 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.EqMatcher
 import io.mockk.coEvery
 import io.mockk.mockkConstructor
@@ -41,7 +43,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.AdbDiscovery
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbPairingClient
@@ -58,15 +59,15 @@ import kotlinx.coroutines.flow.asStateFlow
 @Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37])
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupDiscoveryTest {
-    @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
-    @After fun restoreMainDispatcher() { Dispatchers.resetMain(); unmockkConstructor(AtomicFile::class) }
+    @Before fun ownDiscoveryCallbacksOnTheAppDispatchers() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun restoreAppDispatchers() { Dispatchers.resetMain(); unmockkConstructor(AtomicFile::class) }
 
     @get:Rule val temporary = TemporaryFolder()
 
     private fun adbSetup(context: Context, dispatcher: CoroutineDispatcher, connection: AdbConnection? = null): AndroidAdbSetup {
-        val identity = AdbIdentityStore(context, dispatcher)
-        val conn = connection ?: AdbConnection(AdbTransport(context, identity, dispatcher), dispatcher)
-        return AndroidAdbSetup(conn, AdbSettingsStore(context, dispatcher), AdbPairingClient(identity, dispatcher), AdbDiscovery(context, dispatcher, MainDispatcher()), dispatcher)
+        val identity = AdbIdentityStore(context, mockDispatchers(dispatcher))
+        val conn = connection ?: AdbConnection(AdbTransport(context, identity, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        return AndroidAdbSetup(conn, AdbSettingsStore(context, mockDispatchers(dispatcher)), AdbPairingClient(identity, mockDispatchers(dispatcher)), AdbDiscovery(context, mockDispatchers(dispatcher, Dispatchers.Main.immediate)), mockDispatchers(dispatcher))
     }
 
     @Test

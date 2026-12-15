@@ -5,23 +5,32 @@ import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
-import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.emptyFlow
 
 class StoredWebSearch(
     private val store: SearchSettingsStore,
     private val catalogue: SearchEngineCatalogue,
+    dispatchers: AppDispatchers,
 ) {
     private data class LoadedSearch(val configuration: SearchConfiguration, val settings: SearchSettings, val defaultEngine: String?)
 
-    private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
-    val state: StateFlow<SearchState> = mutableState.asStateFlow()
+    private val stateful: Stateful<SearchState> = stateful(
+        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        initial = Readiness.Loading,
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
+    )
+    val state: StateFlow<SearchState> = stateful.state
 
     fun findEngine(id: String): SearchEngine? = catalogue.find(id)
 
@@ -65,7 +74,7 @@ class StoredWebSearch(
     }
 
     private fun failedLoad(error: String): Result<Nothing, String> {
-        mutableState.update { Readiness.Partial(SearchSetupState(error = error)) }
+        stateful.update { Readiness.Partial(SearchSetupState(error = error)) }
         return Result.Failure(error)
     }
 
@@ -97,7 +106,7 @@ class StoredWebSearch(
     }
 
     private fun publishSettings(loaded: LoadedSearch) {
-        mutableState.update {
+        stateful.update {
             if (loaded.defaultEngine == null) Readiness.Partial(SearchSetupState(loaded.settings))
             else Readiness.Ready(SearchPreferences(loaded.settings, loaded.defaultEngine))
         }
