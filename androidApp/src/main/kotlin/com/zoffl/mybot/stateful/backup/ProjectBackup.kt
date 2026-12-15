@@ -5,7 +5,6 @@ import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.projects.ProjectLock
-import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.util.Result
@@ -19,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 
 sealed interface ProjectBackupState {
     data object Idle : ProjectBackupState
@@ -40,48 +40,49 @@ class ProjectBackup(
     suspend fun run(): Result<String, String> {
         val previous = mutableState.getAndUpdate { ProjectBackupState.Running }
         if (previous is ProjectBackupState.Running) return Result.Failure("A backup is already running.")
-        var attempted = settings.state.value.connection
+        var attempted: BackupConnection? = null
         return try {
             val result = settings.load().flatMap { connection ->
                 attempted = connection
                 createAndUploadBackup(connection)
             }
             currentCoroutineContext().ensureActive()
-            mutableState.value = when (result) {
-                is Result.Success -> ProjectBackupState.Saved(result.value)
-                is Result.Failure -> ProjectBackupState.Failed(attempted)
+            mutableState.update {
+                when (result) {
+                    is Result.Success -> ProjectBackupState.Saved(result.value)
+                    is Result.Failure -> ProjectBackupState.Failed(attempted)
+                }
             }
             result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            mutableState.value = ProjectBackupState.Failed(attempted)
+            mutableState.update { ProjectBackupState.Failed(attempted) }
             Result.Failure("Could not complete the backup.")
         } finally {
-            if (mutableState.value is ProjectBackupState.Running) mutableState.value = ProjectBackupState.Idle
+            mutableState.update { if (it is ProjectBackupState.Running) ProjectBackupState.Idle else it }
         }
     }
 
     private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
         connection.validationError()?.let { return Result.Failure(it) }
         val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
-        val reserved = mutableListOf<ProjectSession>()
-        val file = try {
-            for (session in sessions.loadedSessions()) {
-                if (!session.reserveBackup()) return Result.Failure("Bot work is running.")
-                reserved.add(session)
+        val artifact = try {
+            val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
+            try {
+                archive.create()
+            } finally {
+                sessions.releaseAllForBackup(sessionsReservation)
             }
-            archive.create()
         } finally {
-            reserved.forEach { it.releaseBackup() }
             lock.releaseBackup(reservation)
         }.getOrElse { return Result.Failure(it) }
         val cleanup: Result<Unit, String>
         val uploaded = try {
-            sftp.upload(connection, file)
+            sftp.upload(connection, artifact)
         } finally {
-            cleanup = archive.remove(file)
+            cleanup = archive.remove(artifact)
         }
-        return uploaded.flatMap { cleanup.map { file.name } }
+        return uploaded.flatMap { cleanup.map { artifact.name } }
     }
 }

@@ -11,6 +11,7 @@ import android.net.LocalSocketAddress
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.json.JSONArray
 import org.junit.After
@@ -40,7 +41,7 @@ class UserNotificationsTest {
     @After
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
-        testDeviceControl().unregister(owner)
+        runBlocking { testDeviceControl().unregister(owner) }
     }
 
     @Test

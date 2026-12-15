@@ -4,12 +4,12 @@ import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.gateway.runtime.isSnapshot
+import com.zoffl.mybot.gateway.runtime.SessionSnapshot
+import com.zoffl.mybot.gateway.runtime.decodeSessionWireEvent
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import kotlinx.coroutines.Dispatchers
@@ -20,16 +20,16 @@ import org.junit.Assert.assertEquals
 import org.koin.core.context.GlobalContext
 
 fun agentEnvironment(app: Application): AgentHostGateway =
-    AgentHostGateway(linuxProcesses(app), AgentStorage(app), Dispatchers.IO)
+    AgentHostGateway(linuxProcesses(app), AgentStorage(app, Dispatchers.IO), Dispatchers.IO)
 
-suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: AgentSessionId): SessionResponseData = withTimeout(30_000) {
-    val snapshot = host.events(worker).first { decodeSessionEvent(it.assertSuccess()).assertSuccess().isSnapshot }.assertSuccess()
-    requireNotNull(decodeSessionEvent(snapshot).assertSuccess().data)
+suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: HostSessionKey): SessionSnapshot = withTimeout(30_000) {
+    val snapshot = host.events(worker).first { decodeSessionWireEvent(it.assertSuccess()).assertSuccess() is DecodedWireEvent.Snapshot }.assertSuccess()
+    (decodeSessionWireEvent(snapshot).assertSuccess() as DecodedWireEvent.Snapshot).snapshot
 }
 
 fun linuxProcesses(app: Application): LinuxProcesses {
-    val storage = AgentStorage(app)
-    return LinuxProcesses(app, storage, AgentInstaller(app, storage),
+    val storage = AgentStorage(app, Dispatchers.IO)
+    return LinuxProcesses(app, storage, AgentInstaller(app, storage, Dispatchers.IO),
         AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
 }
 
@@ -37,15 +37,9 @@ suspend fun runGuestCommand(processes: LinuxProcesses, cwd: String, owner: Strin
     withContext(Dispatchers.IO) {
         withTimeout(timeout) {
             val policy = GlobalContext.get().get<AndroidDeviceControl>().displayPolicy(owner).assertSuccess()
-            val process = processes.prepareShell(cwd, command, owner, policy).assertSuccess()
-            try {
-                processes.start(process, closeInput = true).assertSuccess()
-                val output = processes.collect(process, 65536).assertSuccess()
-                assertEquals(output.output + output.errors, 0, output.exitCode)
-                output.output.trim()
-            } finally {
-                processes.release(process).assertSuccess()
-            }
+            val output = processes.runShell(cwd, command, owner, policy, 65536).assertSuccess()
+            assertEquals(output.output + output.errors, 0, output.exitCode)
+            output.output.trim()
         }
     }
 

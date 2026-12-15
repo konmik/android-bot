@@ -1,26 +1,26 @@
 package com.zoffl.mybot.stateful.readiness
 
-import com.zoffl.mybot.stateful.permissions.AppPermissions
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.ScreenCredentialState
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
-import com.zoffl.mybot.stateful.device.DeviceControlState
-import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.search.SearchPreferences
-import com.zoffl.mybot.stateful.search.SearchState
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import com.zoffl.mybot.stateful.settings.ProviderSessionState
-import com.zoffl.mybot.stateful.settings.ProviderState
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 
 sealed interface Readiness<out R, out P> {
     data object Loading : Readiness<Nothing, Nothing>
@@ -53,24 +53,22 @@ private fun setupReadiness(
     search: SearchState,
     permissions: AppPermissionState,
 ): SetupStatus = if (providers is Readiness.Ready && device is Readiness.Ready &&
-    credentials is Readiness.Ready && search is Readiness.Ready && permissions.missing.isEmpty()) {
+    credentials is Readiness.Ready && search is Readiness.Ready && permissions.missing.isEmpty()
+) {
     SetupReady(providers.state, device.state, credentials.state, search.state)
 } else {
     SetupPartial(providers, device, credentials, search, permissions)
 }
 
 class SetupReadiness(
-    private val providers: ProviderModelsClient,
-    private val device: AndroidDeviceControl,
-    private val credentials: ScreenCredentials,
-    private val search: StoredWebSearch,
-    private val permissions: AppPermissions,
+    providers: ProviderModelsClient,
+    device: AndroidDeviceControl,
+    credentials: ScreenCredentials,
+    search: StoredWebSearch,
+    permissions: AppPermissions,
     dispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     val state: StateFlow<SetupStatus> = combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness)
         .stateIn(scope, SharingStarted.Eagerly, setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value))
-
-    fun canProceed(): Boolean = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value) is SetupReady
-
 }

@@ -1,42 +1,42 @@
 package com.zoffl.mybot.ui.settings
 
 import android.app.Application
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.device.AdbPairingLauncher
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.util.Result
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -83,7 +83,7 @@ class SettingsMutationContractsTest {
         val catalog = ProviderCatalog(
             providers = listOf(ModelProvider("provider", "Provider", true, emptyList(), null)),
             models = listOf(old, choice),
-            defaultModel = old.ref,
+            defaultModel = modelRefOf(old),
         )
         var saves = 0
         val session = ProviderScenario().apply {
@@ -95,16 +95,15 @@ class SettingsMutationContractsTest {
         }
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
-        val observing = launch { model.observeModels() }
         runCurrent()
-        assertEquals("Could not save the default model", model.select(choice.ref).assertFailure())
-        assertEquals(old.ref, model.state.value.catalog?.defaultModel)
-        model.select(choice.ref).assertSuccess()
+        assertEquals("Could not save the default model", model.select(modelRefOf(choice)).assertFailure())
+        assertEquals(modelRefOf(old), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.defaultModel)
+        model.select(modelRefOf(choice)).assertSuccess()
         runCurrent()
         assertEquals(2, saves)
-        assertNull(model.state.value.error)
-        assertEquals(choice.ref, model.state.value.catalog?.defaultModel)
-        observing.cancel()
+        val loaded = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+        assertNull(loaded.error)
+        assertEquals(modelRefOf(choice), loaded.catalog.defaultModel)
     }
 
     @Test
@@ -120,55 +119,51 @@ class SettingsMutationContractsTest {
         }
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
-        val observing = launch { model.observeModels() }
         runCurrent()
-        val saving = async { model.select(choice.ref) }
+        val saving = async { model.select(modelRefOf(choice)) }
         runCurrent()
         val queries = session.queries.toList()
-        val visible = model.state.value.catalog
+        val visible = assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog
         saving.cancel()
-        observing.cancel()
         runCurrent()
         assertTrue(cancelled.isCompleted)
-        assertNull(model.state.value.error)
+        val loaded = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+        assertNull(loaded.error)
         assertEquals(queries, session.queries)
-        assertEquals(visible, model.state.value.catalog)
-        assertEquals(listOf(choice), model.state.value.catalog?.models)
+        assertEquals(visible, loaded.catalog)
+        assertEquals(listOf(choice), loaded.catalog.models)
     }
 
     @Test
     fun disabledNotificationsBlockPairingUntilTheUserRetriesWithThemEnabled() = test { store ->
-        val saved = SavedStateHandle()
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val setup = MutableStateFlow(AdbSetupState())
-        val pairing = MutableStateFlow(PairingStatus(""))
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready(""))
         val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.Notifications)))
         val permissions = mockPermissions(permissionsState)
         var starts = 0
         val launcher = mockk<AdbPairingLauncher> { every { start() } answers { starts++ } }
-        val model = fixtureAdb(saved, device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
+        val model = fixtureAdb(device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("adb", model)
-        assertEquals(AdbSetupUiState(timeoutDisabled = true), model.state.value)
-        model.requestPairing()
+        assertEquals(AdbSetupUiState.Disconnected("", AdbSetupStatusKind.Info, timeoutDisabled = true, missingPermission = AdbPairingPermission.Notifications), model.state.value)
+        assertEquals(AdbPairingPermission.Notifications, model.requestPairing().assertFailure())
         runCurrent()
         assertEquals(0, starts)
         val notice = "Allow notifications to enter the pairing code while Settings is open."
-        assertEquals(notice, model.state.value.status)
-        assertEquals(AdbPairingPermission.Notifications, model.state.value.missingPermission)
-        assertEquals(AdbSetupStatusKind.Error, model.state.value.kind)
-        val restored = fixtureAdb(saved, device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
+        assertEquals(notice, assertIs<AdbSetupUiState.Disconnected>(model.state.value).missingPermission?.message)
+        val restored = fixtureAdb(device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("restored-adb", restored)
-        assertEquals(notice, restored.state.value.status)
-        assertEquals(AdbPairingPermission.Notifications, restored.state.value.missingPermission)
-        pairing.value = PairingStatus("Ready for the pairing code", kind = AdbSetupStatusKind.Progress)
+        assertEquals(AdbPairingPermission.Notifications, assertIs<AdbSetupUiState.Disconnected>(restored.state.value).missingPermission)
+        pairing.value = PairingStatus.Ready("Ready for the pairing code", kind = AdbSetupStatusKind.Progress)
         runCurrent()
-        assertEquals(notice, model.state.value.status)
+        assertEquals(AdbPairingPermission.Notifications, assertIs<AdbSetupUiState.Disconnected>(model.state.value).missingPermission)
         permissionsState.value = AppPermissionState(emptyList())
-        model.requestPairing()
+        model.requestPairing().assertSuccess()
         runCurrent()
         assertEquals(1, starts)
-        assertNull(model.state.value.missingPermission)
-        assertEquals("Ready for the pairing code", model.state.value.status)
-        assertEquals(AdbSetupStatusKind.Progress, model.state.value.kind)
+        val ready = assertIs<AdbSetupUiState.Disconnected>(model.state.value)
+        assertNull(ready.missingPermission)
+        assertEquals("Ready for the pairing code", ready.status)
+        assertEquals(AdbSetupStatusKind.Progress, ready.kind)
     }
 }

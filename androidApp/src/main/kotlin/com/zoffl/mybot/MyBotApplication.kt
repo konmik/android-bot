@@ -4,37 +4,44 @@ import android.app.Application
 import android.content.Context
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
-import coil3.map.Mapper
-import com.zoffl.mybot.di.deviceRuntimeModule
+import coil3.decode.DataSource
+import coil3.decode.ImageSource
+import coil3.fetch.Fetcher
+import coil3.fetch.SourceFetchResult
 import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.di.sharedModule
+import com.zoffl.mybot.di.viewModelModule
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.util.getOrElse
-import java.io.File
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
+import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 
 class MyBotApplication : Application(), SingletonImageLoader.Factory {
+    private lateinit var chatImages: StoredChatImages
+    private lateinit var ioDispatcher: CoroutineDispatcher
+
     override fun onCreate() {
         super.onCreate()
-        startKoin {
+        val started = startKoin {
             androidContext(this@MyBotApplication)
-            modules(sharedModule(), deviceModule(), deviceRuntimeModule(), viewModelModule())
+            modules(sharedModule(), deviceModule(), viewModelModule())
         }
+        chatImages = started.koin.get()
+        ioDispatcher = started.koin.get()
     }
 
-    override fun newImageLoader(context: Context): ImageLoader {
-        val images = StoredChatImages(context, Dispatchers.IO)
-        return ImageLoader.Builder(context)
-            .interceptorCoroutineContext(Dispatchers.IO)
-            .components {
-                add(Mapper<ChatImage, File> { image, _ ->
-                    images.resolveFile(image).getOrElse { return@Mapper null }
-                })
-            }
-            .build()
-    }
+    override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
+        .interceptorCoroutineContext(ioDispatcher)
+        .components {
+            add(Fetcher.Factory<ChatImage> { image, options, _ ->
+                Fetcher {
+                    val file = chatImages.resolveFile(image).getOrElse { return@Fetcher null }
+                    SourceFetchResult(ImageSource(file.toOkioPath(), options.fileSystem), image.mimeType, DataSource.DISK)
+                }
+            })
+        }
+        .build()
 }

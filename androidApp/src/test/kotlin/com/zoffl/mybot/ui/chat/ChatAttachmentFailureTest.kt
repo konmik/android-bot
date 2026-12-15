@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -11,6 +12,8 @@ import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.util.Result
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,7 +55,9 @@ class ChatAttachmentFailureTest {
 
     private fun chat(importAttachment: suspend (Uri) -> Result<ChatImage, String>): ChatViewModel =
         createChatViewModel(SavedStateHandle(), "/projects/current", TestComponents(),
-            actions = mockChatActions({}, null, {}), importAttachment = importAttachment).also { store.put("chat", it) }
+            actions = mockChatActions({}, null, {}), importAttachment = importAttachment,
+            cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns directory.root }, Dispatchers.Unconfined))
+            .also { store.put("chat", it) }
 
     @Test
     fun aFailedImportRemovesItsIntermediateAndAllowsAnotherImage() = runTest {
@@ -65,7 +70,7 @@ class ChatAttachmentFailureTest {
                 else -> error("Unexpected image URI")
             }
         }
-        assertEquals("Image could not be decoded", model.importCameraCapture(intermediate.path).assertFailure())
+        assertEquals("Image could not be decoded", model.importCameraCapture(intermediate.name).assertFailure())
         assertFalse(intermediate.exists())
         assertEquals(image, model.importAttachment(picked).assertSuccess())
     }
@@ -74,7 +79,7 @@ class ChatAttachmentFailureTest {
     fun anUnexpectedImportFailureStillReleasesTheIntermediateFile() = runTest {
         val intermediate = directory.newFile()
         val model = chat { throw IllegalStateException("Disk full") }
-        val failure = runCatching { model.importCameraCapture(intermediate.path) }.exceptionOrNull()
+        val failure = runCatching { model.importCameraCapture(intermediate.name) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
         assertFalse(intermediate.exists())
     }
@@ -86,7 +91,7 @@ class ChatAttachmentFailureTest {
         val model = chat {
             try { awaitCancellation() } finally { cancelled = true }
         }
-        val job = launch(start = CoroutineStart.UNDISPATCHED) { model.importCameraCapture(intermediate.path) }
+        val job = launch(start = CoroutineStart.UNDISPATCHED) { model.importCameraCapture(intermediate.name) }
         job.cancelAndJoin()
         assertTrue(cancelled)
         assertFalse(intermediate.exists())

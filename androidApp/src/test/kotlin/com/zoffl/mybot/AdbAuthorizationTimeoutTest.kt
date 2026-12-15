@@ -42,9 +42,16 @@ class AdbAuthorizationTimeoutTest {
         val resolver = app.contentResolver
         val uri = Settings.Global.getUriFor(AdbAuthorizationTimeoutSetting.SETTING)
         Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "0")
-        val timeout = AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, StandardTestDispatcher(testScheduler)))
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val setting = AdbAuthorizationTimeoutSetting(app, dispatcher)
+        val observation = launch { setting.observeDisabled().collect {} }
+        runCurrent()
+        assertEquals(1, shadowOf(resolver).getContentObservers(uri).size)
+        observation.cancelAndJoin()
+        assertTrue(shadowOf(resolver).getContentObservers(uri).isEmpty())
+        val timeout = AdbAuthorizationTimeout(setting, dispatcher)
         assertFalse(timeout.state.value.disabled)
-        val observation = launch { timeout.observe() }
+        timeout.startObserving()
         runCurrent()
         assertTrue(timeout.state.value.disabled)
         assertEquals(1, shadowOf(resolver).getContentObservers(uri).size)
@@ -56,8 +63,6 @@ class AdbAuthorizationTimeoutTest {
         shadowOf(Looper.getMainLooper()).idle()
         runCurrent()
         assertTrue(timeout.state.value.disabled)
-        observation.cancelAndJoin()
-        assertTrue(shadowOf(resolver).getContentObservers(uri).isEmpty())
         Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, null)
         timeout.refresh()
         assertFalse(timeout.state.value.disabled)

@@ -1,13 +1,11 @@
 package com.zoffl.mybot.stateful.settings
 
+import android.util.Log
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderGateway
-import com.zoffl.mybot.gateway.settings.ProviderGatewayEvent
-import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -15,113 +13,75 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-
-private sealed interface CatalogLoad {
-    data object Idle : CatalogLoad
-    class Loading(val completion: CompletableDeferred<Result<Unit, String>>) : CatalogLoad
-    data object Loaded : CatalogLoad
-    data class Failed(val error: String) : CatalogLoad
-    data object Closed : CatalogLoad
-}
 
 private data class CachedProviderQuery(val context: ProviderContext, val query: ProviderQuery, val catalog: ProviderCatalog)
 
-private data class CatalogState(
-    val catalog: ProviderCatalog? = null,
-    val sourceId: String? = null,
-    val version: Long = 0L,
-    val queries: List<CachedProviderQuery> = emptyList(),
-    val load: CatalogLoad = CatalogLoad.Idle,
-    val gatewayWorking: Boolean = false,
-    val available: Boolean = true,
+private data class ClientSnapshot(
+    val coord: ProviderCoordinatorState = ProviderCoordinatorState(),
+    val loadError: String? = null,
+    val closed: Boolean = false,
     val localOperations: Int = 0,
-    val sequence: Long = 0L,
+    val cachedVersion: Long = 0L,
+    val queries: List<CachedProviderQuery> = emptyList(),
 )
 
 class ProviderModelsClient(
-    private val gateway: ProviderGateway,
+    private val coordinator: ProviderSessionCoordinator,
     ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val internalState = MutableStateFlow(CatalogState())
-    val state: StateFlow<ProviderState> = internalState.map(::project)
-        .stateIn(scope, SharingStarted.Eagerly, project(internalState.value))
+    private val lock = Any()
+    private var snapshot = ClientSnapshot(coord = coordinator.state.value)
+    private var activeLoad: Deferred<Result<Unit, String>>? = null
+    private val mutableState = MutableStateFlow(project(snapshot))
+    val state: StateFlow<ProviderState> = mutableState.asStateFlow()
+    private val observerJob: Job
 
     init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            gateway.events.collect { event ->
-                internalState.update { current -> applyGatewayEvent(current, event) }
+        observerJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.state.collect { coord ->
+                updateSnapshot { current ->
+                    val contentChanged = current.coord.catalog?.copy(refreshing = false, refreshError = null) !=
+                        coord.catalog?.copy(refreshing = false, refreshError = null)
+                    current.copy(
+                        coord = coord,
+                        loadError = if (coord.catalog != null) null else current.loadError,
+                        cachedVersion = coord.catalogVersion,
+                        queries = if (contentChanged) emptyList() else current.queries,
+                    )
+                }
             }
         }
     }
 
-    private fun sameCatalogContent(first: ProviderCatalog?, second: ProviderCatalog): Boolean =
-        first?.copy(refreshing = false, refreshError = null) == second.copy(refreshing = false, refreshError = null)
-
-    private fun applyGatewayEvent(current: CatalogState, event: ProviderGatewayEvent): CatalogState = when (event) {
-        is ProviderGatewayEvent.Connected -> current.copy(
-            sourceId = event.sourceId,
-            sequence = maxOf(current.sequence, event.sequence),
-        )
-        is ProviderGatewayEvent.Catalog -> current.copy(
-            catalog = event.value,
-            version = current.version + 1,
-            queries = if (sameCatalogContent(current.catalog, event.value)) current.queries else emptyList(),
-            sequence = maxOf(current.sequence, event.sequence),
-        )
-        is ProviderGatewayEvent.CatalogReply -> {
-            val sequence = maxOf(current.sequence, event.sequence)
-            if (current.sourceId != event.sourceId) current.copy(sequence = sequence)
-            else current.copy(
-                catalog = event.value,
-                queries = if (sameCatalogContent(current.catalog, event.value)) current.queries else emptyList(),
-                sequence = sequence,
-            )
+    private fun updateSnapshot(transform: (ClientSnapshot) -> ClientSnapshot): ClientSnapshot {
+        val next = synchronized(lock) {
+            val updated = transform(snapshot)
+            snapshot = updated
+            updated
         }
-        is ProviderGatewayEvent.Disconnected -> {
-            val catalog = current.catalog
-            current.copy(
-                sourceId = null,
-                catalog = catalog?.copy(
-                    refreshing = false,
-                    refreshError = if (catalog.refreshing) event.message else catalog.refreshError,
-                    connectedDraftId = null,
-                ),
-                sequence = maxOf(current.sequence, event.sequence),
-            )
-        }
-        is ProviderGatewayEvent.Work -> current.copy(
-            gatewayWorking = event.working,
-            available = event.available,
-            sequence = maxOf(current.sequence, event.sequence),
-        )
-        is ProviderGatewayEvent.LoginStarted -> current.copy(sequence = maxOf(current.sequence, event.sequence))
-        is ProviderGatewayEvent.Authentication -> current.copy(sequence = maxOf(current.sequence, event.sequence))
+        mutableState.update { project(next) }
+        return next
     }
 
-    private fun project(current: CatalogState): ProviderState {
-        if (!current.available || current.load == CatalogLoad.Closed) return Readiness.NotSetUp
-        val catalog = current.catalog
-        val failure = (current.load as? CatalogLoad.Failed)?.error
-        val error = failure?.takeIf { it.isNotBlank() } ?: failure?.let { "Could not load provider settings." }
-        val busy = current.gatewayWorking || current.localOperations > 0 || catalog?.refreshing == true
+    private fun project(current: ClientSnapshot): ProviderState {
+        if (current.closed || !current.coord.available) return Readiness.NotSetUp
+        val catalog = current.coord.catalog
+        val error = current.loadError?.takeIf { it.isNotBlank() } ?: current.loadError?.let { "Could not load provider settings." }
+        val busy = current.coord.working || current.localOperations > 0 || catalog?.refreshing == true
         val defaultModel = catalog?.availableDefaultModel()
         return when {
             catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
@@ -130,85 +90,53 @@ class ProviderModelsClient(
         }
     }
 
-    private suspend fun awaitPublished() {
-        val target = gateway.eventSequence()
-        if (target > 0L) internalState.first { it.sequence >= target || !it.available || it.load == CatalogLoad.Closed }
-        state.first { it == project(internalState.value) }
-    }
-
-    private suspend fun execute(operation: ProviderOperation): Result<Unit, String> =
-        gateway.execute(operation).map { }.also { awaitPublished() }
-
-    private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? {
-        val previous = internalState.getAndUpdate { current ->
-            val cached = current.queries.firstOrNull { it.context == context && it.query == query } ?: return@getAndUpdate current
-            current.copy(queries = current.queries.filterNot { it == cached } + cached)
-        }
-        val cached = previous.queries.firstOrNull { it.context == context && it.query == query } ?: return null
-        return cached.catalog.copy(
-            refreshing = previous.catalog?.refreshing == true,
-            refreshError = previous.catalog?.refreshError,
-        )
-    }
-
-    private fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
-        internalState.update { current ->
-            if (current.version != version) current
-            else current.copy(queries = (current.queries.filterNot { it.context == context && it.query == query } + CachedProviderQuery(context, query, catalog)).takeLast(32))
-        }
-    }
-
-    private suspend fun loadCatalog(): Result<Unit, String> {
-        while (true) {
-            val current = internalState.value
-            if (current.load == CatalogLoad.Closed || !scope.isActive || !current.available) return Result.Failure("Provider settings are closed.")
-            if (current.catalog != null) return Result.Success(Unit)
-            if (current.load is CatalogLoad.Loading) return current.load.completion.await()
-            val pending = CatalogLoad.Loading(CompletableDeferred(scope.coroutineContext[Job]))
-            if (!internalState.compareAndSet(current, current.copy(load = pending))) {
-                pending.completion.cancel()
-                continue
-            }
-            scope.launch {
-                try {
-                    val result = if (internalState.value.catalog != null) Result.Success(Unit)
-                    else captureResult({ it.message ?: "Could not load provider settings." }) { gateway.execute(ProviderOperation.GetCatalog) }.flatMap { it }.map { }
-                    val target = gateway.eventSequence()
-                    if (target > 0L) internalState.first { it.sequence >= target || !it.available || it.load == CatalogLoad.Closed }
-                    val next = when (result) {
-                        is Result.Success -> CatalogLoad.Loaded
-                        is Result.Failure -> CatalogLoad.Failed(result.error)
+    suspend fun load(): Result<Unit, String> {
+        val deferred = synchronized(lock) {
+            if (snapshot.closed || !snapshot.coord.available) return Result.Failure("Provider settings are closed.")
+            if (snapshot.coord.catalog != null) return Result.Success(Unit)
+            activeLoad?.takeIf { it.isActive }?.let { return@synchronized it }
+            scope.async {
+                val result = captureResult({ it.message ?: "Could not load provider settings." }) {
+                    coordinator.getCatalog()
+                }.flatMap { it }.map { }
+                synchronized(lock) { activeLoad = null }
+                updateSnapshot { current ->
+                    when (result) {
+                        is Result.Success -> current.copy(loadError = null)
+                        is Result.Failure -> current.copy(loadError = if (current.coord.catalog == null) result.error else null)
                     }
-                    internalState.update { state -> if (state.load === pending) state.copy(load = next) else state }
-                    pending.completion.complete(result)
-                } catch (cancelled: CancellationException) {
-                    internalState.update { state -> if (state.load === pending) state.copy(load = CatalogLoad.Idle) else state }
-                    pending.completion.cancel(cancelled)
-                    throw cancelled
                 }
-            }
-            return pending.completion.await()
+                result
+            }.also { activeLoad = it }
+        }
+        return try {
+            val res = deferred.await()
+            if (synchronized(lock) { snapshot.closed || !snapshot.coord.available }) Result.Failure("Provider settings are closed.")
+            else res
+        } catch (cancelled: CancellationException) {
+            if (synchronized(lock) { snapshot.closed || !snapshot.coord.available }) Result.Failure("Provider settings are closed.")
+            else throw cancelled
         }
     }
 
-    suspend fun load(): Result<Unit, String> = loadCatalog().also { awaitPublished() }
-    suspend fun saveProvider(draftId: String): Result<Unit, String> = execute(ProviderOperation.SaveProvider(draftId))
-    suspend fun discardProvider(draftId: String): Result<Unit, String> = execute(ProviderOperation.DiscardProvider(draftId))
-    suspend fun refresh(): Result<Unit, String> = execute(ProviderOperation.Refresh)
-    suspend fun setDefault(model: ModelRef): Result<Unit, String> = execute(ProviderOperation.SetDefault(model))
-    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = execute(ProviderOperation.SetEffort(model, level))
+    suspend fun saveProvider(draftId: String): Result<Unit, String> = coordinator.saveProvider(draftId).map { }
+    suspend fun discardProvider(draftId: String): Result<Unit, String> = coordinator.discardProvider(draftId).map { }
+    suspend fun refresh(): Result<Unit, String> = coordinator.refreshCatalog().map { }
+    suspend fun setDefault(model: ModelRef): Result<Unit, String> = coordinator.setDefault(model).map { }
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = coordinator.setEffort(model, level).map { }
 
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        internalState.update { it.copy(localOperations = it.localOperations + 1) }
+        val closed = synchronized(lock) { snapshot.closed || !snapshot.coord.available }
+        if (closed) return Result.Failure("Provider settings are closed.")
+        updateSnapshot { it.copy(localOperations = it.localOperations + 1) }
         return try {
-            val context = gateway.resolveContext().getOrElse { return Result.Failure(it) }
+            val context = coordinator.resolveContext().getOrElse { return Result.Failure(it) }
             reuseCachedQuery(context, query)?.let { return Result.Success(it) }
-            val version = internalState.value.version
-            val reply = gateway.execute(ProviderOperation.Query(query), context).getOrElse { return Result.Failure(it) }
-            if (!reply.stale) cacheQuery(context, query, reply.catalog, version)
+            val reply = coordinator.queryCatalog(context, query).getOrElse { return Result.Failure(it) }
+            if (!reply.stale) cacheQuery(context, query, reply.catalog, reply.catalogVersion)
             Result.Success(reply.catalog)
         } finally {
-            internalState.update { it.copy(localOperations = it.localOperations - 1) }
+            updateSnapshot { it.copy(localOperations = (it.localOperations - 1).coerceAtLeast(0)) }
         }
     }
 
@@ -230,14 +158,38 @@ class ProviderModelsClient(
         val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
         val model = choices.models.firstOrNull { it.provider == provider }
             ?: return Result.Failure(choices.refreshError ?: "This provider has no available models supporting images.")
-        return setDefault(model.ref)
+        return setDefault(modelRefOf(model))
     }
 
     fun close() {
-        val previous = internalState.getAndUpdate { it.copy(load = CatalogLoad.Closed) }.load
-        if (previous == CatalogLoad.Closed) return
-        if (previous is CatalogLoad.Loading) previous.completion.cancel()
-        gateway.close()
-        scope.launch { state.first { it == Readiness.NotSetUp }; scope.cancel() }
+        val alreadyClosed = synchronized(lock) { snapshot.closed }
+        if (alreadyClosed) return
+        updateSnapshot { it.copy(closed = true) }
+        coordinator.beginClose()
+        observerJob.cancel()
+        scope.launch { coordinator.close() }
+    }
+
+    private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? = synchronized(lock) {
+        val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return@synchronized null
+        snapshot = snapshot.copy(queries = snapshot.queries.filterNot { it == cached } + cached)
+        val projected = when (val current = mutableState.value) {
+            is Readiness.Ready -> current.state.catalog
+            is Readiness.Partial -> current.state.catalog
+            else -> snapshot.coord.catalog
+        }
+        cached.catalog.copy(
+            refreshing = projected?.refreshing == true,
+            refreshError = projected?.refreshError,
+        )
+    }
+
+    private fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
+        synchronized(lock) {
+            if (snapshot.cachedVersion != version) return
+            val next = (snapshot.queries.filterNot { it.context == context && it.query == query } +
+                CachedProviderQuery(context, query, catalog)).takeLast(32)
+            snapshot = snapshot.copy(queries = next)
+        }
     }
 }

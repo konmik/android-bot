@@ -35,7 +35,6 @@ class ChatImageImportBoundaryTest {
         try {
             val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
             images.import("../outside", Uri.fromFile(source)).assertFailure()
-            images.importFile("../outside", source).assertFailure()
             assertEquals("caller-owned bytes", source.readText())
             assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
             assertTrue(File(app.filesDir, "linux/data/sessions").listFiles().isNullOrEmpty())

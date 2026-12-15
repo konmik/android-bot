@@ -29,7 +29,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.gateway.device.AdbEndpoint
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -44,11 +46,11 @@ class AdbDiscoveryTest {
         val context = spyk(RuntimeEnvironment.getApplication()) {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "_adb-tls-connect._tcp.").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("_adb-tls-connect._tcp.").collect { results += it }
         }
-        assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+        assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         val listener = checkNotNull(manager.listener)
         listener.onDiscoveryStarted("_adb-tls-connect._tcp.")
         listener.onServiceFound(service("phone", 1234, "127.0.0.1"))
@@ -56,22 +58,22 @@ class AdbDiscoveryTest {
         assertEquals(1, manager.registrations.size)
         val callback = manager.registrations.single()
         callback.onServiceUpdated(service("phone", 1234, "127.0.0.1"))
-        assertEquals(listOf(AdbDiscovery.Endpoint("phone", 1234)), results.last().assertSuccess())
+        assertEquals(listOf(AdbEndpoint("phone", 1234)), results.last().assertSuccess())
         callback.onServiceUpdated(service("phone", 1234, "192.0.2.1"))
-        assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+        assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         for (port in listOf(0, 65536)) {
             callback.onServiceUpdated(service("phone", port, "127.0.0.1"))
-            assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+            assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         }
         callback.onServiceUpdated(service("phone", 4321, "127.0.0.1"))
         callback.onServiceLost()
-        assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+        assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         callback.onServiceUpdated(service("phone", 4321, "127.0.0.1"))
         listener.onServiceLost(service("phone", 4321, "127.0.0.1"))
-        assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+        assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         assertEquals(listOf(callback), manager.unregistered)
         callback.onServiceUpdated(service("phone", 4321, "127.0.0.1"))
-        assertEquals(emptyList<AdbDiscovery.Endpoint>(), results.last().assertSuccess())
+        assertEquals(emptyList<AdbEndpoint>(), results.last().assertSuccess())
         collection.cancel()
         assertTrue(manager.stopped)
     }
@@ -82,9 +84,9 @@ class AdbDiscoveryTest {
         val context = spyk(RuntimeEnvironment.getApplication()) {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         val collection = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
         }
         val listener = checkNotNull(manager.listener)
         val service = service("phone", 1234, "127.0.0.1")
@@ -97,7 +99,7 @@ class AdbDiscoveryTest {
         retired.onServiceInfoCallbackRegistrationFailed(2)
         retired.onServiceUpdated(service("phone", 4321, "127.0.0.1"))
         retired.onServiceLost()
-        assertEquals(listOf(AdbDiscovery.Endpoint("phone", 1234)), results.last().assertSuccess())
+        assertEquals(listOf(AdbEndpoint("phone", 1234)), results.last().assertSuccess())
         active.onServiceInfoCallbackUnregistered()
         listener.onStopDiscoveryFailed("connect", 3)
         listener.onDiscoveryStopped("connect")
@@ -118,9 +120,9 @@ class AdbDiscoveryTest {
         val context = spyk(RuntimeEnvironment.getApplication()) {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
         }
         val listener = checkNotNull(manager.listener)
         val service = service("phone", 1234, "127.0.0.1")
@@ -144,9 +146,9 @@ class AdbDiscoveryTest {
         val context = spyk(RuntimeEnvironment.getApplication()) {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
         }
         checkNotNull(manager.listener).onStartDiscoveryFailed("connect", 7)
         assertTrue(results.last().assertFailure().contains("7"))
@@ -159,11 +161,11 @@ class AdbDiscoveryTest {
         val context = spyk(RuntimeEnvironment.getApplication()) {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val results = mutableListOf<Result<List<AdbDiscovery.Endpoint>, String>>()
+        val results = mutableListOf<Result<List<AdbEndpoint>, String>>()
         manager.registrationFailure = IllegalStateException("registration unavailable")
         manager.cleanupFailure = IllegalStateException("cleanup unavailable")
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
         }
         checkNotNull(manager.listener).onServiceFound(service("phone", 1234, "127.0.0.1"))
         assertEquals("registration unavailable", results.last().assertFailure())
@@ -172,7 +174,7 @@ class AdbDiscoveryTest {
         results.clear()
         manager.discoveryFailure = IllegalStateException("discovery unavailable")
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            AdbDiscovery.endpoints(context, "connect").collect { results += it }
+            AdbDiscovery(context, UnconfinedTestDispatcher(testScheduler), MainDispatcher()).endpoints("connect").collect { results += it }
         }
         assertEquals("discovery unavailable", results.first().assertFailure())
     }

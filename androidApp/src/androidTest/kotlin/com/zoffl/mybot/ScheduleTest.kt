@@ -10,15 +10,19 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.device.DeviceActions
-import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.gateway.device.ControlStep
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.HiddenIntents
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.schedule.TaskReference
-import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.time.Instant
 import java.util.UUID
@@ -54,9 +58,13 @@ class ScheduleTest {
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
-            JSONObject(router.execute(DeviceRequest(requestId, owner, "schedule", Json.parseToJsonElement(args.toString()).jsonObject)).assertSuccess().toString())
+            val wire = JSONObject().put("id", requestId).put("owner", owner).put("command", "schedule").put("args", args).toString()
+            val request = decodeDeviceRequest(wire).assertSuccess()
+            val response = JSONObject(encodeDeviceResponse(requestId, router.execute(request)))
+            assertTrue(response.toString(), response.getBoolean("ok"))
+            response.getJSONObject("result")
         } finally {
-            deviceControl.unregister(owner).join()
+            deviceControl.unregister(owner)
         }
     }
     private fun add(seconds: Long, action: JSONObject, name: String = "Schedule test", timeout: Long = 60): JSONObject = command(JSONObject()
@@ -78,9 +86,9 @@ class ScheduleTest {
         }
         throw AssertionError("Timed out waiting for $status. ${task(id)}")
     }
-    private fun storedTask(reference: String): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(
-        File(app.filesDir, "scheduled-tasks.json").readText(),
-    ).single { it.id == TaskReference.decode(reference) }
+    private fun storedTask(reference: String): ScheduledTask = runBlocking {
+        KoinPlatform.getKoin().get<ScheduledTaskStore>().load().assertSuccess()
+    }.single { it.id == TaskReference.decode(reference) }
 
     private fun access() {
         assertTrue("Exact alarm access is required for schedule tests", app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms())
@@ -267,10 +275,10 @@ class ScheduleTest {
             app.getSystemService(AlarmManager::class.java).cancel(pending)
             Thread.sleep(5000)
             assertFalse(marker.exists())
-            schedules.restore().assertSuccess()
-            schedules.restore().assertSuccess()
+            runBlocking { schedules.restore().assertSuccess() }
+            runBlocking { schedules.restore().assertSuccess() }
             waitFor(id, "completed")
-            schedules.restore().assertSuccess()
+            runBlocking { schedules.restore().assertSuccess() }
             Thread.sleep(500)
             assertEquals("RESTORED", marker.readText())
         } finally { remove(id); marker.delete() }
@@ -278,8 +286,13 @@ class ScheduleTest {
 
     @Test
     fun intentExtrasPreserveAndroidTypes() {
-        val intent = DeviceActions.parseIntent(Json.parseToJsonElement(JSONObject().put("action", "com.zoffl.mybot.TEST")
-            .put("extras", JSONObject().put("small", 42).put("large", 5000000000L).put("text", "hello").put("flag", true).put("fraction", 1.5)).toString()).jsonObject).assertSuccess()
+        val wire = JSONObject().put("id", "extras").put("owner", "owner").put("command", "intent").put("args",
+            JSONObject().put("action", "com.zoffl.mybot.TEST")
+                .put("extras", JSONObject().put("small", 42).put("large", 5000000000L).put("text", "hello").put("flag", true).put("fraction", 1.5)),
+        ).toString()
+        val op = decodeDeviceRequest(wire).assertSuccess().operation as IncomingDeviceOperation.Control
+        val spec = (op.step as ControlStep.LaunchIntent).spec
+        val intent = HiddenIntents.build(app, spec).assertSuccess()
         assertEquals(42, intent.getIntExtra("small", -1))
         assertEquals(5000000000L, intent.getLongExtra("large", -1))
         assertEquals("hello", intent.getStringExtra("text"))
@@ -335,20 +348,20 @@ class ScheduleTest {
     fun activityReconnectDispatchesWithoutNotification() = runBlocking {
         access()
         val setup = testAdbSetup()
-        setup.start(app)
+        setup.start()
         val previousWireless = shell("settings get global adb_wifi_enabled")
         val previousEnabled = setup.state.value.enabled
         var id: String? = null
         try {
             setup.disconnect().assertSuccess()
-            assertFalse(testAdbConnection().state.value.connected)
+            assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
             shell("settings put global adb_wifi_enabled 0")
             setup.enableAutoConnect().assertSuccess()
             val task = add(3, JSONObject().put("type", "intent").put("intent", JSONObject().put("action", "android.settings.SETTINGS")))
             id = task.getString("id")
             val run = waitFor(id, "dispatched")
             assertTrue(run.toString(), run.isNull("error"))
-            assertTrue(testAdbConnection().state.value.connected)
+            assertTrue(testAdbConnection().state.value is AdbConnectionState.Connected)
             assertFalse(app.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == storedTask(id).id.hashCode() })
         } finally {
             try { id?.let(::remove) }

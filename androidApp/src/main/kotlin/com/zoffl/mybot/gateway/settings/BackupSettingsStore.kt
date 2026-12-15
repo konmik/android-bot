@@ -12,6 +12,8 @@ import java.io.File
 import java.io.FileNotFoundException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -20,34 +22,38 @@ private data class StoredBackupConnection(
     val host: String, val port: String, val username: String, val password: String, val folder: String,
 )
 
-class BackupSettingsStore(app: Application, ioDispatcher: CoroutineDispatcher) {
+class BackupSettingsStore(app: Application, private val ioDispatcher: CoroutineDispatcher) {
     private val file = AtomicFile(File(app.noBackupFilesDir, "backup-connection.json"))
-    private val operations = ioDispatcher.limitedParallelism(1)
+    private val operations = Mutex()
 
-    suspend fun read(): Result<BackupConnection, String> = withContext(operations) {
-        val bytes = try {
-            file.readFully()
-        } catch (_: FileNotFoundException) {
-            return@withContext Result.Success(BackupConnection())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (_: Exception) {
-            return@withContext Result.Failure("Could not load the backup settings.")
-        }
-        captureResult("Could not load the backup settings.") {
-            appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))
-        }.flatMap { saved ->
-            val connection = BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder)
-            connection.validationError()?.let { Result.Failure(it) } ?: Result.Success(connection)
+    suspend fun read(): Result<BackupConnection, String> = withContext(ioDispatcher) {
+        operations.withLock {
+            val bytes = try {
+                file.readFully()
+            } catch (_: FileNotFoundException) {
+                return@withLock Result.Success(BackupConnection())
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return@withLock Result.Failure("Could not load the backup settings.")
+            }
+            captureResult("Could not load the backup settings.") {
+                appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))
+            }.flatMap { saved ->
+                val connection = BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder)
+                connection.validationError()?.let { Result.Failure(it) } ?: Result.Success(connection)
+            }
         }
     }
 
-    suspend fun write(value: BackupConnection): Result<BackupConnection, String> = withContext(operations) {
-        val connection = value.normalized()
-        connection.validationError()?.let { return@withContext Result.Failure(it) }
-        val payload = StoredBackupConnection(connection.host, connection.port, connection.username, connection.password, connection.folder)
-        file.writeAtomically({ "Could not save the backup settings." }) {
-            it.write(appJson.encodeToString(payload).toByteArray(Charsets.UTF_8))
-        }.map { connection }
+    suspend fun write(value: BackupConnection): Result<BackupConnection, String> = withContext(ioDispatcher) {
+        operations.withLock {
+            val connection = value.normalized()
+            connection.validationError()?.let { return@withLock Result.Failure(it) }
+            val payload = StoredBackupConnection(connection.host, connection.port, connection.username, connection.password, connection.folder)
+            file.writeAtomically({ "Could not save the backup settings." }) {
+                it.write(appJson.encodeToString(payload).toByteArray(Charsets.UTF_8))
+            }.map { connection }
+        }
     }
 }

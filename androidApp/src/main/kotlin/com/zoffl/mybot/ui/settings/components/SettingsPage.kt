@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -25,6 +26,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
@@ -32,7 +34,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.SettingsDestination
-import com.zoffl.mybot.ui.settings.title
+
+private fun settingsDestinationTitle(destination: SettingsDestination): String = when (destination) {
+    is SettingsDestination.Home -> "Settings"
+    is SettingsDestination.Providers -> "Providers and models"
+    is SettingsDestination.DefaultModel -> "Default model"
+    is SettingsDestination.Search -> "Web search"
+    is SettingsDestination.SearchCatalogue -> "Add search engine"
+    is SettingsDestination.SearchEditor -> if (destination.adding) "Add search engine" else "Edit search engine"
+    is SettingsDestination.DeviceControl -> "Device control"
+    is SettingsDestination.ScreenCredential -> "Screen unlock"
+    is SettingsDestination.BackupConnection -> "Connection"
+    is SettingsDestination.AppInformation -> "App information"
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,7 +84,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 MaterialTheme(typography = MaterialTheme.typography.copy(
                     headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 36.sp))) {
                     LargeTopAppBar(
-                        title = { Text(displayedPage.title) },
+                        title = { Text(settingsDestinationTitle(displayedPage)) },
                         navigationIcon = navigationIcon,
                         expandedHeight = 179.dp,
                         colors = colors,
@@ -81,7 +95,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 MaterialTheme(typography = MaterialTheme.typography.copy(
                     headlineMedium = MaterialTheme.typography.headlineMedium.copy(fontSize = 34.sp))) {
                     LargeTopAppBar(
-                        title = { Text(displayedPage.title, modifier = Modifier.padding(start = 8.dp)) },
+                        title = { Text(settingsDestinationTitle(displayedPage), modifier = Modifier.padding(start = 8.dp)) },
                         navigationIcon = navigationIcon,
                         expandedHeight = 152.dp,
                         colors = colors,
@@ -90,7 +104,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 }
             } else {
                 TopAppBar(
-                    title = { Text(displayedPage.title, fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text(settingsDestinationTitle(displayedPage), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = navigationIcon,
                     colors = colors,
                 )
@@ -108,7 +122,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     content()
                 }
             }
-            LoadingLayer(loading, Modifier.matchParentSize())
+            LoadingLayer(loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

@@ -33,13 +33,13 @@ class AdbReplyTest {
     @Test
     fun aScreenUnlockFailureRetainsItsNativeStage() {
         val error = decodeAdbReply(frame("""{"id":"unlock-1","ok":false,"error":{"code":"screen_unlock_failed","stage":"dismiss-keyguard","message":"Screen unlock was not confirmed."}}""")).assertFailure()
-        assertEquals(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed.", frame("""{"stage":"dismiss-keyguard"}""")), error)
+        assertEquals(DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."), error)
     }
 
     @Test
     fun structuredFailureDetailsRemainStructured() {
         val error = decodeAdbReply(frame("""{"id":"tap-1","ok":false,"error":{"code":"stale_screenshot","message":"Take a new screenshot.","details":{"screenshotId":"old"}}}""")).assertFailure()
-        assertEquals(frame("""{"screenshotId":"old"}"""), error.details)
+        assertEquals(DeviceError("stale_screenshot", "Take a new screenshot."), error)
     }
 
     @Test

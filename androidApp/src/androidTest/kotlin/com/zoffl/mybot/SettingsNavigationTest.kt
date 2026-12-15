@@ -12,14 +12,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderMethod
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -42,7 +41,7 @@ class SettingsNavigationTest {
         val loaded = CompletableDeferred<BackupConnection>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {}, loadProviders = { Result.Success(catalog) }, loadBackup = { Result.Success(loaded.await()) },
             )
         }
@@ -64,8 +63,8 @@ class SettingsNavigationTest {
         )))
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
-                providerAuth = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key")),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
+                providerAuth = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key")),
                 onSend = {}, loadProviders = { Result.Success(bothMethods) },
                 loginProvider = { _, _ -> awaitCancellation() }, loadBackup = { Result.Success(BackupConnection()) },
             )

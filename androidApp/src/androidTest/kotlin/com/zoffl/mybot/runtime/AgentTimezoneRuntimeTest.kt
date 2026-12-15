@@ -43,7 +43,7 @@ class AgentTimezoneRuntimeTest {
                     assertEquals(expected, output)
                     assertArrayEquals(utc, File(root, "usr/share/zoneinfo/Etc/UTC").readBytes())
                 } finally {
-                    device.unregister(owner).join()
+                    device.unregister(owner)
                 }
             }
         } finally {

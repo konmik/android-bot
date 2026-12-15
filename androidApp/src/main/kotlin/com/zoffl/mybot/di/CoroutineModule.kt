@@ -7,4 +7,5 @@ import org.koin.dsl.module
 
 fun coroutineModule() = module {
     singleOf(::IoDispatcher) { bind<CoroutineDispatcher>() }
+    singleOf(::MainDispatcher)
 }

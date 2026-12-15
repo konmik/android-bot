@@ -17,15 +17,39 @@ import org.robolectric.annotation.Config
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.LooperMode
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.DeviceActions
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenIntents
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.util.Result
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @LooperMode(LooperMode.Mode.PAUSED)
 class IntentArgumentsTest {
+    private fun parseIntent(args: JsonObject): Result<Intent, DeviceError> {
+        val raw = buildJsonObject {
+            put("id", "req"); put("owner", "owner"); put("command", "schedule")
+            put("args", buildJsonObject {
+                put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
+                put("action", buildJsonObject { put("type", "intent"); put("intent", args) })
+            })
+        }.toString()
+        return when (val decoded = decodeDeviceRequest(raw)) {
+            is Result.Failure -> Result.Failure(decoded.error.error)
+            is Result.Success -> {
+                val action = (decoded.value.operation as IncomingDeviceOperation.ScheduleAdd).action as TaskAction.AndroidIntent
+                HiddenIntents.build(RuntimeEnvironment.getApplication(), action.intent)
+            }
+        }
+    }
     @Test
     fun emptySpecificationCreatesViewIntent() {
-        val intent = DeviceActions.parseIntent(JsonObject(emptyMap())).assertSuccess()
+        val intent = parseIntent(JsonObject(emptyMap())).assertSuccess()
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertNull(intent.data)
         assertNull(intent.type)
@@ -37,7 +61,7 @@ class IntentArgumentsTest {
 
     @Test
     fun preservesActionTargetDataTypeCategoriesAndPrimitiveExtras() {
-        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{
+        val intent = parseIntent(appJson.parseToJsonElement("""{
             "action":"com.example.SEND",
             "data":"content://com.example/items/1",
             "type":"text/plain",
@@ -64,7 +88,7 @@ class IntentArgumentsTest {
 
     @Test
     fun webLinksOpenWithTheViewActionAndTheirOriginalAddress() {
-        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject).assertSuccess()
+        val intent = parseIntent(appJson.parseToJsonElement("""{"data":"https://example.com/item?id=42"}""").jsonObject).assertSuccess()
 
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://example.com/item?id=42", intent.dataString)
@@ -72,7 +96,7 @@ class IntentArgumentsTest {
 
     @Test
     fun mimeTypesCanBeUsedWithoutADataUri() {
-        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject).assertSuccess()
+        val intent = parseIntent(appJson.parseToJsonElement("""{"type":"image/png"}""").jsonObject).assertSuccess()
 
         assertEquals("image/png", intent.type)
         assertNull(intent.data)
@@ -80,7 +104,7 @@ class IntentArgumentsTest {
 
     @Test
     fun parsesIntentUriWithItsOwnActionTargetAndExtras() {
-        val intent = DeviceActions.parseIntent(appJson.parseToJsonElement("""{
+        val intent = parseIntent(appJson.parseToJsonElement("""{
             "uri":"intent://example.com/item#Intent;scheme=https;action=com.example.OPEN;package=com.example;S.message=hello;end",
             "action":"ignored.action"
         }""").jsonObject).assertSuccess()
@@ -107,7 +131,7 @@ class IntentArgumentsTest {
             """{"extras":{"value":{}}}""",
         )
         for (specification in specifications) {
-            DeviceActions.parseIntent(appJson.parseToJsonElement(specification).jsonObject).assertFailure()
+            parseIntent(appJson.parseToJsonElement(specification).jsonObject).assertFailure()
         }
     }
 }

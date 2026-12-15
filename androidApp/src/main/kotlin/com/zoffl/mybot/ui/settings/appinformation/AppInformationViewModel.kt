@@ -8,44 +8,52 @@ import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
-import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import kotlin.math.roundToLong
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class UsageRow(val label: String, val value: String)
 
+sealed interface UsageSectionState {
+    data class Loading(val rows: List<UsageRow>) : UsageSectionState
+    data class Loaded(val rows: List<UsageRow>) : UsageSectionState
+}
+
 data class AppInformationUiState(
     val version: String = "Unavailable",
-    val ramLoading: Boolean = true,
-    val ramRows: List<UsageRow> = formatRamRows(null),
-    val diskLoading: Boolean = true,
-    val diskRows: List<UsageRow> = formatDiskRows(null),
+    val ram: UsageSectionState = UsageSectionState.Loading(formatRamRows(null)),
+    val disk: UsageSectionState = UsageSectionState.Loading(formatDiskRows(null)),
 )
 
 class AppInformationViewModel(
-    appVersion: AndroidAppVersion,
+    private val appVersion: AndroidAppVersion,
     private val monitor: DeviceSystemMonitor,
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(AppInformationUiState(version = appVersion.read() ?: "Unavailable"))
-    val state = mutableState.asStateFlow()
+    private val mutableState = MutableStateFlow(AppInformationUiState())
+    val state: StateFlow<AppInformationUiState> = mutableState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            val disk = captureResult({ DiskSnapshot() }) { monitor.disk() }.getOrElse { it }
+            val version = appVersion.read().getOrElse { "Unavailable" }
             currentCoroutineContext().ensureActive()
-            mutableState.update { it.copy(diskLoading = false, diskRows = formatDiskRows(disk)) }
+            mutableState.update { it.copy(version = version) }
         }
-    }
-
-    suspend fun observeRam() {
-        monitor.observeRam(waitFirst = !state.value.ramLoading).collect { snapshot ->
-            mutableState.update { it.copy(ramLoading = false, ramRows = formatRamRows(snapshot)) }
+        viewModelScope.launch {
+            val disk = monitor.disk().getOrElse { DiskSnapshot() }
+            currentCoroutineContext().ensureActive()
+            mutableState.update { it.copy(disk = UsageSectionState.Loaded(formatDiskRows(disk))) }
+        }
+        viewModelScope.launch {
+            monitor.observeRam(waitFirst = false).collect { result ->
+                val snapshot = result.getOrElse { MonitorSnapshot() }
+                mutableState.update { it.copy(ram = UsageSectionState.Loaded(formatRamRows(snapshot))) }
+            }
         }
     }
 }

@@ -1,27 +1,29 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.gateway.device.AdbTransport
-import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
+import com.zoffl.mybot.gateway.device.AdbTransportStatus
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.IncomingDeviceRequest
+import com.zoffl.mybot.gateway.device.InstalledApp
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceOwnerContext
 import com.zoffl.mybot.util.Result
-import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -33,52 +35,56 @@ class AppsLookupRoutingTest {
     @Test
     fun virtualOwnerCanLookUpAppsBeforeLaunchingWithoutClaimingControl() = runTest {
         val owner = "owner"
-        val connectionState = MutableStateFlow(AdbTransportSnapshot(connected = true))
+        val status = MutableStateFlow<AdbTransportStatus>(AdbTransportStatus.Connected())
         val connection = mockk<AdbTransport> {
-            every { snapshot() } answers { connectionState.value }
+            every { events } returns emptyFlow()
+            every { status() } answers { status.value }
             every { requireConnected() } returns Result.Success(Unit)
         }
-        val query = buildJsonObject { put("query", "Waterfox") }
-        val result = buildJsonObject { put("apps", JsonArray(emptyList())) }
-        coEvery { connection.rpc(owner, "bind-owner", any()) } returns Result.Success(buildJsonObject {})
-        coEvery { connection.rpc(owner, "apps", query) } returns Result.Success(result)
-        val apps = HiddenApps(connection)
+        val result = emptyList<InstalledApp>()
+        coEvery { connection.bindOwner(owner, DisplayPolicy.VirtualOnly) } returns Result.Success(Unit)
+        coEvery { connection.apps(owner, "Waterfox") } returns Result.Success(result)
+        val apps = HiddenApps(connection, StandardTestDispatcher(testScheduler))
 
-        assertEquals(result, apps.lookup(owner, DisplayPolicy.VirtualOnly, query).assertSuccess())
+        assertEquals(result, apps.lookup(owner, DisplayPolicy.VirtualOnly, "Waterfox").assertSuccess())
         assertEquals("hidden_target_required", apps.resolveDisplay(owner, DisplayPolicy.VirtualOnly).assertFailure().code)
-        assertEquals(AdbTransportSnapshot(connected = true), connectionState.value)
-        coVerify(exactly = 1) { connection.rpc(owner, "apps", query) }
-        coVerify(exactly = 2) { connection.rpc(any(), any(), any()) }
+        assertEquals(AdbTransportStatus.Connected(), status.value)
+        coVerify(exactly = 1) { connection.bindOwner(owner, DisplayPolicy.VirtualOnly) }
+        coVerify(exactly = 1) { connection.apps(owner, "Waterfox") }
     }
 
     @Test
-    fun invalidLookupArgumentsAreRejectedBeforeConnectionOrRpc() = runTest {
-        val connection = mockk<AdbTransport>()
-        val owner = "owner"
-        val apps = HiddenApps(connection)
+    fun invalidLookupArgumentsAreRejectedBeforeConnectionOrRpc() {
         for (value in listOf(JsonPrimitive(3), JsonNull, buildJsonObject {})) {
-            assertEquals("invalid_arguments", apps.lookup(owner, DisplayPolicy.VirtualOnly, buildJsonObject { put("query", value) }).assertFailure().code)
+            val raw = buildJsonObject {
+                put("id", "lookup"); put("owner", "owner"); put("command", "apps")
+                put("args", buildJsonObject { put("query", value) })
+            }.toString()
+            assertEquals("invalid_arguments", decodeDeviceRequest(raw).assertFailure().error.code)
         }
-        assertEquals("invalid_arguments", apps.lookup(owner, DisplayPolicy.VirtualOnly, buildJsonObject { put("hidden", true) }).assertFailure().code)
-        verify { connection wasNot Called }
+        val badLimit = buildJsonObject {
+            put("id", "lookup"); put("owner", "owner"); put("command", "apps")
+            put("args", buildJsonObject { put("limit", 0) })
+        }.toString()
+        assertEquals("invalid_arguments", decodeDeviceRequest(badLimit).assertFailure().error.code)
     }
 
     @Test
     fun routerAuthenticatesLookupAndLeavesDeviceControlUntouched() = runTest {
         val device = mockk<AndroidDeviceControl>()
         val apps = mockk<HiddenApps>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps)
-        val query = buildJsonObject { put("query", "Waterfox") }
-        val result = buildJsonObject {}
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, apps)
+        val request = IncomingDeviceRequest("lookup", "owner", 10_000, IncomingDeviceOperation.Apps("Waterfox", null))
+        val result = emptyList<InstalledApp>()
         every { device.ownerContext("owner") } returns Result.Success(DeviceOwnerContext(DisplayPolicy.VirtualOnly))
-        coEvery { apps.lookup("owner", DisplayPolicy.VirtualOnly, query) } returns Result.Success(result)
+        coEvery { apps.lookup("owner", DisplayPolicy.VirtualOnly, "Waterfox") } returns Result.Success(result)
 
-        assertEquals(result, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertSuccess())
-        coVerify(exactly = 1) { apps.lookup("owner", DisplayPolicy.VirtualOnly, query) }
-        coVerify(exactly = 0) { device.execute(any(), any()); device.executeBatch(any(), any(), any()) }
+        assertEquals(DeviceResult.Apps(result), router.execute(request).assertSuccess())
+        coVerify(exactly = 1) { apps.lookup("owner", DisplayPolicy.VirtualOnly, "Waterfox") }
+        coVerify(exactly = 0) { device.executeStep(any(), any(), any(), any()); device.executeBatch(any(), any(), any()) }
         val error = DeviceError("invalid_owner", "Conversation closed")
         every { device.ownerContext("owner") } returns Result.Failure(error)
-        assertEquals(error, router.execute(DeviceRequest("lookup", "owner", "apps", query)).assertFailure())
+        assertEquals(error, router.execute(request).assertFailure())
         coVerify(exactly = 1) { apps.lookup(any(), any(), any()) }
     }
 }

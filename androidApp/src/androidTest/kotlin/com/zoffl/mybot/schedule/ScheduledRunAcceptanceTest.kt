@@ -1,46 +1,33 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.fixtures.mockScheduledConversations
-import com.zoffl.mybot.fixtures.mockScheduledProjects
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
+import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.projects.ProjectSession
-import com.zoffl.mybot.stateful.projects.ProjectLock
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
 import kotlinx.coroutines.Dispatchers
 
-import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.runtime.linuxProcesses
 import java.io.Closeable
 import java.io.File
 import java.time.Instant
 import java.util.UUID
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Test
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.TaskAction
-import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 class ScheduledRunAcceptanceTest {
     private class Fixture : Closeable {
@@ -54,12 +41,13 @@ class ScheduledRunAcceptanceTest {
             UUID.randomUUID().toString(), "Calendar", TaskSchedule.At(due), TaskAction.Pi("Check calendar"),
             "/projects/calendar", generation = UUID.randomUUID().toString(), requestId = "fixture", nextRunAt = due,
         )
+        private val store = ScheduledTaskStore(app, Dispatchers.IO)
 
-        fun save() = File(root, "scheduled-tasks.json").writeText(Json.encodeToString(listOf(task)))
+        suspend fun save() = store.save(listOf(task)).assertSuccess()
         fun corrupt() = File(root, "scheduled-tasks.json").writeText("invalid-json")
         fun contents() = File(root, "scheduled-tasks.json").readText()
-        fun saved(): ScheduledTask = Json.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun schedules() = ScheduleTasks(ScheduledTaskStore(app), AndroidScheduleAlarms(app))
+        suspend fun saved(): ScheduledTask = store.load().assertSuccess().single()
+        fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, Dispatchers.IO))
 
         override fun close() { root.deleteRecursively() }
     }
@@ -79,38 +67,31 @@ class ScheduledRunAcceptanceTest {
     fun completedRunKeepsItsSessionAndOutputAfterReload() = runBlocking {
         Fixture().use { fixture ->
             fixture.save()
-            val sessionId = UUID.randomUUID().toString()
-            val location = SessionLocation(sessionId, fixture.task.cwd, ConversationOrigin.Bot)
             var sends = 0
             val prompt = (fixture.task.action as TaskAction.Pi).prompt
-            val session = mockk<ProjectSession>()
-            val conversations = mockScheduledConversations(location, session)
-            val schedules = fixture.schedules()
-            val runner = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), conversations)) {
-                coEvery { run(session, any(), prompt) } coAnswers {
+            val session = mockk<ProjectSession> {
+                coEvery { runScheduledTurn(prompt) } coAnswers {
                     val run = requireNotNull(fixture.saved().lastRun)
-                    assertEquals(secondArg<String>(), run.id)
-                    assertEquals(sessionId, run.sessionId)
+                    assertEquals("running", run.status)
                     sends++
                     Result.Success("Calendar checked")
                 }
             }
-            val job = Job()
-            try {
-                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
-                val result = runner.execute(claimed, claimed.action as TaskAction.Pi).assertSuccess()
-                schedules.finish(claimed, result.first, result.second).assertSuccess()
-                val reopened = fixture.schedules()
-                val run = reopened.state.value.runs.getValue(fixture.task.cwd).single()
-                assertEquals(1, sends)
-                assertEquals("completed", fixture.saved().status)
-                assertEquals("completed", run.status)
-                assertEquals(sessionId, run.sessionId)
-                assertNotEquals(run.id, run.sessionId)
-                assertEquals("Calendar checked", fixture.saved().lastRun!!.output)
-            } finally {
-                job.cancel()
+            val projects = mockk<ProjectChats> {
+                coEvery { sessionForScheduled(fixture.task.cwd) } returns Result.Success(session)
             }
+            val schedules = fixture.schedules()
+            val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), MainDispatcher(), Dispatchers.IO)
+            val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
+            val result = runner.execute(claimed).assertSuccess()
+            schedules.finish(claimed, result.first, result.second).assertSuccess()
+            val reopened = fixture.schedules()
+            val run = requireNotNull(reopened.tasks().assertSuccess().single().lastRun)
+            assertEquals(1, sends)
+            assertEquals("completed", fixture.saved().status)
+            assertEquals("completed", run.status)
+            assertEquals("Calendar checked", run.output)
+            assertEquals("Calendar checked", fixture.saved().lastRun!!.output)
         }
     }
 }

@@ -22,13 +22,13 @@ fun ProviderAuthPrompt(
     answer: String,
     onEdit: (String) -> Unit,
     onSubmit: () -> Unit,
-    onChoose: (String, String) -> Unit,
+    onChoose: (String) -> Unit,
     label: String = "Response",
 ) {
     Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
     if (prompt.type == "select") {
         prompt.options.forEach { option ->
-            ProviderChoice(option.label) { onChoose(prompt.id, option.id) }
+            ProviderChoice(option.label) { onChoose(option.id) }
         }
     } else {
         val secret = prompt.type == "secret"
@@ -40,8 +40,10 @@ fun ProviderAuthPrompt(
             label = { Text(label) },
             placeholder = { if (prompt.type != "manual_code") prompt.placeholder?.let { Text(it) } },
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
-                imeAction = ImeAction.Done),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+                imeAction = ImeAction.Done,
+            ),
             keyboardActions = KeyboardActions(onDone = { onSubmit() }),
             singleLine = true,
         )

@@ -2,14 +2,15 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.ui.settings.providers.ProvidersUiState
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -28,6 +29,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -36,12 +38,12 @@ import kotlin.test.assertTrue
 class ProvidersViewModelTest {
     private val first = AvailableModel("fixture", "first", "First")
     private val second = AvailableModel("fixture", "second", "Second")
-    private val firstEffort = ModelEffort(first.ref, listOf("low", "high"), "low")
-    private val secondEffort = ModelEffort(second.ref, listOf("medium", "high"), "medium")
+    private val firstEffort = ModelEffort(modelRefOf(first), listOf("low", "high"), "low")
+    private val secondEffort = ModelEffort(modelRefOf(second), listOf("medium", "high"), "medium")
     private val initial = ProviderCatalog(
         providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
         models = listOf(first, second),
-        defaultModel = first.ref,
+        defaultModel = modelRefOf(first),
         modelEffort = firstEffort,
     )
 
@@ -58,15 +60,14 @@ class ProvidersViewModelTest {
         store.put("providers", firstEntry)
         runCurrent()
         assertEquals(1, attempts)
-        assertNull(firstEntry.state.value.catalog)
-        assertEquals("Startup failed", firstEntry.state.value.loadError)
+        assertEquals(ProvidersUiState.Failed("Startup failed"), firstEntry.state.value)
 
         val secondEntry = ProvidersViewModel(session.mock)
         store.put("providers", secondEntry)
         runCurrent()
         assertEquals(2, attempts)
-        assertEquals(catalog, secondEntry.state.value.catalog)
-        assertNull(secondEntry.state.value.loadError)
+        val loaded = assertIs<ProvidersUiState.Loaded>(secondEntry.state.value)
+        assertEquals("No default model", loaded.defaultModelName)
     }
 
     @Test fun leavingProvidersCancelsItsWaitForTheCatalogue() = test { store ->
@@ -88,7 +89,7 @@ class ProvidersViewModelTest {
         val saved = CompletableDeferred<Unit>()
         val session = ProviderScenario().apply { state.value = providerFixtureState(initial) }
         val updated = initial.copy(modelEffort = firstEffort.copy(level = "high"))
-        coEvery { session.mock.setModelEffort(first.ref, "high") } coAnswers {
+        coEvery { session.mock.setModelEffort(modelRefOf(first), "high") } coAnswers {
             saved.await()
             session.state.value = providerFixtureState(updated)
             Result.Success(Unit)
@@ -97,59 +98,56 @@ class ProvidersViewModelTest {
         store.put("providers", model)
         runCurrent()
 
-        val saving = async { model.selectEffort(first.ref, "high") }
+        val saving = async { model.selectEffort(modelRefOf(first), "high") }
         runCurrent()
         assertFalse(saving.isCompleted)
-        assertFalse(model.state.value.loading)
-        assertEquals(initial, model.state.value.catalog)
-        assertEquals(firstEffort, model.state.value.effort)
+        val whileSaving = assertIs<ProvidersUiState.Loaded>(model.state.value)
+        assertEquals("First", whileSaving.defaultModelName)
+        assertEquals(firstEffort, whileSaving.effort)
 
         saved.complete(Unit)
         saving.await().assertSuccess()
         runCurrent()
-        assertEquals(updated.modelEffort, model.state.value.effort)
+        assertEquals(updated.modelEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
 
-        model.selectEffort(first.ref, "high").assertSuccess()
-        coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(first.ref, "high")) }
+        coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(first), "high")) }
         assertTrue(session.queries.isEmpty())
     }
 
     @Test fun aFailedEffortSaveReturnsTheErrorAndKeepsTheSavedLevel() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(initial) }
-        coEvery { session.mock.setModelEffort(first.ref, "high") } returns Result.Failure("Save failed")
+        coEvery { session.mock.setModelEffort(modelRefOf(first), "high") } returns Result.Failure("Save failed")
         val model = ProvidersViewModel(session.mock)
         store.put("providers", model)
         runCurrent()
 
-        assertEquals("Save failed", model.selectEffort(first.ref, "high").assertFailure())
-        assertEquals(firstEffort, model.state.value.effort)
+        assertEquals("Save failed", model.selectEffort(modelRefOf(first), "high").assertFailure())
+        assertEquals(firstEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
         assertTrue(session.queries.isEmpty())
     }
 
-    @Test fun staleOrUnsupportedSelectionsCannotWriteEffort() = test { store ->
+    @Test fun switchingDefaultUpdatesProjectedEffortAndAllowsSavingNewLevel() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(initial) }
         val model = ProvidersViewModel(session.mock)
         store.put("providers", model)
         runCurrent()
 
-        session.state.value = providerFixtureState(initial.copy(defaultModel = second.ref, modelEffort = secondEffort))
+        session.state.value = providerFixtureState(initial.copy(defaultModel = modelRefOf(second), modelEffort = secondEffort))
         runCurrent()
-        model.selectEffort(first.ref, "high").assertSuccess()
-        model.selectEffort(second.ref, "low").assertSuccess()
-        coVerify(exactly = 0) { assertNotNull(session.mock.setModelEffort(any(), any())) }
+        assertEquals(secondEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
 
         val updated = secondEffort.copy(level = "high")
-        coEvery { session.mock.setModelEffort(second.ref, "high") } coAnswers {
-            session.state.value = providerFixtureState(initial.copy(defaultModel = second.ref, modelEffort = updated))
+        coEvery { session.mock.setModelEffort(modelRefOf(second), "high") } coAnswers {
+            session.state.value = providerFixtureState(initial.copy(defaultModel = modelRefOf(second), modelEffort = updated))
             Result.Success(Unit)
         }
-        model.selectEffort(second.ref, "high").assertSuccess()
+        model.selectEffort(modelRefOf(second), "high").assertSuccess()
         runCurrent()
-        assertEquals(updated, model.state.value.effort)
-        coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(second.ref, "high")) }
+        assertEquals(updated, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(second), "high")) }
     }
 
-    @Test fun unavailableOrRefreshingCatalogCannotSaveEffort() = test { store ->
+    @Test fun unavailableOrRefreshingCatalogProjectsLoadingOrNoEffort() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(initial) }
         val model = ProvidersViewModel(session.mock)
         store.put("providers", model)
@@ -157,20 +155,17 @@ class ProvidersViewModelTest {
 
         session.state.value = Readiness.NotSetUp
         runCurrent()
-        assertNull(model.state.value.catalog)
-        model.selectEffort(first.ref, "high").assertSuccess()
+        assertEquals(ProvidersUiState.Loading, model.state.value)
 
         session.state.value = providerFixtureState(initial.copy(modelEffort = firstEffort.copy(supportedLevels = emptyList())))
         runCurrent()
-        assertNull(model.state.value.effort)
-        model.selectEffort(first.ref, "high").assertSuccess()
+        assertNull(assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
 
         session.state.value = providerFixtureState(initial.copy(refreshing = true))
         runCurrent()
-        assertEquals(firstEffort, model.state.value.effort)
-        model.selectEffort(first.ref, "high").assertSuccess()
-
-        coVerify(exactly = 0) { assertNotNull(session.mock.setModelEffort(any(), any())) }
+        val refreshing = assertIs<ProvidersUiState.Loaded>(model.state.value)
+        assertEquals(firstEffort, refreshing.effort)
+        assertTrue(refreshing.refreshing)
     }
 
     private fun test(action: suspend TestScope.(ViewModelStore) -> Unit) = runTest {

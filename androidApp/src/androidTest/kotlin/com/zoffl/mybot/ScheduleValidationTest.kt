@@ -18,13 +18,15 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.di.AndroidComponentFactory
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
-import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.schedule.TaskReference
-import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.Result
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -42,9 +44,6 @@ import org.junit.Rule
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import kotlinx.coroutines.runBlocking
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.TaskSchedule
-import com.zoffl.mybot.stateful.schedule.TaskAction
 
 class ScheduleValidationTest {
     @get:Rule
@@ -57,18 +56,26 @@ class ScheduleValidationTest {
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
-            JSONObject(router.execute(DeviceRequest(requestId, owner, "schedule", Json.parseToJsonElement(args.toString()).jsonObject)).assertSuccess().toString())
+            val wire = JSONObject().put("id", requestId).put("owner", owner).put("command", "schedule").put("args", args).toString()
+            val request = decodeDeviceRequest(wire).assertSuccess()
+            val response = JSONObject(encodeDeviceResponse(requestId, router.execute(request)))
+            assertTrue(response.toString(), response.getBoolean("ok"))
+            response.getJSONObject("result")
         } finally {
-            deviceControl.unregister(owner).join()
+            deviceControl.unregister(owner)
         }
     }
 
     private fun commandFailure(args: JSONObject): DeviceError = runBlocking {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
-            router.execute(DeviceRequest(UUID.randomUUID().toString(), owner, "schedule", Json.parseToJsonElement(args.toString()).jsonObject)).assertFailure()
+            val wire = JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner).put("command", "schedule").put("args", args).toString()
+            when (val decoded = decodeDeviceRequest(wire)) {
+                is Result.Failure -> decoded.error.error
+                is Result.Success -> router.execute(decoded.value).assertFailure()
+            }
         } finally {
-            deviceControl.unregister(owner).join()
+            deviceControl.unregister(owner)
         }
     }
 
@@ -88,9 +95,9 @@ class ScheduleValidationTest {
         return (0 until tasks.length()).map { tasks.getJSONObject(it) }.firstOrNull { it.getString("id") == id }
     }
 
-    private fun storedTask(reference: String): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(
-        File(app.filesDir, "scheduled-tasks.json").readText(),
-    ).single { it.id == TaskReference.decode(reference) }
+    private fun storedTask(reference: String): ScheduledTask = runBlocking {
+        KoinPlatform.getKoin().get<ScheduledTaskStore>().load().assertSuccess()
+    }.single { it.id == TaskReference.decode(reference) }
 
     @Test
     fun directoryAliasesAreStoredAsTheSameCanonicalPath() {
@@ -111,16 +118,9 @@ class ScheduleValidationTest {
     @Test
     fun existingUnscopedIntentRecordsCannotDispatch() = runBlocking {
         for (mode in listOf("broadcast", "service")) {
-            val task = ScheduledTask(
-                id = UUID.randomUUID().toString(),
-                schedule = TaskSchedule.At(Instant.now().toString()),
-                action = TaskAction.AndroidIntent(Json.parseToJsonElement(
-                    JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.OLD_RECORD").put("package", app.packageName).toString()).jsonObject),
-                cwd = "/workspace", generation = "existing", requestId = "existing",
-            )
-            val service = AndroidComponentFactory().instantiateService(app.classLoader, ScheduleService::class.java.name, null) as ScheduleService
-            val error = service.execute(task).assertFailure()
-            assertEquals("Scheduled intents must launch an activity on a virtual display.", error)
+            val spec = JSONObject().put("mode", mode).put("action", "com.zoffl.mybot.OLD_RECORD").put("package", app.packageName)
+            val error = commandFailure(addRequest().put("action", JSONObject().put("type", "intent").put("intent", spec)))
+            assertEquals("Scheduled intents must launch an activity on a virtual display.", error.message)
         }
     }
 
@@ -153,13 +153,18 @@ class ScheduleValidationTest {
                     val spec = JSONObject().put("mode", mode).put("package", app.packageName).put("action", intent.action)
                     val args = addRequest().put("action", JSONObject().put("type", "intent").put("intent", spec))
                     val error = runBlocking {
-                        isolated.execute(DeviceRequest(UUID.randomUUID().toString(), owner, "schedule", Json.parseToJsonElement(args.toString()).jsonObject))
-                    }.assertFailure()
+                        val wire = JSONObject().put("id", UUID.randomUUID().toString()).put("owner", owner)
+                            .put("command", "schedule").put("args", args).toString()
+                        when (val decoded = decodeDeviceRequest(wire)) {
+                            is Result.Failure -> decoded.error.error
+                            is Result.Success -> isolated.execute(decoded.value).assertFailure()
+                        }
+                    }
                     assertEquals("policy_denied", error.code)
                     assertTrue(dispatched.isEmpty())
                 }
             } finally {
-                runBlocking { isolatedDevice.unregister(owner).join() }
+                runBlocking { isolatedDevice.unregister(owner) }
             }
         } finally {
             container.close()

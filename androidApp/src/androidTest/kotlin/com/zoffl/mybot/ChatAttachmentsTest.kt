@@ -27,13 +27,15 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import io.mockk.every
 import io.mockk.mockk
@@ -47,6 +49,8 @@ import org.junit.Rule
 import org.junit.Test
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.runBlocking
 import android.net.Uri
 import android.graphics.BitmapFactory
 
@@ -66,7 +70,7 @@ class ChatAttachmentsTest {
         val bitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }
         resolver.openOutputStream(uri).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, requireNotNull(it)) }
         bitmap.recycle()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(cwd = "/projects/attachment-test")))
         val accepted = mutableStateOf(false)
         val sent = mutableListOf<Pair<String, List<ChatImage>>>()
         var requestCode: Int? = null
@@ -77,9 +81,9 @@ class ChatAttachmentsTest {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
                     ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { text, images ->
                         sent.add(text to images)
-                        if (accepted.value) state.value = state.value.copy(messages = listOf(
+                        if (accepted.value) state.value = state.value.withData(state.value.data.copy(messages = listOf(
                             ChatMessage(ChatRole.User, images.map { ChatContent.Image(it) }, id = "sent-image"),
-                        ))
+                        )))
                         accepted.value
                     })
                 }
@@ -117,7 +121,7 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
                 assertEquals(sent[0], sent[1])
-                assertTrue(StoredChatImages(context, Dispatchers.IO).resolveFile(sent[1].second.single()).assertSuccess().isFile)
+                assertTrue(runBlocking { StoredChatImages(context, Dispatchers.IO).resolveFile(sent[1].second.single()) }.assertSuccess().isFile)
             }
         } finally {
             resolver.delete(uri, null, null)
@@ -132,7 +136,8 @@ class ChatAttachmentsTest {
         val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         val sent = mutableListOf<ChatImage>()
         val messages = listOf(ChatMessage(ChatRole.User, "Name a fruit."), ChatMessage(ChatRole.Assistant, "Apricot."))
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test", messages = messages))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(cwd = "/projects/attachment-test", messages = messages)))
+        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 1)
         var requestCode: Int? = null
         var captureUri: Uri? = null
         var launchCount = 0
@@ -149,9 +154,9 @@ class ChatAttachmentsTest {
                 CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner, LocalActivity provides activity) {
                     ChatScreen(state.value, {}, attachmentSessionId = sessionId, onSendImages = { _, images ->
                         sent.addAll(images)
-                        state.value = state.value.copy(phase = ChatPhase.Responding)
+                        state.value = ChatState.Responding(state.value.data)
                         true
-                    })
+                    }, rejectedPrompts = rejected)
                 }
             }
             val attach = compose.onNodeWithContentDescription("Attach image")
@@ -179,14 +184,15 @@ class ChatAttachmentsTest {
             assertTrue("The reply must remain fully visible after attaching a photo", reply.boundsInRoot.height >= reply.size.height - 1f)
             compose.onNodeWithContentDescription("Send").performClick()
             compose.runOnIdle {
-                val file = StoredChatImages(context, Dispatchers.IO).resolveFile(sent.single()).assertSuccess()
+                val file = runBlocking { StoredChatImages(context, Dispatchers.IO).resolveFile(sent.single()) }.assertSuccess()
                 assertTrue(file.isFile)
                 val decoded = BitmapFactory.decodeFile(file.path)
                 assertEquals(1536, decoded.width)
                 assertEquals(768, decoded.height)
                 decoded.recycle()
                 assertEquals(before, context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet())
-                state.value = state.value.copy(phase = ChatPhase.Ready, error = "The selected model does not support images.", rejectedPrompt = ChatPrompt("", sent.toList()))
+                state.value = ChatState.Ready(state.value.data.copy(error = "The selected model does not support images."))
+                rejected.tryEmit(ChatPrompt("", sent.toList()))
             }
             compose.onNodeWithContentDescription("Attached image").assertIsDisplayed()
             compose.onNodeWithText("The selected model does not support images.").assertIsDisplayed()
@@ -206,7 +212,7 @@ class ChatAttachmentsTest {
                 Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null),
             )
             compose.setContent {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"), {}, onSendImages = { _, _ -> true })
+                ChatScreen(ChatState.Ready(ChatConversationData(cwd = "/projects/attachment-test")), {}, onSendImages = { _, _ -> true })
             }
             compose.onNodeWithContentDescription("Attach image").performClick()
             compose.onNodeWithText("Take photo").performClick()
@@ -228,7 +234,7 @@ class ChatAttachmentsTest {
         val owner = deferredActivityResults { code, _ -> requestCode = code }
         compose.setContent {
             CompositionLocalProvider(LocalActivityResultRegistryOwner provides owner) {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/attachment-test"), {}, onControl = { clearSucceeds.value })
+                ChatScreen(ChatState.Ready(ChatConversationData(cwd = "/projects/attachment-test")), {}, onClear = { clearSucceeds.value })
             }
         }
         compose.onNodeWithContentDescription("Attach image").performClick()

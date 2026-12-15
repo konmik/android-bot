@@ -26,12 +26,13 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.device.DeviceRequest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.IncomingDeviceRequest
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.projects.Project
@@ -73,8 +74,8 @@ class NotificationNavigationTest {
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val router = KoinPlatform.getKoin().get<DeviceCommandRouter>()
     private val tags = mutableListOf<String>()
-    private val first = Project("First bot", "first", "first-session")
-    private val second = Project("Second bot", "second", "second-session")
+    private val first = Project("First bot", "first")
+    private val second = Project("Second bot", "second")
     private val bots = listOf(first, second)
     private val preferences = context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
     private var previousItems: String? = null
@@ -117,7 +118,7 @@ class NotificationNavigationTest {
                 assertTrue("The notification launch did not finish", finished.await(5, TimeUnit.SECONDS))
                 val intent = delivered.get()
                 assertEquals(MainActivity::class.java.name, intent.component?.className)
-                return UserNotifications.notificationProjectFolder(intent)
+                return KoinPlatform.getKoin().get<UserNotifications>().notificationProjectFolder(intent)
             }
             assertEquals(first.folder, click(firstNotification))
             assertEquals(second.folder, click(secondNotification))
@@ -138,14 +139,14 @@ class NotificationNavigationTest {
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigationRequests = requests.receiveAsFlow()
         val secondRequest = Destination.Chat(second.folder)
-        val recreated = Project("Recreated bot", second.folder, "recreated-session")
+        val recreated = Project("Recreated bot", second.folder)
         var projects by mutableStateOf(ProjectsState(bots))
         var catalog by mutableStateOf(ProviderCatalog())
         val selections = mutableListOf<String?>()
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(catalog), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(catalog), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 navigationRequests = navigationRequests,
@@ -182,13 +183,13 @@ class NotificationNavigationTest {
 
     @Test
     fun notificationOpensProjectNamedNullFromGeneralChat() {
-        val project = Project("Null project", "null", "null-session")
+        val project = Project("Null project", "null")
         val request = Destination.Chat(project.folder)
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigationRequests = requests.receiveAsFlow()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
                     providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)),
                     device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
@@ -218,14 +219,19 @@ class NotificationNavigationTest {
                 JsonPrimitive(3) to "invalid_argument",
             )) {
                 val id = UUID.randomUUID().toString()
-                val error = router.execute(DeviceRequest(id, owner, "notification", buildJsonObject {
-                    put("title", "Question"); put("body", "Reply?"); put("bot", bot)
-                })).assertFailure()
+                val decoded = decodeDeviceRequest(buildJsonObject {
+                    put("id", id); put("owner", owner); put("command", "notification")
+                    put("args", buildJsonObject { put("title", "Question"); put("body", "Reply?"); put("bot", bot) })
+                }.toString())
+                val error = when (decoded) {
+                    is Result.Failure -> decoded.error.error
+                    is Result.Success -> router.execute(decoded.value).assertFailure()
+                }
                 assertEquals(code, error.code)
                 assertTrue(manager.activeNotifications.none { it.tag == "assistant-$id" })
             }
         } finally {
-            testDeviceControl().unregister(owner).join()
+            testDeviceControl().unregister(owner)
         }
     }
 
@@ -238,7 +244,7 @@ class NotificationNavigationTest {
         var loading = false
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadBackup = loadBackup@{
                     loading = true
@@ -267,7 +273,7 @@ class NotificationNavigationTest {
         val selections = mutableListOf<String?>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 navigationRequests = navigationRequests,
                 onSelectProject = { id ->
@@ -296,13 +302,10 @@ class NotificationNavigationTest {
         tags += tag
         val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly, cwd)
         try {
-            router.execute(DeviceRequest(id, owner, "notification", buildJsonObject {
-                put("title", "Question")
-                put("body", "Reply?")
-                bot?.let { put("bot", it) }
-            })).assertSuccess()
+            router.execute(IncomingDeviceRequest(id, owner, 10_000,
+                IncomingDeviceOperation.Notification("Question", "Reply?", bot))).assertSuccess()
         } finally {
-            testDeviceControl().unregister(owner).join()
+            testDeviceControl().unregister(owner)
         }
         compose.waitUntil(5000) { manager.activeNotifications.any { it.tag == tag } }
         manager.activeNotifications.first { it.tag == tag }.notification
@@ -310,7 +313,7 @@ class NotificationNavigationTest {
 
     private fun saveBots(projects: List<Project>) {
         val items = JSONArray(projects.map {
-            JSONObject().put("name", it.name).put("folder", it.folder).put("sessionId", it.sessionId)
+            JSONObject().put("name", it.name).put("folder", it.folder)
         })
         check(preferences.edit().putString("items", items.toString()).commit())
     }

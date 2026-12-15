@@ -12,6 +12,8 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,39 +25,42 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class, sdk = [37])
 class InstalledAppsTest {
     @Test
-    fun inventoryPreservesDuplicateNamesAllLaunchersAndAppsWithoutLaunchers() {
+    fun inventoryPreservesDuplicateNamesAllLaunchersAndAppsWithoutLaunchers() = runTest {
         val fixture = Fixture()
-        val apps = InstalledApps.query(fixture.context, "").assertSuccess().getJSONArray("apps")
+        val installed = InstalledApps(fixture.context, StandardTestDispatcher(testScheduler))
+        val apps = installed.query("").assertSuccess()
 
-        assertEquals(4, apps.length())
+        assertEquals(4, apps.size)
         assertEquals(listOf("com.headless", "com.waterfox.clone", "net.waterfox.android.release", "com.zulu"),
-            (0 until apps.length()).map { apps.getJSONObject(it).getString("package") })
-        assertEquals(0, apps.getJSONObject(0).getJSONArray("launchers").length())
-        assertEquals("Waterfox", apps.getJSONObject(1).getString("name"))
-        assertEquals("Waterfox", apps.getJSONObject(2).getString("name"))
-        val launchers = apps.getJSONObject(2).getJSONArray("launchers")
-        assertEquals(2, launchers.length())
+            apps.map { it.packageName })
+        assertEquals(0, apps[0].launchers.size)
+        assertEquals("Waterfox", apps[1].name)
+        assertEquals("Waterfox", apps[2].name)
+        val launchers = apps[2].launchers
+        assertEquals(2, launchers.size)
         assertEquals(listOf("net.waterfox.android.release/.App", "net.waterfox.android.release/.Private"),
-            (0 until launchers.length()).map { launchers.getJSONObject(it).getString("component") })
+            launchers.map { it.component })
     }
 
     @Test
-    fun searchMatchesNamesPackagesAndLauncherLabelsWithoutChoosingAMatch() {
+    fun searchMatchesNamesPackagesAndLauncherLabelsWithoutChoosingAMatch() = runTest {
         val fixture = Fixture()
-        assertEquals(2, InstalledApps.query(fixture.context, "wAtErFoX").assertSuccess().getJSONArray("apps").length())
-        val packageMatch = InstalledApps.query(fixture.context, "ANDROID.RELEASE").assertSuccess().getJSONArray("apps")
-        assertEquals(1, packageMatch.length())
-        assertEquals("net.waterfox.android.release", packageMatch.getJSONObject(0).getString("package"))
-        assertEquals(1, InstalledApps.query(fixture.context, "private browsing").assertSuccess().getJSONArray("apps").length())
-        assertEquals(0, InstalledApps.query(fixture.context, "missing app").assertSuccess().getJSONArray("apps").length())
-        assertEquals(4, InstalledApps.query(fixture.context, "   ").assertSuccess().getJSONArray("apps").length())
+        val installed = InstalledApps(fixture.context, StandardTestDispatcher(testScheduler))
+        assertEquals(2, installed.query("wAtErFoX").assertSuccess().size)
+        val packageMatch = installed.query("ANDROID.RELEASE").assertSuccess()
+        assertEquals(1, packageMatch.size)
+        assertEquals("net.waterfox.android.release", packageMatch[0].packageName)
+        assertEquals(1, installed.query("private browsing").assertSuccess().size)
+        assertEquals(0, installed.query("missing app").assertSuccess().size)
+        assertEquals(4, installed.query("   ").assertSuccess().size)
     }
 
     @Test
-    fun packageManagerFailuresAreReturnedInsteadOfAnEmptyInventory() {
+    fun packageManagerFailuresAreReturnedInsteadOfAnEmptyInventory() = runTest {
         val fixture = Fixture()
+        val installed = InstalledApps(fixture.context, StandardTestDispatcher(testScheduler))
         every { fixture.packages.getInstalledApplications(any<Int>()) } throws IllegalStateException("Inventory unavailable")
-        assertTrue(InstalledApps.query(fixture.context, "").assertFailure().message.contains("Inventory unavailable"))
+        assertTrue(installed.query("").assertFailure().message.contains("Inventory unavailable"))
     }
 
     private class Fixture {

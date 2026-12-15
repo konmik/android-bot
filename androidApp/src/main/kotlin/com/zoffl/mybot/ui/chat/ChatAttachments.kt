@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -29,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.chat.PreparedCameraCapture
 import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.launch
 
 @Composable
 fun ImageAttachmentMenu(
@@ -36,8 +38,8 @@ fun ImageAttachmentMenu(
     enabled: Boolean,
     clearGeneration: Int,
     error: String?,
-    onCreateCameraCapture: () -> Result<PreparedCameraCapture, String>,
-    onDiscardCameraCapture: (String) -> Unit,
+    onCreateCameraCapture: suspend () -> Result<PreparedCameraCapture, String>,
+    onDiscardCameraCapture: suspend (String) -> Unit,
     onImportPickedImage: (Uri) -> Unit,
     onImportCameraCapture: (String) -> Unit,
     onError: (String) -> Unit,
@@ -45,21 +47,22 @@ fun ImageAttachmentMenu(
     var menuExpanded by remember { mutableStateOf(false) }
     var awaitingImagePickerResult by rememberSaveable { mutableStateOf(false) }
     var pickerLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
-    var pendingCameraPath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingCaptureId by rememberSaveable { mutableStateOf<String?>(null) }
     var cameraLaunchGeneration by rememberSaveable { mutableStateOf(-1) }
     val currentClearGeneration by rememberUpdatedState(clearGeneration)
     val currentOnDiscardCameraCapture by rememberUpdatedState(onDiscardCameraCapture)
     val currentOnImportPickedImage by rememberUpdatedState(onImportPickedImage)
     val currentOnImportCameraCapture by rememberUpdatedState(onImportCameraCapture)
     val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
 
     DisposableEffect(cwd, activity) {
         onDispose {
             if (activity?.isChangingConfigurations != true) {
-                pendingCameraPath?.let { path ->
-                    pendingCameraPath = null
+                pendingCaptureId?.let { id ->
+                    pendingCaptureId = null
                     cameraLaunchGeneration = -1
-                    currentOnDiscardCameraCapture(path)
+                    scope.launch { currentOnDiscardCameraCapture(id) }
                 }
             }
         }
@@ -71,31 +74,31 @@ fun ImageAttachmentMenu(
             pickerLaunchGeneration = -1
         }
         if (cameraLaunchGeneration != clearGeneration) {
-            pendingCameraPath?.let { stalePath ->
-                pendingCameraPath = null
+            pendingCaptureId?.let { staleId ->
+                pendingCaptureId = null
                 cameraLaunchGeneration = -1
-                onDiscardCameraCapture(stalePath)
+                scope.launch { onDiscardCameraCapture(staleId) }
             }
         }
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val wasAwaitingPickerResult = awaitingImagePickerResult
-        val launchGeneration = pickerLaunchGeneration
+        val wasAwaiting = awaitingImagePickerResult
+        val launchGen = pickerLaunchGeneration
         awaitingImagePickerResult = false
         pickerLaunchGeneration = -1
-        if (wasAwaitingPickerResult && uri != null && launchGeneration == currentClearGeneration) {
+        if (wasAwaiting && uri != null && launchGen == currentClearGeneration) {
             currentOnImportPickedImage(uri)
         }
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
-        val outputPath = pendingCameraPath
-        val launchGeneration = cameraLaunchGeneration
-        pendingCameraPath = null
+        val captureId = pendingCaptureId
+        val launchGen = cameraLaunchGeneration
+        pendingCaptureId = null
         cameraLaunchGeneration = -1
-        if (outputPath != null) {
-            if (photoTaken && launchGeneration == currentClearGeneration) currentOnImportCameraCapture(outputPath)
-            else currentOnDiscardCameraCapture(outputPath)
+        if (captureId != null) {
+            if (photoTaken && launchGen == currentClearGeneration) currentOnImportCameraCapture(captureId)
+            else scope.launch { currentOnDiscardCameraCapture(captureId) }
         }
     }
     Box {
@@ -118,23 +121,26 @@ fun ImageAttachmentMenu(
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 menuExpanded = false
-                if (pendingCameraPath != null) return@DropdownMenuItem
-                val capture = when (val created = onCreateCameraCapture()) {
-                    is Result.Success -> created.value
-                    is Result.Failure -> {
-                        onError(created.error)
-                        return@DropdownMenuItem
+                if (pendingCaptureId != null) return@DropdownMenuItem
+                val launchGen = clearGeneration
+                scope.launch {
+                    val capture = when (val created = onCreateCameraCapture()) {
+                        is Result.Success -> created.value
+                        is Result.Failure -> {
+                            onError(created.error)
+                            return@launch
+                        }
                     }
-                }
-                pendingCameraPath = capture.path
-                cameraLaunchGeneration = clearGeneration
-                try {
-                    cameraLauncher.launch(capture.uri)
-                } catch (failure: Exception) {
-                    pendingCameraPath = null
-                    cameraLaunchGeneration = -1
-                    onDiscardCameraCapture(capture.path)
-                    onError(failure.message ?: "Could not open the camera.")
+                    pendingCaptureId = capture.id
+                    cameraLaunchGeneration = launchGen
+                    try {
+                        cameraLauncher.launch(capture.uri)
+                    } catch (failure: Exception) {
+                        pendingCaptureId = null
+                        cameraLaunchGeneration = -1
+                        onDiscardCameraCapture(capture.id)
+                        onError(failure.message ?: "Could not open the camera.")
+                    }
                 }
             })
         }

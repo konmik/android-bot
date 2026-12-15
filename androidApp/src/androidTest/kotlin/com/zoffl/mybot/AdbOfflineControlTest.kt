@@ -10,14 +10,12 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -40,7 +38,7 @@ class AdbOfflineControlTest {
         automation.serviceInfo = automation.serviceInfo.apply {
             flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
         }
-        testAdbSetup().start(helperCoverage.context)
+        testAdbSetup().start()
         helperCoverage.disconnect().assertSuccess()
         val classpath = listOf(app.applicationInfo.sourceDir, instrumentation.context.applicationInfo.sourceDir).joinToString(":")
         val owner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
@@ -54,9 +52,9 @@ class AdbOfflineControlTest {
                 automation.adoptShellPermissionIdentity("android.permission.MANAGE_DEBUGGING", "android.permission.ACCESS_NETWORK_STATE")
                 val connectivity = app.getSystemService(ConnectivityManager::class.java)
                 val hidden = testHiddenApps()
-                hidden.launch(owner, DisplayPolicy.VirtualOnly, buildJsonObject {
-                    put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity")
-                }).assertSuccess()
+                hidden.launch(owner, DisplayPolicy.VirtualOnly, IntentLaunchSpec(
+                    component = "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity",
+                )).assertSuccess()
                 val generation = testAdbConnection().state.value.generation
                 val pid = helperPid()
                 try {
@@ -68,39 +66,36 @@ class AdbOfflineControlTest {
                     }
                     assertEquals("0", shell("settings get global adb_wifi_enabled").trim())
                     assertEquals(usbDebugging, shell("settings get global adb_enabled").trim())
-                    testAdbTransport().rpc(owner, "ping").assertSuccess()
-                    val frame = hidden.command(owner, DisplayPolicy.VirtualOnly, "capture").assertSuccess()
-                    assertTrue(frame.getValue("width").jsonPrimitive.int > 0)
-                    assertTrue(frame.getValue("height").jsonPrimitive.int > 0)
-                    val display = frame.getValue("displayId").jsonPrimitive.int
+                    testAdbTransport().displayGeometry(owner).assertSuccess()
+                    val frame = hidden.capture(owner, DisplayPolicy.VirtualOnly).assertSuccess()
+                    assertTrue(frame.width > 0)
+                    assertTrue(frame.height > 0)
+                    val display = frame.geometry.displayId
                     withTimeout(10.seconds) {
                         while (node(display, "Tap target") == null) delay(100)
                     }
                     val bounds = Rect().also(checkNotNull(node(display, "Tap target"))::getBoundsInScreen)
-                    hidden.command(owner, DisplayPolicy.VirtualOnly, "tap", buildJsonObject {
-                        put("x", bounds.exactCenterX())
-                        put("y", bounds.exactCenterY())
-                        put("durationMs", 80)
-                    }).assertSuccess()
+                    hidden.swipe(owner, DisplayPolicy.VirtualOnly, "tap",
+                        bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterX(), bounds.exactCenterY(), 80, frame.geometry).assertSuccess()
                     withTimeout(10.seconds) {
                         while (node(display, "Taps 1") == null) delay(100)
                     }
-                    assertTrue(testAdbConnection().state.value.connected)
+                    assertTrue(testAdbConnection().state.value is AdbConnectionState.Connected)
                     assertEquals(generation, testAdbConnection().state.value.generation)
                     assertEquals(pid, helperPid())
                     shell("svc wifi enable")
                     withTimeout(15.seconds) {
                         while (connectivity.activeNetwork == null) delay(100)
                     }
-                    testAdbTransport().rpc(owner, "ping").assertSuccess()
-                    hidden.command(owner, DisplayPolicy.VirtualOnly, "capture").assertSuccess()
+                    testAdbTransport().displayGeometry(owner).assertSuccess()
+                    hidden.capture(owner, DisplayPolicy.VirtualOnly).assertSuccess()
                     assertEquals(generation, testAdbConnection().state.value.generation)
                     assertEquals(pid, helperPid())
                     helperCoverage.disconnect().assertSuccess()
                     withTimeout(10.seconds) {
                         while (helperPids().isNotEmpty()) delay(100)
                     }
-                    assertFalse(testAdbConnection().state.value.connected)
+                    assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
                 } finally {
                     helperCoverage.disconnect().assertSuccess()
                     shell("svc wifi ${if (wifi == "1" || wifi == "2") "enable" else "disable"}")
@@ -108,7 +103,7 @@ class AdbOfflineControlTest {
                 }
             }
         } finally {
-            testDeviceControl().unregister(owner).join()
+            testDeviceControl().unregister(owner)
         }
     }
 

@@ -12,11 +12,13 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
+import com.zoffl.mybot.gateway.device.AdbDiscovery
 import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
@@ -77,15 +79,16 @@ class NativePairingClientTest {
                 app.getSharedPreferences("${directory.name}-${firstArg<String>()}", secondArg())
             }
         }
-        val transport = AdbTransport(isolated, Dispatchers.IO)
-        val connection = AdbConnection(transport, AdbInputLeases(), Dispatchers.IO)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated), AdbPairingClient(isolated, Dispatchers.IO), Dispatchers.IO)
-        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, Dispatchers.IO)), Dispatchers.IO)
+        val identityStore = AdbIdentityStore(isolated, Dispatchers.IO)
+        val transport = AdbTransport(isolated, identityStore, Dispatchers.IO)
+        val connection = AdbConnection(transport, Dispatchers.IO)
+        val setup = AndroidAdbSetup(connection, AdbSettingsStore(isolated, Dispatchers.IO), AdbPairingClient(identityStore, Dispatchers.IO), AdbDiscovery(isolated, Dispatchers.IO, MainDispatcher()), Dispatchers.IO)
+        val pairing = AdbPairing(connection, setup, AdbAuthorizationTimeout(AdbAuthorizationTimeoutSetting(app, Dispatchers.IO), Dispatchers.IO), Dispatchers.IO)
         val container = KoinPlatform.getKoin()
         val originalConnection = container.get<AdbConnection>()
         val originalSetup = container.get<AndroidAdbSetup>()
         val originalPairing = container.get<AdbPairing>()
-        originalSetup.start(app)
+        originalSetup.start()
         val originalEnabled = originalSetup.state.value.enabled
         automation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
         val failures = mutableListOf<Throwable>()
@@ -97,7 +100,7 @@ class NativePairingClientTest {
             var identityRemoved = false
             val before = nativePairedIdentities(automation, classpath)
             val fingerprint = withContext(Dispatchers.IO) {
-                val identity = AdbIdentityStore(isolated).load().assertSuccess()
+                val identity = identityStore.load().assertSuccess()
                 adbIdentityFingerprint(identity.second.publicKey as RSAPublicKey)
             }
             assertFalse("The test identity must not be a pre-existing device", fingerprint in before)
@@ -112,7 +115,7 @@ class NativePairingClientTest {
                 container.declare(connection, secondaryTypes = listOf(AdbConnection::class), allowOverride = true)
                 container.declare(setup, allowOverride = true)
                 container.declare(pairing, allowOverride = true)
-                setup.start(isolated)
+                setup.start()
                 cancelStalledPairing(setup, connection)
                 withNativePairingServer(app, automation, classpath, requirePairingSuccess = true, bodyTimeout = 90.seconds) { endpoint ->
                     try {
@@ -132,7 +135,7 @@ class NativePairingClientTest {
                                     }
                                 }.filterNotNull().first()
                             }
-                            setup.start(pairingContext)
+                            setup.start()
                             val action = notification.notification.actions.single { it.remoteInputs.orEmpty().isNotEmpty() }
                             val reply = Intent()
                             RemoteInput.addResultsToIntent(action.remoteInputs, reply, Bundle().apply {
@@ -155,12 +158,12 @@ class NativePairingClientTest {
                                 current
                             }
                             assertEquals(before + fingerprint, paired)
-                            assertTrue(connection.state.value.connected)
+                            assertTrue(connection.state.value is AdbConnectionState.Connected)
                             transport.requireConnected().assertSuccess()
                             coverage?.connected(connection.state.value.generation)
                             coverage?.capture()
                             setup.disconnect().assertSuccess()
-                            assertFalse(connection.state.value.connected)
+                            assertFalse(connection.state.value is AdbConnectionState.Connected)
                         }
                     } finally {
                         withContext(NonCancellable) {
@@ -213,7 +216,7 @@ private suspend fun cancelStalledPairing(setup: AndroidAdbSetup, connection: Adb
                 assertTrue(attempt.isCancelled)
                 withContext(Dispatchers.IO) { input.copyTo(OutputStream.nullOutputStream()) }
                 assertEquals(-1, withContext(Dispatchers.IO) { input.read() })
-                assertFalse(connection.state.value.connected)
+                assertFalse(connection.state.value is AdbConnectionState.Connected)
             }
         } finally {
             withContext(NonCancellable) {

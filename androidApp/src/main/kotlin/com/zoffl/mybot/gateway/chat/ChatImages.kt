@@ -34,7 +34,7 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
         }
     }
 
-    fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
+    private fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
         if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
         return captureResult({ it.message ?: "Could not import the image." }) {
             var mimeType = ""
@@ -77,7 +77,7 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
                         }
                         mimeType = "image/jpeg"
                     }
-                    save(sessionId, pending, extension, mimeType).getOrElse { return Result.Failure(it) }
+                    saveBlocking(sessionId, pending, extension, mimeType).getOrElse { return Result.Failure(it) }
                 } finally {
                     pending.delete()
                 }
@@ -87,7 +87,10 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
         }
     }
 
-    fun save(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> {
+    suspend fun save(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> =
+        withContext(ioDispatcher) { saveBlocking(sessionId, pending, extension, mimeType) }
+
+    private fun saveBlocking(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> {
         if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
         return captureResult({ it.message ?: "Could not save the image." }) {
             val directory = File(context.filesDir, "linux/data/sessions/$sessionId/attachments")
@@ -105,17 +108,17 @@ class StoredChatImages(private val context: Context, private val ioDispatcher: C
         }
     }
 
-    fun resolveFile(image: ChatImage): Result<File, String> {
+    suspend fun resolveFile(image: ChatImage): Result<File, String> = withContext(ioDispatcher) {
         if (image.path.startsWith("/run-images/")) {
             val name = image.path.removePrefix("/run-images/")
-            if (!name.matches(RUN_IMAGE_HASH)) return Result.Failure("Invalid image path.")
-            return Result.Success(File(context.cacheDir, "run-images/$name"))
+            if (!name.matches(RUN_IMAGE_HASH)) return@withContext Result.Failure("Invalid image path.")
+            return@withContext Result.Success(File(context.cacheDir, "run-images/$name"))
         }
-        if (!image.path.startsWith("/sessions/")) return Result.Failure("Invalid image path.")
-        return captureResult({ it.message ?: "Could not open the image." }) {
+        if (!image.path.startsWith("/sessions/")) return@withContext Result.Failure("Invalid image path.")
+        captureResult({ it.message ?: "Could not open the image." }) {
             val root = File(context.filesDir, "linux/data/sessions").canonicalFile
             val file = File(root, image.path.removePrefix("/sessions/")).canonicalFile
-            if (!file.path.startsWith(root.path + File.separator)) return Result.Failure("Invalid image path.")
+            if (!file.path.startsWith(root.path + File.separator)) return@withContext Result.Failure("Invalid image path.")
             file
         }
     }

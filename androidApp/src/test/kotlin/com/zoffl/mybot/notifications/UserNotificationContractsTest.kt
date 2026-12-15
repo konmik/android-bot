@@ -9,8 +9,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.IncomingDeviceRequest
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.gateway.notifications.NotificationFailure
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.projects.ProjectStore
@@ -20,16 +23,21 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -48,30 +56,40 @@ class UserNotificationContractsTest {
     private val manager get() = app.getSystemService(NotificationManager::class.java)
     private val projectExtra = "com.zoffl.mybot.notification.PROJECT_FOLDER"
 
-    private fun notifications(service: NotificationManager = manager) = UserNotifications(
+    private fun notifications(dispatcher: CoroutineDispatcher, service: NotificationManager = manager) = UserNotifications(
         spyk(app) { every { getSystemService(Context.NOTIFICATION_SERVICE) } returns service },
+        dispatcher,
     )
 
-    private fun router(device: AndroidDeviceControl, service: NotificationManager = manager) = DeviceCommandRouter(
-        mockk(),
-        notifications(service),
-        ProjectStore(app, AgentStorage(app)),
-        mockk(),
-        mockk(),
-        mockk(),
-        mockk(),
-        device,
-        mockk(),
-    )
-
-    private fun arguments(bot: String? = null) = buildJsonObject {
-        put("title", "Task finished"); put("body", "First line\nSecond line")
-        if (bot != null) put("bot", bot)
+    private fun router(device: AndroidDeviceControl, dispatcher: CoroutineDispatcher, service: NotificationManager = manager): DeviceCommandRouter {
+        val store = ProjectStore(app, AgentStorage(app, dispatcher), dispatcher)
+        val registry = mockk<ProjectSessionRegistry> {
+            every { state } returns MutableStateFlow(ProjectSessionRegistryState())
+            every { rejectedPrompts } returns emptyFlow()
+        }
+        return DeviceCommandRouter(
+            mockk(),
+            notifications(dispatcher, service),
+            ProjectChats(store, ProjectLock(), registry, dispatcher),
+            mockk(),
+            mockk(),
+            mockk(),
+            device,
+            mockk(),
+        )
     }
 
+    private fun notice(id: String, owner: String, bot: String? = null) = IncomingDeviceRequest(
+        id, owner, 10_000, IncomingDeviceOperation.Notification("Task finished", "First line\nSecond line", bot),
+    )
+
+    private fun projectsJson(vararg items: Project) = JsonArray(items.map {
+        buildJsonObject { put("name", it.name); put("folder", it.folder) }
+    }).toString()
+
     @Test
-    fun disabledAppNotificationsReturnPermissionFailureAndCanBeRetried() {
-        val notifications = notifications()
+    fun disabledAppNotificationsReturnPermissionFailureAndCanBeRetried() = runTest {
+        val notifications = notifications(StandardTestDispatcher(testScheduler))
         shadowOf(manager).setNotificationsEnabled(false)
         assertEquals(NotificationFailure.PermissionRequired, notifications.post("notice", "Task finished", "First line\nSecond line").assertFailure())
         assertTrue(manager.activeNotifications.isEmpty())
@@ -81,20 +99,20 @@ class UserNotificationContractsTest {
     }
 
     @Test
-    fun aBlockedChannelDoesNotPostEvenWhenAppNotificationsAreEnabled() {
+    fun aBlockedChannelDoesNotPostEvenWhenAppNotificationsAreEnabled() = runTest {
         manager.createNotificationChannel(NotificationChannel("user-notifications", "Task notifications", NotificationManager.IMPORTANCE_NONE))
         shadowOf(manager).setNotificationsEnabled(true)
-        assertEquals(NotificationFailure.PermissionRequired, notifications().post("notice", "Task finished", "First line\nSecond line").assertFailure())
+        assertEquals(NotificationFailure.PermissionRequired, notifications(StandardTestDispatcher(testScheduler)).post("notice", "Task finished", "First line\nSecond line").assertFailure())
         assertTrue(manager.activeNotifications.isEmpty())
         assertEquals(NotificationManager.IMPORTANCE_NONE, manager.getNotificationChannel("user-notifications").importance)
     }
 
     @Test
-    fun anApplicationWithoutALauncherStillPostsTheMessageWithoutAClickTarget() {
+    fun anApplicationWithoutALauncherStillPostsTheMessageWithoutAClickTarget() = runTest {
         val launcher = checkNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName)?.component)
         app.packageManager.setComponentEnabledSetting(launcher, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
         assertNull(app.packageManager.getLaunchIntentForPackage(app.packageName))
-        notifications().post("notice", "Task finished", "First line\nSecond line").assertSuccess()
+        notifications(StandardTestDispatcher(testScheduler)).post("notice", "Task finished", "First line\nSecond line").assertSuccess()
         val posted = manager.activeNotifications.single()
         assertEquals("assistant-notice", posted.tag)
         assertEquals(0, posted.id)
@@ -105,21 +123,21 @@ class UserNotificationContractsTest {
 
     @Test
     fun corruptProjectRecordsPreventPostingAndRepairAllowsRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val preferences = app.getSharedPreferences("linux-projects", 0)
         check(preferences.edit().putString("items", "not-json").commit())
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val router = router(device, dispatcher)
         val owner = device.register(DisplayPolicy.VirtualOnly)
-        assertEquals("notification_failed", router.execute(DeviceRequest("notice", owner, "notification", arguments("bot"))).assertFailure().code)
+        assertEquals("notification_failed", router.execute(notice("notice", owner, "bot")).assertFailure().code)
         assertTrue(manager.activeNotifications.isEmpty())
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(Project("Bot", "bot")))).commit())
-        val result = router.execute(DeviceRequest("notice", owner, "notification", arguments("bot"))).assertSuccess().jsonObject
-        assertEquals(JsonPrimitive(true), result["posted"])
+        check(preferences.edit().putString("items", projectsJson(Project("Bot", "bot"))).commit())
+        assertEquals(DeviceResult.Posted, router.execute(notice("notice", owner, "bot")).assertSuccess())
         assertEquals(1, manager.activeNotifications.size)
     }
 
     @Test
-    fun permissionRevokedWhilePostingReturnsFailureAndAllowsRetry() {
+    fun permissionRevokedWhilePostingReturnsFailureAndAllowsRetry() = runTest {
         var failure: RuntimeException? = null
         val service = spyk(manager) {
             every { notify(any<String>(), any(), any()) } answers {
@@ -127,7 +145,7 @@ class UserNotificationContractsTest {
                 callOriginal()
             }
         }
-        val notifications = notifications(service)
+        val notifications = notifications(StandardTestDispatcher(testScheduler), service)
         failure = SecurityException("Notification access revoked")
         assertEquals(NotificationFailure.PermissionRequired, notifications.post("notice", "Task finished", "First line\nSecond line").assertFailure())
         assertTrue(manager.activeNotifications.isEmpty())
@@ -137,7 +155,7 @@ class UserNotificationContractsTest {
     }
 
     @Test
-    fun notificationServiceFailuresReturnTheirMessageAndAllowRetry() {
+    fun notificationServiceFailuresReturnTheirMessageAndAllowRetry() = runTest {
         var failure: RuntimeException? = null
         val service = spyk(manager) {
             every { notify(any<String>(), any(), any()) } answers {
@@ -145,7 +163,7 @@ class UserNotificationContractsTest {
                 callOriginal()
             }
         }
-        val notifications = notifications(service)
+        val notifications = notifications(StandardTestDispatcher(testScheduler), service)
         for ((error, message) in listOf(
             IllegalStateException("Notification service unavailable") to "Notification service unavailable",
             IllegalStateException() to "Could not post the notification.",
@@ -161,8 +179,8 @@ class UserNotificationContractsTest {
 
     @Test
     fun invalidNotificationArgumentsAreRejectedWithoutPosting() = runTest {
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val device = DeviceTestOwners(dispatcher).deviceControl
         val owner = device.register(DisplayPolicy.VirtualOnly)
         for (args in listOf(
             buildJsonObject { put("title", "Title") },
@@ -171,89 +189,99 @@ class UserNotificationContractsTest {
             buildJsonObject { put("title", JsonNull); put("body", "Body") },
             buildJsonObject { put("title", "Title"); put("body", "Body"); put("bot", " ") },
         )) {
-            assertEquals("invalid_argument", router.execute(DeviceRequest("bad", owner, "notification", args)).assertFailure().code)
+            val raw = buildJsonObject { put("id", "bad"); put("owner", owner); put("command", "notification"); put("args", args) }.toString()
+            assertEquals("invalid_argument", decodeDeviceRequest(raw).assertFailure().error.code)
         }
         assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test
     fun notificationUsesOriginatingFolderInsteadOfSelectedBot() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val first = Project("First bot", "first")
         val second = Project("Second bot", "second")
         val preferences = app.getSharedPreferences("linux-projects", 0)
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(first, second))).putString("selected-folder", second.folder).commit())
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        check(preferences.edit().putString("items", projectsJson(first, second)).putString("selected-folder", second.folder).commit())
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val notifications = notifications(dispatcher)
+        val router = router(device, dispatcher)
         for ((index, cwd) in listOf("/projects/first", "/projects/first/child/folder").withIndex()) {
             val owner = device.register(DisplayPolicy.VirtualOnly, cwd)
-            router.execute(DeviceRequest("origin-$index", owner, "notification", arguments())).assertSuccess()
+            router.execute(notice("origin-$index", owner)).assertSuccess()
             val notification = manager.activeNotifications.single { it.tag == "assistant-origin-$index" }.notification
-            assertEquals(first.folder, UserNotifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
+            assertEquals(first.folder, notifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
         }
         val explicitOwner = device.register(DisplayPolicy.VirtualOnly, "/projects/first")
-        router.execute(DeviceRequest("explicit", explicitOwner, "notification", arguments("second"))).assertSuccess()
+        router.execute(notice("explicit", explicitOwner, "second")).assertSuccess()
         val explicit = manager.activeNotifications.single { it.tag == "assistant-explicit" }.notification
-        assertEquals(second.folder, UserNotifications.notificationProjectFolder(shadowOf(explicit.contentIntent).savedIntent))
+        assertEquals(second.folder, notifications.notificationProjectFolder(shadowOf(explicit.contentIntent).savedIntent))
     }
 
     @Test
     fun notificationRouterUsesTheValidatedOwnersWorkingDirectory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val project = Project("Origin", "origin")
         val preferences = app.getSharedPreferences("linux-projects", 0)
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(project))).commit())
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        check(preferences.edit().putString("items", projectsJson(project)).commit())
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val notifications = notifications(dispatcher)
+        val router = router(device, dispatcher)
         val owner = device.register(DisplayPolicy.VirtualOnly, "/projects/origin/child")
-        router.execute(DeviceRequest("routed", owner, "notification", arguments())).assertSuccess()
+        router.execute(notice("routed", owner)).assertSuccess()
         val notification = manager.activeNotifications.single().notification
-        assertEquals(project.folder, UserNotifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
-        device.unregister(owner).join()
-        assertEquals("invalid_owner", router.execute(DeviceRequest("inactive", owner, "notification", arguments())).assertFailure().code)
+        assertEquals(project.folder, notifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
+        device.unregister(owner)
+        assertEquals("invalid_owner", router.execute(notice("inactive", owner)).assertFailure().code)
         assertEquals(1, manager.activeNotifications.size)
     }
 
     @Test
     fun unknownOrUnrelatedWorkingDirectoriesOpenTheApp() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val preferences = app.getSharedPreferences("linux-projects", 0)
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(Project("Bot", "bot")))).putString("selected-folder", "bot").commit())
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        check(preferences.edit().putString("items", projectsJson(Project("Bot", "bot"))).putString("selected-folder", "bot").commit())
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val notifications = notifications(dispatcher)
+        val router = router(device, dispatcher)
         for ((index, cwd) in listOf(null, "/workspace", "/other/projects/bot", "/projects/missing", "/projects/bot-other").withIndex()) {
             val owner = device.register(DisplayPolicy.VirtualOnly, cwd)
-            router.execute(DeviceRequest("app-$index", owner, "notification", arguments())).assertSuccess()
+            router.execute(notice("app-$index", owner)).assertSuccess()
             val notification = manager.activeNotifications.single { it.tag == "assistant-app-$index" }.notification
-            assertNull(UserNotifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
+            assertNull(notifications.notificationProjectFolder(shadowOf(notification.contentIntent).savedIntent))
         }
     }
 
     @Test
     fun explicitBotAcceptsOnlyPersistedFolders() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val project = Project("Bot name", "bot-folder")
         val preferences = app.getSharedPreferences("linux-projects", 0)
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(project))).commit())
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        check(preferences.edit().putString("items", projectsJson(project)).commit())
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val router = router(device, dispatcher)
         val owner = device.register(DisplayPolicy.VirtualOnly)
         for (bot in listOf(project.name, "missing", "/projects/bot-folder")) {
-            assertEquals("unknown_bot", router.execute(DeviceRequest("bad-bot", owner, "notification", arguments(bot))).assertFailure().code)
+            assertEquals("unknown_bot", router.execute(notice("bad-bot", owner, bot)).assertFailure().code)
         }
         assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test
     fun originatingBotStillRequiresNotificationPermission() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val preferences = app.getSharedPreferences("linux-projects", 0)
-        check(preferences.edit().putString("items", appJson.encodeToString(listOf(Project("Bot", "bot")))).commit())
+        check(preferences.edit().putString("items", projectsJson(Project("Bot", "bot"))).commit())
         shadowOf(manager).setNotificationsEnabled(false)
-        val device = DeviceTestOwners(StandardTestDispatcher(testScheduler)).deviceControl
-        val router = router(device)
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val router = router(device, dispatcher)
         val owner = device.register(DisplayPolicy.VirtualOnly, "/projects/bot")
-        assertEquals("permission_required", router.execute(DeviceRequest("origin", owner, "notification", arguments())).assertFailure().code)
+        assertEquals("permission_required", router.execute(notice("origin", owner)).assertFailure().code)
         assertTrue(manager.activeNotifications.isEmpty())
     }
 
     @Test
-    fun incompleteOrUnrelatedExternalIntentsDoNotOpenABot() {
+    fun incompleteOrUnrelatedExternalIntentsDoNotOpenABot() = runTest {
+        val notifications = notifications(StandardTestDispatcher(testScheduler))
         fun request(uri: String? = "mybot://notification/notice") = Intent().putExtra(projectExtra, "bot").apply {
             data = uri?.let(Uri::parse)
         }
@@ -266,7 +294,7 @@ class UserNotificationContractsTest {
             request("mybot://notification"),
             request("mybot:/notice"),
         )
-        invalid.forEach { assertNull(UserNotifications.notificationProjectFolder(it)) }
-        assertEquals("bot", UserNotifications.notificationProjectFolder(request()))
+        invalid.forEach { assertNull(notifications.notificationProjectFolder(it)) }
+        assertEquals("bot", notifications.notificationProjectFolder(request()))
     }
 }

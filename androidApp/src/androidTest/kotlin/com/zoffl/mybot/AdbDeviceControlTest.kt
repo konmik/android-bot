@@ -197,7 +197,7 @@ class AdbDeviceControlTest {
                 val cancelled = pending.get(10, TimeUnit.SECONDS)
                 assertFalse(cancelled.toString(), cancelled.getBoolean("ok"))
                 assertEquals(cancelled.toString(), "cancelled", cancelled.getJSONObject("error").getString("code"))
-                testDeviceControl().finish(owner).join()
+                testDeviceControl().finish(owner)
                 assertTrue(success(owner, "status").getBoolean("connected"))
                 assertEquals(generation, testAdbConnection().state.value.generation)
                 testDeviceControl().resume(owner)

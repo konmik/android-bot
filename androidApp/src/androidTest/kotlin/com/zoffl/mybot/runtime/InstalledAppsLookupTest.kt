@@ -136,10 +136,10 @@ class InstalledAppsLookupTest {
             assertTrue(stdout, "PASS returned component launches" in stdout)
             println(stdout.trim())
         } finally {
-            device.unregister(owner).join()
-            device.unregister(lookupOwner).join()
-            val directory = File(storage.sessions, session)
-            assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+            device.unregister(owner)
+            device.unregister(lookupOwner)
+            val directory = File(storage.sessionsDirectory(), session)
+            assertEquals(storage.sessionsDirectory().canonicalFile, directory.canonicalFile.parentFile)
             if (directory.exists()) assertTrue(directory.deleteRecursively())
         }
     }

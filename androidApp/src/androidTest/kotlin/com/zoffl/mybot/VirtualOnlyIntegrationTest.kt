@@ -1,5 +1,6 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.readiness.Readiness
 
 import com.zoffl.mybot.result.assertSuccess
@@ -51,7 +52,7 @@ class VirtualOnlyIntegrationTest {
         var automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         val port = arguments.getString("adbPort", "5555").toInt()
         testDeviceSocketServer().status().assertSuccess()
-        if (!testAdbConnection().state.value.connected) helperCoverage.connect(port, automation).assertSuccess()
+        if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(port, automation).assertSuccess()
         withTimeout(15000) { testDeviceControl().state.first { it is Readiness.Ready } }
         val secret = "8274"
         assertTrue(shell(automation, "locksettings set-pin $secret").contains("set to"))

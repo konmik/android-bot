@@ -19,13 +19,12 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
 import androidx.test.platform.app.InstrumentationRegistry
 import org.hamcrest.Matchers.allOf
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -44,7 +43,7 @@ class ProviderUiBoundaryTest {
         val catalog = ProviderCatalog(defaultModel = ModelRef("removed-provider", "removed-model"),
             selectionError = "The selected model is no longer available.")
         compose.setContent {
-            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {}, loadProviders = { Result.Success(catalog) },
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
@@ -63,7 +62,7 @@ class ProviderUiBoundaryTest {
             ProviderMethod("api_key", "Environment", "Use the environment", false),
         ), null)
         compose.setContent {
-            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {}, loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
@@ -84,7 +83,7 @@ class ProviderUiBoundaryTest {
     fun removingAProviderWhileItsSetupIsOpenKeepsTheCloseActionAvailable() {
         val provider = ModelProvider("native", "Native", true,
             listOf(ProviderMethod("api_key", "Environment", "Use the environment", false)), null)
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready)))
+        val service = TestComponents(TestComponentState(chat = ChatState.Ready()))
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
@@ -102,7 +101,7 @@ class ProviderUiBoundaryTest {
 
     @Test
     fun openingTheDeviceCodeBrowserCopiesItsCodeAndLaunchesTheDisplayedUrl() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val pending = CompletableDeferred<ProviderCatalog>()
         val provider = ModelProvider("native", "Native", false,
             listOf(ProviderMethod("oauth", "Account", "", true)), null)
@@ -112,11 +111,11 @@ class ProviderUiBoundaryTest {
         try {
             Intents.intending(browser).respondWith(ActivityResult(Activity.RESULT_OK, null))
             compose.setContent {
-                TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))), onSend = {},
+                TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())), onSend = {},
                     providerAuth = auth.value,
                     loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                     loginProvider = { _, _ ->
-                        auth.value = ProviderAuthState(running = true, eventType = "device_code", userCode = "ABCD-1234",
+                        auth.value = ProviderAuthState.Active(eventType = "device_code", userCode = "ABCD-1234",
                             url = url, message = "Approve the displayed code.")
                         Result.Success(pending.await())
                     },
@@ -146,7 +145,7 @@ class ProviderUiBoundaryTest {
             ProviderMethod("oauth", "Account", "", true),
             ProviderMethod("api_key", "Environment", "Use the environment", false),
         ), null)
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready)))
+        val service = TestComponents(TestComponentState(chat = ChatState.Ready()))
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
@@ -168,7 +167,7 @@ class ProviderUiBoundaryTest {
     fun removingASetupMethodKeepsItsProviderAndCloseAction() {
         val method = ProviderMethod("api_key", "Environment", "Use the environment", false)
         val provider = ModelProvider("native", "Native", true, listOf(method), null)
-        val service = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready)))
+        val service = TestComponents(TestComponentState(chat = ChatState.Ready()))
         compose.setContent {
             TestApp(components = service, onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
@@ -187,21 +186,21 @@ class ProviderUiBoundaryTest {
 
     @Test
     fun accountChoicesSubmitTheirIdentifiersWithoutShowingATextResponse() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val pending = CompletableDeferred<ProviderCatalog>()
         val provider = ModelProvider("native", "Native", false,
             listOf(ProviderMethod("oauth", "Account", "", true)), null)
         val catalog = ProviderCatalog(providers = listOf(provider))
-        var response: Pair<String, String>? = null
+        var response: String? = null
         compose.setContent {
-            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))), onSend = {}, providerAuth = auth.value,
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())), onSend = {}, providerAuth = auth.value,
                 loadProviders = { Result.Success(catalog) },
                 loginProvider = { _, _ ->
-                    auth.value = ProviderAuthState(running = true, prompt = AuthPrompt("account", "select", "Choose an account",
+                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("select", "Choose an account",
                         options = listOf(AuthOption("personal", "Personal account"), AuthOption("organization", "Organization account"))))
                     Result.Success(pending.await())
                 },
-                respondToAuth = { id, value -> response = id to value; Result.Success(Unit) },
+                respondToAuth = { value -> response = value; Result.Success(Unit) },
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         try {
@@ -212,7 +211,7 @@ class ProviderUiBoundaryTest {
             compose.onNodeWithText("Response").assertDoesNotExist()
             compose.onNodeWithText("Continue").assertIsNotEnabled()
             compose.onNodeWithText("Organization account").performClick()
-            compose.runOnIdle { assertEquals("account" to "organization", response) }
+            compose.runOnIdle { assertEquals("organization", response) }
             compose.onNodeWithText("Cancel").performClick()
             compose.onNodeWithText("Connect").assertIsDisplayed()
         } finally { pending.cancel() }
@@ -223,7 +222,7 @@ class ProviderUiBoundaryTest {
         val provider = ModelProvider("native", "Native", false,
             listOf(ProviderMethod("oauth", "Account", "", true)), null)
         compose.setContent {
-            TestApp(components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))), onSend = {},
+            TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())), onSend = {},
                 loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 loginProvider = { _, _ -> Result.Failure("The provider rejected the sign-in.") },
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))

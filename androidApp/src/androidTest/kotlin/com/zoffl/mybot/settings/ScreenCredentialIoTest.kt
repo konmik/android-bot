@@ -18,10 +18,11 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
+import com.zoffl.mybot.gateway.settings.ScreenStatus
+import io.mockk.coEvery
 import com.zoffl.mybot.stateful.settings.CredentialAttention
-import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
@@ -36,7 +37,9 @@ class ScreenCredentialIoTest {
             every { packageName } returns "${app.packageName}.$name"
         }
 
-    private fun credentials() = ScreenCredentials(ScreenCredentialStore(context, Dispatchers.IO))
+    private fun backing() = ScreenCredentialStore(context, Dispatchers.IO)
+    private fun credentials(store: ScreenCredentialStore = backing()) =
+        ScreenCredentials(store, mockk(), mockk<ScreenStatus> { coEvery { unlocked() } returns Result.Success(false) })
 
     @After
     fun clean() {
@@ -47,24 +50,19 @@ class ScreenCredentialIoTest {
     @Test
     fun aBlockedCredentialDirectoryFailsClosedAndExplicitSavingCanRecover() = runBlocking {
         directory.writeText("occupied")
-        val store = credentials()
-        val draft = ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())
-        store.save(draft).assertFailure()
-        assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
-        assertTrue(draft.copyCharacters().all { it == '\u0000' })
-        store.reserveUnlock().assertFailure()
+        val backing = backing()
+        val store = credentials(backing)
+        store.save(CredentialKind.Pin, "528194").assertFailure()
+        assertEquals(Readiness.NotSetUp, store.state.value)
+        store.requireUnlocked("test").assertFailure()
         assertEquals("occupied", directory.readText())
         assertTrue(directory.delete())
         assertTrue(directory.mkdirs())
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), store.state.value)
-        val reserved = store.reserveUnlock().assertSuccess()
-        try {
-            reserved.use { assertEquals("528194", it.copyCharacters().concatToString()) }
-            store.confirmUnlock().assertSuccess()
-        } finally {
-            store.finishUnlock()
-        }
+        val reserved = backing.reserve().assertSuccess()
+        assertEquals("528194", reserved.secret)
+        backing.confirm(reserved).assertSuccess()
     }
 
     @Test
@@ -83,27 +81,23 @@ class ScreenCredentialIoTest {
     @Test
     fun aRemovedRecordCannotBeUsedThroughCachedReadyState() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        store.save(CredentialKind.None, "").assertSuccess()
         assertTrue(file.delete())
-        val error = store.reserveUnlock().assertFailure()
+        val error = store.requireUnlocked("test").assertFailure()
         assertEquals("screen_unlock_required", error.code)
-        assertEquals(Readiness.Partial(CredentialAttention()), store.state.value)
+        assertEquals(Readiness.NotSetUp, store.state.value)
     }
 
     @Test
     fun aReservedRecordCannotBeRetriedThroughAnAlreadyLoadedStore() = runBlocking {
-        val writer = credentials()
-        writer.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        val backing = backing()
+        val writer = credentials(backing)
+        writer.save(CredentialKind.None, "").assertSuccess()
         val reader = credentials()
         reader.initialize()
-        val reserved = writer.reserveUnlock().assertSuccess()
-        try {
-            reserved.close()
-        } finally {
-            writer.finishUnlock()
-        }
+        backing.reserve().assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reader.state.value)
-        val error = reader.reserveUnlock().assertFailure()
+        val error = reader.requireUnlocked("test").assertFailure()
         assertEquals("screen_unlock_required", error.code)
         assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.None)), reader.state.value)
     }

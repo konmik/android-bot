@@ -4,12 +4,12 @@ import android.app.Application
 import android.database.sqlite.SQLiteDatabase
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import java.io.File
 import java.io.OutputStream
@@ -29,9 +29,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
+data class BackupArtifact(val name: String)
+
+@Serializable
+private data class BackupProjectEntry(val name: String, val folder: String, val sessionId: String? = null)
+
 @Serializable
 private data class BackupMetadata(
-    val projects: List<Project>,
+    val projects: List<BackupProjectEntry>,
     val selectedFolder: String?,
     val defaultSessionId: String?,
 )
@@ -42,19 +47,19 @@ class BackupArchive(
     private val projects: ProjectStore,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
-    suspend fun create(): Result<File, String> = withContext(ioDispatcher) {
+    suspend fun create(): Result<BackupArtifact, String> = withContext(ioDispatcher) {
         captureResult({ it.message ?: "Could not create the backup archive." }) {
             createArchive()
         }.getOrElse { Result.Failure(it) }
     }
 
-    suspend fun remove(file: File): Result<Unit, String> = withContext(NonCancellable + ioDispatcher) {
+    suspend fun remove(artifact: BackupArtifact): Result<Unit, String> = withContext(NonCancellable + ioDispatcher) {
         captureResult("Could not remove the backup file.") {
-            Files.deleteIfExists(file.toPath())
+            Files.deleteIfExists(File(app.cacheDir, artifact.name).toPath())
         }.map { }
     }
 
-    private suspend fun createArchive(): Result<File, String> {
+    private suspend fun createArchive(): Result<BackupArtifact, String> {
         val records = projects.saved().getOrElse { return Result.Failure(it) }
         val defaultId = projects.savedChatSessionId().getOrElse { return Result.Failure(it) }
         if (records.projects.any { !safeName(it.folder) } || records.selectedFolder?.let { !safeName(it) } == true) {
@@ -63,7 +68,7 @@ class BackupArchive(
         if (defaultId?.let { !safeName(it) } == true || records.projects.any { it.sessionId?.let { id -> !safeName(id) } == true }) {
             return Result.Failure("Invalid conversation ID in backup metadata.")
         }
-        val root = storage.root.toPath()
+        val root = storage.dataDirectory().toPath()
         val files = app.filesDir.toPath()
         val linux = files.resolve("linux")
         if (root != linux.resolve("data") || listOf(files, linux, root).any { attributes(it)?.isDirectory == false }) {
@@ -76,13 +81,26 @@ class BackupArchive(
         var published = false
         return try {
             finishWith({
-                Files.newDirectoryStream(scratch).use { entries -> entries.forEach { Files.delete(it) } }
-                Files.delete(scratch)
+                var firstError: String? = null
+                captureResult({ it.message ?: "Could not finish the backup archive." }) {
+                    Files.newDirectoryStream(scratch).use { entries ->
+                        entries.forEach { entry ->
+                            captureResult({ it.message ?: "Could not finish the backup archive." }) {
+                                Files.deleteIfExists(entry)
+                            }.handleFailure { if (firstError == null) firstError = it }
+                        }
+                    }
+                    captureResult({ it.message ?: "Could not finish the backup archive." }) {
+                        Files.deleteIfExists(scratch)
+                    }.handleFailure { if (firstError == null) firstError = it }
+                }.handleFailure { if (firstError == null) firstError = it }
+                firstError?.let { Result.Failure(it) } ?: Result.Success(Unit)
             }) {
                 val staged = scratch.resolve("archive.zip")
-                val metadata = BackupMetadata(records.projects, records.selectedFolder, defaultId)
+                val entries = records.projects.map { BackupProjectEntry(it.name, it.folder, it.sessionId) }
+                val metadata = BackupMetadata(entries, records.selectedFolder, defaultId)
                 val archive = ZipOutputStream(Files.newOutputStream(staged).buffered())
-                val written = finishWith(archive::close) contents@{
+                val written = finishWith({ captureResult({ it.message ?: "Could not finish the backup archive." }, archive::close) }) contents@{
                     archive.putNextEntry(ZipEntry("projects.json"))
                     archive.write(appJson.encodeToString(metadata).toByteArray(Charsets.UTF_8))
                     archive.closeEntry()
@@ -100,11 +118,11 @@ class BackupArchive(
                     val target = File.createTempFile("backup-", ".zip", app.cacheDir)
                     output = target
                     Files.move(staged, target.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
-                    Result.Success(target)
+                    Result.Success(BackupArtifact(target.name))
                 }
             }.also { if (it is Result.Success) published = true }
         } finally {
-            if (!published) output?.let { Files.deleteIfExists(it.toPath()) }
+            if (!published) output?.let { captureResult({}) { Files.deleteIfExists(it.toPath()) }.handleFailure { } }
         }
     }
 
@@ -152,33 +170,36 @@ class BackupArchive(
 
     private suspend fun writeDatabase(database: Path, archive: ZipOutputStream, scratch: Path): Result<Unit, String> {
         val snapshot = scratch.resolve("snapshot.db")
-        Files.newOutputStream(snapshot).use { copy(database, it) }
-        for (suffix in listOf("-wal", "-journal")) {
-            val source = database.resolveSibling("${database.fileName}$suffix")
-            val attrs = attributes(source) ?: continue
-            if (!attrs.isRegularFile) return Result.Failure("Invalid database sidecar.")
-            Files.newOutputStream(scratch.resolve("snapshot.db$suffix")).use { copy(source, it) }
-        }
-        val params = SQLiteDatabase.OpenParams.Builder().addOpenFlags(SQLiteDatabase.NO_LOCALIZED_COLLATORS)
-            .setJournalMode("DELETE").build()
-        val complete = SQLiteDatabase.openDatabase(snapshot.toFile(), params).use { db ->
-            db.rawQuery("PRAGMA journal_mode=DELETE", null).use { cursor ->
-                cursor.moveToFirst() && cursor.getString(0).equals("delete", ignoreCase = true)
+        return try {
+            Files.newOutputStream(snapshot).use { copy(database, it) }
+            for (suffix in listOf("-wal", "-journal")) {
+                val source = database.resolveSibling("${database.fileName}$suffix")
+                val attrs = attributes(source) ?: continue
+                if (!attrs.isRegularFile) return Result.Failure("Invalid database sidecar.")
+                Files.newOutputStream(scratch.resolve("snapshot.db$suffix")).use { copy(source, it) }
             }
+            val params = SQLiteDatabase.OpenParams.Builder().addOpenFlags(SQLiteDatabase.NO_LOCALIZED_COLLATORS)
+                .setJournalMode("DELETE").build()
+            val complete = SQLiteDatabase.openDatabase(snapshot.toFile(), params).use { db ->
+                db.rawQuery("PRAGMA journal_mode=DELETE", null).use { cursor ->
+                    cursor.moveToFirst() && cursor.getString(0).equals("delete", ignoreCase = true)
+                }
+            }
+            if (!complete) return Result.Failure("Could not finish the database snapshot.")
+            copy(snapshot, archive)
+            Result.Success(Unit)
+        } finally {
+            captureResult({}) {
+                Files.newDirectoryStream(scratch, "snapshot.db*").use { entries ->
+                    entries.forEach { captureResult({}) { Files.deleteIfExists(it) }.handleFailure { } }
+                }
+            }.handleFailure { }
         }
-        if (!complete) return Result.Failure("Could not finish the database snapshot.")
-        copy(snapshot, archive)
-        Files.newDirectoryStream(scratch, "snapshot.db*").use { entries -> entries.forEach { Files.delete(it) } }
-        return Result.Success(Unit)
     }
 
-    private inline fun <T> finishWith(cleanup: () -> Unit, action: () -> Result<T, String>): Result<T, String> {
+    private inline fun <T> finishWith(cleanup: () -> Result<Unit, String>, action: () -> Result<T, String>): Result<T, String> {
         val finished: Result<Unit, String>
-        val result = try {
-            action()
-        } finally {
-            finished = captureResult({ it.message ?: "Could not finish the backup archive." }, cleanup)
-        }
+        val result = try { action() } finally { finished = cleanup() }
         return result.flatMap { value -> finished.map { value } }
     }
 

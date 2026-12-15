@@ -51,12 +51,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.settings.SettingsDestination
-import com.zoffl.mybot.ui.settings.title
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.launch
@@ -70,10 +66,10 @@ private val screenLockChoices = listOf(
     ScreenLockChoice(CredentialKind.None, "there is no PIN or password", "Wake the screen without a credential"),
 )
 
-private fun defaultCredentialKind(status: CredentialStatus): CredentialKind = when (status) {
-    is Readiness.Ready -> status.state.kind
-    is Readiness.Partial -> status.state.kind ?: CredentialKind.Pin
-    Readiness.Loading, Readiness.NotSetUp -> CredentialKind.Pin
+private fun defaultCredentialKind(status: ScreenCredentialUiState): CredentialKind = when (status) {
+    is ScreenCredentialUiState.Saved -> status.kind
+    is ScreenCredentialUiState.NeedsAttention -> status.kind ?: CredentialKind.Pin
+    ScreenCredentialUiState.Loading, ScreenCredentialUiState.NotSetUp -> CredentialKind.Pin
 }
 
 @Composable
@@ -97,7 +93,7 @@ fun ScreenCredentialScreen(
     }
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
-    SettingsPage(SettingsDestination.ScreenCredential(), loading = status == Readiness.Loading || busy) {
+    SettingsPage(SettingsDestination.ScreenCredential(), loading = status is ScreenCredentialUiState.Loading || busy) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
@@ -210,14 +206,14 @@ fun ScreenCredentialScreen(
                     Column(Modifier.bringIntoViewRequester(feedback), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                         Text(
                             when (val current = status) {
-                                Readiness.Loading -> ""
-                                Readiness.NotSetUp -> "No screen unlock method saved."
-                                is Readiness.Ready -> when (current.state.kind) {
+                                ScreenCredentialUiState.Loading -> ""
+                                ScreenCredentialUiState.NotSetUp -> "No screen unlock method saved."
+                                is ScreenCredentialUiState.Saved -> when (current.kind) {
                                     CredentialKind.Pin -> "PIN saved."
                                     CredentialKind.Password -> "Password saved."
                                     CredentialKind.None -> "No PIN or password needed."
                                 }
-                                is Readiness.Partial -> "Unlock was not confirmed. Save your screen credential again."
+                                is ScreenCredentialUiState.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -231,7 +227,7 @@ fun ScreenCredentialScreen(
                         horizontalArrangement = Arrangement.End,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (status != Readiness.NotSetUp && status != Readiness.Loading) {
+                        if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
                             TextButton(
                                 enabled = !busy,
                                 onClick = {
@@ -256,16 +252,14 @@ fun ScreenCredentialScreen(
                             enabled = !busy && (kind == CredentialKind.None || input.text.length in 4..64),
                             onClick = {
                                 if (busy) return@Button
-                                val chars = input.text.toString().toCharArray()
-                                val draft = ScreenCredentialDraft(kind, chars)
-                                chars.fill('\u0000')
+                                val secret = input.text.toString()
                                 clear()
                                 focus.clearFocus()
                                 busy = true
                                 message = null
                                 scope.launch {
                                     try {
-                                        message = model.save(draft).fold({ it }, { it })
+                                        message = model.save(kind, secret).fold({ it }, { it })
                                     } finally {
                                         busy = false
                                     }

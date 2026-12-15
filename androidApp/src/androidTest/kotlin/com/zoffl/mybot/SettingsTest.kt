@@ -53,8 +53,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import kotlinx.coroutines.CompletableDeferred
@@ -72,9 +74,9 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import org.junit.Assert
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import android.content.ClipboardManager
@@ -115,7 +117,7 @@ class SettingsTest {
         var failBackupRead = true
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ if (++providerLoads == 1) providers.await() else Result.Success(ProviderCatalog()) },
                 loadBackup = loadBackup@{ if (failBackupRead) backup.await() else Result.Success(BackupConnection("saved.example.com", "22", "user", "password", "/backups")) },
@@ -164,7 +166,7 @@ class SettingsTest {
         val catalog = ProviderCatalog(models = listOf(model))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = model.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/workspace", model = modelRefOf(model))))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -185,11 +187,11 @@ class SettingsTest {
     fun modelSearchDoesNotSelectAnotherModelForPi() {
         val first = AvailableModel("openai", "first", "First model")
         val second = AvailableModel("openai", "second", "Second model")
-        val catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val catalog = ProviderCatalog(models = listOf(first, second), defaultModel = modelRefOf(first))
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = first.ref))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/workspace", model = modelRefOf(first))))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{
@@ -224,7 +226,7 @@ class SettingsTest {
         var loginCalls = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(ProviderCatalog(providers = listOf(provider))) },
                 loginProvider = loginProvider@{ _, _ ->
@@ -300,7 +302,7 @@ class SettingsTest {
         compose.setContent {
             Box(Modifier.height(500.dp)) {
                 App(
-                    components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                    components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                     onSend = {},
                     loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 )
@@ -319,7 +321,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{
                     loads++
@@ -349,7 +351,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{
                     loads++
@@ -383,7 +385,7 @@ class SettingsTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{
                     loads++
@@ -414,10 +416,10 @@ class SettingsTest {
     fun defaultModelCanBeChosenFromConfiguredProviders() {
         val first = AvailableModel("openai", "first", "First model")
         val second = AvailableModel("anthropic", "second", "Second model")
-        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = modelRefOf(first))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -444,7 +446,7 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.onNodeWithText("anthropic").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
+        compose.runOnIdle { assertEquals(modelRefOf(second), catalog.defaultModel) }
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Second model / anthropic").assertIsDisplayed()
         compose.onNodeWithText("Connection").assertIsDisplayed()
@@ -454,10 +456,10 @@ class SettingsTest {
     fun modelSearchKeepsSelectionAndHandlesNoMatches() {
         val first = AvailableModel("openai", "first-id", "First model")
         val second = AvailableModel("anthropic", "second-id", "Second model")
-        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = modelRefOf(first))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 queryProviders = queryProviders@{ query ->
@@ -506,15 +508,15 @@ class SettingsTest {
         closeSoftKeyboard()
         compose.onNodeWithText("Second model").performClick().assertIsSelected()
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(second.ref, catalog.defaultModel) }
+        compose.runOnIdle { assertEquals(modelRefOf(second), catalog.defaultModel) }
     }
 
     @Test
     fun defaultModelWaitsForPiWhileBusyWithoutChangingTheConversation() {
         val first = AvailableModel("openai", "first", "First model")
         val second = AvailableModel("anthropic", "second", "Second model")
-        val state = mutableStateOf(ChatState(model = first.ref, phase = ChatPhase.Responding, agentBusy = true, cwd = "/workspace"))
-        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(model = modelRefOf(first), agentBusy = true, cwd = "/workspace")))
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = modelRefOf(first))
         val selected = mutableListOf<ModelRef>()
         val response = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
@@ -545,12 +547,12 @@ class SettingsTest {
         compose.onNodeWithText("Second model").assertIsNotSelected().assertIsNotEnabled()
         compose.onNodeWithContentDescription("Back").assertIsEnabled()
         compose.runOnIdle {
-            assertEquals(listOf(second.ref), selected)
-            assertEquals(first.ref, state.value.model)
-            assertEquals(ChatPhase.Responding, state.value.phase)
-            assertEquals(true, state.value.agentBusy)
-            assertEquals(first.ref, catalog.defaultModel)
-            response.complete(catalog.copy(defaultModel = second.ref))
+            assertEquals(listOf(modelRefOf(second)), selected)
+            assertEquals(modelRefOf(first), state.value.data.model)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(state.value))
+            assertEquals(true, state.value.data.agentBusy)
+            assertEquals(modelRefOf(first), catalog.defaultModel)
+            response.complete(catalog.copy(defaultModel = modelRefOf(second)))
         }
         compose.onNodeWithText("Second model").assertIsSelected().assertIsEnabled()
         compose.onNodeWithText("First model").assertIsNotSelected().assertIsEnabled()
@@ -559,16 +561,16 @@ class SettingsTest {
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(listOf(second.ref), selected)
-            assertEquals(second.ref, catalog.defaultModel)
-            assertEquals(first.ref, state.value.model)
+            assertEquals(listOf(modelRefOf(second)), selected)
+            assertEquals(modelRefOf(second), catalog.defaultModel)
+            assertEquals(modelRefOf(first), state.value.data.model)
         }
     }
 
     @Test
     fun anOpenConversationWithoutAModelCanSetADefaultWithoutSelectingForTheConversation() {
         val model = AvailableModel("openai", "first", "First model")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, cwd = "/workspace"))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(cwd = "/workspace")))
         var catalog = ProviderCatalog(models = listOf(model))
         val selections = mutableListOf<ModelRef>()
         compose.setContent {
@@ -593,9 +595,9 @@ class SettingsTest {
         compose.onNodeWithText("First model").assertIsSelected()
         compose.onNodeWithContentDescription("Search models").assertIsDisplayed()
         compose.runOnIdle {
-            assertEquals(listOf(model.ref), selections)
-            assertEquals(null, state.value.model)
-            assertEquals(model.ref, catalog.defaultModel)
+            assertEquals(listOf(modelRefOf(model)), selections)
+            assertEquals(null, state.value.data.model)
+            assertEquals(modelRefOf(model), catalog.defaultModel)
         }
     }
 
@@ -603,11 +605,11 @@ class SettingsTest {
     fun failedDefaultSelectionKeepsTheSavedModelAndCanBeRetried() {
         val first = AvailableModel("openai", "first", "First model")
         val second = AvailableModel("anthropic", "second", "Second model")
-        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = first.ref)
+        var catalog = ProviderCatalog(models = listOf(first, second), defaultModel = modelRefOf(first))
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 setDefaultModel = setDefaultModel@{ ref ->
@@ -631,7 +633,7 @@ class SettingsTest {
         compose.onNodeWithText("Pi could not save the default.").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(2, selections)
-            assertEquals(second.ref, catalog.defaultModel)
+            assertEquals(modelRefOf(second), catalog.defaultModel)
         }
     }
 
@@ -643,12 +645,12 @@ class SettingsTest {
         ))
         val queries = mutableListOf<ProviderQuery>()
         val logins = mutableListOf<Pair<String, String>>()
-        val answers = mutableListOf<Pair<String, String>>()
-        val auth = mutableStateOf(ProviderAuthState())
+        val answers = mutableListOf<String>()
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val authenticated = CompletableDeferred<ProviderCatalog>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 providerAuth = auth.value,
                 loadProviders = { Result.Success(catalog) },
@@ -658,20 +660,20 @@ class SettingsTest {
                 },
                 loginProvider = { provider, method ->
                     logins.add(provider to method)
-                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
                     Result.Success(authenticated.await())
                 },
-                respondToAuth = { id, answer ->
-                    answers.add(id to answer)
-                    if (id == "key") {
-                        auth.value = ProviderAuthState(prompt = AuthPrompt("endpoint", "input", "Enter an endpoint"))
+                respondToAuth = { answer ->
+                    answers.add(answer)
+                    if (answers.size == 1) {
+                        auth.value = ProviderAuthState.Active(prompt = AuthPrompt("input", "Enter an endpoint"))
                     } else {
-                        auth.value = ProviderAuthState()
+                        auth.value = ProviderAuthState.Idle
                         authenticated.complete(catalog)
                     }
                     Result.Success(Unit)
                 },
-                cancelAuth = { auth.value = ProviderAuthState() },
+                cancelAuth = { auth.value = ProviderAuthState.Idle },
             )
         }
         openSettings()
@@ -721,7 +723,7 @@ class SettingsTest {
         compose.runOnIdle {
             assertEquals(listOf(ProviderQuery(), ProviderQuery(providerSearch = "Example")), queries)
             assertEquals(List(2) { "both" to "api_key" }, logins)
-            assertEquals(listOf("key" to "test-key", "endpoint" to "test-endpoint"), answers)
+            assertEquals(listOf("test-key", "test-endpoint"), answers)
         }
         pressBack()
         compose.onNodeWithText("Discard").performClick()
@@ -732,7 +734,7 @@ class SettingsTest {
 
     @Test
     fun configuredProviderWithOneMethodStartsLoginDirectly() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val provider = provider("deepseek", "DeepSeek", true,
             listOf(method("api_key", "DeepSeek API key")))
@@ -740,20 +742,20 @@ class SettingsTest {
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ id, method ->
                     Result.Success(run {
                         requested = id to method
-                        auth.value = ProviderAuthState(running = true,
-                            prompt = AuthPrompt("key", "secret", "Enter DeepSeek API key"))
+                        auth.value = ProviderAuthState.Active(
+                            prompt = AuthPrompt("secret", "Enter DeepSeek API key"))
                         result.await()
                     })
                 },
                 cancelAuth = {
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -775,7 +777,7 @@ class SettingsTest {
 
     @Test
     fun cancellingAuthenticationReturnsToTheConfiguredProviderMethodChoice() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val provider = provider("openai", "OpenAI", true, listOf(
             method("oauth", "Sign in with ChatGPT"),
@@ -785,20 +787,20 @@ class SettingsTest {
         var requested: Pair<String, String>? = null
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ id, method ->
                     Result.Success(run {
                         requested = id to method
-                        auth.value = ProviderAuthState(running = true,
-                            prompt = AuthPrompt("key", "secret", "Enter OpenAI API key"))
+                        auth.value = ProviderAuthState.Active(
+                            prompt = AuthPrompt("secret", "Enter OpenAI API key"))
                         result.await()
                     })
                 },
                 cancelAuth = {
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -825,7 +827,7 @@ class SettingsTest {
 
     @Test
     fun authenticationShowsStartingThenActionableDeviceInstructions() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false,
@@ -833,18 +835,18 @@ class SettingsTest {
         ))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
-                        auth.value = ProviderAuthState(running = true)
+                        auth.value = ProviderAuthState.Active()
                         result.await()
                     })
                 },
                 cancelAuth = {
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -861,7 +863,7 @@ class SettingsTest {
         compose.onNodeWithText("Waiting for authentication...").assertDoesNotExist()
         val url = "https://example.com/device"
         compose.runOnIdle {
-            auth.value = ProviderAuthState(running = true,
+            auth.value = ProviderAuthState.Active(
                 eventType = "device_code", userCode = "ABCD-1234", url = url,
                 message = "Approve the code on the provider website.")
         }
@@ -874,7 +876,7 @@ class SettingsTest {
             .getSystemService(ClipboardManager::class.java)
         compose.runOnIdle {
             assertEquals(url, clipboard.primaryClip!!.getItemAt(0).text.toString())
-            auth.value = auth.value.copy(message = "Checking approval...")
+            auth.value = (auth.value as ProviderAuthState.Active).copy(message = "Checking approval...")
         }
         compose.onNodeWithText("Checking approval...").assertIsDisplayed()
         compose.onAllNodes(hasText("ABCD-1234")).assertCountEquals(1)
@@ -883,33 +885,33 @@ class SettingsTest {
 
     @Test
     fun authenticationPromptAcceptsAnEmptyResponseFromTheKeyboard() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val catalog = ProviderCatalog(providers = listOf(
             provider("github-copilot", "GitHub Copilot", false,
                 listOf(method("oauth", "GitHub Copilot"))),
         ))
-        var response: Pair<String, String>? = null
+        var response: String? = null
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
-                        auth.value = ProviderAuthState(running = true,
-                            prompt = AuthPrompt("enterprise", "text",
+                        auth.value = ProviderAuthState.Active(
+                            prompt = AuthPrompt("text",
                                 "GitHub Enterprise URL/domain (blank for github.com)"))
                         result.await()
                     })
                 },
-                respondToAuth = respondToAuth@{ id, value ->
-                    response = id to value
+                respondToAuth = respondToAuth@{ value ->
+                    response = value
                     Result.Success(Unit)
                 },
                 cancelAuth = {
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -923,14 +925,14 @@ class SettingsTest {
         compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").performClick().performImeAction()
-        compose.runOnIdle { assertEquals("enterprise" to "", response) }
+        compose.runOnIdle { assertEquals("", response) }
         closeSoftKeyboard()
         compose.onNodeWithText("Cancel").performClick()
     }
 
     @Test
     fun providerLoginMasksSecretsAndCanBeCancelled() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false, listOf(method("api_key", "OpenAI API key"))),
@@ -938,7 +940,7 @@ class SettingsTest {
         var cancellations = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
@@ -946,14 +948,14 @@ class SettingsTest {
                     Result.Success(run {
                         assertEquals("openai", provider)
                         assertEquals("api_key", method)
-                        auth.value = ProviderAuthState(running = true,
-                            prompt = AuthPrompt("prompt", "secret", "Enter your API key"))
+                        auth.value = ProviderAuthState.Active(
+                            prompt = AuthPrompt("secret", "Enter your API key"))
                         result.await()
                     })
                 },
                 cancelAuth = {
                     cancellations++
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -983,36 +985,36 @@ class SettingsTest {
     @Test
     @LargeTest
     fun longAuthenticationKeepsResponseAndActionsReachableWithKeyboard() {
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val result = CompletableDeferred<ProviderCatalog>()
         val catalog = ProviderCatalog(providers = listOf(
             provider("openai", "OpenAI", false,
                 listOf(method("oauth", "Browser login"))),
         ))
-        var response: Pair<String, String>? = null
+        var response: String? = null
         var cancellations = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 providerAuth = auth.value,
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
-                        auth.value = ProviderAuthState(running = true,
+                        auth.value = ProviderAuthState.Active(
                             message = "Complete authentication in your browser. ".repeat(30),
                             url = "https://example.com/authenticate?token=" + "a".repeat(250),
-                            prompt = AuthPrompt("browser-code", "input", "Enter the code from your browser"))
+                            prompt = AuthPrompt("input", "Enter the code from your browser"))
                         result.await()
                     })
                 },
-                respondToAuth = respondToAuth@{ id, value ->
-                    response = id to value
+                respondToAuth = respondToAuth@{ value ->
+                    response = value
                     Result.Success(Unit)
                 },
                 cancelAuth = {
                     cancellations++
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     result.cancel()
                 },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -1041,7 +1043,7 @@ class SettingsTest {
         }
         compose.onNodeWithText("Continue").assertIsDisplayed()
         compose.onNodeWithText("Continue").performClick()
-        compose.runOnIdle { assertEquals("browser-code" to "123456", response) }
+        compose.runOnIdle { assertEquals("123456", response) }
         compose.onNodeWithText("Cancel").assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(1, cancellations) }
     }
@@ -1053,7 +1055,7 @@ class SettingsTest {
                 listOf(method("api_key", "API key"))),
         ))
         compose.setContent { App(
-            components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+            components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
             onSend = {},
             loadProviders = loadProviders@{ Result.Success(catalog) },
             queryProviders = queryProviders@{ query -> Result.Success(catalog.copy(providerMatches = if (query.providerSearch == "missing") emptyList() else listOf("provider-id"))) },
@@ -1082,25 +1084,25 @@ class SettingsTest {
             listOf(method("api_key", "OpenAI API key")))
         var catalog = ProviderCatalog(providers = listOf(provider))
         val result = CompletableDeferred<ProviderCatalog>()
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val answered = CompletableDeferred<Unit>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 providerAuth = auth.value,
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
-                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
                     answered.await()
                     Result.Success(result.await().also { catalog = it })
                 },
-                respondToAuth = { _, _ ->
+                respondToAuth = { _ ->
                     answered.complete(Unit)
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     Result.Success(Unit)
                 },
-                cancelAuth = { auth.value = ProviderAuthState() },
+                cancelAuth = { auth.value = ProviderAuthState.Idle },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
@@ -1118,7 +1120,7 @@ class SettingsTest {
         compose.onNodeWithText("Connection").assertDoesNotExist()
         compose.runOnIdle {
             result.complete(catalog.copy(providers = listOf(provider.copy(configured = true, status = "API key configured")),
-                models = listOf(model), displayModels = listOf(model), defaultModel = model.ref))
+                models = listOf(model), displayModels = listOf(model), defaultModel = modelRefOf(model)))
         }
         compose.onNodeWithText("Connected").assertIsDisplayed()
         compose.onNodeWithText("Save").performClick()
@@ -1137,28 +1139,28 @@ class SettingsTest {
             listOf(method("api_key", "OpenAI API key")))
         val catalog = ProviderCatalog(providers = listOf(provider))
         val result = CompletableDeferred<ProviderCatalog>()
-        val auth = mutableStateOf(ProviderAuthState())
+        val auth = mutableStateOf<ProviderAuthState>(ProviderAuthState.Idle)
         val answered = CompletableDeferred<Unit>()
         var cancellations = 0
         var attempts = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 providerAuth = auth.value,
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     attempts++
-                    auth.value = ProviderAuthState(prompt = AuthPrompt("key", "secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
                     answered.await()
                     Result.Success(withContext(NonCancellable) { result.await() })
                 },
-                respondToAuth = { _, _ ->
+                respondToAuth = { _ ->
                     answered.complete(Unit)
-                    auth.value = ProviderAuthState()
+                    auth.value = ProviderAuthState.Idle
                     Result.Success(Unit)
                 },
-                cancelAuth = { cancellations++; auth.value = ProviderAuthState() },
+                cancelAuth = { cancellations++; auth.value = ProviderAuthState.Idle },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
         }
@@ -1219,7 +1221,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1251,7 +1253,7 @@ class SettingsTest {
         var saved: BackupConnection? = null
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1280,7 +1282,7 @@ class SettingsTest {
         var saved = BackupConnection()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(saved) },
                 saveBackup = saveBackup@{
@@ -1315,7 +1317,7 @@ class SettingsTest {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
             )
@@ -1336,13 +1338,13 @@ class SettingsTest {
         val first = AvailableModel("native", "first", "First model")
         val second = AvailableModel("native", "second", "Second model")
         val third = AvailableModel("native", "third", "Third model")
-        var catalog = ProviderCatalog(models = listOf(first), defaultModel = first.ref)
+        var catalog = ProviderCatalog(models = listOf(first), defaultModel = modelRefOf(first))
         val refreshes = List(2) { CompletableDeferred<AvailableModel>() }
         var refreshCount = 0
-        var selected = first.ref
+        var selected = modelRefOf(first)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 refreshProviders = refreshProviders@{
@@ -1366,7 +1368,7 @@ class SettingsTest {
         compose.onNodeWithText("Second model").assertDoesNotExist()
         compose.runOnIdle { refreshes[0].complete(second) }
         compose.onNodeWithText("Second model").assertIsEnabled().performClick().assertIsSelected()
-        compose.runOnIdle { assertEquals(second.ref, selected) }
+        compose.runOnIdle { assertEquals(modelRefOf(second), selected) }
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Second model").assertIsDisplayed()
         openDefaultModel("Second model")
@@ -1382,7 +1384,7 @@ class SettingsTest {
         val catalog = mutableStateOf(ProviderCatalog(models = listOf(model)))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/workspace", model = model.ref), providers = fixtureProvider(catalog.value))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/workspace", model = modelRefOf(model))), providers = fixtureProvider(catalog.value))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog.value) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -1413,7 +1415,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(original) },
                 saveBackup = saveBackup@{
@@ -1447,7 +1449,7 @@ class SettingsTest {
 
     @Test
     fun backupCompletesWhileChatStartsOrResponds() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
+        val state = mutableStateOf<ChatState>(ChatState.Starting())
         var backups = 0
         compose.setContent {
             App(
@@ -1461,8 +1463,8 @@ class SettingsTest {
             )
         }
         openSettings()
-        for ((index, phase) in listOf(ChatPhase.Starting, ChatPhase.Responding).withIndex()) {
-            compose.runOnIdle { state.value = ChatState(phase = phase) }
+        for ((index, nextState) in listOf(ChatState.Starting(), ChatState.Responding()).withIndex()) {
+            compose.runOnIdle { state.value = nextState }
             compose.onNodeWithText("Back up now").performScrollTo().performClick()
             compose.onNodeWithText("Backup saved as backup-${index + 1}.zip.")
                 .performScrollTo().assertExists()
@@ -1476,7 +1478,7 @@ class SettingsTest {
         var saves = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection("saved.example.com", "21", "user", "password", "/backups")) },
                 saveBackup = saveBackup@{
@@ -1510,7 +1512,7 @@ class SettingsTest {
         var backups = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 onBackup = onBackup@{
                     backups++
@@ -1550,7 +1552,7 @@ class SettingsTest {
         var backups = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 onBackup = onBackup@{
                     backups++

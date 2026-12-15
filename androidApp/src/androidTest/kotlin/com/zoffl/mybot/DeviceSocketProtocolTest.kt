@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.assertSuccess
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,7 +29,7 @@ class DeviceSocketProtocolTest {
 
     @After
     fun releaseOwner() {
-        owner?.let(testDeviceControl()::unregister)
+        owner?.let { runBlocking { testDeviceControl().unregister(it) } }
     }
 
     @Test
@@ -84,7 +85,7 @@ class DeviceSocketProtocolTest {
     @Test
     fun revokedOwnersCannotDispatchExternalCommands() {
         val revoked = checkNotNull(owner)
-        testDeviceControl().unregister(revoked)
+        runBlocking { testDeviceControl().unregister(revoked) }
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
         for (command in listOf("search-config", "notification", "projects", "schedule")) {
             val request = request().put("owner", revoked).put("command", command)

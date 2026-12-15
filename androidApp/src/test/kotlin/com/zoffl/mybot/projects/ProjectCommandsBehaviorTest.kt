@@ -1,26 +1,32 @@
 package com.zoffl.mybot.projects
 
-import io.mockk.every
-
-import kotlinx.coroutines.flow.flow
-
-import com.zoffl.mybot.util.appJson
-
-import com.zoffl.mybot.util.captureResult
-
-
-import android.content.Context
-
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import io.mockk.*
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.DeviceTestOwners
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.projects.StoredProject
+import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -39,63 +45,58 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.device.DeviceRequest
-import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.service.device.DeviceCommandRouter
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.ProjectLock
-import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.ProjectsState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ProjectCommandsBehaviorTest {
     @Test
-    fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() {
+    fun folderSessionBackupRecoveryKeepsExactAndNestedIdentitiesSeparateFromSiblings() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app).also { it.prepare { Result.Success(Unit) }.assertSuccess() }
-        val backup = File(storage.sessions, "folders.json.bak")
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storage = AgentStorage(app, dispatcher).also { it.prepare().assertSuccess() }
+        val backup = File(storage.sessionsDirectory(), "folders.json.bak")
         backup.writeText("""{"/projects/notes":"notes-session","/projects/notes/nested":"nested-session","/projects/notes-other":"sibling-session"}""")
-        val ids = ProjectStore(app, storage)
-        assertEquals("notes-session", ids.ensureFolderSessionId("/projects/notes").assertSuccess())
-        assertEquals(setOf("notes-session", "nested-session"), ids.folderSessionIdsWithin("/projects/notes").assertSuccess().toSet())
+        val ids = ProjectStore(app, storage, dispatcher)
+        assertEquals("notes-session", ids.ensureSessionIdForCwd("/projects/notes").assertSuccess())
+        assertEquals("nested-session", ids.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         ids.removeFolderSessionIds("/projects/notes").assertSuccess()
-        val restored = ProjectStore(app, storage)
-        assertTrue(restored.folderSessionIdsWithin("/projects/notes").assertSuccess().isEmpty())
-        assertEquals(listOf("sibling-session"), restored.folderSessionIdsWithin("/projects/notes-other").assertSuccess())
-        assertEquals("sibling-session", restored.ensureFolderSessionId("/projects/notes-other").assertSuccess())
+        val restored = ProjectStore(app, storage, dispatcher)
+        assertNull(restored.sessionIdForCwd("/projects/notes").assertSuccess())
+        assertNull(restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+        assertEquals("sibling-session", restored.sessionIdForCwd("/projects/notes-other").assertSuccess())
+        assertEquals("sibling-session", restored.ensureSessionIdForCwd("/projects/notes-other").assertSuccess())
     }
 
     @Test
-    fun folderSessionsReuseTheirIdentityAfterReloadAndDeletionPreservesSiblings() {
+    fun folderSessionsReuseTheirIdentityAfterReloadAndDeletionPreservesSiblings() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app).also { it.prepare { Result.Success(Unit) }.assertSuccess() }
-        val ids = ProjectStore(app, storage)
-        val manual = ids.ensureFolderSessionId("/projects/notes").assertSuccess()
-        assertEquals(manual, ids.ensureFolderSessionId("/projects/notes").assertSuccess())
-        val nested = ids.ensureFolderSessionId("/projects/notes/nested").assertSuccess()
-        val sibling = ids.ensureFolderSessionId("/projects/notes-other").assertSuccess()
-        val restored = ProjectStore(app, storage)
-        assertEquals(manual, restored.ensureFolderSessionId("/projects/notes").assertSuccess())
-        assertEquals(setOf(manual, nested), restored.folderSessionIdsWithin("/projects/notes").assertSuccess().toSet())
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val storage = AgentStorage(app, dispatcher).also { it.prepare().assertSuccess() }
+        val ids = ProjectStore(app, storage, dispatcher)
+        val manual = ids.ensureSessionIdForCwd("/projects/notes").assertSuccess()
+        assertEquals(manual, ids.ensureSessionIdForCwd("/projects/notes").assertSuccess())
+        val nested = ids.ensureSessionIdForCwd("/projects/notes/nested").assertSuccess()
+        val sibling = ids.ensureSessionIdForCwd("/projects/notes-other").assertSuccess()
+        val restored = ProjectStore(app, storage, dispatcher)
+        assertEquals(manual, restored.ensureSessionIdForCwd("/projects/notes").assertSuccess())
+        assertEquals(nested, restored.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         restored.removeFolderSessionIds("/projects/notes").assertSuccess()
-        val afterDeletion = ProjectStore(app, storage)
-        assertTrue(afterDeletion.folderSessionIdsWithin("/projects/notes").assertSuccess().isEmpty())
-        assertEquals(listOf(sibling), afterDeletion.folderSessionIdsWithin("/projects/notes-other").assertSuccess())
+        val afterDeletion = ProjectStore(app, storage, dispatcher)
+        assertNull(afterDeletion.sessionIdForCwd("/projects/notes").assertSuccess())
+        assertNull(afterDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
+        assertEquals(sibling, afterDeletion.sessionIdForCwd("/projects/notes-other").assertSuccess())
     }
 
     @Before
@@ -128,7 +129,7 @@ class ProjectCommandsBehaviorTest {
             assertEquals("notes", id)
             val stored = fixture.projects.state.value.projects.projects.single()
             assertEquals(stored.folder, id)
-            assertEquals(stored, ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage).load().assertSuccess().projects.single())
+            assertEquals(StoredProject(stored.name, stored.folder), ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher).load().assertSuccess().projects.single())
             assertEquals(null, fixture.projects.state.value.projects.selectedFolder)
             val marker = fixture.marker(stored)
             val listed = fixture.command("list").getValue("projects").jsonArray
@@ -230,17 +231,16 @@ class ProjectCommandsBehaviorTest {
             val retained = fixture.marker(notes)
             val calendarSession = fixture.projects.forDirectory("/projects/calendar/nested").assertSuccess().id
             val notesSession = fixture.projects.forDirectory("/projects/notes/nested").assertSuccess().id
-            val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage)
-            assertEquals(listOf(calendarSession), beforeDeletion.folderSessionIdsWithin("/projects/calendar").assertSuccess())
-            assertEquals(listOf(notesSession), beforeDeletion.folderSessionIdsWithin("/projects/notes").assertSuccess())
+            val beforeDeletion = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher)
+            assertEquals(calendarSession, beforeDeletion.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
+            assertEquals(notesSession, beforeDeletion.sessionIdForCwd("/projects/notes/nested").assertSuccess())
             fixture.deleteCommand(calendar.folder).assertSuccess()
             assertFalse(removed.exists())
             assertTrue(retained.isFile)
             assertEquals(listOf(notes), fixture.projects.state.value.projects.projects)
-            val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage)
-            assertTrue(folders.folderSessionIdsWithin("/projects/calendar").assertSuccess().isEmpty())
-            assertEquals(listOf(notesSession), folders.folderSessionIdsWithin("/projects/notes").assertSuccess())
-            assertFalse(folders.folderSessionIdsWithin("/projects/notes").assertSuccess().contains(calendarSession))
+            val folders = ProjectStore(RuntimeEnvironment.getApplication(), fixture.storage, fixture.dispatcher)
+            assertNull(folders.sessionIdForCwd("/projects/calendar/nested").assertSuccess())
+            assertEquals(notesSession, folders.sessionIdForCwd("/projects/notes/nested").assertSuccess())
         }
     }
 
@@ -249,7 +249,7 @@ class ProjectCommandsBehaviorTest {
         Fixture(testScheduler).use { fixture ->
             runCurrent()
             val project = fixture.projects.create("Notes", "notes").assertSuccess()
-            assertTrue(File(fixture.storage.projects, project.folder).delete())
+            assertTrue(File(fixture.storage.projectsDirectory(), project.folder).delete())
             fixture.deleteCommand(project.folder).assertSuccess()
             assertTrue(fixture.projects.state.value.projects.projects.isEmpty())
         }
@@ -273,7 +273,7 @@ class ProjectCommandsBehaviorTest {
         val corrupt = Project("Outside", "../outside")
         Fixture(testScheduler, storedProject = corrupt).use { fixture ->
             runCurrent()
-            val outside = File(fixture.storage.root, "outside").apply { mkdirs() }
+            val outside = File(fixture.storage.dataDirectory(), "outside").apply { mkdirs() }
             val marker = File(outside, "preserved.txt").apply { writeText("Keep this file") }
             assertTrue(fixture.deleteCommand(corrupt.folder).assertFailure().message.isNotBlank())
             assertEquals("Keep this file", marker.readText())
@@ -284,30 +284,26 @@ class ProjectCommandsBehaviorTest {
 
     private class Fixture(
         scheduler: TestCoroutineScheduler,
-        corruptFolderSessions: Boolean = false,
-        storedProject: Project? = null,
+        private val corruptFolderSessions: Boolean = false,
+        private val storedProject: Project? = null,
     ) {
         private val app = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app)
-        private val store = ProjectStore(app, storage)
-        private val dispatcher = StandardTestDispatcher(scheduler)
+        val dispatcher = StandardTestDispatcher(scheduler)
+        val storage = AgentStorage(app, dispatcher)
+        private val store = ProjectStore(app, storage, dispatcher)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val lock = ProjectLock()
         private val registry = ProjectSessionRegistry(host, device, store, dispatcher, lock)
-        val projects: ProjectChats
+        val projects = ProjectChats(store, lock, registry, dispatcher)
         private val router: DeviceCommandRouter
         private val owner: String
         val cancelledDirectories = mutableListOf<String>()
         var cancelFailure: String? = null
 
         init {
-            storage.prepare { Result.Success(Unit) }.assertSuccess()
-            if (corruptFolderSessions) File(storage.sessions, "folders.json").writeText("{")
-            if (storedProject != null) store.save(ProjectsState(projects = listOf(storedProject))).assertSuccess()
-            projects = ProjectChats(store, lock, registry, dispatcher)
             val schedules = mockk<ScheduleTasks> {
                 coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
                     val cwd = firstArg<String>()
@@ -316,11 +312,25 @@ class ProjectCommandsBehaviorTest {
                 }
             }
             owner = device.register(DisplayPolicy.VirtualOnly)
-            router = DeviceCommandRouter(mockk(), mockk(), store, projects, schedules, mockk(), mockk(), device, mockk())
+            router = DeviceCommandRouter(mockk(), mockk(), projects, schedules, mockk(), registry, device, mockk())
         }
 
-        suspend fun projectCommand(arguments: JsonObject) =
-            router.execute(DeviceRequest("project-command", owner, "projects", arguments))
+        suspend fun projectCommand(arguments: JsonObject): Result<JsonElement, DeviceError> {
+            val wire = buildJsonObject {
+                put("id", "project-command")
+                put("owner", owner)
+                put("command", "projects")
+                put("args", arguments)
+            }.toString()
+            val decoded = when (val parsed = decodeDeviceRequest(wire)) {
+                is Result.Failure -> return Result.Failure(parsed.error.error)
+                is Result.Success -> parsed.value
+            }
+            val result = router.execute(decoded)
+            if (result is Result.Failure) return result
+            val encoded = appJson.parseToJsonElement(encodeDeviceResponse(decoded.id, result)).jsonObject
+            return Result.Success(encoded.getValue("result"))
+        }
 
         suspend fun deleteCommand(folder: String) =
             projectCommand(buildJsonObject { put("operation", "delete"); put("id", folder) })
@@ -331,9 +341,16 @@ class ProjectCommandsBehaviorTest {
                 arguments.forEach { (key, value) -> put(key, value) }
             }).assertSuccess().jsonObject
 
-        fun marker(project: Project) = File(store.directory(project).assertSuccess(), "preserved.txt").apply { writeText(project.name) }
+        fun marker(project: Project) = File(storage.projectsDirectory(), project.folder).let { dir ->
+            File(dir, "preserved.txt").apply { writeText(project.name) }
+        }
 
-        suspend fun <T> use(action: suspend (Fixture) -> T): T = try { action(this) } finally { close() }
+        suspend fun <T> use(action: suspend (Fixture) -> T): T {
+            storage.prepare().assertSuccess()
+            if (corruptFolderSessions) File(storage.sessionsDirectory(), "folders.json").writeText("{")
+            if (storedProject != null) store.save(StoredProjectsSnapshot(projects = listOf(StoredProject(storedProject.name, storedProject.folder)))).assertSuccess()
+            return try { action(this) } finally { close() }
+        }
 
         suspend fun close() { projects.unload().assertSuccess() }
     }

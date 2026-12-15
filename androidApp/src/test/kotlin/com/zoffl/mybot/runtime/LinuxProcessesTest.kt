@@ -6,6 +6,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
+import com.zoffl.mybot.gateway.runtime.CommandOutput
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.result.assertFailure
@@ -35,12 +36,12 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app)
+        val storage = AgentStorage(app, dispatcher)
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
         val groups = mockk<AndroidProcessGroups>()
         val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val error = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
+        val error = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
         assertEquals("Device control has not started.", error)
         coVerify(exactly = 0) { groups.open(any(), any(), any()) }
@@ -52,13 +53,13 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app)
-        check(storage.deviceControlSocket.mkdirs())
+        val storage = AgentStorage(app, dispatcher)
+        check(storage.deviceControlSocketFile().mkdirs())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
         val groups = mockk<AndroidProcessGroups>()
         val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val error = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
+        val error = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertFailure()
 
         assertEquals("Device control has not started.", error)
         coVerify(exactly = 0) { groups.open(any(), any(), any()) }
@@ -70,22 +71,26 @@ class LinuxProcessesTest {
         val root = File(temporary.root, "rootfs").apply { check(mkdirs()) }
         val nativeDir = File(temporary.root, "native").apply { check(mkdirs()) }
         val app = mockApplication(temporary.root, nativeDir)
-        val storage = AgentStorage(app)
-        check(storage.deviceControl.mkdirs())
-        check(storage.deviceControlSocket.createNewFile())
+        val storage = AgentStorage(app, dispatcher)
+        check(storage.deviceControlDirectory().mkdirs())
+        check(storage.deviceControlSocketFile().createNewFile())
         val installer = mockk<AgentInstaller> { coEvery { prepare() } returns Result.Success(root) }
         val arguments = slot<List<String>>()
         val environment = slot<Map<String, String>>()
         val expectedId = LinuxProcessId(UUID.randomUUID())
+        val expectedOutput = CommandOutput(0, "hi", "")
         val groups = mockk<AndroidProcessGroups> {
             coEvery { open(capture(arguments), capture(environment), false) } returns Result.Success(expectedId)
+            coEvery { start(expectedId, true) } returns Result.Success(Unit)
+            coEvery { collect(expectedId, any()) } returns Result.Success(expectedOutput)
+            coEvery { release(expectedId) } returns Result.Success(Unit)
         }
         val processes = LinuxProcesses(app, storage, installer, groups, dispatcher)
 
-        val actualId = processes.prepareShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertSuccess()
+        val actualOutput = processes.runShell("/workspace", "echo hi", "owner-1", DisplayPolicy.PhysicalAllowed).assertSuccess()
 
-        assertEquals(expectedId, actualId)
-        assertTrue(arguments.captured.contains("${storage.deviceControl.absolutePath}:/device-control"))
+        assertEquals(expectedOutput, actualOutput)
+        assertTrue(arguments.captured.contains("${storage.deviceControlDirectory().absolutePath}:/device-control"))
         assertEquals("/device-control/control.sock", environment.captured["PHONE_SOCKET"])
         assertEquals("owner-1", environment.captured["PHONE_OWNER"])
         assertEquals(DisplayPolicy.PhysicalAllowed.name, environment.captured["PHONE_DISPLAY_POLICY"])

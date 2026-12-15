@@ -1,13 +1,9 @@
 package com.zoffl.mybot.stateful.search
 
+import com.zoffl.mybot.gateway.search.SearchConfiguration
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
-import kotlinx.serialization.Serializable
-
-data class SearchEngine(val id: String, val displayName: String, val hasApiKey: Boolean, val requiresKey: Boolean)
-
-@Serializable
-data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null)
 
 fun SearchConfiguration.validate(catalogue: List<SearchEngine>): Result<Unit, String> {
     val available = catalogue.associateBy { it.id }
@@ -28,8 +24,7 @@ data class SearchSettings(
     val configuredKeys: Set<String> = emptySet(),
 )
 
-val SearchSettings.engines: Set<String>
-    get() = providers.map(SearchEngine::id).toSet()
+fun searchEngineIds(settings: SearchSettings): Set<String> = settings.providers.map(SearchEngine::id).toSet()
 
 data class SearchPreferences(val settings: SearchSettings, val defaultEngine: String)
 

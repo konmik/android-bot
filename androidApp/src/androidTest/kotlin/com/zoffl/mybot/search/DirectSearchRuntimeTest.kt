@@ -16,7 +16,6 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.testDeviceControl
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import io.mockk.every
 import io.mockk.mockk
@@ -43,11 +42,11 @@ class DirectSearchRuntimeTest {
             every { assets } returns original.assets
             every { applicationInfo } returns original.applicationInfo
         }
-        val storage = AgentStorage(app)
+        val storage = AgentStorage(app, Dispatchers.IO)
         val device = testDeviceControl()
         try {
-            storage.prepare { Result.Success(Unit) }.assertSuccess()
-            File(storage.workspace, "fetch-fixture.mjs").writeText("""
+            storage.prepare().assertSuccess()
+            File(storage.workspaceDirectory(), "fetch-fixture.mjs").writeText("""
                 import assert from 'node:assert/strict';
                 globalThis.fetch = async (input, options) => {
                   const url = new URL(input);
@@ -69,16 +68,16 @@ class DirectSearchRuntimeTest {
                 };
             """.trimIndent())
             val catalogue = SearchEngineCatalogue(app, Dispatchers.IO)
-            val providers = catalogue.load()
+            val providers = catalogue.load().assertSuccess()
             assertEquals(setOf("braveapi", "deepseek", "exaapi", "jina", "keenable", "linkup", "mojeek", "tavily"), providers.map { it.id }.toSet())
             assertTrue(providers.all { it.hasApiKey && it.requiresKey == (it.id != "keenable") })
             val settings = StoredWebSearch(SearchSettingsStore(app, Dispatchers.IO), catalogue)
             settings.saveEngine("braveapi", "fixture-key", true).assertSuccess()
 
-            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
+            val socket = DeviceSocketServer(storage, DeviceCommandRouter(settings, mockk(), mockk(), mockk(), mockk(), mockk(), device, mockk()), Dispatchers.IO)
             socket.start().assertSuccess()
             val launcher = LinuxProcesses(app, storage,
-                AgentInstaller(app, storage), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
+                AgentInstaller(app, storage, Dispatchers.IO), AndroidProcessGroups(Dispatchers.IO), Dispatchers.IO)
             val owner = device.register(DisplayPolicy.PhysicalAllowed)
             try {
                 val command = "exec node --import /workspace/fetch-fixture.mjs /opt/mybot/.agents/skills/web-search/scripts/search.mjs 'search runtime'"
@@ -89,7 +88,7 @@ class DirectSearchRuntimeTest {
                 val keenableResult = runGuestCommand(launcher, "/workspace", owner, command, 180_000)
                 assertEquals(appJson.parseToJsonElement(expected.replace("Example", "Keenable result")), appJson.parseToJsonElement(keenableResult))
             } finally {
-                device.unregister(owner).join()
+                device.unregister(owner)
             }
         } finally {
             Files.walk(root.toPath()).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) } }

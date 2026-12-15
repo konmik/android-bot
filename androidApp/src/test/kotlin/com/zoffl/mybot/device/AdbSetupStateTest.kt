@@ -27,7 +27,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
@@ -35,11 +37,27 @@ import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Before
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupStateTest {
+    @Before fun ownDiscoveryCallbacksOnTheMainDispatcher() { Dispatchers.setMain(UnconfinedTestDispatcher()) }
+    @After fun restoreMainDispatcher() { Dispatchers.resetMain() }
+
+    private fun adbSetup(context: Context, dispatcher: CoroutineDispatcher, connection: AdbConnection? = null): AndroidAdbSetup {
+        val identity = AdbIdentityStore(context, dispatcher)
+        val conn = connection ?: AdbConnection(AdbTransport(context, identity, dispatcher), dispatcher)
+        return AndroidAdbSetup(conn, AdbSettingsStore(context, dispatcher), AdbPairingClient(identity, dispatcher), AdbDiscovery(context, dispatcher, MainDispatcher()), dispatcher)
+    }
+
     @Test
     fun connectionWaitTracksConnectionAndDisableWithoutChangingSetup() = runTest {
         val application = RuntimeEnvironment.getApplication()
@@ -48,15 +66,15 @@ class AdbSetupStateTest {
             every { applicationContext } answers { self as Context }
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val transport = MutableStateFlow(AdbConnectionState())
+        val transport = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val connection = mockk<AdbConnection> {
             every { state } returns transport
             coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
-            every { disconnectTransport(any()) } answers { transport.value = transport.value.copy(connected = false) }
+            coEvery { disconnectTransport(any()) } answers { transport.value = AdbConnectionState.Disconnected(generation = transport.value.generation) }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher, connection)
+        setup.start()
         try {
             setup.disconnect().assertSuccess()
             assertEquals("Connect Android debugging in Settings to use device control.", setup.awaitConnection().assertFailure())
@@ -64,10 +82,10 @@ class AdbSetupStateTest {
             val connected = async(start = CoroutineStart.UNDISPATCHED) { setup.awaitConnection() }
             runCurrent()
             assertFalse(connected.isCompleted)
-            transport.value = transport.value.copy(connected = true)
+            transport.value = AdbConnectionState.Connected()
             runCurrent()
             connected.await().assertSuccess()
-            transport.value = transport.value.copy(connected = false)
+            transport.value = AdbConnectionState.Disconnected()
             val cancelled = async(start = CoroutineStart.UNDISPATCHED) { setup.awaitConnection() }
             runCurrent()
             cancelled.cancelAndJoin()
@@ -98,8 +116,8 @@ class AdbSetupStateTest {
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         try {
             for (message in listOf(null, "Settings storage was denied")) {
                 failure = SecurityException(message)
@@ -132,8 +150,8 @@ class AdbSetupStateTest {
         val context = RuntimeEnvironment.getApplication()
         val identity = File(context.noBackupFilesDir, "adb-identity.p12").apply { writeText("damaged identity") }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         repeat(2) {
             assertTrue(setup.pair(1234, "123456").assertFailure().isNotEmpty())
             assertTrue(setup.connect(1234).assertFailure().isNotEmpty())
@@ -148,7 +166,7 @@ class AdbSetupStateTest {
     fun rejectsSetupBeforeTheApplicationStarts() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
+        val setup = adbSetup(context, dispatcher)
         assertEquals("Device control has not started.", setup.enableAutoConnect().assertFailure())
         assertEquals("Device control has not started.", setup.disconnect().assertFailure())
         assertEquals("Device control has not started.", setup.pair(1234, "123456").assertFailure())
@@ -161,7 +179,7 @@ class AdbSetupStateTest {
     fun rejectsInvalidPairingAndConnectionInputsWithoutStartingNativeWork() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
+        val setup = adbSetup(context, dispatcher)
         for (port in listOf(-1, 0, 65536)) {
             assertEquals("Enter a valid pairing port.", setup.pair(port, "123456").assertFailure())
             assertEquals("Enter a valid connection port.", setup.connect(port).assertFailure())
@@ -176,9 +194,8 @@ class AdbSetupStateTest {
     fun disconnectPersistsDisabledStateAndRejectsAnOldEnableRequest() = runTest {
         val context = RuntimeEnvironment.getApplication()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         runCurrent()
         assertTrue(setup.state.value.enabled)
@@ -204,13 +221,13 @@ class AdbSetupStateTest {
         val preferences = context.getSharedPreferences("adb", Context.MODE_PRIVATE)
         preferences.edit().putBoolean("enabled", true).commit()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         runCurrent()
         assertTrue(setup.state.value.enabled)
         setup.disconnect().assertSuccess()
         preferences.edit().putBoolean("enabled", true).commit()
-        setup.start(context)
+        setup.start()
         runCurrent()
         assertFalse(setup.state.value.enabled)
         setup.disconnect().assertSuccess()

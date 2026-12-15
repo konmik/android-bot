@@ -4,9 +4,9 @@ import com.zoffl.mybot.result.assertSuccess
 
 import org.koin.mp.KoinPlatform
 
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.TaskAction
-import com.zoffl.mybot.stateful.schedule.TaskSchedule
 import java.util.UUID
 import java.time.Instant
 import kotlinx.coroutines.runBlocking

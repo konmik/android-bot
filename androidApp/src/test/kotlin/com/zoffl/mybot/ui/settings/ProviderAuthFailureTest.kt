@@ -2,13 +2,15 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
-import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
-import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -24,10 +26,12 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderAuthFailureTest {
     private class InteractionScenario {
-        var browser: (String) -> Result<Unit, String> = { Result.Success(Unit) }
+        var browser: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) }
         var clipboard: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) }
-        val mock = mockk<AndroidProviderInteraction> {
-            every { openBrowser(any()) } answers { browser(firstArg()) }
+        val browserMock = mockk<AndroidBrowserLauncher> {
+            coEvery { openBrowser(any()) } coAnswers { browser(firstArg()) }
+        }
+        val clipboardMock = mockk<AndroidClipboard> {
             coEvery { copy(any()) } coAnswers { clipboard(firstArg()) }
         }
     }
@@ -44,62 +48,60 @@ class ProviderAuthFailureTest {
         session.loadAction = { Result.Failure("Catalogue unavailable") }
         var signIns = 0
         session.loginAction = { _, _ -> signIns++; error("Unexpected sign-in") }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "key")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        assertEquals("Catalogue unavailable", model.state.value.error)
+        assertEquals("Catalogue unavailable", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
         assertEquals(0, signIns)
-        assertFalse(model.state.value.finished)
     }
 
     @Test
     fun rejectedAuthenticationReportsTheFailureWithoutCompletion() = test { store ->
         val session = ProviderScenario()
         session.loginAction = { _, _ -> Result.Failure("Credentials rejected") }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "key")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        assertEquals("provider", model.state.value.providerName)
-        assertEquals("Credentials rejected", model.state.value.error)
-        assertFalse(model.state.value.finished)
+        val failed = assertIs<ProviderAuthUiState.Failed>(model.state.value)
+        assertEquals("provider", failed.providerName)
+        assertEquals("Credentials rejected", failed.error)
     }
 
     @Test
     fun unexpectedAuthenticationFailureUsesTheAvailableMessage() = test { store ->
         val session = ProviderScenario()
         session.loginAction = { _, _ -> throw IllegalStateException("Provider process stopped") }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "key")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        assertEquals("Provider process stopped", model.state.value.error)
-        assertFalse(model.state.value.finished)
+        assertEquals("Provider process stopped", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
     }
 
     @Test
     fun anUnexpectedFailureWithoutAMessageStillExplainsTheFailedSignIn() = test { store ->
         val session = ProviderScenario()
         session.loginAction = { _, _ -> throw IllegalStateException() }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "key")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        assertEquals("Sign-in failed.", model.state.value.error)
+        assertEquals("Sign-in failed.", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
     }
 
     @Test
     fun browserFailuresReturnTheirErrorWithoutEndingAuthentication() = test { store ->
         val interaction = InteractionScenario()
         val scenario = ProviderScenario()
-        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
+        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
         interaction.browser = { Result.Failure("No browser installed") }
         assertEquals("No browser installed", model.openBrowser("https://example.test/sign-in").assertFailure())
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
         assertEquals("Could not open the browser.", model.openBrowser("https://example.test/sign-in").assertFailure())
-        assertFalse(model.state.value.finished)
+        assertFalse(model.state.value is ProviderAuthUiState.Finished)
     }
 
     @Test
@@ -107,7 +109,7 @@ class ProviderAuthFailureTest {
         val interaction = InteractionScenario()
         interaction.clipboard = { Result.Failure("Clipboard unavailable") }
         val scenario = ProviderScenario()
-        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
+        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
         assertEquals("Clipboard unavailable", model.copy("ABCD").assertFailure())
     }
@@ -118,7 +120,7 @@ class ProviderAuthFailureTest {
         val interaction = InteractionScenario()
         interaction.clipboard = { copied = it; Result.Success(Unit) }
         val scenario = ProviderScenario()
-        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.mock, "provider", "oauth")
+        val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
         model.copy("https://example.test/sign-in").assertSuccess()
         assertEquals("https://example.test/sign-in", copied)

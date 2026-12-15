@@ -35,8 +35,8 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
@@ -51,23 +51,30 @@ fun DefaultModelScreen(
     val state by model.state.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
     var scope by rememberSaveable { mutableStateOf<String?>(null) }
+    var querying by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(model, search, scope) {
-        model.observeModels(search, scope)
+        querying = true
+        try {
+            model.query(search, scope)
+        } finally {
+            querying = false
+        }
     }
 
     val enabled = !saving
-    val catalog = state.catalog
-    SettingsPage(SettingsDestination.DefaultModel(), loading = state.loading && catalog == null) {
+    val loaded = state as? DefaultModelUiState.Loaded
+    val catalog = loaded?.catalog
+    SettingsPage(SettingsDestination.DefaultModel(), loading = state is DefaultModelUiState.Loading) {
         if (catalog == null) {
-            (saveError ?: state.error)?.let { Text(it) }
+            (saveError ?: (state as? DefaultModelUiState.Failed)?.error)?.let { Text(it) }
             return@SettingsPage
         }
-        val error = saveError ?: state.error ?: catalog.selectionError
-        val loadingModels = state.loading || catalog.refreshing
+        val error = saveError ?: loaded.error ?: catalog.selectionError
+        val loadingModels = querying || catalog.refreshing
         val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsSearchField(search, { search = it; saveError = null }, "Search models", enabled)
@@ -101,7 +108,8 @@ fun DefaultModelScreen(
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
-                        val selected = choice.ref == catalog.defaultModel
+                        val ref = modelRefOf(choice)
+                        val selected = ref == catalog.defaultModel
                         Surface(
                             selected = selected,
                             onClick = {
@@ -110,7 +118,7 @@ fun DefaultModelScreen(
                                 saveError = null
                                 coroutineScope.launch {
                                     try {
-                                        model.select(choice.ref).handleFailure { saveError = it }
+                                        model.select(ref).handleFailure { saveError = it }
                                     } finally {
                                         saving = false
                                     }

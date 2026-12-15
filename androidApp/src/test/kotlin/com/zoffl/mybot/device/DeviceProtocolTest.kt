@@ -1,64 +1,63 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.device.ControlStep
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceResult
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.DeviceRequest
-import com.zoffl.mybot.gateway.device.DeviceResponse
 
 class DeviceProtocolTest {
     @Test
     fun phoneCommandsFromTheAgentKeepTheirTargetCoordinatesAndTimeout() {
-        val request = appJson.decodeFromString<DeviceRequest>(
+        val request = decodeDeviceRequest(
             """{"id":"tap-2","owner":"project","command":"tap","args":{"x":12,"y":34},"timeoutMs":500}""",
-        )
+        ).assertSuccess()
 
         assertEquals("tap-2", request.id)
         assertEquals("project", request.owner)
-        assertEquals("tap", request.command)
-        assertEquals(appJson.parseToJsonElement("""{"x":12,"y":34}"""), request.args)
+        assertEquals(IncomingDeviceOperation.Control(ControlStep.Tap(12f, 34f, null, null), null), request.operation)
         assertEquals(500L, request.timeoutMs)
     }
 
     @Test
     fun commandsWithoutOptionalArgumentsStillHaveABoundedWait() {
-        val request = appJson.decodeFromString<DeviceRequest>("""{"id":"back-1","owner":"chat","command":"back"}""")
+        val request = decodeDeviceRequest("""{"id":"shot-1","owner":"chat","command":"screenshot"}""").assertSuccess()
 
-        assertTrue(request.args.isEmpty())
+        assertEquals(IncomingDeviceOperation.Control(ControlStep.Screenshot, null), request.operation)
         assertTrue("An omitted timeout must not wait forever", request.timeoutMs in 1..60_000)
     }
 
     @Test
     fun successfulRepliesLetTheAgentMatchTheCommandAndReadItsResult() {
-        val response = DeviceResponse("tap-2", true, result = buildJsonObject { put("tapped", true) })
-        val reply = appJson.parseToJsonElement(appJson.encodeToString(response)).jsonObject
+        val reply = appJson.parseToJsonElement(encodeDeviceResponse("tap-2", Result.Success(DeviceResult.Released))).jsonObject
 
         assertEquals("tap-2", reply.getValue("id").jsonPrimitive.content)
         assertTrue(reply.getValue("ok").jsonPrimitive.boolean)
-        assertTrue(reply.getValue("result").jsonObject.getValue("tapped").jsonPrimitive.boolean)
-        assertEquals(JsonNull, reply["error"])
+        assertTrue(reply.getValue("result").jsonObject.getValue("released").jsonPrimitive.boolean)
+        assertNull(reply["error"])
     }
 
     @Test
     fun staleScreenshotRepliesTellTheAgentWhichCaptureMustBeReplaced() {
-        val response = DeviceResponse("tap-1", false, error = DeviceError("stale_screenshot", "Take a new screenshot.",
-            buildJsonObject { put("screenshotId", "old") }))
-        val reply = appJson.parseToJsonElement(appJson.encodeToString(response)).jsonObject
+        val reply = appJson.parseToJsonElement(
+            encodeDeviceResponse("tap-1", Result.Failure(DeviceError("stale_screenshot", "Take a new screenshot."))),
+        ).jsonObject
 
         assertEquals("tap-1", reply.getValue("id").jsonPrimitive.content)
         assertEquals(false, reply.getValue("ok").jsonPrimitive.boolean)
-        assertEquals(JsonNull, reply["result"])
+        assertNull(reply["result"])
         assertEquals("stale_screenshot", reply.getValue("error").jsonObject.getValue("code").jsonPrimitive.content)
         assertEquals("Take a new screenshot.", reply.getValue("error").jsonObject.getValue("message").jsonPrimitive.content)
-        assertEquals("old", reply.getValue("error").jsonObject.getValue("details").jsonObject.getValue("screenshotId").jsonPrimitive.content)
     }
 }

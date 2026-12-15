@@ -1,12 +1,16 @@
 package com.zoffl.mybot.gateway.device
 
-import android.os.SystemClock
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.util.Result
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 enum class UnlockPhase(val wireName: String) {
     Initialization("initialization"),
@@ -22,87 +26,74 @@ enum class UnlockPhase(val wireName: String) {
 
 enum class UnlockConfirmation { AlreadyUnlocked, Dismissed, CredentialAccepted }
 
-class UnlockDeadline(private val cancelled: AtomicBoolean) {
-    private val deadline = SystemClock.elapsedRealtime() + 15_000
-
-    fun active(): Boolean = !cancelled.get() && !Thread.currentThread().isInterrupted &&
-        SystemClock.elapsedRealtime() < deadline
-
-    fun pause() = Thread.sleep(50)
-}
-
 class ScreenUnlock(
     private val screen: AndroidKeyguard,
-    private val time: UnlockDeadline,
     private val ioDispatcher: CoroutineDispatcher,
+    private val timeoutMs: Long = 15_000L,
 ) {
-    private fun await(ready: () -> Boolean): Boolean {
-        while (time.active()) {
-            if (ready()) return time.active()
-            time.pause()
+    private suspend fun await(ready: suspend () -> Boolean): Boolean {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (ready()) return true
+            delay(50.milliseconds)
         }
-        return false
     }
 
-    suspend fun unlock(kind: CredentialKind, secret: CharArray): Result<UnlockConfirmation, UnlockPhase> =
-        runInterruptible(ioDispatcher) { attempt(kind, secret) }
-
-    private fun attempt(kind: CredentialKind, secret: CharArray): Result<UnlockConfirmation, UnlockPhase> {
+    suspend fun unlock(kind: CredentialKind, secret: CharArray): Result<UnlockConfirmation, UnlockPhase> = withContext(ioDispatcher) {
         var phase = UnlockPhase.Initialization
         try {
-            val result = screen.use {
-                if (!time.active() || !screen.currentUser()) return Result.Failure(phase)
-                if (screen.unlocked()) return@use UnlockConfirmation.AlreadyUnlocked
+            withTimeout(timeoutMs.milliseconds) {
+                val result = screen.use {
+                    if (!screen.isUserForeground()) return@withTimeout Result.Failure(phase)
+                    if (screen.isUnlocked()) return@use UnlockConfirmation.AlreadyUnlocked
 
-                phase = UnlockPhase.Wake
-                if (!screen.awake() && (!screen.wake() || !await(screen::awake))) return Result.Failure(phase)
-                if (screen.unlocked()) return@use UnlockConfirmation.Dismissed
+                    phase = UnlockPhase.Wake
+                    if (!screen.isAwake() && (!screen.wake() || !await(screen::isAwake))) return@withTimeout Result.Failure(phase)
+                    if (screen.isUnlocked()) return@use UnlockConfirmation.Dismissed
 
-                phase = UnlockPhase.Dismiss
-                if (!time.active() || !screen.dismiss()) return Result.Failure(phase)
-                if (kind == CredentialKind.None || !screen.secure()) {
-                    phase = UnlockPhase.Confirm
-                    if (!await(screen::unlocked)) return Result.Failure(phase)
-                    return@use UnlockConfirmation.Dismissed
-                }
-
-                phase = UnlockPhase.Connect
-                if (!time.active()) return Result.Failure(phase)
-                if (!screen.connect()) return Result.Failure(phase)
-                phase = UnlockPhase.Controls
-                if (!await { screen.hasControls(kind) }) return Result.Failure(phase)
-                phase = UnlockPhase.Focus
-                if (kind == CredentialKind.Password && (!screen.focusPassword() || !await(screen::passwordFocused))) {
-                    return Result.Failure(phase)
-                }
-                val manualSubmit = kind == CredentialKind.Password || screen.hasPinSubmit()
-
-                phase = UnlockPhase.Input
-                when (kind) {
-                    CredentialKind.Pin -> for (digit in secret) {
-                        if (!time.active() || !screen.pressDigit(digit)) return Result.Failure(phase)
+                    phase = UnlockPhase.Dismiss
+                    if (!screen.dismiss()) return@withTimeout Result.Failure(phase)
+                    if (kind == CredentialKind.None || !screen.isDeviceSecure()) {
+                        phase = UnlockPhase.Confirm
+                        await(screen::isUnlocked)
+                        return@use UnlockConfirmation.Dismissed
                     }
-                    CredentialKind.Password -> if (!time.active() || !screen.setPassword(secret)) return Result.Failure(phase)
-                    CredentialKind.None -> return Result.Failure(phase)
+
+                    phase = UnlockPhase.Connect
+                    if (!screen.connect()) return@withTimeout Result.Failure(phase)
+                    phase = UnlockPhase.Controls
+                    await { screen.hasControls(kind) }
+                    phase = UnlockPhase.Focus
+                    if (kind == CredentialKind.Password && (!screen.focusPassword() || !await(screen::passwordFocused))) {
+                        return@withTimeout Result.Failure(phase)
+                    }
+                    val manualSubmit = kind == CredentialKind.Password || screen.hasPinSubmit()
+
+                    phase = UnlockPhase.Input
+                    when (kind) {
+                        CredentialKind.Pin -> for (digit in secret) if (!screen.pressDigit(digit)) return@withTimeout Result.Failure(phase)
+                        CredentialKind.Password -> if (!screen.setPassword(secret)) return@withTimeout Result.Failure(phase)
+                        CredentialKind.None -> return@withTimeout Result.Failure(phase)
+                    }
+                    if (manualSubmit) {
+                        phase = UnlockPhase.Submit
+                        if (!screen.submit(kind)) return@withTimeout Result.Failure(phase)
+                    }
+                    phase = UnlockPhase.Confirm
+                    await(screen::isUnlocked)
+                    UnlockConfirmation.CredentialAccepted
                 }
-                if (manualSubmit) {
-                    phase = UnlockPhase.Submit
-                    if (!time.active() || !screen.submit(kind)) return Result.Failure(phase)
-                }
-                phase = UnlockPhase.Confirm
-                if (!await(screen::unlocked)) return Result.Failure(phase)
-                UnlockConfirmation.CredentialAccepted
+                if (screen.isUnlocked()) Result.Success(result) else Result.Failure(UnlockPhase.Confirm)
             }
-            return if (time.active() && screen.unlocked()) Result.Success(result) else Result.Failure(UnlockPhase.Confirm)
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Result.Failure(phase)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            return Result.Failure(phase)
         } catch (_: Exception) {
-            return Result.Failure(phase)
+            Result.Failure(phase)
         } catch (_: LinkageError) {
-            return Result.Failure(phase)
+            Result.Failure(phase)
         }
     }
 }

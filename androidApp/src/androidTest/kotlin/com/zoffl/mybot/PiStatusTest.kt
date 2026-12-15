@@ -26,18 +26,18 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.CompactionReason
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
+import com.zoffl.mybot.gateway.runtime.SessionSnapshot
+import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.CompactionReason
-import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.ThinkingLevel
 import com.zoffl.mybot.stateful.chat.receive
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule
@@ -53,20 +53,19 @@ class PiStatusTest {
 
     @Test
     fun chatHeaderFollowsTheModelAndEffortInPiSnapshots() {
-        fun snapshot(modelId: String, name: String, effort: String) = SessionEvent(
-            type = "snapshot",
-            data = SessionResponseData(model = ModelRef("pi-provider", modelId), modelName = name, thinkingLevel = effort,
-                activity = "idle", activityMessage = ""),
+        fun snapshot(modelId: String, name: String, effort: ThinkingLevel) = PiSessionEvent.Snapshot(
+            SessionSnapshot(model = ModelRef("pi-provider", modelId), modelName = name, thinkingLevel = effort,
+                activity = PiActivity.Idle, activityMessage = ""),
         )
-        val state = mutableStateOf(ChatState())
+        val state = mutableStateOf<ChatState>(ChatState.NotStarted())
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithText("Off").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.receive(snapshot("first-pi-model", "First Pi model", "high")) }
+        compose.runOnIdle { state.value = state.value.receive(snapshot("first-pi-model", "First Pi model", ThinkingLevel.High)) }
         compose.onNodeWithText("First Pi model").assertIsDisplayed()
         compose.onNodeWithText("High").assertIsDisplayed()
         compose.onNodeWithText("first-pi-model").assertDoesNotExist()
         compose.onNodeWithText("High effort").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.receive(snapshot("second-pi-model", "Second Pi model", "off")) }
+        compose.runOnIdle { state.value = state.value.receive(snapshot("second-pi-model", "Second Pi model", ThinkingLevel.Off)) }
         compose.onNodeWithText("First Pi model").assertDoesNotExist()
         compose.onNodeWithText("High").assertDoesNotExist()
         compose.onNodeWithText("Second Pi model").assertIsDisplayed()
@@ -159,8 +158,8 @@ class PiStatusTest {
 
     @Test
     fun chatComposerShowsCompactionAndRemovesIdleStatus() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready,
-            activity = PiActivity.Compacting(CompactionReason.Manual), activityMessage = "Compacting (manual)..."))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(
+            activity = PiActivity.Compacting(CompactionReason.Manual), activityMessage = "Compacting (manual)...")))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithText("Chat").assertIsDisplayed()
         val titleBounds = compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot
@@ -174,13 +173,13 @@ class PiStatusTest {
         assertEquals(attachBounds.center.y, statusBounds.center.y, with(compose.density) { 1.dp.toPx() })
         assertTrue(statusBounds.right <= attachBounds.left && attachBounds.right <= dictationBounds.left && dictationBounds.right <= sendBounds.left)
         compose.onNodeWithText("Compacting (manual)...").assertIsDisplayed()
-        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Idle, activityMessage = "") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = PiActivity.Idle, activityMessage = "")) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Compacting (manual)...").assertDoesNotExist()
         compose.onNodeWithText("Compacting (manual)...").assertDoesNotExist()
         assertEquals(attachBounds, compose.onNodeWithContentDescription("Attach image").fetchSemanticsNode().boundsInRoot)
         compose.onNodeWithText("Chat").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
-        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Working, activityMessage = "Working...") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = PiActivity.Working, activityMessage = "Working...")) }
         compose.onNodeWithText("Working").assertDoesNotExist()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...").assertIsDisplayed()
         assertEquals(titleBounds, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
@@ -189,7 +188,7 @@ class PiStatusTest {
     @Test
     fun projectTopbarKeepsItsControlsWithOverflowStatus() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Responding, activity = PiActivity.Compacting(CompactionReason.Overflow), activityMessage = "Compacting (overflow)..."), {},
+            ChatScreen(ChatState.Responding(ChatConversationData(activity = PiActivity.Compacting(CompactionReason.Overflow), activityMessage = "Compacting (overflow)...")), {},
                 projectName = "A project with a long name")
         }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Compacting (overflow)...").assertIsDisplayed()
@@ -199,7 +198,7 @@ class PiStatusTest {
 
     @Test
     fun activeStatusHasOneAccessibleLabelAcrossUpdatesAndNoneWhenIdle() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(agentBusy = true)))
         compose.setContent { ChatScreen(state.value, {}) }
         for ((activity, message) in listOf(
             PiActivity.Working to "Working...",
@@ -209,7 +208,7 @@ class PiStatusTest {
             PiActivity.Retrying(2, null, 1500) to "Retrying (attempt 2): service unavailable",
             PiActivity.Retrying(2, null, 1500, CompactionReason.Threshold) to "Retrying threshold compaction (attempt 2)...",
         )) {
-            compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }
+            compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = activity, activityMessage = message)) }
             val description = "${BuildConfig.APP_NAME} status: $message"
             compose.onAllNodes(hasText(message) or hasContentDescription(description)).assertCountEquals(1)
             compose.onAllNodes(hasText(message) or hasContentDescription(description), useUnmergedTree = true).assertCountEquals(1)
@@ -217,8 +216,8 @@ class PiStatusTest {
             val status = compose.onNodeWithContentDescription(description).assertIsDisplayed().fetchSemanticsNode()
             assertEquals("The visible status and its description must be one accessible target", label.id, status.id)
         }
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false,
-            activity = PiActivity.Idle, activityMessage = "") }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(agentBusy = false,
+            activity = PiActivity.Idle, activityMessage = "")) }
         compose.onAllNodes(SemanticsMatcher("a status description") { node ->
             node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("${BuildConfig.APP_NAME} status:") } == true
         }).assertCountEquals(0)
@@ -227,8 +226,8 @@ class PiStatusTest {
     @Test
     fun chatKeepsItsControlsAcrossPiStatuses() {
         val message = "Working..."
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true,
-            activity = PiActivity.Working, activityMessage = message))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(agentBusy = true,
+            activity = PiActivity.Working, activityMessage = message)))
         compose.setContent { ChatScreen(state.value, {}, projectName = "A project with a long name") }
         val title = compose.onNodeWithText("A project with a long name").fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
@@ -244,7 +243,7 @@ class PiStatusTest {
             PiActivity.Compacting(CompactionReason.Overflow) to "Compacting (overflow)...",
             PiActivity.Retrying(2, null, 1000, CompactionReason.Threshold) to "Retrying threshold compaction (attempt 2)...",
         )) {
-            compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = status) }
+            compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = activity, activityMessage = status)) }
             val statusBounds = compose.onNodeWithText(status).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertEquals(attach.center.y, statusBounds.center.y, with(compose.density) { 1.dp.toPx() })
             assertTrue("Status must leave Attach image reachable", statusBounds.right <= attach.left)
@@ -253,11 +252,11 @@ class PiStatusTest {
             assertEquals(action, compose.onNodeWithContentDescription("Stop").fetchSemanticsNode().boundsInRoot)
             compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
         }
-        compose.runOnIdle { state.value = state.value.copy(pendingControl = ChatControl.Stop) }
+        compose.runOnIdle { state.value = ChatState.Responding(state.value.data, stopping = true) }
         compose.onNodeWithContentDescription("Stop").assertIsNotEnabled()
         compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false, pendingControl = null,
-            activity = PiActivity.Idle, activityMessage = "") }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(agentBusy = false,
+            activity = PiActivity.Idle, activityMessage = "")) }
         compose.onNodeWithContentDescription("Stop").assertDoesNotExist()
         assertEquals(action, compose.onNodeWithContentDescription("Clear").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot)
         assertEquals(title, compose.onNodeWithText("A project with a long name").fetchSemanticsNode().boundsInRoot)
@@ -277,8 +276,8 @@ class PiStatusTest {
     @Test
     fun composerKeepsStatusTextAndActionVisibleAtLargeFontScale() {
         val message = "Running a_tool_with_a_very_long_name..."
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, agentBusy = true,
-            activity = PiActivity.RunningTool("a_tool_with_a_very_long_name"), activityMessage = message))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(agentBusy = true,
+            activity = PiActivity.RunningTool("a_tool_with_a_very_long_name"), activityMessage = message)))
         compose.setContent {
             val density = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = 2f)) {
@@ -300,8 +299,8 @@ class PiStatusTest {
         assertEquals(attach.center.y, status.center.y, with(compose.density) { 1.dp.toPx() })
         assertTrue("Status must leave Attach image reachable", status.right <= attach.left)
         saveScreenshot("chat-controls-large-font.png")
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false,
-            activity = PiActivity.Idle, activityMessage = "") }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(agentBusy = false,
+            activity = PiActivity.Idle, activityMessage = "")) }
         compose.onNodeWithText(message).assertDoesNotExist()
         compose.onNodeWithContentDescription("Stop").assertDoesNotExist()
         assertEquals(title, compose.onNodeWithText("A project with a long name").fetchSemanticsNode().boundsInRoot)
@@ -310,30 +309,29 @@ class PiStatusTest {
 
     @Test
     fun startupShowsProgressOverHistoryUntilReady() {
-        val phase = mutableStateOf(ChatPhase.Starting)
-        compose.setContent { ChatScreen(ChatState(phase = phase.value), {}) }
+        val state = mutableStateOf<ChatState>(ChatState.Starting())
+        compose.setContent { ChatScreen(state.value, {}) }
         val title = compose.onNodeWithText("Chat").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onAllNodes(isHeading())[0].assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
-        compose.runOnIdle { phase.value = ChatPhase.Ready }
+        compose.runOnIdle { state.value = ChatState.Ready() }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         assertEquals(title, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 
     @Test
     fun loadingOlderHistoryShowsProgressAndKeepsMessagesOnFailure() {
-        val state = mutableStateOf(ChatState(
-            phase = ChatPhase.Ready,
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(
             messages = listOf(ChatMessage(ChatRole.User, "Existing message")),
             hasOlderMessages = true,
             loadingHistory = true,
-        ))
+        )))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = "Could not load history") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = "Could not load history")) }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithText("Could not load history").assertIsDisplayed()
@@ -343,14 +341,14 @@ class PiStatusTest {
     @Test
     fun loadingKeepsWorkingAndRetryStatusUntilTheyFinish() {
         val retry = PiActivity.Retrying(2, 3, 5000)
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting,
-            activity = PiActivity.Working, activityMessage = "Working..."))
+        val state = mutableStateOf<ChatState>(ChatState.Starting(ChatConversationData(
+            activity = PiActivity.Working, activityMessage = "Working...")))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...").assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.copy(activity = retry, activityMessage = "Retrying (attempt 2): native error") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = retry, activityMessage = "Retrying (attempt 2): native error")) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Retrying (attempt 2): native error").assertIsDisplayed()
-        compose.runOnIdle { state.value = state.value.copy(activity = PiActivity.Idle, activityMessage = "") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = PiActivity.Idle, activityMessage = "")) }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
     }
 }

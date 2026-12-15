@@ -1,28 +1,29 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.service.SessionService
-
-import com.zoffl.mybot.util.handleFailure
-import android.widget.Toast
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.zoffl.mybot.ui.App
+import androidx.lifecycle.lifecycleScope
 import com.zoffl.mybot.gateway.notifications.UserNotifications
+import com.zoffl.mybot.stateful.AppVisibility
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.util.handleFailure
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.AppVisibility
+import kotlinx.coroutines.launch
 
 class MainActivity(
+    private val notifications: UserNotifications,
     private val schedules: ScheduleTasks,
     private val visibility: AppVisibility,
 ) : ComponentActivity() {
-    private val pendingNavigation = Channel<Destination.Chat>(Channel.UNLIMITED)
+    private val pendingNavigation = Channel<Destination.Chat>(8, BufferOverflow.DROP_OLDEST)
     private val navigationRequests = pendingNavigation.receiveAsFlow()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,29 +31,31 @@ class MainActivity(
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) {
-            UserNotifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
+            notifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
         }
-
-        setContent {
-            App(navigationRequests = navigationRequests)
-        }
+        setContent { App(navigationRequests = navigationRequests) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        UserNotifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
+        notifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
     }
 
     override fun onStart() {
         super.onStart()
         visibility.setVisible(true)
-        schedules.resume().handleFailure { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
-        startService(Intent(this, SessionService::class.java))
+        lifecycleScope.launch { schedules.resume().handleFailure { } }
+        startService(Intent().setClassName(this, "com.zoffl.mybot.service.SessionService"))
     }
 
     override fun onStop() {
         visibility.setVisible(false)
         super.onStop()
+    }
+
+    override fun onDestroy() {
+        pendingNavigation.close()
+        super.onDestroy()
     }
 }

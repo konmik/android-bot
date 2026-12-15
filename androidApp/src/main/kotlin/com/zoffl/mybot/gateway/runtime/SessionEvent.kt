@@ -1,100 +1,88 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.stateful.chat.ChatControl
-import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonTransformingSerializer
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.settings.ModelRef
 
-@Serializable
-data class SessionEvent(
-    val id: String? = null,
-    val type: String = "",
-    val command: String = "",
-    val success: Boolean = false,
-    val error: String? = null,
-    val data: SessionResponseData? = null,
-    val reason: String? = null,
-    val attempt: Int = 0,
-    val maxAttempts: Int? = null,
-    val delayMs: Long = 0,
-    val pollAt: Long? = null,
-    val toolName: String? = null,
-)
+enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
 
-enum class SessionOperation(val command: String, val control: ChatControl? = null) {
-    History("load_history"), Prompt("prompt"), Steer("steer"),
-    Stop("abort", ChatControl.Stop), Clear("clear", ChatControl.Clear),
+enum class CompactionReason { Manual, Threshold, Overflow }
+
+sealed interface PiActivity {
+    data object Idle : PiActivity
+    data object Working : PiActivity
+    data class Waiting(val pollAt: Long) : PiActivity
+    data class RunningTool(val name: String) : PiActivity
+    data class Compacting(val reason: CompactionReason) : PiActivity
+    data class Retrying(val attempt: Int, val maxAttempts: Int?, val delayMs: Long, val reason: CompactionReason? = null) : PiActivity
 }
 
-val SessionEvent.operation: SessionOperation?
-    get() = if (type == "response") SessionOperation.entries.firstOrNull { it.command == command } else null
+enum class ChatRole { User, Assistant, Tool }
 
-val SessionEvent.isSnapshot: Boolean get() = type == "snapshot"
+data class ChatPrompt(val text: String, val images: List<ChatImage>)
 
-val SessionEvent.isRejected: Boolean get() = type == "response" && !success
+sealed interface ChatToolCallDetails {
+    data class Command(val target: String) : ChatToolCallDetails
+    data object PhoneApps : ChatToolCallDetails
+    data class Phone(val actions: List<PhoneToolAction>, val includesScreenshot: Boolean) : ChatToolCallDetails
+}
 
-val SessionEvent.isFatal: Boolean get() = type == "fatal"
+data class PhoneTapLocation(val x: Float, val y: Float, val xLabel: String, val yLabel: String)
 
-@Serializable
-data class SessionResponseData(
-    val model: ModelRef? = null,
-    val messages: List<SessionMessage> = emptyList(),
-    val disposition: String? = null,
-    val thinkingLevel: String? = null,
-    val isStreaming: Boolean = false,
-    val isBusy: Boolean = false,
-    val activity: String? = null,
-    val activityMessage: String? = null,
-    val historyCursor: String? = null,
-    val hasOlderMessages: Boolean = false,
-    val completedAssistantMessage: CompletedAssistantMessage? = null,
-    val modelName: String? = null,
-)
+sealed interface PhoneToolAction {
+    data class Tap(val location: PhoneTapLocation? = null) : PhoneToolAction
+    data object LongPress : PhoneToolAction
+    data object Swipe : PhoneToolAction
+    data object Type : PhoneToolAction
+    data object EditorAction : PhoneToolAction
+    data class Press(val key: String) : PhoneToolAction
+    data object OpenApp : PhoneToolAction
+    data object Wait : PhoneToolAction
+    data class Other(val command: String?) : PhoneToolAction
+}
 
-@Serializable
-data class SessionMessage(
-    val role: String,
-    @Serializable(with = SessionContentSerializer::class)
-    val content: List<SessionContent>,
-    val errorMessage: String? = null,
+data class ScreenshotSize(val width: Float, val height: Float)
+
+sealed interface ChatContent {
+    data class Image(val image: ChatImage) : ChatContent
+    data class Text(val text: String) : ChatContent
+    data class ToolCall(val id: String, val name: String = "", val arguments: String = "", val details: ChatToolCallDetails? = null) : ChatContent
+}
+
+data class ChatMessage(
+    val role: ChatRole,
+    val content: List<ChatContent>,
     val toolCallId: String? = null,
     val id: String? = null,
     val toolName: String? = null,
     val isError: Boolean = false,
+    val screenshotSize: ScreenshotSize? = null,
 )
 
-@Serializable
-data class SessionContent(
-    val type: String,
-    val text: String? = null,
-    val id: String? = null,
-    val path: String? = null,
-    val mimeType: String? = null,
-    val name: String? = null,
-    val arguments: JsonObject? = null,
+fun chatMessageText(message: ChatMessage): String =
+    message.content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
+
+data class CompletedAssistantMessage(val durableId: String, val messageId: String)
+
+data class SessionSnapshot(
+    val model: ModelRef? = null,
+    val modelName: String? = null,
+    val messages: List<ChatMessage> = emptyList(),
+    val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
+    val isStreaming: Boolean = false,
+    val isBusy: Boolean = false,
+    val activity: PiActivity = PiActivity.Idle,
+    val activityMessage: String = "",
+    val historyCursor: String? = null,
+    val hasOlderMessages: Boolean = false,
+    val completedAssistantMessage: CompletedAssistantMessage? = null,
 )
 
-private object SessionContentSerializer : JsonTransformingSerializer<List<SessionContent>>(
-    ListSerializer(SessionContent.serializer()),
-) {
-    override fun transformDeserialize(element: JsonElement): JsonElement = when (element) {
-        is JsonPrimitive -> {
-            if (!element.isString) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-            JsonArray(listOf(Json.encodeToJsonElement(SessionContent.serializer(), SessionContent("text", element.content))))
-        }
-        is JsonArray -> {
-            if (element.any { it !is JsonObject }) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-            element
-        }
-        else -> throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-    }
+sealed interface PiSessionEvent {
+    data class Snapshot(val snapshot: SessionSnapshot, val error: String? = null) : PiSessionEvent
+    data class PromptReply(val accepted: Boolean, val error: String? = null) : PiSessionEvent
+    data class SteerReply(val accepted: Boolean, val error: String? = null) : PiSessionEvent
+    data class HistoryReply(val accepted: Boolean, val error: String? = null) : PiSessionEvent
+    data class StopReply(val accepted: Boolean, val error: String? = null) : PiSessionEvent
+    data class ClearReply(val accepted: Boolean, val error: String? = null) : PiSessionEvent
+    data class Fatal(val error: String) : PiSessionEvent
 }

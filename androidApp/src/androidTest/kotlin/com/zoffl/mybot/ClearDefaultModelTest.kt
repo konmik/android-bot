@@ -10,19 +10,24 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.filters.LargeTest
+import android.app.Application
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.AndroidProcessGroups
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.HOST_MOUNT_DIRECTORY
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
-import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.runtime.nodeCommand
-import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -34,6 +39,8 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -48,28 +55,46 @@ class ClearDefaultModelTest {
     @Test
     fun clearShowsTheModelSelectedInSettings() {
         val dependencies = GlobalContext.get()
+        val app = dependencies.get<Application>()
         val device = dependencies.get<AndroidDeviceControl>()
-        val processes = dependencies.get<LinuxProcesses>()
+        val groups = dependencies.get<AndroidProcessGroups>()
+        val installer = dependencies.get<AgentInstaller>()
         val storage = dependencies.get<AgentStorage>()
         val owner = device.register(DisplayPolicy.VirtualOnly)
         val session = UUID.randomUUID().toString()
         var process: LinuxProcessId? = null
         try {
             val worker = runBlocking {
-                processes.prepareShell("/opt/mybot", nodeCommand(runtimeScript(), session), owner, DisplayPolicy.VirtualOnly).assertSuccess()
+                val root = installer.prepare().assertSuccess()
+                val native = app.applicationInfo.nativeLibraryDir
+                val env = mutableMapOf(
+                    "LD_LIBRARY_PATH" to native, "PROOT_LOADER" to "$native/libproot_loader.so",
+                    "PROOT_TMP_DIR" to app.cacheDir.absolutePath, "HOME" to "/root",
+                    "PATH" to "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+                    "TMPDIR" to "/tmp", "SHELL" to "/bin/bash", "LANG" to "C.UTF-8",
+                    "APP_NAME" to BuildConfig.APP_NAME, "PHONE_SOCKET" to "/device-control/control.sock",
+                    "PHONE_OWNER" to owner, "PHONE_DISPLAY_POLICY" to DisplayPolicy.VirtualOnly.name,
+                )
+                if (File(native, "libproot_loader32.so").isFile) env["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
+                val args = listOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath,
+                    "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/:/$HOST_MOUNT_DIRECTORY",
+                    "-b", "${storage.workspaceDirectory()}:/workspace", "-b", "${storage.projectsDirectory()}:/projects",
+                    "-b", "${storage.homeDirectory()}:/root", "-b", "${storage.temporaryDirectory()}:/tmp",
+                    "-b", "${storage.sessionsDirectory()}:/sessions", "-b", "${storage.deviceControlDirectory().absolutePath}:/device-control",
+                    "-w", "/opt/mybot", "/bin/bash", "-c", "cd -- \"\$1\" && exec /bin/bash -lc \"\$2\"", "scheduled", "/opt/mybot", nodeCommand(runtimeScript(), session))
+                groups.open(args, env, startImmediately = true).assertSuccess()
             }.also { process = it }
-            processes.start(worker, closeInput = false).assertSuccess()
             suspend fun nextLine() = withTimeout(30_000) {
-                checkNotNull(processes.nextLine(worker).assertSuccess()) { "The test runtime closed before responding." }
+                checkNotNull(groups.nextLine(worker).assertSuccess()) { "The test runtime closed before responding." }
             }
-            val initial = runBlocking { decodeSessionEvent(nextLine()).assertSuccess() }
+            val initial = (runBlocking { decodeSessionEvent(nextLine()).assertSuccess() } as DecodedWireEvent.Snapshot).snapshot
             val original = AvailableModel("fixture", "original", "Original model")
             val replacement = AvailableModel("fixture", "replacement", "Replacement model")
             val catalog = ProviderCatalog(providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
-                models = listOf(original, replacement), defaultModel = original.ref)
+                models = listOf(original, replacement), defaultModel = modelRefOf(original))
             val components = TestComponents(TestComponentState(
                 searchSettings = fixtureSearch("fixture"),
-                chat = ChatState(cwd = OPEN_CHAT_CWD).receive(initial),
+                chat = ChatState.NotStarted(ChatConversationData(cwd = OPEN_CHAT_CWD)).receive(PiSessionEvent.Snapshot(initial)),
                 providers = fixtureProvider(catalog),
                 device = fixtureDevice(true),
                 credentialStatus = storedScreenCredential(),
@@ -78,15 +103,15 @@ class ClearDefaultModelTest {
                 TestApp(onSend = {}, components = components, setDefaultModel = { selection ->
                     val command = buildJsonObject {
                         put("type", "set_default")
-                        put("model", appJson.encodeToJsonElement(ModelRef.serializer(), selection))
+                        put("model", buildJsonObject { put("provider", selection.provider); put("modelId", selection.modelId) })
                     }
-                    processes.send(worker, "$command\n").assertSuccess()
-                    Result.Success(catalog.copy(defaultModel = appJson.decodeFromString<ModelRef>(nextLine())))
-                }, onChatControl = { control ->
-                    assertEquals(ChatControl.Clear, control)
-                    processes.send(worker, "{\"type\":\"clear\",\"id\":\"clear\"}\n").assertSuccess()
-                    val event = decodeSessionEvent(nextLine()).assertSuccess()
-                    components.update { it.copy(chat = it.chat.receive(event)) }
+                    groups.send(worker, "$command\n").assertSuccess()
+                    val obj = appJson.parseToJsonElement(nextLine()).jsonObject
+                    Result.Success(catalog.copy(defaultModel = ModelRef(obj.getValue("provider").jsonPrimitive.content, obj.getValue("modelId").jsonPrimitive.content)))
+                }, onClear = {
+                    groups.send(worker, "{\"type\":\"clear\",\"id\":\"clear\"}\n").assertSuccess()
+                    val event = (decodeSessionEvent(nextLine()).assertSuccess() as DecodedWireEvent.Snapshot).snapshot
+                    components.update { it.copy(chat = it.chat.receive(PiSessionEvent.Snapshot(event))) }
                     true
                 })
             }
@@ -115,13 +140,13 @@ class ClearDefaultModelTest {
         } finally {
             runBlocking {
                 try {
-                    process?.let { processes.release(it).assertSuccess() }
+                    process?.let { groups.release(it).assertSuccess() }
                 } finally {
-                    device.unregister(owner).join()
+                    device.unregister(owner)
                 }
             }
-            val directory = File(storage.sessions, session)
-            assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+            val directory = File(storage.sessionsDirectory(), session)
+            assertEquals(storage.sessionsDirectory().canonicalFile, directory.canonicalFile.parentFile)
             if (directory.exists()) assertTrue(directory.deleteRecursively())
         }
     }

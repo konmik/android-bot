@@ -3,33 +3,29 @@ package com.zoffl.mybot.chat
 import android.app.Application
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
-import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import io.mockk.Runs
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.verify
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +34,13 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -56,15 +58,15 @@ class ConversationSessionTransitionsTest {
             transport.ready()
             runCurrent()
             transport.session.send(ChatPrompt("Run a command", emptyList())).assertSuccess()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             runCurrent()
-            assertEquals(listOf("prompt", "abort"), transport.commands().map { it.type })
+            assertEquals(listOf("prompt", "abort"), transport.commands().map { it.getValue("type").jsonPrimitive.content })
             verify(exactly = 1) { transport.device.resume("owner", any()) }
             transport.session.retire().assertSuccess()
             runCurrent()
             stopping.await().assertFailure()
-            verify(exactly = 1) { transport.device.unregister("owner") }
+            coVerify(exactly = 1) { transport.device.unregister("owner") }
         } finally { transport.session.retire(); runCurrent() }
     }
 
@@ -76,26 +78,31 @@ class ConversationSessionTransitionsTest {
             transport.ready()
             runCurrent()
             transport.session.send(ChatPrompt("Run a command", emptyList())).assertSuccess()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
             val request = transport.commands().last()
             transport.ready()
-            transport.events.send(Result.Success(SessionEvent(id = request.id, type = "response", command = "abort", success = true)))
+            transport.events.send(Result.Success(buildJsonObject {
+                put("id", request.getValue("id").jsonPrimitive.content)
+                put("type", "response")
+                put("command", "abort")
+                put("success", true)
+            }))
             runCurrent()
             assertFalse(stopping.isCompleted)
-            assertEquals(ChatPhase.Finishing, transport.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Finishing, chatPhaseOf(transport.session.state.value.chat))
             transport.session.send(ChatPrompt("Wait for cleanup", emptyList())).assertFailure()
             val retiring = async { transport.session.retire() }
             runCurrent()
             stopping.await().assertFailure()
             val closedChat = transport.session.state.value.chat
-            transport.cleanup.complete()
+            transport.cleanup.complete(Unit)
             retiring.await().assertSuccess()
             assertEquals(closedChat, transport.session.state.value.chat)
-            verify(exactly = 1) { transport.device.finish("owner") }
-            verify(exactly = 1) { transport.device.unregister("owner") }
+            coVerify(exactly = 1) { transport.device.finish("owner") }
+            coVerify(exactly = 1) { transport.device.unregister("owner") }
         } finally {
-            transport.cleanup.complete()
+            transport.cleanup.complete(Unit)
             transport.session.retire()
         }
     }
@@ -108,40 +115,51 @@ class ConversationSessionTransitionsTest {
             transport.ready()
             runCurrent()
             transport.events.send(Result.Failure("Original failure"))
-            transport.events.send(Result.Success(SessionEvent(type = "snapshot", data = transport.idle)))
+            transport.ready()
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
-            assertEquals("Original failure", transport.session.state.value.chat.error)
-            verify(exactly = 1) { transport.device.unregister("owner") }
+            assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
+            assertEquals("Original failure", transport.session.state.value.chat.data.error)
+            coVerify(exactly = 1) { transport.device.unregister("owner") }
         } finally {
-            transport.cleanup.complete()
+            transport.cleanup.complete(Unit)
             transport.session.retire()
         }
     }
 
     private class Transport(scheduler: TestCoroutineScheduler) {
-        val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
-        val cleanup = Job()
-        val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
-        private val sent = mutableListOf<SessionCommand>()
+        val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+        val cleanup = CompletableDeferred<Unit>()
+        private val idle = buildJsonObject {
+            put("type", "snapshot")
+            putJsonObject("data") {
+                put("messages", JsonArray(emptyList()))
+                put("historyCursor", JsonNull)
+                put("hasOlderMessages", false)
+                put("isStreaming", false)
+                put("isBusy", false)
+                put("thinkingLevel", "off")
+                put("activity", "idle")
+                put("activityMessage", "")
+            }
+        }
+        private val sent = mutableListOf<JsonObject>()
         private val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
-        private val released = Job().apply { complete() }
         val device = mockk<AndroidDeviceControl> {
             every { state } returns deviceState
             every { register(any(), any()) } returns "owner"
             every { resume(any(), any()) } just Runs
-            every { finish(any()) } returns cleanup
-            every { unregister(any()) } returns released
+            coEvery { finish(any()) } coAnswers { cleanup.await() }
+            coEvery { unregister(any()) } returns Unit
         }
-        private val worker = AgentSessionId("worker")
+        private val worker = HostSessionKey(1L)
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns events.receiveAsFlow().encodeSessionFrames()
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns events.receiveAsFlow()
             every { send(worker, any()) } answers {
-                sent.add(appJson.decodeFromJsonElement(secondArg()))
+                sent.add(secondArg())
                 Result.Success(Unit)
             }
-            every { close(worker) } answers { events.close(); Unit }
+            every { closeSession(worker) } answers { events.close(); Unit }
             coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
         val session = conversationSession(deviceControl = device, host = host,
@@ -149,6 +167,6 @@ class ConversationSessionTransitionsTest {
 
         fun commands() = sent.toList()
 
-        suspend fun ready() = events.send(Result.Success(SessionEvent(type = "snapshot", data = idle)))
+        suspend fun ready() = events.send(Result.Success(idle))
     }
 }

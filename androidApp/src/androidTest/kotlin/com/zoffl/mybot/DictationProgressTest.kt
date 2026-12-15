@@ -18,11 +18,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.di.coroutineModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.viewModelModule
+import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,6 +46,7 @@ class DictationProgressTest {
     private lateinit var container: KoinApplication
 
     private fun speechGateway(): SpeechGateway = speech.mock
+    private fun appPermissions() = mockPermissions()
 
     @Before
     fun openDependencies() {
@@ -53,6 +56,7 @@ class DictationProgressTest {
         container = koinApplication {
             androidContext(context)
             modules(coroutineModule(), deviceModule(), viewModelModule(), module {
+                singleOf(::appPermissions)
                 singleOf(::speechGateway)
             })
         }
@@ -69,7 +73,7 @@ class DictationProgressTest {
         val sent = mutableListOf<String>()
         compose.setContent {
             KoinIsolatedContext(container) {
-                ChatTestScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/dictation-progress"), { sent += it })
+                ChatTestScreen(ChatState.Ready(ChatConversationData(cwd = "/projects/dictation-progress")), { sent += it })
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("Draft")
@@ -100,7 +104,7 @@ class DictationProgressTest {
     fun leavingTheChatCancelsDictationAndDiscardsItsLateResult() {
         compose.setContent {
             KoinIsolatedContext(container) {
-                ChatTestScreen(ChatState(phase = ChatPhase.Ready, cwd = "/projects/dictation-paused"), {})
+                ChatTestScreen(ChatState.Ready(ChatConversationData(cwd = "/projects/dictation-paused")), {})
             }
         }
         compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
@@ -124,29 +128,24 @@ class DictationProgressTest {
 
     private class SpeechScenario {
         private val stream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64)
-        private var lastRequestId = ""
         var stops = 0
         var cancels = 0
         val mock = mockk<SpeechGateway> {
             every { events } returns stream
-            every { isAvailable() } returns Result.Success(true)
-            every { hasMicrophonePermission() } returns true
-            every { start(any()) } answers {
-                lastRequestId = firstArg()
-                Result.Success(Unit)
-            }
-            every { stop(any()) } answers {
+            coEvery { isAvailable() } returns Result.Success(true)
+            coEvery { start() } returns Result.Success(Unit)
+            coEvery { stop() } coAnswers {
                 stops++
                 Result.Success(Unit)
             }
-            every { cancel() } answers {
+            coEvery { cancel() } coAnswers {
                 cancels++
                 Result.Success(Unit)
             }
         }
 
         fun transcript(text: String) {
-            check(stream.tryEmit(SpeechEvent.Transcript(lastRequestId, text)))
+            check(stream.tryEmit(SpeechEvent.Transcript(text)))
         }
     }
 }

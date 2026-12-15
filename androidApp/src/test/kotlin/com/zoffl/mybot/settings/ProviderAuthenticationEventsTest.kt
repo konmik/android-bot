@@ -1,84 +1,198 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
-import com.zoffl.mybot.gateway.settings.ProviderEvent
-import com.zoffl.mybot.gateway.settings.decodeProviderEvent
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Test
-import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
-import com.zoffl.mybot.stateful.settings.receive
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class ProviderAuthenticationEventsTest {
-    @Test
-    fun progressPrefersItsMessageAndFallsBackToInstructions() {
-        val initial = ProviderAuthState(running = true, message = "Waiting")
-        val explicit = initial.receive(notification("""{"message":"Open your browser","instructions":"Ignored instructions"}"""))
-        assertEquals("Open your browser", explicit.message)
-        val instructions = explicit.receive(notification("""{"instructions":"Enter the displayed code"}"""))
-        assertEquals("Enter the displayed code", instructions.message)
-        assertNull(instructions.receive(notification("{}")).message)
-    }
-
-    @Test
-    fun authenticationLinksFollowTheProtocolPriorityAndRetainTheLastUsableUrl() {
-        val initial = ProviderAuthState(running = true, url = "https://previous.example")
-        val explicit = initial.receive(notification("""{"url":"https://direct.example","verificationUri":"https://verification.example","links":[{"url":"https://link.example"}]}"""))
-        assertEquals("https://direct.example", explicit.url)
-        val verification = explicit.receive(notification("""{"verificationUri":"https://verification.example","links":[{"url":"https://link.example"}]}"""))
-        assertEquals("https://verification.example", verification.url)
-        val linked = verification.receive(notification("""{"links":[{"url":"https://first.example"},{"url":"https://second.example"}]}"""))
-        assertEquals("https://first.example", linked.url)
-        for (payload in listOf("{}", """{"links":[]}""", """{"links":[{}]}""")) {
-            assertEquals("https://first.example", linked.receive(notification(payload)).url)
+    private class Harness(scheduler: TestCoroutineScheduler) {
+        private val dispatcher = StandardTestDispatcher(scheduler)
+        val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+        val commands = Channel<JsonObject>(Channel.UNLIMITED)
+        private val worker = HostSessionKey(1L)
+        private val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns events.receiveAsFlow()
+            every { send(worker, any()) } answers {
+                check(commands.trySend(secondArg()).isSuccess)
+                Result.Success(Unit)
+            }
+            every { closeSession(worker) } answers { events.close(); Unit }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
-    }
+        val client = ProviderTestClient(
+            context = { Result.Success(ProviderContext()) },
+            deviceControl = testDeviceControl(dispatcher),
+            ioDispatcher = dispatcher,
+            host = ProviderHostGateway(agentHost, dispatcher),
+        )
+        var loginId: String = ""
 
-    @Test
-    fun deviceCodesAndRecognizedEventTypesReplaceThePreviousValues() {
-        val initial = ProviderAuthState(running = true, eventType = "auth_url", userCode = "OLD-CODE")
-        val device = initial.receive(notification("""{"type":"device_code","userCode":"NEW-CODE"}"""))
-        assertEquals("device_code", device.eventType)
-        assertEquals("NEW-CODE", device.userCode)
-        val browser = device.receive(notification("""{"type":"auth_url"}"""))
-        assertEquals("auth_url", browser.eventType)
-        assertEquals("NEW-CODE", browser.userCode)
-        assertEquals(browser, browser.receive(notification("""{"type":"future_progress"}""")))
-        assertEquals(browser, browser.receive(notification("{}")))
-    }
+        fun active() = client.authentication.state.value as ProviderAuthState.Active
 
-    @Test
-    fun closingAPromptOnlyClearsTheMatchingPrompt() {
-        val initial = ProviderAuthState(running = true, prompt = AuthPrompt("current", "secret", "API key"))
-        val other = ProviderAuthUpdate.PromptClosed("previous")
-        assertSame(initial, initial.receive(other))
-        val matching = ProviderAuthUpdate.PromptClosed("current")
-        assertNull(initial.receive(matching).prompt)
-        val withoutPrompt = ProviderAuthState(running = true)
-        assertSame(withoutPrompt, withoutPrompt.receive(matching))
-    }
+        fun emit(frame: JsonObject) {
+            check(events.trySend(Result.Success(frame)).isSuccess)
+        }
 
-    @Test
-    fun unknownEventsAndNotificationsAfterCompletionLeaveAuthenticationUnchanged() {
-        val completed = ProviderAuthState(message = "Finished", url = "https://previous.example", userCode = "OLD-CODE")
-        assertSame(completed, completed.receive(notification("""{"message":"Late progress","url":"https://late.example","userCode":"LATE"}""")))
-        val unknown = buildJsonObject { put("type", "future_event") }
-        assertNull(decodeProviderEvent(unknown).assertSuccess())
-        assertNull(decodeProviderEvent(buildJsonObject {}).assertSuccess())
-    }
-
-    private fun notification(payload: String): ProviderAuthUpdate {
-        val event = decodeProviderEvent(buildJsonObject {
+        fun notify(payload: String) = emit(buildJsonObject {
             put("type", "auth_event")
-            put("requestId", "login")
+            put("requestId", loginId)
             put("event", appJson.parseToJsonElement(payload))
-        }).assertSuccess() as ProviderEvent.Authentication
-        return event.update.assertSuccess()
+        })
+
+        fun finish() = emit(buildJsonObject {
+            put("type", "response")
+            put("id", loginId)
+            put("success", true)
+            put("data", ProviderCatalog().toWireJson())
+        })
+    }
+
+    @Test
+    fun progressPrefersItsMessageAndFallsBackToInstructions() = runTest {
+        val harness = Harness(testScheduler)
+        val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
+        try {
+            harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
+            harness.notify("""{"message":"Open your browser","instructions":"Ignored instructions"}""")
+            runCurrent()
+            assertEquals("Open your browser", harness.active().message)
+            harness.notify("""{"instructions":"Enter the displayed code"}""")
+            runCurrent()
+            assertEquals("Enter the displayed code", harness.active().message)
+            harness.notify("{}")
+            runCurrent()
+            assertNull(harness.active().message)
+            harness.finish()
+            running.await()
+        } finally { harness.client.close(); runCurrent() }
+    }
+
+    @Test
+    fun authenticationLinksFollowTheProtocolPriorityAndRetainTheLastUsableUrl() = runTest {
+        val harness = Harness(testScheduler)
+        val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
+        try {
+            harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
+            harness.notify("""{"url":"https://direct.example","verificationUri":"https://verification.example","links":[{"url":"https://link.example"}]}""")
+            runCurrent()
+            assertEquals("https://direct.example", harness.active().url)
+            harness.notify("""{"verificationUri":"https://verification.example","links":[{"url":"https://link.example"}]}""")
+            runCurrent()
+            assertEquals("https://verification.example", harness.active().url)
+            harness.notify("""{"links":[{"url":"https://first.example"},{"url":"https://second.example"}]}""")
+            runCurrent()
+            assertEquals("https://first.example", harness.active().url)
+            for (payload in listOf("{}", """{"links":[]}""", """{"links":[{}]}""")) {
+                harness.notify(payload)
+                runCurrent()
+                assertEquals("https://first.example", harness.active().url)
+            }
+            harness.finish()
+            running.await()
+        } finally { harness.client.close(); runCurrent() }
+    }
+
+    @Test
+    fun deviceCodesAndRecognizedEventTypesReplaceThePreviousValues() = runTest {
+        val harness = Harness(testScheduler)
+        val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
+        try {
+            harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
+            harness.notify("""{"type":"device_code","userCode":"NEW-CODE"}""")
+            runCurrent()
+            assertEquals("device_code", harness.active().eventType)
+            assertEquals("NEW-CODE", harness.active().userCode)
+            harness.notify("""{"type":"auth_url"}""")
+            runCurrent()
+            val browser = harness.active()
+            assertEquals("auth_url", browser.eventType)
+            assertEquals("NEW-CODE", browser.userCode)
+            harness.notify("""{"type":"future_progress"}""")
+            runCurrent()
+            assertEquals(browser, harness.active())
+            harness.notify("{}")
+            runCurrent()
+            assertEquals(browser, harness.active())
+            harness.finish()
+            running.await()
+        } finally { harness.client.close(); runCurrent() }
+    }
+
+    @Test
+    fun closingAPromptOnlyClearsTheMatchingPrompt() = runTest {
+        val harness = Harness(testScheduler)
+        val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
+        try {
+            harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
+            val prompt = AuthPrompt("secret", "API key")
+            harness.emit(buildJsonObject {
+                put("type", "auth_prompt")
+                put("requestId", harness.loginId)
+                put("prompt", prompt.toWireJson("current"))
+            })
+            runCurrent()
+            assertEquals(prompt, harness.active().prompt)
+            harness.emit(buildJsonObject {
+                put("type", "auth_prompt_closed")
+                put("requestId", harness.loginId)
+                put("promptId", "previous")
+            })
+            runCurrent()
+            assertEquals(prompt, harness.active().prompt)
+            harness.emit(buildJsonObject {
+                put("type", "auth_prompt_closed")
+                put("requestId", harness.loginId)
+                put("promptId", "current")
+            })
+            runCurrent()
+            assertNull(harness.active().prompt)
+            harness.finish()
+            running.await()
+        } finally { harness.client.close(); runCurrent() }
+    }
+
+    @Test
+    fun unknownEventsAndNotificationsAfterCompletionLeaveAuthenticationUnchanged() = runTest {
+        val harness = Harness(testScheduler)
+        val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
+        try {
+            harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
+            harness.finish()
+            running.await()
+            assertEquals(ProviderAuthState.Idle, harness.client.authentication.state.value)
+            harness.notify("""{"message":"Late progress","url":"https://late.example","userCode":"LATE"}""")
+            harness.emit(buildJsonObject { put("type", "future_event") })
+            harness.emit(buildJsonObject {})
+            runCurrent()
+            assertEquals(ProviderAuthState.Idle, harness.client.authentication.state.value)
+        } finally { harness.client.close(); runCurrent() }
     }
 }

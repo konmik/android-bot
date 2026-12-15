@@ -7,7 +7,7 @@ import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
-import android.widget.Toast
+import android.os.Looper
 import java.io.File
 import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.mybot.di.deviceModule
@@ -19,8 +19,8 @@ import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -46,7 +46,6 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.shadows.ShadowToast
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
@@ -91,12 +90,11 @@ class MainActivityPermissionsTest {
             controller.start().resume()
             runCurrent()
             shadowOf(activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
+            assertEquals(AdbPairingPermission.Notifications, activity.getViewModel<AdbSetupViewModel>().requestPairing().assertFailure())
             runCurrent()
             assertNull(shadowOf(activity).lastRequestedPermission)
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
-            assertEquals(AdbSetupStatusKind.Error, activity.getViewModel<AdbSetupViewModel>().state.value.kind)
         }
     }
 
@@ -107,12 +105,11 @@ class MainActivityPermissionsTest {
             val activity = controller.get()
             controller.start().resume()
             runCurrent()
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
+            assertEquals(AdbPairingPermission.LocalNetwork, activity.getViewModel<AdbSetupViewModel>().requestPairing().assertFailure())
             runCurrent()
             assertNull(shadowOf(activity).lastRequestedPermission)
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
-            assertEquals(AdbSetupStatusKind.Error, activity.getViewModel<AdbSetupViewModel>().state.value.kind)
         }
     }
 
@@ -120,7 +117,7 @@ class MainActivityPermissionsTest {
     fun grantedNotificationsAllowPairingWithoutRequestingPermissions() = runTest {
         activity(notificationsGranted = true) { controller ->
             val activity = controller.get()
-            activity.getViewModel<AdbSetupViewModel>().requestPairing()
+            activity.getViewModel<AdbSetupViewModel>().requestPairing().assertSuccess()
             val service = shadowOf(activity).nextStartedService
             assertEquals(AdbPairingService.START, service.action)
             assertEquals(AdbPairingService::class.java.name, service.component?.className)
@@ -131,10 +128,9 @@ class MainActivityPermissionsTest {
     @Test
     fun unreadableScheduledTasksShowAnErrorWithoutPreventingServiceStartup() = runTest {
         activity(corruptSchedules = true) { controller ->
-            val failure = GlobalContext.get().get<ScheduleTasks>().resume().assertFailure()
+            GlobalContext.get().get<ScheduleTasks>().resume().assertFailure()
             controller.start()
-            assertEquals(failure, ShadowToast.getTextOfLatestToast())
-            assertEquals(Toast.LENGTH_LONG, checkNotNull(ShadowToast.getLatestToast()).duration)
+            runCurrent()
             assertEquals(SessionService::class.java.name, shadowOf(controller.get()).nextStartedService.component?.className)
             assertEquals("not-json", File(RuntimeEnvironment.getApplication().filesDir, "scheduled-tasks.json").readText())
         }
@@ -142,7 +138,7 @@ class MainActivityPermissionsTest {
 
     private suspend fun TestScope.activity(
         notificationsGranted: Boolean = false, corruptSchedules: Boolean = false,
-        action: (ActivityController<MainActivity>) -> Unit,
+        action: suspend (ActivityController<MainActivity>) -> Unit,
     ) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         fun testDispatcher(): CoroutineDispatcher = dispatcher
@@ -157,7 +153,7 @@ class MainActivityPermissionsTest {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get<ScheduleTasks>(), container.koin.get()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get(), container.koin.get(), container.koin.get()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

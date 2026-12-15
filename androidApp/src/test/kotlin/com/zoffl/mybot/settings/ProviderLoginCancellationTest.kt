@@ -1,30 +1,30 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.settings.encodeProviderCommand
-import kotlinx.coroutines.flow.receiveAsFlow
-import com.zoffl.mybot.fixtures.decodeProviderFrames
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
-import io.mockk.*
-import kotlinx.coroutines.cancelAndJoin
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
 import java.io.Closeable
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -32,8 +32,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderLoginCancellationTest {
@@ -119,36 +117,37 @@ class ProviderLoginCancellationTest {
 
     private class Transport(dispatcher: CoroutineDispatcher) : Closeable {
         private val deviceControl = testDeviceControl(dispatcher)
-        private val events = Channel<JsonObject>(Channel.UNLIMITED)
+        private val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
-        val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
-                Result.Success(ProviderContext())
-            } },
+        private val worker = HostSessionKey(1L)
+        private val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns events.receiveAsFlow()
+            every { send(worker, any()) } answers {
+                check(commands.trySend(secondArg()).isSuccess)
+                Result.Success(Unit)
+            }
+            every { closeSession(worker) } answers {
+                events.close()
+                Unit
+            }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+        }
+        val client = ProviderTestClient(
+            context = { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
-            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                val worker = AgentSessionId("provider")
-                every { events(worker) } returns events.receiveAsFlow().decodeProviderFrames()
-                every { send(worker, any()) } answers {
-                    check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
-                    Result.Success(Unit)
-                }
-                every { close(worker) } answers {
-                    events.close()
-                    Unit
-                }
-                coEvery { awaitClosed(worker) } returns Result.Success(Unit)
-                Result.Success(worker)
-            } })
+            host = ProviderHostGateway(agentHost, dispatcher),
+        )
 
         fun respond(command: JsonObject) {
             val response = buildJsonObject {
                 put("type", "response")
                 put("id", command.getValue("id"))
                 put("success", true)
-                put("data", appJson.encodeToJsonElement(ProviderCatalog()))
+                put("data", ProviderCatalog().toWireJson())
             }
-            check(events.trySend(response).isSuccess)
+            check(events.trySend(Result.Success(response)).isSuccess)
         }
 
         override fun close() {

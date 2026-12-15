@@ -1,12 +1,10 @@
 package com.zoffl.mybot.ui.settings
 
-import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
@@ -28,7 +26,7 @@ fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
 }
 
 class ProviderScenario {
-    val auth = MutableStateFlow(ProviderAuthState())
+    val auth = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
     val state = MutableStateFlow<ProviderState>(Readiness.Loading)
     var loadAction: suspend () -> Result<ProviderCatalog, String> = { Result.Success(ProviderCatalog()) }
     var queryAction: suspend (ProviderQuery) -> Result<ProviderCatalog, String> = { query ->
@@ -55,40 +53,39 @@ class ProviderScenario {
         }
     }
     val queries = mutableListOf<ProviderQuery>()
-    val responses = mutableListOf<Pair<String, String>>()
+    val responses = mutableListOf<String>()
 
     val authentication = mockk<ProviderAuthentication> {
         every { this@mockk.state } returns auth
         coEvery { signIn(any(), any(), any(), any()) } coAnswers {
             val provider = firstArg<String>()
             val method = secondArg<String>()
+            if (auth.value is ProviderAuthState.Idle) auth.value = ProviderAuthState.Active()
             try {
                 loginAction(provider, method).map { this@ProviderScenario.state.value = providerFixtureState(it) }
             } finally {
-                auth.value = ProviderAuthState()
+                auth.value = ProviderAuthState.Idle
             }
         }
         coEvery { previewPrompt(any(), any()) } returns Result.Success(null)
-        every { respond(any(), any()) } answers {
-            val promptId = firstArg<String>()
-            val answer = secondArg<String>()
-            val current = auth.value
-            if (current.prompt?.id == promptId && current.submission == null) {
-                responses.add(promptId to answer)
-                auth.value = current.copy(submission = "submitted")
+        every { respond(any()) } answers {
+            val answer = firstArg<String>()
+            val current = auth.value as? ProviderAuthState.Active
+            if (current != null && current.prompt != null && !current.submitting) {
+                responses.add(answer)
+                auth.value = current.copy(submitting = true)
             }
             Result.Success(Unit)
         }
-        every { choose(any(), any()) } answers {
-            val promptId = firstArg<String>()
-            val optionId = secondArg<String>()
-            val current = auth.value
-            val prompt = current.prompt
-            if (prompt != null && prompt.id == promptId && prompt.type == "select" &&
-                prompt.options.any { it.id == optionId } && current.submission == null
+        every { choose(any()) } answers {
+            val optionId = firstArg<String>()
+            val current = auth.value as? ProviderAuthState.Active
+            val prompt = current?.prompt
+            if (current != null && prompt != null && prompt.type == "select" &&
+                prompt.options.any { it.id == optionId } && !current.submitting
             ) {
-                responses.add(promptId to optionId)
-                auth.value = current.copy(submission = "submitted")
+                responses.add(optionId)
+                auth.value = current.copy(submitting = true)
             }
             Result.Success(Unit)
         }

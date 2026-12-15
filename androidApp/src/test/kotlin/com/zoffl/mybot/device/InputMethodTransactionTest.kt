@@ -1,25 +1,30 @@
 package com.zoffl.mybot.device
 
-import org.junit.After
-import io.mockk.unmockkStatic
-import io.mockk.every
-import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
 import android.content.ComponentName
 import android.content.pm.ProviderInfo
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.media.ImageReader
+import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenDisplayGeometry
+import com.zoffl.mybot.gateway.device.HiddenInputAction
+import com.zoffl.mybot.gateway.device.HiddenInputController
+import com.zoffl.mybot.gateway.device.HiddenInputProviderGateway
+import com.zoffl.mybot.gateway.device.HiddenOwnerDisplay
+import com.zoffl.mybot.gateway.device.HiddenShell
+import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import java.util.concurrent.Executors
-import org.json.JSONObject
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.mockk
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -30,11 +35,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowProcess
-import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.HiddenDisplayController
-import com.zoffl.mybot.gateway.device.HiddenInputController
-import com.zoffl.mybot.gateway.device.HiddenTarget
-import com.zoffl.mybot.gateway.device.HiddenTasks
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34], application = InputMethodTransactionTest.NativeApplication::class)
@@ -58,7 +58,7 @@ class InputMethodTransactionTest {
 
     @Test
     fun textEntryRestoresTheKeyboardAndClearsItsRecoveryRecord() = withInput { input ->
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -68,7 +68,7 @@ class InputMethodTransactionTest {
     @Test
     fun rejectedTextStillRestoresTheKeyboardAndReturnsTheActionFailure() = withInput { input ->
         app.editError = "action_failed"
-        assertEquals("action_failed", input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure().code)
+        assertEquals("action_failed", input.perform("owner", null, false, null, typeAction()).assertFailure().code)
         assertTrue(app.entered.isEmpty())
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -78,7 +78,7 @@ class InputMethodTransactionTest {
     @Test
     fun aFailedKeyboardSwitchRemovesTheTemporaryKeyboardAndClearsRecovery() = withInput { input ->
         app.switchError = true
-        assertEquals("keyboard_switch_failed", input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure().code)
+        assertEquals("keyboard_switch_failed", input.perform("owner", null, false, null, typeAction()).assertFailure().code)
         assertTrue(app.entered.isEmpty())
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -88,7 +88,7 @@ class InputMethodTransactionTest {
     @Test
     fun anExternalKeyboardChoiceIsNotOverwrittenWhenTextEntryFinishes() = withInput { input ->
         app.keyboardChosenDuringEdit = "user/.Keyboard"
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("user/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard", "user/.Keyboard"), app.enabled)
@@ -98,7 +98,7 @@ class InputMethodTransactionTest {
     @Test
     fun anAlreadyEnabledBotKeyboardRemainsEnabledAfterTheOperation() = withInput { input ->
         app.enabled.add("com.example/com.zoffl.mybot.service.device.AdbInputMethod")
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard", "com.example/com.zoffl.mybot.service.device.AdbInputMethod"), app.enabled)
         assertNull(app.recovery)
@@ -125,7 +125,7 @@ class InputMethodTransactionTest {
         app.current = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
         app.enabled.add(app.current)
         app.deviceKeyboard = "original/.Keyboard"
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("original/.Keyboard", app.current)
         assertTrue(app.enabled.contains("com.example/com.zoffl.mybot.service.device.AdbInputMethod"))
@@ -140,7 +140,7 @@ class InputMethodTransactionTest {
         app.enabled.add(selected)
         for (missing in listOf("", "null")) {
             app.deviceKeyboard = missing
-            input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+            input.perform("owner", null, false, null, typeAction()).assertSuccess()
             assertEquals(selected, app.current)
             assertTrue(app.enabled.contains(selected))
             assertNull(app.recovery)
@@ -148,8 +148,8 @@ class InputMethodTransactionTest {
     }
 
     @Test
-    fun typingOnAVirtualDisplayRestoresTheGlobalKeyboard() = withTarget { input, target ->
-        input.perform(target, target.displayId, "type", arguments(), JSONObject()).assertSuccess()
+    fun typingOnAVirtualDisplayRestoresTheGlobalKeyboard() = withInput(virtualDisplayId = 7) { input ->
+        input.perform("owner", null, true, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -158,7 +158,7 @@ class InputMethodTransactionTest {
 
     @Test
     @Config(sdk = [35])
-    fun virtualEditingLeavesPendingGlobalKeyboardRecoveryAvailable() = withTarget { input, target ->
+    fun virtualEditingLeavesPendingGlobalKeyboardRecoveryAvailable() = withInput(virtualDisplayId = 7) { input ->
         val selected = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
         app.current = selected
         app.enabled.add(selected)
@@ -167,9 +167,8 @@ class InputMethodTransactionTest {
             putString("enabled", "original/.Keyboard")
         }
 
-        val displayId = target.displayId
-        input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
-        input.perform(target, displayId, "editor-action", arguments().apply { remove("value") }, JSONObject()).assertSuccess()
+        input.perform("owner", null, true, null, typeAction()).assertSuccess()
+        input.perform("owner", null, true, null, editorAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals(1, app.editorActions)
         assertEquals(selected, app.current)
@@ -182,12 +181,11 @@ class InputMethodTransactionTest {
 
     @Test
     @Config(sdk = [35])
-    fun virtualEditingSucceedsWhenKeyboardRecoveryCannotBeSavedOrCleared() = withTarget { input, target ->
-        val displayId = target.displayId
+    fun virtualEditingSucceedsWhenKeyboardRecoveryCannotBeSavedOrCleared() = withInput(virtualDisplayId = 7) { input ->
         for (failingOperation in listOf("prepare", "clear")) {
             app.failingRecoveryOperation = failingOperation
-            input.perform(target, displayId, "type", arguments(), JSONObject()).assertSuccess()
-            input.perform(target, displayId, "editor-action", arguments().apply { remove("value") }, JSONObject()).assertSuccess()
+            input.perform("owner", null, true, null, typeAction()).assertSuccess()
+            input.perform("owner", null, true, null, editorAction()).assertSuccess()
         }
         assertEquals(listOf("A message", "A message"), app.entered)
         assertEquals(2, app.editorActions)
@@ -198,7 +196,7 @@ class InputMethodTransactionTest {
     @Test
     fun failedRestorationCanBeRecoveredByTheNextInputRecovery() = withInput { input ->
         app.restoreError = true
-        assertEquals("keyboard_restore_failed", input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure().code)
+        assertEquals("keyboard_restore_failed", input.perform("owner", null, false, null, typeAction()).assertFailure().code)
         app.restoreError = false
         input.recoverInput().assertSuccess()
         assertEquals("original/.Keyboard", app.current)
@@ -210,7 +208,7 @@ class InputMethodTransactionTest {
     fun anActionFailureStillAllowsLaterRecoveryAfterRestorationAlsoFails() = withInput { input ->
         app.editError = "action_failed"
         app.restoreError = true
-        assertEquals("action_failed", input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure().code)
+        assertEquals("action_failed", input.perform("owner", null, false, null, typeAction()).assertFailure().code)
         app.restoreError = false
         input.recoverInput().assertSuccess()
         assertEquals("original/.Keyboard", app.current)
@@ -225,22 +223,22 @@ class InputMethodTransactionTest {
             val command = listOf("settings", "get", "secure", setting)
             val failure = DeviceError("adb_failed", "Settings access denied")
             app.commandFailures[command] = failure
-            assertEquals(failure, input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure())
+            assertEquals(failure, input.perform("owner", null, false, null, typeAction()).assertFailure())
             assertEquals("original/.Keyboard", app.current)
             assertEquals(setOf("original/.Keyboard"), app.enabled)
             assertTrue(app.entered.isEmpty())
             assertNull(app.recovery)
             app.commandFailures.remove(command)
         }
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertNull(app.recovery)
     }
 
     @Test
     fun anExpiredInputDeadlineRestoresTheKeyboardWithoutEditing() = withInput { input ->
-        val request = arguments().put("inputDeadline", SystemClock.uptimeMillis())
-        assertEquals("cancelled", input.perform(null, 0, "type", request, JSONObject()).assertFailure().code)
+        val action = HiddenInputAction.TypeText("owner", "lease", SystemClock.uptimeMillis(), "A message")
+        assertEquals("cancelled", input.perform("owner", null, false, null, action).assertFailure().code)
         assertTrue(app.entered.isEmpty())
         assertEquals("original/.Keyboard", app.current)
         assertEquals(setOf("original/.Keyboard"), app.enabled)
@@ -257,40 +255,41 @@ class InputMethodTransactionTest {
         val command = listOf("settings", "get", "secure", "default_device_input_method")
         val failure = DeviceError("adb_failed", "Device keyboard access denied")
         app.commandFailures[command] = failure
-        assertEquals(failure, input.perform(null, 0, "type", arguments(), JSONObject()).assertFailure())
+        assertEquals(failure, input.perform("owner", null, false, null, typeAction()).assertFailure())
         assertEquals(keyboard, app.current)
         assertTrue(app.enabled.contains(keyboard))
         assertTrue(app.entered.isEmpty())
         assertNull(app.recovery)
         app.commandFailures.remove(command)
-        input.perform(null, 0, "type", arguments(), JSONObject()).assertSuccess()
+        input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals("original/.Keyboard", app.current)
         assertEquals(listOf("A message"), app.entered)
         assertNull(app.recovery)
     }
 
-    private fun withTarget(block: (HiddenInputController, HiddenTarget) -> Unit) = withInput { input ->
-        val reader = ImageReader.newInstance(640, 480, PixelFormat.RGBA_8888, 2)
-        val display = app.getSystemService(DisplayManager::class.java).createVirtualDisplay(
-            "Input transaction", 640, 480, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
-        HiddenTarget(display, reader).use { target ->
-            target.recordTask(7, selected = true)
-            app.editorDisplay = target.displayId
-            block(input, target)
+    private fun typeAction() = HiddenInputAction.TypeText("owner", "lease", SystemClock.uptimeMillis() + 10000, "A message")
+    private fun editorAction() = HiddenInputAction.EditorAction("owner", "lease", SystemClock.uptimeMillis() + 10000)
+
+    private fun withInput(virtualDisplayId: Int? = null, block: suspend (HiddenInputController) -> Unit) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val displayId = virtualDisplayId ?: 0
+        app.editorDisplay = displayId
+        val tasks = HiddenTasks.create(dispatcher).assertSuccess()
+        val displays = mockk<HiddenDisplayController> {
+            coEvery { resolveDisplayForInput(any(), any(), any(), any(), any()) } returns
+                Result.Success(HiddenOwnerDisplay(displayId, virtualDisplayId != null, HiddenDisplayGeometry(displayId, 0, 640, 480)))
+            coEvery { guardOwner(any()) } returns Result.Success(Unit)
         }
-    }
-
-    private fun arguments() = JSONObject().put("inputOwner", "owner").put("inputLease", "lease")
-        .put("inputDeadline", SystemClock.uptimeMillis() + 10000).put("value", "A message")
-
-    private fun withInput(block: (HiddenInputController) -> Unit) {
-        val tasks = HiddenTasks.create().assertSuccess()
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        try {
-            HiddenDisplayController(app, tasks, Handler(Looper.getMainLooper()), executor, "com.example/.AdbInputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { displays ->
-                block(HiddenInputController(app, tasks, displays, "com.example", mockk<(Array<out String>) -> Result<String, DeviceError>> { every { this@mockk.invoke(any<Array<out String>>()) } answers { app.command(firstArg()) } }))
-            }
-        } finally { executor.shutdownNow() }
+        val shell = mockk<HiddenShell> {
+            coEvery { command(*anyVararg()) } answers { app.command(firstArg()) }
+        }
+        val provider = HiddenInputProviderGateway(dispatcher)
+        block(HiddenInputController(
+            app, tasks, displays, shell, provider,
+            "com.example/com.zoffl.mybot.service.device.AdbInputMethod",
+            Uri.parse("content://com.example.adb-input"),
+            dispatcher,
+        ))
     }
 
     class NativeApplication : Application() {
@@ -396,8 +395,4 @@ class InputMethodTransactionTest {
             }
         }
     }
-
-
-
-
 }

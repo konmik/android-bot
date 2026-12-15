@@ -1,79 +1,18 @@
 package com.zoffl.mybot.stateful.chat
+
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.ChatToolCallDetails
+import com.zoffl.mybot.gateway.runtime.CompletedAssistantMessage
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.gateway.runtime.ScreenshotSize
+import com.zoffl.mybot.gateway.runtime.ThinkingLevel
+import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.gateway.settings.ModelRef
-import kotlinx.serialization.Serializable
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Finishing, Failed }
-
-enum class ChatControl { Stop, Clear }
-
-enum class ThinkingLevel { Off, Minimal, Low, Medium, High, Xhigh, Max }
-
-enum class CompactionReason { Manual, Threshold, Overflow }
-
-sealed interface PiActivity {
-    data object Idle : PiActivity
-    data object Working : PiActivity
-    data class Waiting(val pollAt: Long) : PiActivity
-    data class RunningTool(val name: String) : PiActivity
-    data class Compacting(val reason: CompactionReason) : PiActivity
-    data class Retrying(
-        val attempt: Int,
-        val maxAttempts: Int?,
-        val delayMs: Long,
-        val reason: CompactionReason? = null,
-    ) : PiActivity
-}
-
-enum class ChatRole { User, Assistant, Tool }
-
-data class ChatPrompt(val text: String, val images: List<ChatImage>)
-
-sealed interface ChatToolCallDetails {
-    data class Command(val target: String) : ChatToolCallDetails
-    data object PhoneApps : ChatToolCallDetails
-    data class Phone(val actions: List<PhoneToolAction>, val includesScreenshot: Boolean) : ChatToolCallDetails
-}
-
-data class PhoneTapLocation(val x: Float, val y: Float, val xLabel: String, val yLabel: String)
-
-sealed interface PhoneToolAction {
-    data class Tap(val location: PhoneTapLocation? = null) : PhoneToolAction
-    data object LongPress : PhoneToolAction
-    data object Swipe : PhoneToolAction
-    data object Type : PhoneToolAction
-    data object EditorAction : PhoneToolAction
-    data class Press(val key: String) : PhoneToolAction
-    data object OpenApp : PhoneToolAction
-    data object Wait : PhoneToolAction
-    data class Other(val command: String?) : PhoneToolAction
-}
-
-data class ScreenshotSize(val width: Float, val height: Float)
-
-sealed interface ChatContent {
-    data class Image(val image: ChatImage) : ChatContent
-    data class Text(val text: String) : ChatContent
-    data class ToolCall(
-        val id: String,
-        val name: String = "",
-        val arguments: String = "",
-        val details: ChatToolCallDetails? = null,
-    ) : ChatContent
-}
-
-data class ChatMessage(
-    val role: ChatRole,
-    val content: List<ChatContent>,
-    val toolCallId: String? = null,
-    val id: String? = null,
-    val toolName: String? = null,
-    val isError: Boolean = false,
-    val screenshotSize: ScreenshotSize? = null,
-)
-
-val ChatMessage.text: String
-    get() = content.filterIsInstance<ChatContent.Text>().joinToString("\n") { it.text }
 
 enum class ChatToolStatus { Running, Complete, Failed }
 
@@ -96,16 +35,10 @@ sealed interface ChatRow {
 
 data class ChatItem(val key: String, val row: ChatRow)
 
-@Serializable
-data class CompletedAssistantMessage(val durableId: String, val messageId: String)
-
-data class ChatState(
+data class ChatConversationData(
     val model: ModelRef? = null,
-    val phase: ChatPhase = ChatPhase.Starting,
-    val agentBusy: Boolean = false,
-    val pendingControl: ChatControl? = null,
+    val modelName: String? = null,
     val messages: List<ChatMessage> = emptyList(),
-    val error: String? = null,
     val activity: PiActivity = PiActivity.Idle,
     val activityMessage: String? = null,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
@@ -116,10 +49,40 @@ data class ChatState(
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
     val historyError: String? = null,
-    val rejectedPrompt: ChatPrompt? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
-    val modelName: String? = null,
+    val agentBusy: Boolean = false,
+    val error: String? = null,
 )
+
+sealed interface ChatState {
+    val data: ChatConversationData
+    data class NotStarted(override val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Starting(override val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Ready(override val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Responding(override val data: ChatConversationData = ChatConversationData(), val stopping: Boolean = false) : ChatState
+    data class Clearing(override val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Finishing(override val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Failed(override val data: ChatConversationData = ChatConversationData(), val message: String) : ChatState
+}
+
+fun ChatState.withData(next: ChatConversationData): ChatState = when (this) {
+    is ChatState.NotStarted -> copy(data = next)
+    is ChatState.Starting -> copy(data = next)
+    is ChatState.Ready -> copy(data = next)
+    is ChatState.Responding -> copy(data = next)
+    is ChatState.Clearing -> copy(data = next)
+    is ChatState.Finishing -> copy(data = next)
+    is ChatState.Failed -> copy(data = next)
+}
+
+fun chatPhaseOf(state: ChatState): ChatPhase = when (state) {
+    is ChatState.NotStarted -> ChatPhase.NotStarted
+    is ChatState.Starting -> ChatPhase.Starting
+    is ChatState.Ready -> ChatPhase.Ready
+    is ChatState.Responding, is ChatState.Clearing -> ChatPhase.Responding
+    is ChatState.Finishing -> ChatPhase.Finishing
+    is ChatState.Failed -> ChatPhase.Failed
+}
 
 fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {
     val messages = this@toChatItems
@@ -133,7 +96,7 @@ fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {
             id = id,
             name = call?.name?.takeIf { it.isNotBlank() } ?: result?.toolName.orEmpty(),
             arguments = call?.arguments.orEmpty(),
-            output = result?.text,
+            output = result?.let(::chatMessageText),
             images = result?.content?.filterIsInstance<ChatContent.Image>()?.map { it.image }.orEmpty(),
             status = when {
                 result == null -> ChatToolStatus.Running

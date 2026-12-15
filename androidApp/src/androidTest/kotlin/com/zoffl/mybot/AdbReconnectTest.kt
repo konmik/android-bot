@@ -7,9 +7,12 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -45,7 +48,7 @@ class AdbReconnectTest {
         val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
         if (Build.VERSION.SDK_INT >= 37)
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
-        testAdbSetup().start(helperCoverage.context)
+        testAdbSetup().start()
         helperCoverage.disconnect().assertSuccess()
         val manager = app.getSystemService(NsdManager::class.java)
         val registered = CompletableDeferred<NsdServiceInfo>()
@@ -70,13 +73,13 @@ class AdbReconnectTest {
         try {
             val service = withTimeout(10_000) { registered.await() }
             withTimeout(10_000) {
-                AdbDiscovery.endpoints(app, endpoint.serviceType).first { endpoints ->
+                AdbDiscovery(app, Dispatchers.IO, MainDispatcher()).endpoints(endpoint.serviceType).first { endpoints ->
                     endpoints.assertSuccess().any { it.identity == service.serviceName && it.port == port }
                 }
             }
             helperCoverage.connect(port, instrumentation.uiAutomation).assertSuccess()
             val originalConnection = testAdbConnection().state.value
-            assertTrue(originalConnection.connected)
+            assertTrue(originalConnection is AdbConnectionState.Connected)
             val original = helperPids().single()
             val command = shell("cat /proc/$original/cmdline").split('\u0000')
             assertTrue(command.toString(), command.contains(helper))
@@ -84,7 +87,7 @@ class AdbReconnectTest {
             shell("kill $original")
             withTimeout(30_000) {
                 testAdbConnection().state.first {
-                    it.connected && it.generation > originalConnection.generation
+                    it is AdbConnectionState.Connected && it.generation > originalConnection.generation
                 }
             }
             helperCoverage.attachAfterReconnect()

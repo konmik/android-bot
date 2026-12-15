@@ -24,9 +24,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
@@ -41,8 +42,9 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
-import com.zoffl.mybot.stateful.settings.CredentialStatus
+import com.zoffl.mybot.ui.settings.providereditor.ProviderKeyPrompt
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen
+import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialUiState
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
@@ -60,7 +62,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun pairingActionsStayAboveNavigationControls() {
-        val source = MutableStateFlow(AdbSetupUiState())
+        val source = MutableStateFlow<AdbSetupUiState>(AdbSetupUiState.Disconnected("", AdbSetupStatusKind.Info, true, null))
         val model = mockk<AdbSetupViewModel>(relaxed = true) { every { state } returns source }
         open { AdbSetupScreen({}, model) }
         assertNavigationSpacing("Start pairing")
@@ -68,7 +70,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun authenticationActionsStayAboveNavigationControlsAndKeyboard() {
-        val source = MutableStateFlow(ProviderAuthUiState(providerName = "Test provider"))
+        val source = MutableStateFlow<ProviderAuthUiState>(ProviderAuthUiState.Active(providerName = "Test provider"))
         val model = mockk<ProviderAuthViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderAuthScreen(ProviderRoute.Authentication("test", "oauth"), {}, {}, model) }
         assertNavigationSpacing("Continue", keyboard = true)
@@ -76,7 +78,9 @@ class BottomActionSpacingTest {
 
     @Test
     fun providerEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
-        val source = MutableStateFlow(ProviderEditorUiState(loading = false))
+        val source = MutableStateFlow<ProviderEditorUiState>(ProviderEditorUiState.Ready("draft",
+            ModelProvider("test", "Test", false, emptyList(), null),
+            firstProvider = false, currentDefault = false, draftConnected = false, keyPrompt = ProviderKeyPrompt.Idle))
         val model = mockk<ProviderEditorViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderEditorScreen(ProviderRoute.Editor("test"), {}, {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)
@@ -84,7 +88,8 @@ class BottomActionSpacingTest {
 
     @Test
     fun searchEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
-        val source = MutableStateFlow(SearchEngineUiState(loading = false))
+        val source = MutableStateFlow<SearchEngineUiState>(SearchEngineUiState.Loaded(
+            SearchEngine("test", "Test", true, false), emptySet(), null, "", false, "test", false, ""))
         val model = mockk<SearchEngineViewModel>(relaxed = true) { every { state } returns source }
         open { SearchEngineScreen(SettingsDestination.SearchEditor("test", false), {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)
@@ -92,7 +97,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun screenCredentialActionsKeepTheStandardGapAboveNavigationControls() {
-        val source = MutableStateFlow<CredentialStatus>(Readiness.NotSetUp)
+        val source = MutableStateFlow<ScreenCredentialUiState>(ScreenCredentialUiState.NotSetUp)
         val model = mockk<ScreenCredentialViewModel>(relaxed = true) { every { state } returns source }
         open { ScreenCredentialScreen(model) }
         compose.onNodeWithText("there is no PIN or password").performClick()
@@ -101,7 +106,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun backupActionsKeepTheStandardGapAboveNavigationControls() {
-        val source = MutableStateFlow(BackupConnectionUiState(connection = BackupConnection(), loading = false))
+        val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(connection = BackupConnection()))
         val model = mockk<BackupConnectionViewModel>(relaxed = true) { every { state } returns source }
         open(520.dp) { BackupConnectionScreen({}, model) }
         assertScrollableActionGap("Save backup", expected = 16f)

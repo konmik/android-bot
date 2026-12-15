@@ -9,32 +9,66 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
-import androidx.core.content.edit
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
-import com.zoffl.mybot.stateful.permissions.LOCAL_NETWORK_PERMISSION
-import com.zoffl.mybot.stateful.permissions.PermissionRequest
-import com.zoffl.mybot.stateful.permissions.permissionName
+import android.provider.Settings
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.commitChanges
+import com.zoffl.mybot.util.flatMap
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.withContext
 
-class AndroidPermissions(private val app: Application) {
-    private val preferences = app.getSharedPreferences("permission-requests", Context.MODE_PRIVATE)
+sealed interface PermissionRequest {
+    data class Runtime(val name: String) : PermissionRequest
+    data class Settings(val action: String, val name: String) : PermissionRequest
+}
+
+fun permissionNameOf(request: PermissionRequest): String = when (request) {
+    is PermissionRequest.Runtime -> request.name
+    is PermissionRequest.Settings -> request.name
+}
+
+const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+
+enum class AppPermission(val request: PermissionRequest) {
+    Notifications(PermissionRequest.Runtime(Manifest.permission.POST_NOTIFICATIONS)),
+    Microphone(PermissionRequest.Runtime(Manifest.permission.RECORD_AUDIO)),
+    LocalNetwork(PermissionRequest.Runtime(LOCAL_NETWORK_PERMISSION)),
+    ExactAlarms(PermissionRequest.Settings(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Manifest.permission.SCHEDULE_EXACT_ALARM)),
+    AllFilesAccess(PermissionRequest.Settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Manifest.permission.MANAGE_EXTERNAL_STORAGE)),
+}
+
+data class AppPermissionState(
+    val missing: List<AppPermission> = emptyList(),
+    val requested: Set<AppPermission> = emptySet(),
+    val runtimeGranted: Set<AppPermission> = emptySet(),
+)
+
+class AndroidPermissions(private val app: Application, private val ioDispatcher: CoroutineDispatcher) {
     private val required = AppPermission.entries.filter { it != AppPermission.LocalNetwork || Build.VERSION.SDK_INT >= 37 }
 
-    fun read(): AppPermissionState = AppPermissionState(
-        missing = required.filterNot(::isGranted),
-        requested = required.filter { preferences.getBoolean(it.name, false) }.toSet(),
-        runtimeGranted = required.filter { permission ->
-            val request = permission.request
-            request is PermissionRequest.Runtime && isRuntimeGranted(request.name)
-        }.toSet(),
-    )
+    suspend fun read(): Result<AppPermissionState, String> = withContext(ioDispatcher) {
+        captureResult("Could not check permissions.") {
+            val preferences = app.getSharedPreferences("permission-requests", Context.MODE_PRIVATE)
+            AppPermissionState(
+                missing = required.filterNot(::isGranted),
+                requested = required.filter { preferences.getBoolean(it.name, false) }.toSet(),
+                runtimeGranted = required.filter { permission ->
+                    val request = permission.request
+                    request is PermissionRequest.Runtime && isRuntimeGranted(request.name)
+                }.toSet(),
+            )
+        }
+    }
 
-    fun markRequested(permission: AppPermission) {
-        preferences.edit { putBoolean(permission.name, true) }
+    suspend fun markRequested(permission: AppPermission): Result<Unit, String> = withContext(ioDispatcher) {
+        captureResult("Could not save permission state.") {
+            app.getSharedPreferences("permission-requests", Context.MODE_PRIVATE)
+                .commitChanges("Could not save permission state.") { putBoolean(permission.name, true) }
+        }.flatMap { it }
     }
 
     fun changes(): Flow<Unit> = callbackFlow {
@@ -42,10 +76,18 @@ class AndroidPermissions(private val app: Application) {
         val listener = AppOpsManager.OnOpChangedListener { _, _ ->
             app.mainExecutor.execute { trySend(Unit) }
         }
-        required.mapNotNull { AppOpsManager.permissionToOp(it.request.permissionName) }.forEach { operation ->
-            appOps.startWatchingMode(operation, app.packageName, listener)
+        var registered = false
+        try {
+            required.mapNotNull { AppOpsManager.permissionToOp(permissionNameOf(it.request)) }.forEach { operation ->
+                appOps.startWatchingMode(operation, app.packageName, listener)
+                registered = true
+            }
+        } catch (_: Exception) {
+            if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
+            close()
+            return@callbackFlow
         }
-        awaitClose { appOps.stopWatchingMode(listener) }
+        awaitClose { captureResult({}) { appOps.stopWatchingMode(listener) } }
     }.conflate()
 
     private fun isGranted(permission: AppPermission): Boolean = when (permission) {

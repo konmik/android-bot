@@ -1,82 +1,91 @@
 package com.zoffl.mybot.device
 
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.readBoundedLine
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import java.io.IOException
 import java.io.StringReader
+import kotlin.test.assertFailsWith
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.readBoundedLine
 
 class BoundedLineTest {
     private val overflow = DeviceError("invalid_arguments", "Hidden request is too large.")
 
     @Test
-    fun emptyEndOfInputIsDistinctFromAnEmptyLine() {
+    fun emptyEndOfInputIsDistinctFromAnEmptyLine() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         StringReader("\n").use { reader ->
-            assertEquals("", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertEquals("", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
         StringReader("").use { reader ->
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
     }
 
     @Test
-    fun unterminatedFinalLinesAreReturnedBeforeEndOfInput() {
+    fun unterminatedFinalLinesAreReturnedBeforeEndOfInput() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         StringReader("one\ntwo").use { reader ->
-            assertEquals("one", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertEquals("two", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertEquals("one", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertEquals("two", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
     }
 
     @Test
-    fun carriageReturnsAreRemovedWithoutEndingTheLine() {
+    fun carriageReturnsAreRemovedWithoutEndingTheLine() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         StringReader("\ra\rb\r\nc\rd\r").use { reader ->
-            assertEquals("ab", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertEquals("cd", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertEquals("ab", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertEquals("cd", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
         StringReader("\r\r").use { reader ->
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
     }
 
     @Test
-    fun exactLimitAllowsNewlineOrEndOfInput() {
+    fun exactLimitAllowsNewlineOrEndOfInput() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         for (source in listOf("abc\n", "abc")) {
             StringReader(source).use { reader ->
-                assertEquals("abc", readBoundedLine(reader, 3, overflow).assertSuccess())
-                assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+                assertEquals("abc", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+                assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
             }
         }
     }
 
     @Test
-    fun overflowReturnsTheCallersErrorAndLeavesTheNextLineIntact() {
+    fun overflowReturnsTheCallersErrorAndLeavesTheNextLineIntact() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         StringReader("abcdef\nnext").use { reader ->
-            assertSame(overflow, readBoundedLine(reader, 3, overflow).assertFailure())
-            assertEquals("next", readBoundedLine(reader, 4, overflow).assertSuccess())
+            assertSame(overflow, readBoundedLine(reader, 3, overflow, dispatcher).assertFailure())
+            assertEquals("next", readBoundedLine(reader, 4, overflow, dispatcher).assertSuccess())
         }
     }
 
     @Test
-    fun exactLimitAllowsCarriageReturnBeforeNewline() {
+    fun exactLimitAllowsCarriageReturnBeforeNewline() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         StringReader("abc\r\n").use { reader ->
-            assertEquals("abc", readBoundedLine(reader, 3, overflow).assertSuccess())
-            assertNull(readBoundedLine(reader, 3, overflow).assertSuccess())
+            assertEquals("abc", readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
+            assertNull(readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess())
         }
     }
 
     @Test
-    fun nativeReaderFailuresPropagateToTheCaller() {
+    fun nativeReaderFailuresPropagateToTheCaller() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
         val reader = StringReader("available before closing")
         reader.close()
-        assertThrows(IOException::class.java) { readBoundedLine(reader, 3, overflow).assertSuccess() }
+        assertFailsWith<IOException> { readBoundedLine(reader, 3, overflow, dispatcher).assertSuccess() }
     }
 }

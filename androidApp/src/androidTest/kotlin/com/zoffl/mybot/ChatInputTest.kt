@@ -1,8 +1,12 @@
 package com.zoffl.mybot
 
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockPermissions
+import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.stateful.speech.Dictation
 import kotlinx.coroutines.flow.emptyFlow
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureChat
@@ -34,14 +38,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
-import com.zoffl.mybot.ui.chat.ChatContent
+import com.zoffl.mybot.ui.chat.ChatScreen as UiChatScreen
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.flow.MutableStateFlow
-import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatRole
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertEquals
@@ -55,7 +56,7 @@ class ChatInputTest {
 
     @Test
     fun clearControlIsAvailableInAReadyChat() {
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), {}) }
+        compose.setContent { ChatScreen(ChatState.Ready(), {}) }
         compose.onNodeWithContentDescription("Clear").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("Stop").assertDoesNotExist()
         compose.onNodeWithText("Clear").assertDoesNotExist()
@@ -64,14 +65,17 @@ class ChatInputTest {
 
     @Test
     fun stopPreservesDraftAndClearRemovesHistoryAndDraft() {
-        val controls = mutableListOf<ChatControl>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding,
-            messages = listOf(ChatMessage(ChatRole.User, "Existing message"))))
+        val controls = mutableListOf<String>()
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(
+            messages = listOf(ChatMessage(ChatRole.User, "Existing message")))))
         compose.setContent {
-            ChatScreen(state.value, {}, onControl = { action ->
-                controls.add(action)
-                state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false,
-                    messages = if (action == ChatControl.Clear) emptyList() else state.value.messages)
+            ChatScreen(state.value, {}, onStop = {
+                controls.add("stop")
+                state.value = ChatState.Ready(state.value.data.copy(agentBusy = false))
+                true
+            }, onClear = {
+                controls.add("clear")
+                state.value = ChatState.Ready(state.value.data.copy(agentBusy = false, messages = emptyList()))
                 true
             })
         }
@@ -86,19 +90,19 @@ class ChatInputTest {
         compose.onNodeWithContentDescription("Clear").assertIsEnabled().performClick()
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("Existing message").assertDoesNotExist()
-        compose.runOnIdle { assertEquals(listOf(ChatControl.Stop, ChatControl.Clear), controls) }
+        compose.runOnIdle { assertEquals(listOf("stop", "clear"), controls) }
     }
 
     @Test
     fun steerIsAvailableOnlyWhileBusyAndSubmitsWithoutSending() {
         val steered = mutableListOf<String>()
         val sent = mutableListOf<String>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent {
             ChatScreen(state.value, sent::add, onSteer = { steered.add(it.text); true })
         }
         compose.onNodeWithText("Steer").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, agentBusy = true) }
+        compose.runOnIdle { state.value = ChatState.Responding(state.value.data.copy(agentBusy = true)) }
         val steer = compose.onNodeWithText("Steer")
         steer.assertIsDisplayed().assertIsNotEnabled()
         val editor = compose.onNode(hasSetTextAction())
@@ -109,7 +113,7 @@ class ChatInputTest {
         compose.runOnIdle {
             assertEquals(listOf("Use the public API"), steered)
             assertEquals(emptyList<String>(), sent)
-            state.value = state.value.copy(phase = ChatPhase.Ready, agentBusy = false)
+            state.value = ChatState.Ready(state.value.data.copy(agentBusy = false))
         }
         compose.onNodeWithText("Steer").assertDoesNotExist()
     }
@@ -125,13 +129,12 @@ class ChatInputTest {
                     chat = Result.Failure("The chat context is unavailable."),
                     dictation = Dictation(mockk<SpeechGateway> {
                         every { events } returns emptyFlow()
-                        every { isAvailable() } returns Result.Success(false)
-                        every { hasMicrophonePermission() } returns false
-                        every { cancel() } returns Result.Success(Unit)
-                    }),
+                        coEvery { isAvailable() } returns Result.Success(false)
+                        coEvery { cancel() } returns Result.Success(Unit)
+                    }, mockPermissions(), MainDispatcher()),
                     importAttachment = { Result.Failure("Images are unavailable.") })
             }
-            ChatContent(onBack = { returns++ }, chatModel = model)
+            UiChatScreen(onBack = { returns++ }, model = model)
         }
         compose.onNodeWithText("The chat context is unavailable.").assertIsDisplayed()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(0)
@@ -142,7 +145,7 @@ class ChatInputTest {
     @Test
     fun keyboardSendSubmitsPromptAndClearsComposer() {
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState.Ready(), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         editor.performTextInput("Hello")
         editor.performImeAction()
@@ -156,7 +159,7 @@ class ChatInputTest {
     @Test
     fun enterAndKeypadEnterEachSendOnce() {
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState.Ready(), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         for (key in listOf(Key.Enter, Key.NumPadEnter)) {
             editor.performTextInput("Hello")
@@ -170,7 +173,7 @@ class ChatInputTest {
     @Test
     fun shiftEnterInsertsNewlineBeforeEnterSends() {
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState.Ready(), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         editor.performTextInput("First")
         editor.performKeyInput {
@@ -190,7 +193,7 @@ class ChatInputTest {
     @Test
     fun sendIconIsBelowEditorAndPreservesSubmittedText() {
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState.Ready(), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         val send = compose.onNodeWithContentDescription("Send")
         send.assertIsNotEnabled()
@@ -230,11 +233,11 @@ class ChatInputTest {
 
     private fun assertComposerStaysFocusedWhileResponding(send: (SemanticsNodeInteraction) -> Unit) {
         val sent = mutableListOf<String>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent {
             ChatScreen(state.value, onSend = { prompt ->
                 sent.add(prompt)
-                state.value = state.value.copy(phase = ChatPhase.Responding)
+                state.value = ChatState.Responding(state.value.data)
             })
         }
         val editor = compose.onNode(hasSetTextAction())
@@ -250,7 +253,7 @@ class ChatInputTest {
         compose.runOnIdle { assertEquals(listOf("Hello"), sent) }
         editor.assertIsFocused()
         editor.assertTextEquals("Next draft")
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data) }
         editor.assertIsFocused()
         editor.assertTextEquals("Next draft")
         send(editor)
@@ -262,7 +265,7 @@ class ChatInputTest {
     @Test
     fun loadingSessionCanQueueADraftAndKeepsTheComposerFocused() {
         val sent = mutableListOf<String>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Starting))
+        val state = mutableStateOf<ChatState>(ChatState.Starting())
         compose.setContent { ChatScreen(state.value, sent::add) }
         compose.onNodeWithText("Message").performClick()
         val editor = compose.onNode(hasSetTextAction())
@@ -276,7 +279,7 @@ class ChatInputTest {
         editor.assertIsFocused()
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         editor.performTextInput("Next draft")
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data) }
         editor.assertIsFocused()
         editor.assertTextEquals("Next draft")
         send.assertIsEnabled()
@@ -289,16 +292,16 @@ class ChatInputTest {
     @Test
     fun unavailableSessionKeepsDraftAndDisablesSubmission() {
         val sent = mutableListOf<String>()
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         val sessionSuspended = mutableStateOf(false)
         compose.setContent { ChatScreen(state.value, sent::add, sessionSuspended = sessionSuspended.value) }
         val editor = compose.onNode(hasSetTextAction())
         val send = compose.onNodeWithContentDescription("Send")
         editor.performTextInput("Keep this draft")
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Failed) }
+        compose.runOnIdle { state.value = ChatState.Failed(message = "") }
         compose.onNodeWithText("Keep this draft").assertIsNotEnabled()
         send.assertIsNotEnabled()
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready); sessionSuspended.value = true }
+        compose.runOnIdle { state.value = ChatState.Ready(); sessionSuspended.value = true }
         compose.onNodeWithText("Keep this draft").assertIsEnabled()
         send.assertIsNotEnabled()
         compose.runOnIdle { sessionSuspended.value = false }

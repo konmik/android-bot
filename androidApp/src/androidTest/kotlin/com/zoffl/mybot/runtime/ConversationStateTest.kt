@@ -111,9 +111,9 @@ class ConversationStateTest {
             assertTrue(stdout, "PASS shutdown waits" in stdout)
             println(stdout.trim())
         } finally {
-            device.unregister(owner).join()
-            val directory = File(storage.sessions, session)
-            assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+            device.unregister(owner)
+            val directory = File(storage.sessionsDirectory(), session)
+            assertEquals(storage.sessionsDirectory().canonicalFile, directory.canonicalFile.parentFile)
             if (directory.exists()) assertTrue(directory.deleteRecursively())
         }
     }

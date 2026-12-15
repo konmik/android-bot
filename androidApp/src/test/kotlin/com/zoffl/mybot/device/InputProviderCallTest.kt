@@ -21,7 +21,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowProcess
-import com.zoffl.mybot.gateway.device.callInputProvider
+import com.zoffl.mybot.gateway.device.HiddenInputProviderGateway
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = InputProviderCallTest.NativeApplication::class)
@@ -43,11 +45,12 @@ class InputProviderCallTest {
     fun useTheShellIdentity() { ShadowProcess.setUid(2000) }
 
     @Test
-    fun successfulCallsForwardTheShellIdentityAndArgumentsAndReleaseTheirLease() {
+    fun successfulCallsForwardTheShellIdentityAndArgumentsAndReleaseTheirLease() = runTest {
+        val gateway = HiddenInputProviderGateway(StandardTestDispatcher(testScheduler))
         val extras = Bundle().apply { putString("text", "A message") }
         val response = Bundle().apply { putLong("generation", 19) }
         app.reply = Reply(value = response)
-        assertSame(response, callInputProvider(uri, "input", "target", extras).assertSuccess())
+        assertSame(response, gateway.call(uri, "input", "target", extras).assertSuccess())
         assertEquals(listOf("acquire", "call", "release"), app.events.map { it.name })
         val acquire = app.events[0].arguments
         val call = app.events[1].arguments
@@ -63,14 +66,15 @@ class InputProviderCallTest {
     }
 
     @Test
-    fun nullResponsesAndProviderFailuresStillReleaseTheirLease() {
+    fun nullResponsesAndProviderFailuresStillReleaseTheirLease() = runTest {
+        val gateway = HiddenInputProviderGateway(StandardTestDispatcher(testScheduler))
         app.reply = Reply(value = null)
-        assertNull(callInputProvider(uri, "generation", null, Bundle()).assertSuccess())
+        assertNull(gateway.call(uri, "generation", null, Bundle()).assertSuccess())
         assertEquals(listOf("acquire", "call", "release"), app.events.map { it.name })
         for ((message, code) in listOf("input_timeout" to "input_timeout", "Keyboard is unavailable" to "adb_failed")) {
             app.events.clear()
             app.reply = Reply(value = Bundle().apply { putString("error", message) })
-            val failure = callInputProvider(uri, "input", null, Bundle()).assertFailure()
+            val failure = gateway.call(uri, "input", null, Bundle()).assertFailure()
             assertEquals(code, failure.code)
             assertEquals(message, failure.message)
             assertEquals(listOf("acquire", "call", "release"), app.events.map { it.name })
@@ -78,23 +82,29 @@ class InputProviderCallTest {
     }
 
     @Test
-    fun anUnavailableProviderDoesNotCreateALeaseToRelease() {
+    fun anUnavailableProviderDoesNotCreateALeaseToRelease() = runTest {
+        val gateway = HiddenInputProviderGateway(StandardTestDispatcher(testScheduler))
         app.reply = Reply(available = false)
-        assertEquals("adb_failed", callInputProvider(uri, "input", null, Bundle()).assertFailure().code)
+        assertEquals("adb_failed", gateway.call(uri, "input", null, Bundle()).assertFailure().code)
         assertEquals(listOf("acquire"), app.events.map { it.name })
     }
 
     @Test
-    fun nativeFailuresAreReportedAndAcquiredLeasesAreAlwaysReleased() {
-        for (phase in listOf("acquire", "call", "release")) {
+    fun nativeFailuresAreReportedAndAcquiredLeasesAreAlwaysReleased() = runTest {
+        val gateway = HiddenInputProviderGateway(StandardTestDispatcher(testScheduler))
+        for (phase in listOf("acquire", "call")) {
             app.events.clear()
             app.reply = Reply(failure = phase)
-            val error = callInputProvider(uri, "input", null, Bundle()).assertFailure()
+            val error = gateway.call(uri, "input", null, Bundle()).assertFailure()
             assertEquals("adb_failed", error.code)
             assertTrue(error.message.isNotBlank())
             assertEquals(if (phase == "acquire") listOf("acquire") else listOf("acquire", "call", "release"),
                 app.events.map { it.name })
         }
+        app.events.clear()
+        app.reply = Reply(failure = "release")
+        gateway.call(uri, "input", null, Bundle()).assertSuccess()
+        assertEquals(listOf("acquire", "call", "release"), app.events.map { it.name })
     }
 
     data class Reply(val available: Boolean = true, val value: Bundle? = Bundle(), val failure: String? = null)

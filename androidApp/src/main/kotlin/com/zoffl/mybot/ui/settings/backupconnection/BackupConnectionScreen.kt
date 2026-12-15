@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -34,6 +35,30 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
+
+private enum class BackupField(val label: String, val keyboardType: KeyboardType) {
+    Host("Backup host", KeyboardType.Uri),
+    Port("Backup port", KeyboardType.Number),
+    Username("Backup username", KeyboardType.Text),
+    Password("Backup password", KeyboardType.Password),
+    Folder("Backup folder", KeyboardType.Text),
+}
+
+private fun readBackupField(field: BackupField, connection: BackupConnection): String = when (field) {
+    BackupField.Host -> connection.host
+    BackupField.Port -> connection.port
+    BackupField.Username -> connection.username
+    BackupField.Password -> connection.password
+    BackupField.Folder -> connection.folder
+}
+
+private fun updateBackupField(field: BackupField, draft: BackupConnection, value: String): BackupConnection = when (field) {
+    BackupField.Host -> draft.copy(host = value)
+    BackupField.Port -> draft.copy(port = value)
+    BackupField.Username -> draft.copy(username = value)
+    BackupField.Password -> draft.copy(password = value)
+    BackupField.Folder -> draft.copy(folder = value)
+}
 
 private data class BackupFieldEdit(val field: BackupField, val value: String)
 
@@ -50,25 +75,33 @@ fun BackupConnectionScreen(
     var saveError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state.loading, state.connection) {
-        if (!state.loading && !initialized) {
-            draft = state.connection
+    val loadedConnection = (state as? BackupConnectionUiState.Loaded)?.connection
+    val loading = state is BackupConnectionUiState.Loading
+    val stateError = when (val current = state) {
+        is BackupConnectionUiState.Loaded -> current.error
+        is BackupConnectionUiState.Failed -> current.error
+        BackupConnectionUiState.Loading -> null
+    }
+
+    LaunchedEffect(loading, loadedConnection) {
+        if (!loading && !initialized) {
+            draft = loadedConnection
             initialized = true
         }
     }
 
-    val currentDraft = draft ?: state.connection.takeIf { !initialized }
-    val error = saveError ?: state.error
-    val enabled = !state.loading && !saving
+    val currentDraft = draft ?: loadedConnection.takeIf { !initialized }
+    val error = saveError ?: stateError
+    val enabled = !loading && !saving
 
-    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = saving || state.loading) {
+    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = saving || loading) {
         BackHandler(enabled = saving) { }
         if (currentDraft == null) {
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             return@SettingsPage
         }
         val fieldRow: @Composable (BackupField) -> Unit = { field ->
-            val value = field.read(currentDraft)
+            val value = readBackupField(field, currentDraft)
             SettingsRow(
                 field.label,
                 if (value.isEmpty()) "Not configured" else if (field == BackupField.Password) "********" else value,
@@ -139,7 +172,7 @@ fun BackupConnectionScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            draft = edit.field.update(currentDraft, edit.value)
+                            draft = updateBackupField(edit.field, currentDraft, edit.value)
                             editing = null
                             saveError = null
                         },

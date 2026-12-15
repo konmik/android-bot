@@ -6,6 +6,7 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import com.zoffl.mybot.gateway.runtime.HOST_MOUNT_DIRECTORY
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
@@ -25,31 +26,27 @@ import kotlinx.coroutines.withContext
 class DeviceSystemMonitor(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
     private enum class DiskCategory { Bots, Pi, Sandbox, Other }
 
-    fun observeRam(waitFirst: Boolean = false): Flow<MonitorSnapshot> =
-        observeRam(File("/proc"), Process.myPid(), Process.myUid(), waitFirst)
-
-    fun observeRam(
-        proc: File,
-        appPid: Int = Process.myPid(),
-        appUid: Int = Process.myUid(),
-        waitFirst: Boolean = false,
-    ): Flow<MonitorSnapshot> = flow {
+    fun observeRam(waitFirst: Boolean = false): Flow<Result<MonitorSnapshot, String>> = flow {
         if (waitFirst) delay(2.seconds)
         while (currentCoroutineContext().isActive) {
-            val snapshot = captureResult({ MonitorSnapshot() }) { ram(proc, appPid, appUid) }.getOrElse { it }
+            val snapshot = ram()
             currentCoroutineContext().ensureActive()
             emit(snapshot)
             delay(2.seconds)
         }
     }
 
-    suspend fun ram(): MonitorSnapshot = ram(File("/proc"), Process.myPid(), Process.myUid())
+    suspend fun ram(): Result<MonitorSnapshot, String> = withContext(ioDispatcher) {
+        captureResult("Could not read memory usage.") {
+            readRam(File("/proc"), Process.myPid(), Process.myUid())
+        }
+    }
 
-    suspend fun ram(proc: File, appPid: Int = Process.myPid(), appUid: Int = Process.myUid()): MonitorSnapshot = withContext(ioDispatcher) {
+    private suspend fun readRam(proc: File, appPid: Int, appUid: Int): MonitorSnapshot {
         val reader = ProcReader(currentCoroutineContext())
         val appPidName = appPid.toString()
         val app = reader.resident(File(proc, appPidName))
-        val names = proc.list() ?: return@withContext MonitorSnapshot(app = app)
+        val names = proc.list() ?: return MonitorSnapshot(app = app)
         var other: RamReading = RamReading.Stopped
         var pi: RamReading = RamReading.Stopped
         var unidentified = false
@@ -69,14 +66,18 @@ class DeviceSystemMonitor(private val context: Context, private val ioDispatcher
                 RuntimeProcess.Other -> other = addRam(other, reader.resident(directory))
             }
         }
-        MonitorSnapshot(
+        return MonitorSnapshot(
             app = app,
             other = if (unidentified) RamReading.Unavailable else other,
             pi = if (unidentified) RamReading.Unavailable else pi,
         )
     }
 
-    suspend fun disk(): DiskSnapshot = withContext(ioDispatcher) {
+    suspend fun disk(): Result<DiskSnapshot, String> = withContext(ioDispatcher) {
+        captureResult("Could not read storage usage.") { readDisk() }
+    }
+
+    private suspend fun readDisk(): DiskSnapshot {
         val dataDirectory = context.dataDir
         val packagePaths = listOf(File(context.applicationInfo.sourceDir)) + context.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(context.applicationInfo.nativeLibraryDir)
         val coroutineContext = currentCoroutineContext()
@@ -133,7 +134,7 @@ class DeviceSystemMonitor(private val context: Context, private val ioDispatcher
         }
         fun reading(category: DiskCategory): DiskReading =
             if (unavailable[category.ordinal]) DiskReading.Unavailable else DiskReading.Used(bytes[category.ordinal])
-        DiskSnapshot(bots = reading(DiskCategory.Bots), pi = reading(DiskCategory.Pi),
+        return DiskSnapshot(bots = reading(DiskCategory.Bots), pi = reading(DiskCategory.Pi),
             sandbox = reading(DiskCategory.Sandbox), other = reading(DiskCategory.Other))
     }
 

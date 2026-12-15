@@ -46,12 +46,12 @@ class BackupSettingsReadFailureTest {
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
         val settings = BackupSettings(BackupSettingsStore(app(), StandardTestDispatcher(testScheduler)))
         assertEquals("Could not load the backup settings.", settings.load().assertFailure())
-        assertEquals(BackupSettingsState(error = "Could not load the backup settings."), settings.state.value)
+        assertEquals(BackupSettingsState.Failed(error = "Could not load the backup settings."), settings.state.value)
         assertEquals(bytes.toList(), file.readBytes().toList())
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } answers { callOriginal() }
         val loaded = settings.load().assertSuccess()
         assertEquals("backup.example.test", loaded.host)
-        assertEquals(BackupSettingsState(connection = loaded), settings.state.value)
+        assertEquals(BackupSettingsState.Loaded(loaded), settings.state.value)
     }
 
     @Test
@@ -62,10 +62,10 @@ class BackupSettingsReadFailureTest {
         val loaded = settings.load().assertSuccess()
         every { constructedWith<AtomicFile>(EqMatcher(file)).openRead() } throws IOException("Storage temporarily unavailable")
         val error = settings.load().assertFailure()
-        assertEquals(BackupSettingsState(connection = loaded, error = error), settings.state.value)
+        assertEquals(BackupSettingsState.Failed(loaded, error), settings.state.value)
         val replacement = BackupConnection(" next.example.test ", " 2222 ", " next-user ", " secret ", " /next ")
         settings.save(replacement).assertSuccess()
-        assertEquals(BackupSettingsState(connection = BackupConnection("next.example.test", "2222", "next-user", " secret ", "/next")), settings.state.value)
+        assertEquals(BackupSettingsState.Loaded(BackupConnection("next.example.test", "2222", "next-user", " secret ", "/next")), settings.state.value)
     }
 
     @Test

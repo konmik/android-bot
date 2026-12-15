@@ -7,7 +7,6 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.Destination
@@ -24,7 +23,7 @@ class ChatSetupNavigationTest {
 
     private fun readyState() = TestComponentState(
         searchSettings = fixtureSearch("fixture"),
-        chat = ChatState(phase = ChatPhase.Ready),
+        chat = ChatState.Ready(),
         providers = fixtureProvider(authenticatedModelCatalog()),
         device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(),

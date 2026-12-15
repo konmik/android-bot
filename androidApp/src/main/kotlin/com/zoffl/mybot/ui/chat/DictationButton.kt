@@ -15,46 +15,41 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.R
-import com.zoffl.mybot.stateful.speech.DictationPhase
+import com.zoffl.mybot.stateful.speech.DictationState
 
 @Composable
 fun DictationButton(
-    phase: DictationPhase,
+    state: DictationState,
     enabled: Boolean,
     onToggle: () -> Unit,
-    onScreenResumedChanged: (Boolean) -> Unit,
+    onCancel: () -> Unit,
 ) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    DisposableEffect(onScreenResumedChanged, lifecycle) {
-        onScreenResumedChanged(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    DisposableEffect(onCancel, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> onScreenResumedChanged(true)
-                Lifecycle.Event.ON_PAUSE -> onScreenResumedChanged(false)
-                else -> Unit
-            }
+            if (event == Lifecycle.Event.ON_PAUSE) onCancel()
         }
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            onScreenResumedChanged(false)
+            onCancel()
         }
     }
     IconButton(
         onClick = onToggle,
-        enabled = enabled && (phase == DictationPhase.Idle || phase == DictationPhase.Listening),
+        enabled = enabled && state !is DictationState.Finishing,
         modifier = Modifier.size(36.dp).semantics {
-            stateDescription = when (phase) {
-                DictationPhase.Idle -> "Ready"
-                DictationPhase.Listening -> "Listening"
-                DictationPhase.Finishing -> "Finishing dictation"
+            stateDescription = when (state) {
+                is DictationState.Idle -> "Ready"
+                is DictationState.Listening -> "Listening"
+                is DictationState.Finishing -> "Finishing dictation"
             }
         },
     ) {
         Icon(
             painterResource(R.drawable.ic_mic),
             contentDescription = "Dictate",
-            tint = if (phase == DictationPhase.Listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (state is DictationState.Listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )
     }

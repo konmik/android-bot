@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -51,19 +52,19 @@ class ChatCameraRequestTest {
     }
 
     @Test
-    fun creatingAndDiscardingACameraCaptureManagesTheTemporaryFile() {
+    fun creatingAndDiscardingACameraCaptureManagesTheTemporaryFile() = runTest {
         val app = RuntimeEnvironment.getApplication()
-        val cameraCaptures = CameraCaptures(app)
+        val cameraCaptures = CameraCaptures(app, Dispatchers.Unconfined)
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(),
             actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
 
         val capture = model.createCameraCapture().assertSuccess()
-        val file = File(capture.path)
+        val file = File(app.cacheDir, capture.id)
 
         assertEquals("content", capture.uri.scheme)
         assertEquals(file.name, capture.uri.lastPathSegment)
         assertTrue(file.isFile)
-        model.discardCameraCapture(capture.path)
+        model.discardCameraCapture(capture.id)
         assertFalse(file.exists())
     }
 }

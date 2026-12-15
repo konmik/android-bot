@@ -1,13 +1,5 @@
 package com.zoffl.mybot.device
 
-import org.junit.After
-import io.mockk.mockkObject
-import io.mockk.unmockkStatic
-import io.mockk.unmockkObject
-import io.mockk.mockkConstructor
-import io.mockk.unmockkConstructor
-import io.mockk.every
-import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
 import android.companion.CompanionDeviceManager
@@ -20,21 +12,36 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenShell
+import com.zoffl.mybot.gateway.device.HiddenTakeoverEvent
+import com.zoffl.mybot.gateway.device.HiddenTasks
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.mockkObject
+import io.mockk.unmockkConstructor
+import io.mockk.unmockkObject
+import io.mockk.unmockkStatic
 import java.time.Duration
-import java.util.concurrent.FutureTask
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.ScheduledThreadPoolExecutor
-import java.util.concurrent.TimeUnit
-import org.json.JSONObject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -48,14 +55,8 @@ import org.robolectric.shadows.ShadowDisplayManager
 import org.robolectric.shadows.ShadowProcess
 import org.robolectric.shadows.ShadowServiceManager
 import org.robolectric.shadows.ShadowSystemClock
-import org.robolectric.util.ReflectionHelpers
-import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.device.HiddenCapture
-import com.zoffl.mybot.gateway.device.HiddenDisplayController
-import com.zoffl.mybot.gateway.device.HiddenTasks
-import com.zoffl.mybot.service.device.HiddenAppServer
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34, 35, 37], application = HiddenDisplayLifecycleTest.NativeApplication::class)
 class HiddenDisplayLifecycleTest {
@@ -95,117 +96,108 @@ class HiddenDisplayLifecycleTest {
 
     @Test
     fun aLaunchOwnsARealDisplayAndSelectsItsAppTask() = withController { controller, _, _ ->
-        val result = controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertTrue(result.getBoolean("hidden"))
-        val target = controller.owned("first")!!
-        assertEquals(result.getInt("displayId"), target.displayId)
-        assertEquals(41, result.getInt("taskId"))
-        assertNotNull(displayManager.getDisplay(target.displayId))
-        assertNull(controller.owned("second"))
+        val result = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertTrue(result.hidden)
+        val described = controller.describeOwner("first", null, true).assertSuccess()
+        assertEquals(result.geometry.displayId, described.geometry.displayId)
+        assertEquals(41, result.taskId)
+        assertNotNull(displayManager.getDisplay(result.geometry.displayId))
+        controller.describeOwner("second", null, true).assertFailure()
     }
 
     @Test
     fun theSameOwnerReusesItsDisplayAndContinuesTheExistingTask() = withController { controller, _, _ ->
-        val first = controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
-        assertSame(target, controller.owned("first", first.getLong("generation")))
-        val next = controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertTrue(next.getLong("generation") > first.getLong("generation"))
-        assertNull(controller.owned("first", first.getLong("generation")))
-        assertSame(target, controller.owned("first", next.getLong("generation")))
-        assertSame(target, controller.owned("first"))
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(first.geometry.displayId, controller.describeOwner("first", first.generation, true).assertSuccess().geometry.displayId)
+        val next = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertTrue(next.generation > first.generation)
+        controller.describeOwner("first", first.generation, true).assertFailure()
+        assertEquals(first.geometry.displayId, controller.describeOwner("first", next.generation, true).assertSuccess().geometry.displayId)
+        assertEquals(first.geometry.displayId, controller.describeOwner("first", null, true).assertSuccess().geometry.displayId)
         assertTrue(app.launchIntents.first().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
         assertEquals(0, app.launchIntents.last().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
     }
 
     @Test
     fun anotherOwnerCannotStealAnActiveDisplay() = withController { controller, _, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
-        assertEquals("busy", controller.launchChecked("second", launchArgs()).assertFailure().code)
-        assertSame(target, controller.owned("first"))
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals("busy", controller.launchChecked("second", launchSpec()).assertFailure().code)
+        assertEquals(first.geometry.displayId, controller.describeOwner("first", first.generation, true).assertSuccess().geometry.displayId)
         assertEquals(1, app.launchIntents.size)
-        assertFalse(target.isReleased())
+        assertNotNull(displayManager.getDisplay(first.geometry.displayId))
     }
 
     @Test
-    fun anIdleDisplayCanBeReusedWithoutBeingDestroyedByItsOldExpiry() = withController { controller, scheduler, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+    fun anIdleDisplayCanBeReusedWithoutBeingDestroyedByItsOldExpiry() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        val displayId = first.geometry.displayId
         controller.releaseOwner("first")
-        assertNull(controller.owned("first"))
-        scheduler.advanceBy(30_000)
-        controller.launchChecked("second", launchArgs()).assertSuccess()
-        assertSame(target, controller.owned("second"))
-        scheduler.advanceBy(30_000)
-        assertNotNull(displayManager.getDisplay(target.displayId))
-        assertFalse(target.isReleased())
+        controller.describeOwner("first", null, true).assertFailure()
+        advanceBy(30_000)
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        assertEquals(displayId, second.geometry.displayId)
+        advanceBy(30_000)
+        assertNotNull(displayManager.getDisplay(displayId))
         controller.releaseOwner("second")
-        scheduler.advanceBy(59_999)
-        assertFalse(target.isReleased())
-        scheduler.advanceBy(1)
-        assertTrue(target.isReleased())
-        assertNull(displayManager.getDisplay(target.displayId))
+        advanceBy(59_999)
+        assertNotNull(displayManager.getDisplay(displayId))
+        advanceBy(1)
+        assertNull(displayManager.getDisplay(displayId))
     }
 
     @Test
-    fun releasingAnUnknownOwnerKeepsTheActiveDisplay() = withController { controller, scheduler, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+    fun releasingAnUnknownOwnerKeepsTheActiveDisplay() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         controller.releaseOwner("unknown")
-        scheduler.advanceBy(60_000)
-        assertSame(target, controller.owned("first"))
-        assertFalse(target.isReleased())
+        advanceBy(60_000)
+        assertEquals(first.geometry.displayId, controller.describeOwner("first", first.generation, true).assertSuccess().geometry.displayId)
+        assertNotNull(displayManager.getDisplay(first.geometry.displayId))
     }
 
     @Test
-    fun closingTheControllerImmediatelyReleasesItsDisplay() = withController { controller, scheduler, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+    fun closingTheControllerImmediatelyReleasesItsDisplay() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         controller.releaseOwner("first")
         controller.close()
-        assertTrue(target.isReleased())
-        assertNull(displayManager.getDisplay(target.displayId))
-        scheduler.advanceBy(60_000)
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        advanceBy(60_000)
         controller.close()
-        assertNull(controller.owned("first"))
+        controller.describeOwner("first", null, true).assertFailure()
     }
 
     @Test
     fun movingTheAppToTheMainDisplayStopsControlAndNotifiesItsOwner() = withController { controller, _, events ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.isTakenOver())
-        assertTrue(target.isReleased())
-        assertNull(controller.owned("first"))
-        assertEquals("takeover", events.single().getString("event"))
-        assertEquals("first", events.single().getString("owner"))
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        controller.describeOwner("first", null, true).assertFailure()
+        assertEquals(HiddenTakeoverEvent("first", first.generation), events.single())
     }
 
     @Test
     fun monitoringRecordsAdditionalTasksOnTheHiddenDisplay() = withController { controller, _, events ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
-        app.currentTasks = app.currentTasks + ActivityManager.RunningTaskInfo().apply {
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        val extra = ActivityManager.RunningTaskInfo().apply {
             taskId = 42
-            javaClass.getField("displayId").setInt(this, target.displayId)
+            javaClass.getField("displayId").setInt(this, first.geometry.displayId)
         }
+        app.currentTasks = app.currentTasks + extra
         controller.monitor()
-        assertEquals(setOf(41, 42), target.taskIds())
         assertTrue(events.isEmpty())
+        extra.javaClass.getField("displayId").setInt(extra, 0)
+        controller.monitor()
+        assertEquals(HiddenTakeoverEvent("first", first.generation), events.single())
     }
 
     @Test
     fun losingAccessToTasksStopsControlAndReleasesTheDisplay() = withController { controller, _, events ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.queryFailure = SecurityException("Task access revoked")
         controller.monitor()
-        assertTrue(target.isReleased())
-        assertNull(controller.owned("first"))
-        assertEquals("first", events.single().getString("owner"))
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        controller.describeOwner("first", null, true).assertFailure()
+        assertEquals("first", events.single().owner)
     }
 
     @Test
@@ -216,65 +208,63 @@ class HiddenDisplayLifecycleTest {
             callOriginal()
             throw IllegalStateException("Display service failed after releasing the display")
         }
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.isTakenOver())
-        assertTrue(target.isReleased())
-        assertNull(controller.owned("first"))
-        assertEquals("first", events.single().getString("owner"))
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        controller.describeOwner("first", null, true).assertFailure()
+        assertEquals("first", events.single().owner)
         controller.monitor()
         assertEquals(1, events.size)
     }
 
     @Test
-    fun aRejectedNativeLaunchReleasesItsOwnerAndExpiresTheUnusedDisplay() = withController { controller, scheduler, _ ->
+    fun aRejectedNativeLaunchReleasesItsOwnerAndExpiresTheUnusedDisplay() = withController { controller, advanceBy, _ ->
         app.launchError = DeviceError("adb_failed", "Activity launch denied")
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         val display = displayManager.displays.single { it.displayId != 0 }
-        scheduler.advanceBy(60_000)
+        advanceBy(60_000)
         assertNull(displayManager.getDisplay(display.displayId))
     }
 
     @Test
-    fun aThrownNativeLaunchReleasesItsOwnerAndAllowsRetry() = withController { controller, scheduler, _ ->
+    fun aThrownNativeLaunchReleasesItsOwnerAndAllowsRetry() = withController { controller, advanceBy, _ ->
         for (exception in listOf(IllegalStateException("Activity service disconnected"), IllegalStateException())) {
             app.launchException = exception
-            val failure = controller.launchChecked("first", launchArgs()).assertFailure()
+            val failure = controller.launchChecked("first", launchSpec()).assertFailure()
             assertEquals("hidden_launch_failed", failure.code)
             assertEquals(exception.message ?: "Hidden app launch failed.", failure.message)
-            assertNull(controller.owned("first"))
+            controller.describeOwner("first", null, true).assertFailure()
             val display = displayManager.displays.single { it.displayId != 0 }
-            scheduler.advanceBy(60_000)
+            advanceBy(60_000)
             assertNull(displayManager.getDisplay(display.displayId))
         }
         app.launchException = null
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("first"))
+        controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.describeOwner("first", null, true).assertSuccess()
     }
 
     @Test
     fun aCompanionServiceFailureDoesNotAllocateADisplayAndAllowsRetry() = withController { controller, _, _ ->
         for (exception in listOf(SecurityException("Companion service denied access"), SecurityException())) {
             app.companionServiceFailure = exception
-            val failure = controller.launchChecked("first", launchArgs()).assertFailure()
+            val failure = controller.launchChecked("first", launchSpec()).assertFailure()
             assertEquals("hidden_launch_failed", failure.code)
             assertEquals(exception.message ?: "Hidden display creation failed.", failure.message)
-            assertNull(controller.owned("first"))
+            controller.describeOwner("first", null, true).assertFailure()
             assertEquals(listOf(0), displayManager.displays.map { it.displayId })
         }
         app.companionServiceFailure = null
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("first"))
+        controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.describeOwner("first", null, true).assertSuccess()
     }
 
     @Test
     fun aMissingVirtualDeviceServiceReturnsAnActionFailureWithoutAllocatingADisplay() = withController { controller, _, _ ->
         ShadowServiceManager.setServiceAvailability("virtualdevice", false)
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
     }
 
@@ -284,16 +274,16 @@ class HiddenDisplayLifecycleTest {
         companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(8).setPackageName("com.android.shell")
             .setDeviceMacAddress("02:00:00:00:00:01").build())
         app.authorizeAssociation = true
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("first"))
+        controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.describeOwner("first", null, true).assertSuccess()
         assertTrue(app.commands.any { it.take(3) == listOf("cmd", "companiondevice", "associate") })
     }
 
     @Test
     fun failingToAuthorizeAnAssociationDoesNotAllocateADisplay() = withController { controller, _, _ ->
         app.getSystemService(CompanionDeviceManager::class.java).disassociate(9)
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
     }
 
@@ -301,216 +291,173 @@ class HiddenDisplayLifecycleTest {
     fun aRejectedAssociationCommandPreservesTheNativeFailure() = withController { controller, _, _ ->
         app.getSystemService(CompanionDeviceManager::class.java).disassociate(9)
         app.associationError = DeviceError("adb_failed", "Association denied")
-        assertEquals(app.associationError, controller.launchChecked("first", launchArgs()).assertFailure())
-        assertNull(controller.owned("first"))
+        assertEquals(app.associationError, controller.launchChecked("first", launchSpec()).assertFailure())
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
     }
 
     @Test
     fun aDisplaySetupFailureReleasesResourcesAndAllowsRetry() = withController { controller, _, _ ->
         ShadowServiceManager.setServiceAvailability("window", false)
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
         ShadowServiceManager.setServiceAvailability("window", true)
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("first"))
+        controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.describeOwner("first", null, true).assertSuccess()
     }
 
     @Test
-    fun anExpiredDisplayIsRecreatedForTheNextOwner() = withController { controller, scheduler, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val previous = controller.owned("first")!!
+    fun anExpiredDisplayIsRecreatedForTheNextOwner() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         controller.releaseOwner("first")
-        scheduler.advanceBy(60_000)
-        controller.launchChecked("second", launchArgs()).assertSuccess()
-        val next = controller.owned("second")!!
-        assertTrue(previous.isReleased())
-        assertTrue(previous.displayId != next.displayId)
-        assertFalse(next.isReleased())
-        assertNotNull(displayManager.getDisplay(next.displayId))
+        advanceBy(60_000)
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        assertTrue(first.geometry.displayId != second.geometry.displayId)
+        assertNotNull(displayManager.getDisplay(second.geometry.displayId))
     }
 
     @Test
     fun aLaunchReplacesATakenOverDisplayBeforeStartingTheNextApp() = withController { controller, _, events ->
-        val first = controller.launchChecked("first", launchArgs()).assertSuccess()
-        val previous = controller.owned("first")!!
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-        val replacement = controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertEquals(first.getLong("generation"), events.single().getLong("generation"))
-        assertTrue(replacement.getLong("generation") > events.single().getLong("generation"))
-        val next = controller.owned("first")!!
-        assertTrue(previous.isTakenOver())
-        assertTrue(previous.isReleased())
-        assertTrue(previous.displayId != next.displayId)
-        assertEquals("first", events.single().getString("owner"))
+        val replacement = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(first.generation, events.single().generation)
+        assertTrue(replacement.generation > events.single().generation)
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
+        assertTrue(first.geometry.displayId != replacement.geometry.displayId)
+        assertEquals("first", events.single().owner)
     }
 
     @Test
-    fun aFailedTakeoverNotificationStillReleasesTheDisplay() = withController { controller, _, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = controller.owned("first")!!
-        app.notificationFailure = IllegalStateException("The client disconnected")
+    fun takeoverWithoutCollectorsStillReleasesTheDisplay() = withController { controller, _, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
         controller.monitor()
-        assertTrue(target.isReleased())
-        assertNull(controller.owned("first"))
-        assertNull(displayManager.getDisplay(target.displayId))
+        controller.describeOwner("first", null, true).assertFailure()
+        assertNull(displayManager.getDisplay(first.geometry.displayId))
     }
 
     @Test
     fun aMissingApplicationDoesNotAllocateADisplay() = withController { controller, _, _ ->
-        val args = JSONObject().put("action", "com.missing.OPEN")
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", args).assertFailure().code)
+        assertEquals("hidden_launch_failed", controller.launchChecked("first", IntentLaunchSpec(action = "com.missing.OPEN")).assertFailure().code)
         assertTrue(app.commands.isEmpty())
-        assertNull(controller.owned("first"))
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
     }
 
     @Test
     fun unrelatedAndIncompleteTasksDoNotReplaceTheSelectedAppTask() = withController { controller, _, _ ->
         app.includeUnrelatedTasks = true
-        val value = controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertEquals(41, value.getInt("taskId"))
-        assertEquals(setOf(40, 41, 43), controller.owned("first")!!.taskIds())
+        val value = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(41, value.taskId)
     }
 
     @Test
     fun aTaskQueryFailureBeforeRelaunchPreservesTheExistingOwner() = withController { controller, _, _ ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = checkNotNull(controller.owned("first"))
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
         app.queryFailure = SecurityException("Task access revoked")
-        assertEquals("adb_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertSame(target, controller.owned("first"))
-        assertFalse(target.isReleased())
+        assertEquals("adb_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        assertNotNull(displayManager.getDisplay(first.geometry.displayId))
         assertEquals(1, app.launchIntents.size)
         app.queryFailure = null
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        assertSame(target, controller.owned("first"))
+        val second = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(first.geometry.displayId, second.geometry.displayId)
     }
 
     @Test
-    fun aTaskQueryFailureAfterLaunchReleasesItsOwnerAndExpiresTheDisplay() = withController { controller, scheduler, _ ->
+    fun aTaskQueryFailureAfterLaunchReleasesItsOwnerAndExpiresTheDisplay() = withController { controller, advanceBy, _ ->
         app.queryFailure = SecurityException("Task access revoked")
-        assertEquals("adb_failed", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("adb_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         val display = displayManager.displays.single { it.displayId != 0 }
-        scheduler.advanceBy(60_000)
+        advanceBy(60_000)
         assertNull(displayManager.getDisplay(display.displayId))
         app.queryFailure = null
-        controller.launchChecked("second", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("second"))
+        controller.launchChecked("second", launchSpec()).assertSuccess()
+        controller.describeOwner("second", null, true).assertSuccess()
     }
 
     @Test
-    fun aDisplayRemovedDuringLaunchCannotBeReportedAsReady() = withController { controller, scheduler, _ ->
+    fun aDisplayRemovedDuringLaunchCannotBeReportedAsReady() = withController { controller, advanceBy, _ ->
         app.removeDisplayOnQuery = true
-        assertEquals("display_unavailable", controller.launchChecked("first", launchArgs()).assertFailure().code)
-        assertNull(controller.owned("first"))
+        assertEquals("display_unavailable", controller.launchChecked("first", launchSpec()).assertFailure().code)
+        controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
-        scheduler.advanceBy(60_000)
-        controller.launchChecked("second", launchArgs()).assertSuccess()
-        assertNotNull(controller.owned("second"))
+        advanceBy(60_000)
+        controller.launchChecked("second", launchSpec()).assertSuccess()
+        controller.describeOwner("second", null, true).assertSuccess()
     }
 
     @Test
     @Config(sdk = [37])
     fun failedInputOnAMovedTaskReportsTakeoverAndReleasesTheDisplay() = withController { controller, _, events ->
-        controller.launchChecked("first", launchArgs()).assertSuccess()
-        val target = checkNotNull(controller.owned("first"))
-        val capture = mockk<HiddenCapture>()
-        every { capture.geometry(target.displayId) } answers {
-            app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
-            Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
-        }
-        val server = HiddenAppServer()
-        ReflectionHelpers.setField(server, "displays", controller)
-        ReflectionHelpers.setField(server, "capture", capture)
-        val commandReply = HiddenAppServer::class.java.getDeclaredMethod("commandReply", JSONObject::class.java, String::class.java)
-            .apply { isAccessible = true }
-        val bind = JSONObject().put("operation", "bind-owner").put("owner", "first")
-            .put("args", JSONObject().put("policy", DisplayPolicy.VirtualOnly.name))
-        assertTrue((commandReply.invoke(server, bind, "bind-owner") as JSONObject).getBoolean("ok"))
-
-        val request = JSONObject().put("operation", "type").put("owner", "first")
-        val reply = commandReply.invoke(server, request, "type") as JSONObject
-        assertFalse(reply.getBoolean("ok"))
-        assertEquals("user_takeover", reply.getJSONObject("error").getString("code"))
-        assertTrue(target.isReleased())
-        assertNull(controller.owned("first"))
-        assertEquals("first", events.single().getString("owner"))
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        ShadowDisplayManager.removeDisplay(first.geometry.displayId)
+        app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
+        val reply = controller.resolveDisplayForInput("first", null, true, isTextInput = true).assertFailure()
+        assertEquals("user_takeover", reply.code)
+        controller.describeOwner("first", null, true).assertFailure()
+        assertEquals("first", events.single().owner)
     }
 
-    private fun launchArgs() = JSONObject().put("action", Intent.ACTION_MAIN).put("component", component.flattenToString())
+    private fun launchSpec() = IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())
 
-    private fun withController(block: (HiddenDisplayController, VirtualScheduler, MutableList<JSONObject>) -> Unit) {
-        val scheduler = VirtualScheduler()
-        val events = mutableListOf<JSONObject>()
-        val shell = mockk<(Array<out String>) -> Result<String, DeviceError>> { every { this@mockk.invoke(any<Array<out String>>()) } answers {
-val args = arg<Array<out String>>(0)
-app.commands.add(args.toList())
-            if (args[0] == "cmd") {
-                if (app.authorizeAssociation) companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(10)
-                    .setPackageName("com.android.shell").setDeviceMacAddress("02:00:00:00:4d:42").build())
-                app.associationError?.let { return@answers Result.Failure(it) }
-            }
-            if (args[0] == "am") {
-                app.launchException?.let { throw it }
-                app.launchError?.let { return@answers Result.Failure(it) }
-                app.launchIntents.add(Intent.parseUri(args[5], Intent.URI_INTENT_SCHEME))
-                val unrelated = if (app.includeUnrelatedTasks) listOf(ActivityManager.RunningTaskInfo().apply {
-                    taskId = 39
-                    javaClass.getField("displayId").setInt(this, 0)
-                }, ActivityManager.RunningTaskInfo().apply {
-                    taskId = 40
-                    javaClass.getField("displayId").setInt(this, args[4].toInt())
-                }, ActivityManager.RunningTaskInfo().apply {
-                    taskId = 43
-                    topActivity = ComponentName("com.example.other", "com.example.other.MainActivity")
-                    javaClass.getField("displayId").setInt(this, args[4].toInt())
-                }) else emptyList()
-                app.currentTasks = unrelated + ActivityManager.RunningTaskInfo().apply {
-                    taskId = 41
-                    topActivity = component
-                    javaClass.getField("displayId").setInt(this, args[4].toInt())
+    private fun withController(
+        block: suspend TestScope.(HiddenDisplayController, (Long) -> Unit, MutableList<HiddenTakeoverEvent>) -> Unit,
+    ) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val events = mutableListOf<HiddenTakeoverEvent>()
+        val shell = mockk<HiddenShell> {
+            coEvery { command(*anyVararg()) } answers {
+                val args = firstArg<Array<String>>()
+                app.commands.add(args.toList())
+                if (args[0] == "cmd") {
+                    if (app.authorizeAssociation) companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(10)
+                        .setPackageName("com.android.shell").setDeviceMacAddress("02:00:00:00:4d:42").build())
+                    app.associationError?.let { return@answers Result.Failure(it) }
                 }
-            }
-            Result.Success("")
-} }
-        try {
-            HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()), scheduler.mock,
-                "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } answers {
-val event = arg<JSONObject>(0)
-app.notificationFailure?.let { throw it }
-                    events.add(event)
-} }, shell).use { block(it, scheduler, events) }
-        } finally { scheduler.mock.shutdownNow() }
-    }
-
-    class VirtualScheduler {
-        private val pending = mutableListOf<Pair<FutureTask<Unit>, Long>>()
-        val mock = mockk<ScheduledThreadPoolExecutor> {
-            every { schedule(any<Runnable>(), any<Long>(), any<TimeUnit>()) } answers {
-                val task = FutureTask<Unit>(firstArg<Runnable>(), Unit)
-                val deadline = SystemClock.elapsedRealtime() + thirdArg<TimeUnit>().toMillis(secondArg())
-                pending.add(task to deadline)
-                mockk<ScheduledFuture<Unit>> {
-                    every { cancel(any<Boolean>()) } answers { task.cancel(firstArg()) }
-                    every { isCancelled } answers { task.isCancelled }
-                    every { isDone } answers { task.isDone }
-                    every { getDelay(any<TimeUnit>()) } answers {
-                        firstArg<TimeUnit>().convert(deadline - SystemClock.elapsedRealtime(), TimeUnit.MILLISECONDS)
+                if (args[0] == "am") {
+                    app.launchException?.let { throw it }
+                    app.launchError?.let { return@answers Result.Failure(it) }
+                    app.launchIntents.add(Intent.parseUri(args[5], Intent.URI_INTENT_SCHEME))
+                    val unrelated = if (app.includeUnrelatedTasks) listOf(ActivityManager.RunningTaskInfo().apply {
+                        taskId = 39
+                        javaClass.getField("displayId").setInt(this, 0)
+                    }, ActivityManager.RunningTaskInfo().apply {
+                        taskId = 40
+                        javaClass.getField("displayId").setInt(this, args[4].toInt())
+                    }, ActivityManager.RunningTaskInfo().apply {
+                        taskId = 43
+                        topActivity = ComponentName("com.example.other", "com.example.other.MainActivity")
+                        javaClass.getField("displayId").setInt(this, args[4].toInt())
+                    }) else emptyList()
+                    app.currentTasks = unrelated + ActivityManager.RunningTaskInfo().apply {
+                        taskId = 41
+                        topActivity = component
+                        javaClass.getField("displayId").setInt(this, args[4].toInt())
                     }
                 }
+                Result.Success("")
             }
-            every { shutdownNow() } returns emptyList()
         }
-
-        fun advanceBy(milliseconds: Long) {
-            ShadowSystemClock.advanceBy(Duration.ofMillis(milliseconds))
-            val ready = pending.filter { it.second <= SystemClock.elapsedRealtime() }
-            pending.removeAll(ready.toSet())
-            ready.forEach { it.first.run() }
+        HiddenDisplayController(
+            app, HiddenTasks.create(dispatcher).assertSuccess(), Handler(Looper.getMainLooper()),
+            "com.example/.InputMethod", shell, dispatcher,
+        ).use { controller ->
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                controller.takeovers.collect { events += it }
+            }
+            try {
+                block(controller, { ms ->
+                    ShadowSystemClock.advanceBy(Duration.ofMillis(ms))
+                    advanceTimeBy(ms)
+                    runCurrent()
+                }, events)
+            } finally {
+                job.cancel()
+            }
         }
     }
 
@@ -518,7 +465,6 @@ app.notificationFailure?.let { throw it }
         var currentTasks = emptyList<ActivityManager.RunningTaskInfo>()
         var queryFailure: RuntimeException? = null
         var removeDisplayOnQuery = false
-        var notificationFailure: RuntimeException? = null
         var includeUnrelatedTasks = false
         var launchError: DeviceError? = null
         var launchException: RuntimeException? = null
@@ -540,6 +486,4 @@ app.notificationFailure?.let { throw it }
             }
         }
     }
-
-
 }

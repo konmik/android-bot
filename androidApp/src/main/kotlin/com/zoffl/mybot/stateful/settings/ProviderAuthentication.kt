@@ -1,11 +1,8 @@
 package com.zoffl.mybot.stateful.settings
 
+import android.util.Log
 import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
-import com.zoffl.mybot.gateway.settings.ProviderGateway
-import com.zoffl.mybot.gateway.settings.ProviderGatewayEvent
-import com.zoffl.mybot.gateway.settings.ProviderOperation
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
@@ -24,97 +21,85 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.getAndUpdate
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 
 data class PreparedAuthAnswer(val prompt: AuthPrompt, val answer: String)
 
-fun ProviderAuthState.receive(event: ProviderAuthUpdate): ProviderAuthState = when (event) {
-    is ProviderAuthUpdate.Prompt -> if (running) copy(prompt = event.value, submission = null, error = null) else this
-    is ProviderAuthUpdate.PromptClosed -> if (prompt?.id == event.id) copy(prompt = null, submission = null) else this
-    is ProviderAuthUpdate.Progress -> if (running) copy(
-        message = event.message,
-        url = event.url ?: url,
-        eventType = event.type?.takeIf { it == "auth_url" || it == "device_code" } ?: eventType,
-        userCode = event.userCode ?: userCode,
-    ) else this
+sealed interface ProviderAuthState {
+    data object Idle : ProviderAuthState
+    data class Active(
+        val prompt: AuthPrompt? = null,
+        val submitting: Boolean = false,
+        val error: String? = null,
+        val message: String? = null,
+        val url: String? = null,
+        val eventType: String? = null,
+        val userCode: String? = null,
+    ) : ProviderAuthState
+    data object Closed : ProviderAuthState
 }
-
-private data class ProviderAuthSession(
-    val requestId: String? = null,
-    val state: ProviderAuthState = ProviderAuthState(),
-    val prepared: PreparedAuthAnswer? = null,
-)
 
 @OptIn(ExperimentalUuidApi::class)
 class ProviderAuthentication(
-    private val gateway: ProviderGateway,
+    private val coordinator: ProviderSessionCoordinator,
     ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val session = MutableStateFlow(ProviderAuthSession())
-    val state: StateFlow<ProviderAuthState> = session.map { it.state }
-        .stateIn(scope, SharingStarted.Eagerly, ProviderAuthState())
+    private val mutableState = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
+    val state: StateFlow<ProviderAuthState> = mutableState.asStateFlow()
+
+    @Volatile private var preparedAnswer: PreparedAuthAnswer? = null
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            gateway.events.collect { event ->
-                when (event) {
-                    is ProviderGatewayEvent.LoginStarted -> session.update { current ->
-                        if (current.requestId == event.requestId) current.copy(state = current.state.copy(running = true)) else current
+            coordinator.state.collect { coord ->
+                if (!coord.available) {
+                    preparedAnswer = null
+                    mutableState.update { ProviderAuthState.Closed }
+                    scope.cancel()
+                } else if (!coord.connected) {
+                    preparedAnswer = null
+                    mutableState.update { current ->
+                        if (current is ProviderAuthState.Active) current.copy(prompt = null, submitting = false) else current
                     }
-                    is ProviderGatewayEvent.Authentication -> {
-                        val autoSubmission = Uuid.random().toString()
-                        val previous = session.getAndUpdate { current ->
-                            if (current.requestId != event.requestId || !current.state.running) current
-                            else if (event.update is ProviderAuthUpdate.Prompt && current.prepared != null) {
-                                val incoming = event.update.value
-                                val matched = current.prepared.prompt.copy(id = incoming.id) == incoming
-                                current.copy(
-                                    prepared = null,
-                                    state = current.state.copy(
-                                        prompt = incoming,
-                                        submission = if (matched) autoSubmission else null,
-                                        error = null,
-                                    ),
-                                )
-                            } else {
-                                current.copy(state = current.state.receive(event.update))
-                            }
+                }
+            }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.authEvents.collect { update ->
+                when (update) {
+                    is ProviderAuthUpdate.Prompt -> {
+                        val prepared = preparedAnswer
+                        val matched = prepared != null && prepared.prompt == update.value
+                        if (prepared != null) preparedAnswer = null
+                        val previous = mutableState.getAndUpdate { current ->
+                            if (current !is ProviderAuthState.Active) current
+                            else current.copy(prompt = update.value, submitting = matched, error = null)
                         }
-                        val prepared = previous.prepared
-                        if (previous.requestId == event.requestId && previous.state.running &&
-                            event.update is ProviderAuthUpdate.Prompt && prepared != null
-                        ) {
-                            val incoming = event.update.value
-                            if (prepared.prompt.copy(id = incoming.id) == incoming) {
-                                deliverAnswer(incoming.id, prepared.answer, autoSubmission)
-                            }
+                        if (previous is ProviderAuthState.Active && matched) {
+                            deliverAnswer(prepared.answer)
                         }
                     }
-                    is ProviderGatewayEvent.Disconnected -> session.update { current ->
-                        if (current.requestId == null) current
-                        else current.copy(prepared = null, state = current.state.copy(running = false, prompt = null))
+                    ProviderAuthUpdate.PromptClosed -> mutableState.update { current ->
+                        if (current is ProviderAuthState.Active) current.copy(prompt = null, submitting = false) else current
                     }
-                    is ProviderGatewayEvent.Work -> if (!event.available) {
-                        session.value = ProviderAuthSession()
-                        scope.launch {
-                            state.first { it == ProviderAuthState() }
-                            scope.cancel()
-                        }
+                    is ProviderAuthUpdate.Progress -> mutableState.update { current ->
+                        if (current !is ProviderAuthState.Active) current
+                        else current.copy(
+                            message = update.message,
+                            url = update.url ?: current.url,
+                            eventType = update.type?.takeIf { it == "auth_url" || it == "device_code" } ?: current.eventType,
+                            userCode = update.userCode ?: current.userCode,
+                        )
                     }
-                    is ProviderGatewayEvent.Connected, is ProviderGatewayEvent.Catalog, is ProviderGatewayEvent.CatalogReply -> Unit
                 }
             }
         }
@@ -127,25 +112,27 @@ class ProviderAuthentication(
         prepared: PreparedAuthAnswer? = null,
     ): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        val id = Uuid.random().toString()
-        val previous = session.getAndUpdate { current ->
-            if (current.requestId != null) current else ProviderAuthSession(id, prepared = prepared)
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is ProviderAuthState.Idle) ProviderAuthState.Active() else current
         }
-        if (previous.requestId != null) return Result.Failure("Authentication is already running.")
+        when (previous) {
+            ProviderAuthState.Closed -> return Result.Failure("Provider settings are closed.")
+            is ProviderAuthState.Active -> return Result.Failure("Authentication is already running.")
+            ProviderAuthState.Idle -> Unit
+        }
+        preparedAnswer = prepared
         return try {
-            gateway.execute(ProviderOperation.Login(provider, method, draftId), requestId = id).map { }
+            coordinator.login(provider, method, draftId).map { }
         } finally {
-            session.update { current -> if (current.requestId == id) ProviderAuthSession() else current }
-            withContext(NonCancellable) {
-                if (scope.isActive) state.first { it == session.value.state }
-            }
+            preparedAnswer = null
+            mutableState.update { current -> if (current is ProviderAuthState.Active) ProviderAuthState.Idle else current }
         }
     }
 
     suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
         val previewId = Uuid.random().toString()
         val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            state.mapNotNull { auth -> if (auth.running) auth.prompt else null }.first()
+            coordinator.authEvents.filterIsInstance<ProviderAuthUpdate.Prompt>().first().value
         }
         val attempt = async {
             captureResult({ it.message ?: "Could not load API key setup." }) {
@@ -162,40 +149,48 @@ class ProviderAuthentication(
             prompt.cancel()
             cleanup = withContext(NonCancellable) {
                 attempt.cancelAndJoin()
-                gateway.execute(ProviderOperation.DiscardProvider(previewId)).map { }
+                coordinator.discardProvider(previewId).map { }
             }
         }
-        cleanup.flatMap { prepared }
+        prepared.flatMap { value -> cleanup.map { value } }
     }
 
-    fun respond(promptId: String, answer: String): Result<Unit, String> {
-        val submission = Uuid.random().toString()
-        val claimed = session.updateAndGet { current ->
-            if (current.requestId == null || !current.state.running || current.state.prompt?.id != promptId || current.state.submission != null) current
-            else current.copy(state = current.state.copy(submission = submission))
+    fun respond(answer: String): Result<Unit, String> {
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is ProviderAuthState.Active && current.prompt != null && !current.submitting) {
+                current.copy(submitting = true)
+            } else current
         }
-        if (claimed.state.submission != submission) return Result.Success(Unit)
-        return deliverAnswer(promptId, answer, submission)
+        if (previous !is ProviderAuthState.Active || previous.prompt == null || previous.submitting) return Result.Success(Unit)
+        return deliverAnswer(answer)
     }
 
-    fun choose(promptId: String, optionId: String): Result<Unit, String> {
-        val prompt = session.value.state.prompt ?: return Result.Success(Unit)
-        if (prompt.id != promptId || prompt.type != "select" || prompt.options.none { it.id == optionId }) {
-            return Result.Success(Unit)
+    fun choose(optionId: String): Result<Unit, String> {
+        val previous = mutableState.getAndUpdate { current ->
+            val prompt = (current as? ProviderAuthState.Active)?.prompt
+            if (current is ProviderAuthState.Active && prompt != null && !current.submitting &&
+                prompt.type == "select" && prompt.options.any { it.id == optionId }
+            ) {
+                current.copy(submitting = true)
+            } else current
         }
-        return respond(promptId, optionId)
+        val prompt = (previous as? ProviderAuthState.Active)?.prompt
+        if (previous !is ProviderAuthState.Active || prompt == null || previous.submitting ||
+            prompt.type != "select" || prompt.options.none { it.id == optionId }
+        ) return Result.Success(Unit)
+        return deliverAnswer(optionId)
     }
 
-    private fun deliverAnswer(promptId: String, answer: String, submission: String): Result<Unit, String> {
-        val sent = gateway.answerAuthentication(promptId, answer)
-        session.update { current ->
-            if (current.state.submission != submission) current
-            else current.copy(state = current.state.copy(
-                submission = null,
-                prompt = if (sent is Result.Success && current.state.prompt?.id == promptId) null else current.state.prompt,
-                message = if (sent is Result.Success && current.state.prompt?.id == promptId) "Submitting response..." else current.state.message,
+    private fun deliverAnswer(answer: String): Result<Unit, String> {
+        val sent = coordinator.answerAuthentication(answer)
+        mutableState.update { current ->
+            if (current !is ProviderAuthState.Active || !current.submitting) current
+            else current.copy(
+                submitting = false,
+                prompt = if (sent is Result.Success) null else current.prompt,
+                message = if (sent is Result.Success) "Submitting response..." else current.message,
                 error = (sent as? Result.Failure)?.error,
-            ))
+            )
         }
         return sent
     }

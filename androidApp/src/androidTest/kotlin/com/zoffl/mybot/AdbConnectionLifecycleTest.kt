@@ -3,11 +3,12 @@ package com.zoffl.mybot
 import android.os.Build
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlinx.coroutines.CompletableDeferred
@@ -36,7 +37,7 @@ class AdbConnectionLifecycleTest {
         if (Build.VERSION.SDK_INT >= 37) {
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
-        val connection = AdbConnection(AdbTransport(app, Dispatchers.IO), AdbInputLeases(), Dispatchers.IO)
+        val connection = AdbConnection(AdbTransport(app, AdbIdentityStore(app, Dispatchers.IO), Dispatchers.IO), Dispatchers.IO)
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
             val accepted = CompletableDeferred<Unit>()
             val peer = async(Dispatchers.IO) {
@@ -54,7 +55,7 @@ class AdbConnectionLifecycleTest {
                 withTimeout(5_000) { connecting.cancelAndJoin() }
                 assertTrue(connecting.isCancelled)
                 withTimeout(5_000) { peer.await() }
-                assertFalse(connection.state.value.connected)
+                assertFalse(connection.state.value is AdbConnectionState.Connected)
             } finally {
                 connecting.cancel()
                 peer.cancel()
@@ -74,33 +75,33 @@ class AdbConnectionLifecycleTest {
         }
         val connection = testAdbConnection()
         val transport = testAdbTransport()
-        testAdbSetup().start(helperCoverage.context)
+        testAdbSetup().start()
         helperCoverage.connect(port, automation).assertSuccess()
         try {
-            assertTrue(connection.state.value.connected)
+            assertTrue(connection.state.value is AdbConnectionState.Connected)
             val firstGeneration = connection.state.value.generation
             withTimeout(10_000) {
                 coroutineScope {
-                    (1..8).map { index -> async { transport.rpc("owner-$index", "ping").assertSuccess() } }.awaitAll()
+                    (1..8).map { index -> async { transport.clearTarget("owner-$index").assertSuccess() } }.awaitAll()
                 }
             }
 
             helperCoverage.disconnect().assertSuccess()
-            assertFalse(connection.state.value.connected)
-            assertEquals("adb_disconnected", transport.rpc("owner", "ping").assertFailure().code)
+            assertFalse(connection.state.value is AdbConnectionState.Connected)
+            assertEquals("adb_disconnected", transport.clearTarget("owner").assertFailure().code)
 
             connection.restartHelper().assertSuccess()
             helperCoverage.attachAfterReconnect()
             val replacement = connection.state.value
-            assertTrue(replacement.connected)
+            assertTrue(replacement is AdbConnectionState.Connected)
             assertTrue(replacement.generation > firstGeneration)
 
             connection.disconnectTransport(expectedGeneration = firstGeneration)
             assertEquals(replacement, connection.state.value)
-            withTimeout(10_000) { transport.rpc("owner", "ping").assertSuccess() }
+            withTimeout(10_000) { transport.clearTarget("owner").assertSuccess() }
         } finally {
             helperCoverage.disconnect().assertSuccess()
         }
-        assertFalse(connection.state.value.connected)
+        assertFalse(connection.state.value is AdbConnectionState.Connected)
     }
 }

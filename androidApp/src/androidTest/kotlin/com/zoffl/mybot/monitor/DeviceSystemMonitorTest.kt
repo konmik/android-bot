@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
+import com.zoffl.mybot.result.assertSuccess
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
@@ -32,8 +33,6 @@ class DeviceSystemMonitorTest {
             "system-monitor-${UUID.randomUUID()}",
         ).apply { mkdirs() }
         try {
-            val app = File(root, "proc/1").apply { mkdirs() }
-            val status = File(app, "status").apply { writeText("VmRSS: 5 kB\n") }
             val dispatcher = StandardTestDispatcher(testScheduler)
             val monitor = DeviceSystemMonitor(
                 mockk<Context> {
@@ -48,21 +47,22 @@ class DeviceSystemMonitorTest {
             )
             assertEquals(
                 DiskSnapshot(DiskReading.Used(0), DiskReading.Used(0), DiskReading.Used(0), DiskReading.Used(0)),
-                monitor.disk(),
+                monitor.disk().assertSuccess(),
             )
             val readings = mutableListOf<MonitorSnapshot>()
             val observation = launch {
-                monitor.observeRam(File(root, "proc"), appPid = 1).collect { readings.add(it) }
+                monitor.observeRam().collect { readings.add(it.assertSuccess()) }
             }
             runCurrent()
-            assertEquals(listOf(RamReading.Resident(5)), readings.map { it.app })
-            status.writeText("VmRSS: 9 kB\n")
+            assertEquals(1, readings.size)
+            assertTrue(readings[0].app is RamReading.Resident)
             advanceTimeBy(1_999)
             runCurrent()
             assertEquals(1, readings.size)
             advanceTimeBy(1)
             runCurrent()
-            assertEquals(listOf(RamReading.Resident(5), RamReading.Resident(9)), readings.map { it.app })
+            assertEquals(2, readings.size)
+            assertTrue(readings[1].app is RamReading.Resident)
             observation.cancelAndJoin()
             assertTrue(observation.isCancelled)
             advanceTimeBy(4_000)

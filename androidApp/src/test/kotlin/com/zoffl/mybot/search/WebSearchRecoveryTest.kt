@@ -20,14 +20,12 @@ import com.zoffl.mybot.result.assertSuccess
 import java.io.File
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.SerializationException
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
-import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
 class WebSearchRecoveryTest {
@@ -52,7 +50,7 @@ class WebSearchRecoveryTest {
         assertEquals("braveapi", result.id)
         assertEquals("saved-key", result.apiKey)
         verify(exactly = 0) { bundledAssets.open(any<String>()) }
-        assertFailsWith<SerializationException> { catalogue.load() }
+        catalogue.load().assertFailure()
     }
 
     @Test fun agentConfigurationObservesAnExternallyRemovedDefaultAndRecoversWhenItIsRestored() = runTest(dispatcher) {

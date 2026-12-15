@@ -1,6 +1,5 @@
 package com.zoffl.mybot.projects
 
-import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -37,7 +36,7 @@ class ConversationSessionFactoryTest {
         val policies = mutableMapOf<String, DisplayPolicy>()
         val directories = mutableMapOf<String, String?>()
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                 policies[firstArg()] = arg(3)
                 directories[firstArg()] = device.ownerContext(thirdArg()).assertSuccess().cwd
                 Result.Failure("The external process is unavailable.")
@@ -45,14 +44,13 @@ class ConversationSessionFactoryTest {
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
         val registry = ProjectSessionRegistry(host, device, store, dispatcher, ProjectLock())
-        val runner = ScheduledPromptRunner(mockk(), mockk(), registry)
         val workspace = SessionLocation(UUID.randomUUID().toString(), "/workspace", ConversationOrigin.OpenChat)
         val locations = listOf(workspace) + listOf("/projects/calendar", "/other").map { cwd ->
             SessionLocation(UUID.randomUUID().toString(), cwd, ConversationOrigin.Bot)
         }
         for (location in locations) {
             val session = registry.resolve(location).assertSuccess()
-            runner.run(session, "run", "Check calendar").assertFailure()
+            session.runScheduledTurn("Check calendar").assertFailure()
             assertEquals(DisplayPolicy.VirtualOnly, policies[location.id])
             assertEquals(location.cwd, directories[location.id])
         }

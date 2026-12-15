@@ -7,12 +7,12 @@ import com.zoffl.mybot.util.Result
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.cwd
+import com.zoffl.mybot.stateful.projects.projectCwd
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
 import org.junit.Assert.assertEquals
@@ -24,15 +24,15 @@ class BotChatTest {
 
     @Test
     fun openingBotWithExistingMessagesAllowsContinuingTheConversation() {
-        val bot = Project("Calendar Confirmer", "calendar", "calendar-session")
+        val bot = Project("Calendar Confirmer", "calendar")
         val sent = mutableListOf<String>()
         val selected = mutableListOf<String?>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready, cwd = bot.cwd, messages = listOf(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(ChatConversationData(cwd = projectCwd(bot), messages = listOf(
                     ChatMessage(ChatRole.User, "Check my calendar"),
                     ChatMessage(ChatRole.Assistant, "There is a meeting conflict."),
-                )), projects = ProjectsState(listOf(bot)), providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
+                ))), projects = ProjectsState(listOf(bot)), providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = sent::add,
                 onSelectProject = onSelectProject@{
                     selected.add(it)

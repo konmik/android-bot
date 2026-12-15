@@ -50,12 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 @Composable
-fun ChatUiState.ChatPromptComposer(
+fun ChatPromptComposer(
+    state: ChatComposerState,
     attachments: List<ChatImage>,
     isImporting: Boolean,
     sendEnabled: Boolean,
@@ -67,7 +67,7 @@ fun ChatUiState.ChatPromptComposer(
     onSend: () -> Unit,
     onSteer: () -> Unit,
     onToggleDictation: () -> Unit,
-    onDictationResumedChanged: (Boolean) -> Unit,
+    onCancelDictation: () -> Unit,
     attachmentMenu: @Composable () -> Unit,
 ) {
     val onSendPrompt: () -> Unit = { if (sendEnabled) onSend() }
@@ -80,8 +80,8 @@ fun ChatUiState.ChatPromptComposer(
             .navigationBarsPadding()
             .padding(composerPadding),
     ) {
-        chatError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-        dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        state.chatError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        state.dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = chatShape,
@@ -112,13 +112,11 @@ fun ChatUiState.ChatPromptComposer(
                             if ((event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed) {
                                 if (event.type == KeyEventType.KeyDown) onSendPrompt()
                                 true
-                            } else {
-                                false
-                            }
+                            } else false
                         },
                         textStyle = TextStyle(color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Default, fontSize = 16.sp, lineHeight = 24.sp),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        enabled = context.routeAccess != ChatRouteAccess.Opening && history.phase != ChatPhase.Failed,
+                        enabled = state.inputEnabled,
                         maxLines = 5,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
@@ -132,10 +130,10 @@ fun ChatUiState.ChatPromptComposer(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val statusMessage = topBar.activityMessage?.takeIf { topBar.activity != PiActivity.Idle && it.isNotEmpty() }
+                    val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle && it.isNotEmpty() }
                     Row(Modifier.weight(1f).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (statusMessage != null) {
-                            PiStatus(topBar.activity, topBar.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
+                            PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
                             Text(
                                 statusMessage,
                                 modifier = Modifier.semantics { contentDescription = "${BuildConfig.APP_NAME} status: $statusMessage" },
@@ -146,16 +144,16 @@ fun ChatUiState.ChatPromptComposer(
                             )
                         }
                     }
-                    if (history.phase == ChatPhase.Responding) {
+                    if (state.showSteer) {
                         TextButton(onClick = onSteer, enabled = steerEnabled) { Text("Steer") }
                     }
                     attachmentMenu()
                     Spacer(Modifier.width(4.dp))
                     DictationButton(
-                        phase = dictation.phase,
+                        state = state.dictation,
                         enabled = dictationEnabled,
                         onToggle = onToggleDictation,
-                        onScreenResumedChanged = onDictationResumedChanged,
+                        onCancel = onCancelDictation,
                     )
                     Spacer(Modifier.width(15.dp))
                     FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {

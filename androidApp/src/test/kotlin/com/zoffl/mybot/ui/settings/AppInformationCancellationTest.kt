@@ -6,27 +6,27 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
+import com.zoffl.mybot.ui.settings.appinformation.UsageSectionState
+import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,32 +40,19 @@ class AppInformationCancellationTest {
             val snapshot = MonitorSnapshot(app = RamReading.Resident(1024))
             val monitor = mockk<DeviceSystemMonitor> {
                 every { observeRam(any<Boolean>()) } answers {
-                    val waitFirst = firstArg<Boolean>()
                     flow {
-                        if (waitFirst) {
-                            currentCoroutineContext().cancel()
-                            return@flow
-                        }
                         reads++
-                        emit(snapshot)
+                        emit(Result.Success(snapshot))
                         currentCoroutineContext().cancel()
                     }
                 }
-                coEvery { disk() } coAnswers { DiskSnapshot() }
+                coEvery { disk() } coAnswers { Result.Success(DiskSnapshot()) }
             }
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val first = launch { model.observeRam() }
             runCurrent()
             assertEquals(1, reads)
-            assertFalse(model.state.value.ramLoading)
-            assertEquals("1.0 MiB", model.state.value.ramRows.first().value)
-            first.cancel()
-            val second = launch { model.observeRam() }
-            runCurrent()
-            assertEquals(1, reads)
-            assertEquals("1.0 MiB", model.state.value.ramRows.first().value)
-            second.cancel()
+            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -76,23 +63,21 @@ class AppInformationCancellationTest {
     fun aNativeRamReadReturningAfterObservationCancelsCannotPublishAStaleReading() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
-        val pending = CompletableDeferred<Continuation<MonitorSnapshot>>()
+        val pending = CompletableDeferred<Continuation<Result<MonitorSnapshot, String>>>()
         val monitor = mockk<DeviceSystemMonitor> {
             every { observeRam(any<Boolean>()) } returns flow {
                 emit(suspendCoroutine { pending.complete(it) })
             }
-            coEvery { disk() } coAnswers { DiskSnapshot() }
+            coEvery { disk() } coAnswers { Result.Success(DiskSnapshot()) }
         }
         try {
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val polling = launch { model.observeRam() }
             runCurrent()
-            polling.cancel()
             store.clear()
-            pending.await().resume(MonitorSnapshot(app = RamReading.Resident(2048)))
+            pending.await().resume(Result.Success(MonitorSnapshot(app = RamReading.Resident(2048))))
             runCurrent()
-            assertTrue(model.state.value.ramLoading)
+            assertIs<UsageSectionState.Loading>(model.state.value.ram)
             assertEquals("1.0", model.state.value.version)
         } finally {
             store.clear()

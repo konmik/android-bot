@@ -22,7 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -55,15 +55,15 @@ class ModelEffortTest {
     private val second = AvailableModel("fixture", "second", "Second model")
 
     @Test fun selectingEffortKeepsProvidersVisibleWithoutReloadingModels() {
-        var catalog = catalog(ModelEffort(first.ref, listOf("low", "medium", "high"), "low"))
+        var catalog = catalog(ModelEffort(modelRefOf(first), listOf("low", "medium", "high"), "low"))
         val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
         val finishSave = CompletableDeferred<Unit>()
         val session = mockk<ProviderModelsClient> {
             every { state } returns source
             coEvery { load() } returns Result.Success(Unit)
-            coEvery { setModelEffort(first.ref, "high") } coAnswers {
+            coEvery { setModelEffort(modelRefOf(first), "high") } coAnswers {
                 finishSave.await()
-                catalog = catalog.copy(modelEffort = ModelEffort(first.ref, listOf("low", "medium", "high"), "high"))
+                catalog = catalog.copy(modelEffort = ModelEffort(modelRefOf(first), listOf("low", "medium", "high"), "high"))
                 source.value = Readiness.Ready(ProviderSessionState(catalog, first))
                 Result.Success(Unit)
             }
@@ -93,13 +93,13 @@ class ModelEffortTest {
     }
 
     @Test fun supportedEffortAppearsBelowDefaultModelAndPersistsAfterResume() {
-        var catalog = catalog(ModelEffort(first.ref, listOf("low", "medium", "high"), "low"))
+        var catalog = catalog(ModelEffort(modelRefOf(first), listOf("low", "medium", "high"), "low"))
         val source = MutableStateFlow<ProviderState>(Readiness.Ready(ProviderSessionState(catalog, first)))
         val session = mockk<ProviderModelsClient> {
             every { state } returns source
             coEvery { load() } returns Result.Success(Unit)
-            coEvery { setModelEffort(first.ref, "high") } coAnswers {
-                catalog = catalog.copy(modelEffort = ModelEffort(first.ref, listOf("low", "medium", "high"), "high"))
+            coEvery { setModelEffort(modelRefOf(first), "high") } coAnswers {
+                catalog = catalog.copy(modelEffort = ModelEffort(modelRefOf(first), listOf("low", "medium", "high"), "high"))
                 source.value = Readiness.Ready(ProviderSessionState(catalog, first))
                 Result.Success(Unit)
             }
@@ -126,7 +126,7 @@ class ModelEffortTest {
         dialogText("High").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("High").assertIsDisplayed()
-        coVerify(exactly = 1) { session.setModelEffort(first.ref, "high") }
+        coVerify(exactly = 1) { session.setModelEffort(modelRefOf(first), "high") }
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.onNodeWithText("High").assertIsDisplayed()
@@ -137,8 +137,8 @@ class ModelEffortTest {
     }
 
     @Test fun changingModelReplacesSupportedOptionsAndRestoresItsSavedEffort() {
-        val firstEffort = ModelEffort(first.ref, listOf("off", "low", "medium", "high", "max"), "max")
-        val secondEffort = ModelEffort(second.ref, listOf("low", "medium", "high"), "high")
+        val firstEffort = ModelEffort(modelRefOf(first), listOf("off", "low", "medium", "high", "max"), "max")
+        val secondEffort = ModelEffort(modelRefOf(second), listOf("low", "medium", "high"), "high")
         var catalog = catalog(firstEffort)
         val saved = mutableListOf<ModelRef>()
         compose.setContent {
@@ -146,7 +146,7 @@ class ModelEffortTest {
                 loadProviders = { Result.Success(catalog) },
                 setDefaultModel = { selection ->
                     saved.add(selection)
-                    val effort = if (selection == first.ref) firstEffort else secondEffort
+                    val effort = if (selection == modelRefOf(first)) firstEffort else secondEffort
                     catalog = catalog.copy(defaultModel = selection, modelEffort = effort)
                     Result.Success(catalog)
                 },
@@ -175,14 +175,14 @@ class ModelEffortTest {
         compose.onNodeWithText("First model").assertIsSelected()
         pressBack()
         compose.onNodeWithText("Max").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(second.ref, first.ref), saved) }
+        compose.runOnIdle { assertEquals(listOf(modelRefOf(second), modelRefOf(first)), saved) }
     }
 
     private fun dialogText(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog()))
 
     private fun catalog(effort: ModelEffort) = ProviderCatalog(
         providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
-        models = listOf(first, second), defaultModel = first.ref, modelEffort = effort,
+        models = listOf(first, second), defaultModel = modelRefOf(first), modelEffort = effort,
     )
 
     private fun capture(name: String) {

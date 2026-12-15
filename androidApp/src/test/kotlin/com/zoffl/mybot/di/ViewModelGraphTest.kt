@@ -19,15 +19,21 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.ui.chat.ChatUiState
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.main.MainViewModel
+import com.zoffl.mybot.ui.projects.NewProjectUiState
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
+import com.zoffl.mybot.ui.settings.home.BackupRowState
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
+import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionUiState
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -40,6 +46,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,16 +82,16 @@ class ViewModelGraphTest {
 
             assertSame(main, model<MainViewModel>(owner, scope))
             assertSame(credential, model<ScreenCredentialViewModel>(owner, scope))
-            assertSame(koin.get<AndroidDeviceControl>().state, device.state)
+            assertSame(device, model<DeviceControlViewModel>(owner, scope))
             assertSame(draft, model<NewProjectViewModel>(owner, scope))
-            assertEquals(true, draft.state.value.setupRequired)
+            assertEquals(NewProjectUiState.SetupRequired, draft.state.value)
 
             val connection = BackupConnection("backup.example", "2222", "user", "secret", "/backups")
             koin.get<BackupSettings>().save(connection).assertSuccess()
             runCurrent()
-            assertEquals(connection, home.state.value.connection)
-            assertEquals(koin.get<ProviderModelsClient>().state.value, home.state.value.providers)
-            assertEquals(koin.get<AndroidDeviceControl>().state.value, home.state.value.device)
+            assertEquals(BackupRowState.Ready("backup.example", "Conversations and projects", canRun = true), home.state.value.backup)
+            assertEquals("", home.state.value.defaultModelSummary)
+            assertEquals(false, home.state.value.deviceConnected)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
                 information.state.value.version)
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
@@ -106,20 +113,23 @@ class ViewModelGraphTest {
             assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
-            assertEquals(true, selection.state.value.loading)
+            assertEquals(ProviderSelectionUiState.Loading, selection.state.value)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
-            assertEquals(true, authentication.state.value.finished)
-            val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "engine-id", "adding" to true))
-            assertEquals("engine-id", engine.state.value.engineId)
-            assertEquals(true, engine.state.value.adding)
+            assertTrue(authentication.state.value is ProviderAuthUiState.Finished)
+            val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "braveapi", "adding" to true))
+            runCurrent()
+            val loadedEngine = engine.state.value as SearchEngineUiState.Loaded
+            assertEquals("braveapi", loadedEngine.engineId)
+            assertEquals(true, loadedEngine.adding)
 
             val cwd = koin.get<ProjectChats>().select(id).assertSuccess()
             assertEquals("/projects/graph-project", cwd)
             val composer = model<ChatViewModel>(owner, scope, bundleOf("cwd" to cwd, "project-folder" to id))
             runCurrent()
-            assertEquals(cwd, composer.state.value.history.cwd)
-            assertEquals("Graph project", composer.state.value.topBar.title)
+            val conversation = composer.state.value as ChatUiState.Conversation
+            assertEquals(cwd, conversation.history.cwd)
+            assertEquals("Graph project", conversation.topBar.title)
         }
     }
 

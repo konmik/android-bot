@@ -8,7 +8,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
@@ -31,8 +31,6 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
@@ -50,30 +48,20 @@ class NewProjectViewModelTest {
         ),
     )
 
-    @Test fun missingDefaultSearchBlocksProjectCreation() = runTest {
+    @Test fun missingDefaultSearchSetsSetupRequired() = runTest {
         val service = readyService()
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
-        var requests = 0
-        val model = createNewProjectViewModel(service, mockk<ProjectChats> {
-            coEvery { create(any(), any()) } coAnswers { requests++; Result.Success(Project("Created", "created")) }
-        })
-        model.create("Project", "project").assertFailure()
-        assertEquals(0, requests)
-        assertTrue(model.state.value.setupRequired)
+        val model = createNewProjectViewModel(service, mockk<ProjectChats>())
+        assertEquals(NewProjectUiState.SetupRequired, model.state.value)
     }
 
-    @Test fun removingDefaultSearchUpdatesSetupRequiredAndBlocksCreation() = runTest {
+    @Test fun removingDefaultSearchUpdatesSetupRequired() = runTest {
         val service = readyService()
-        var requests = 0
-        val model = createNewProjectViewModel(service, mockk<ProjectChats> {
-            coEvery { create(any(), any()) } coAnswers { requests++; Result.Success(Project("Created", "created")) }
-        })
-        assertFalse(model.state.value.setupRequired)
+        val model = createNewProjectViewModel(service, mockk<ProjectChats>())
+        assertEquals(NewProjectUiState.Ready, model.state.value)
         service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
         runCurrent()
-        model.create("Project", "project").assertFailure()
-        assertEquals(0, requests)
-        assertTrue(model.state.value.setupRequired)
+        assertEquals(NewProjectUiState.SetupRequired, model.state.value)
     }
 
     @Test fun creationReturnsTheCreatedFolderIdAndAllowsRetryOnFailure() = runTest {
@@ -98,9 +86,9 @@ class NewProjectViewModelTest {
         runCurrent()
         service.update { it.copy(device = Readiness.NotSetUp) }
         runCurrent()
-        assertTrue(model.state.value.setupRequired)
+        assertEquals(NewProjectUiState.SetupRequired, model.state.value)
         pending.complete("late")
-        creation.await().assertFailure()
+        assertEquals("late", creation.await().assertSuccess())
     }
 
     @Test fun unexpectedCreationFailuresReturnErrorsAndAllowRetry() = runTest {

@@ -8,9 +8,12 @@ import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.UsageRow
+import com.zoffl.mybot.ui.settings.appinformation.UsageSectionState
+import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -21,7 +24,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -36,8 +38,8 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppInformationViewModelTest {
     private class MonitorScenario {
-        var readRam: suspend () -> MonitorSnapshot = { MonitorSnapshot() }
-        var readDisk: suspend () -> DiskSnapshot = { DiskSnapshot() }
+        var readRam: suspend () -> Result<MonitorSnapshot, String> = { Result.Success(MonitorSnapshot()) }
+        var readDisk: suspend () -> Result<DiskSnapshot, String> = { Result.Success(DiskSnapshot()) }
         val waitFirstCalls = mutableListOf<Boolean>()
         val mock = mockk<DeviceSystemMonitor> {
             every { observeRam(any<Boolean>()) } answers {
@@ -58,7 +60,7 @@ class AppInformationViewModelTest {
     }
 
     @Test
-    fun pollingRetainsReadingsWhilePausedAndWaitsBeforeNextSampleOnResume() = runTest {
+    fun pollingRetainsReadingsAndStopsWhenCleared() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -67,38 +69,26 @@ class AppInformationViewModelTest {
             val monitor = MonitorScenario()
             monitor.readRam = {
                 loads++
-                MonitorSnapshot(app = RamReading.Resident(loads * 1024L))
+                Result.Success(MonitorSnapshot(app = RamReading.Resident(loads * 1024L)))
             }
-            monitor.readDisk = { diskLoads++; DiskSnapshot() }
+            monitor.readDisk = { diskLoads++; Result.Success(DiskSnapshot()) }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
             runCurrent()
-            assertEquals(1, diskLoads)
-            assertEquals(0, loads)
-            val first = launch { model.observeRam() }
-            runCurrent()
-            assertEquals(false, model.state.value.ramLoading)
-            assertEquals("1.0 MiB", model.state.value.ramRows.first().value)
+            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
             assertEquals(1, loads)
             assertEquals(1, diskLoads)
             advanceTimeBy(2000)
             runCurrent()
             assertEquals(2, loads)
-            first.cancel()
+            assertEquals("2.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            store.clear()
             advanceTimeBy(4000)
             runCurrent()
             assertEquals(2, loads)
-            assertEquals("2.0 MiB", model.state.value.ramRows.first().value)
-            val resumed = launch { model.observeRam() }
-            runCurrent()
-            assertEquals(2, loads)
             assertEquals(1, diskLoads)
-            advanceTimeBy(2000)
-            runCurrent()
-            assertEquals(3, loads)
-            assertEquals(1, diskLoads)
-            assertEquals(listOf(false, true), monitor.waitFirstCalls)
-            resumed.cancel()
+            assertEquals("2.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            assertEquals(listOf(false), monitor.waitFirstCalls)
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -110,18 +100,16 @@ class AppInformationViewModelTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
-            val monitor = MonitorScenario().apply { readRam = { MonitorSnapshot(app = RamReading.Resident(1024)) } }
+            val monitor = MonitorScenario().apply { readRam = { Result.Success(MonitorSnapshot(app = RamReading.Resident(1024))) } }
             val model = fixtureInformation("1.0", monitor.mock)
             store.put("information", model)
-            val polling = launch { model.observeRam() }
             runCurrent()
             val previous = model.state.value
             runCurrent()
             assertEquals("1.0", previous.version)
             assertEquals("1.0", model.state.value.version)
-            assertEquals(previous.ramRows, model.state.value.ramRows)
-            assertEquals(previous.diskRows, model.state.value.diskRows)
-            polling.cancel()
+            assertEquals(previous.ram, model.state.value.ram)
+            assertEquals(previous.disk, model.state.value.disk)
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -129,7 +117,7 @@ class AppInformationViewModelTest {
     }
 
     @Test
-    fun pausingStopsRamObservationButKeepsItsDiskLoad() = runTest {
+    fun pendingRamObservationStillAllowsDiskLoadToComplete() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val store = ViewModelStore()
         try {
@@ -140,22 +128,20 @@ class AppInformationViewModelTest {
                 try { awaitCancellation() } finally { ramCancelled = true }
             }
             val reading = CompletableDeferred<DiskSnapshot>()
-            monitor.readDisk = { try { reading.await() } finally { diskFinished = true } }
+            monitor.readDisk = { try { Result.Success(reading.await()) } finally { diskFinished = true } }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
-            val polling = launch { model.observeRam() }
             runCurrent()
-            polling.cancel()
-            runCurrent()
-            assertTrue(ramCancelled)
             assertFalse(diskFinished)
-            assertTrue(model.state.value.ramLoading)
-            assertTrue(model.state.value.diskLoading)
+            assertIs<UsageSectionState.Loading>(model.state.value.ram)
+            assertIs<UsageSectionState.Loading>(model.state.value.disk)
             reading.complete(DiskSnapshot(bots = DiskReading.Used(1048576)))
             runCurrent()
             assertTrue(diskFinished)
-            assertFalse(model.state.value.diskLoading)
-            assertEquals("1.0 MiB", model.state.value.diskRows.first().value)
+            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.first().value)
+            store.clear()
+            runCurrent()
+            assertTrue(ramCancelled)
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -170,26 +156,20 @@ class AppInformationViewModelTest {
             val ramReady = CompletableDeferred<MonitorSnapshot>()
             val diskReady = CompletableDeferred<DiskSnapshot>()
             val monitor = MonitorScenario().apply {
-                readRam = { ramReady.await() }
-                readDisk = { diskReady.await() }
+                readRam = { Result.Success(ramReady.await()) }
+                readDisk = { Result.Success(diskReady.await()) }
             }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
             assertEquals("Unavailable", model.state.value.version)
-            assertTrue(model.state.value.ramLoading)
-            assertTrue(model.state.value.diskLoading)
-            assertEquals(listOf(UsageRow("App", ""), UsageRow("Runtime", ""), UsageRow("Other", "")), model.state.value.ramRows)
-            assertEquals(listOf(UsageRow("Bots", ""), UsageRow("Runtime", ""), UsageRow("Sandbox", ""), UsageRow("Other", "")), model.state.value.diskRows)
-            val polling = launch { model.observeRam() }
+            assertEquals(listOf(UsageRow("App", ""), UsageRow("Runtime", ""), UsageRow("Other", "")), assertIs<UsageSectionState.Loading>(model.state.value.ram).rows)
+            assertEquals(listOf(UsageRow("Bots", ""), UsageRow("Runtime", ""), UsageRow("Sandbox", ""), UsageRow("Other", "")), assertIs<UsageSectionState.Loading>(model.state.value.disk).rows)
             runCurrent()
             ramReady.complete(MonitorSnapshot(app = RamReading.Resident(1536), pi = RamReading.Stopped))
             diskReady.complete(DiskSnapshot(bots = DiskReading.Used(1572864), sandbox = DiskReading.Used(0), other = DiskReading.Used(2097152)))
             runCurrent()
-            assertFalse(model.state.value.ramLoading)
-            assertFalse(model.state.value.diskLoading)
-            assertEquals(listOf("1.5 MiB", "Stopped", "Unavailable"), model.state.value.ramRows.map { it.value })
-            assertEquals(listOf("1.5 MiB", "Unavailable", "0.0 MiB", "2.0 MiB"), model.state.value.diskRows.map { it.value })
-            polling.cancel()
+            assertEquals(listOf("1.5 MiB", "Stopped", "Unavailable"), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.map { it.value })
+            assertEquals(listOf("1.5 MiB", "Unavailable", "0.0 MiB", "2.0 MiB"), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value })
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -202,14 +182,13 @@ class AppInformationViewModelTest {
         val store = ViewModelStore()
         try {
             val monitor = MonitorScenario().apply {
-                readDisk = { throw IllegalStateException("Disk unavailable") }
+                readDisk = { Result.Failure("Disk unavailable") }
             }
             val model = fixtureInformation("2.3", monitor.mock)
             store.put("information", model)
             runCurrent()
             assertEquals("2.3", model.state.value.version)
-            assertFalse(model.state.value.diskLoading)
-            assertEquals(listOf("Unavailable", "Unavailable", "Unavailable", "Unavailable"), model.state.value.diskRows.map { it.value })
+            assertEquals(listOf("Unavailable", "Unavailable", "Unavailable", "Unavailable"), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value })
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -222,6 +201,7 @@ class AppInformationViewModelTest {
         val store = ViewModelStore()
         var diskCancelled = false
         val monitor = MonitorScenario().apply {
+            readRam = { awaitCancellation() }
             readDisk = { try { awaitCancellation() } finally { diskCancelled = true } }
         }
         try {
@@ -231,8 +211,8 @@ class AppInformationViewModelTest {
             store.clear()
             runCurrent()
             assertTrue(diskCancelled)
-            assertTrue(model.state.value.ramLoading)
-            assertTrue(model.state.value.diskLoading)
+            assertIs<UsageSectionState.Loading>(model.state.value.ram)
+            assertIs<UsageSectionState.Loading>(model.state.value.disk)
         } finally {
             store.clear()
             Dispatchers.resetMain()

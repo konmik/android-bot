@@ -21,7 +21,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -45,7 +44,7 @@ class NavigationAnimationTest {
     fun forwardAndBackMatchInRightToLeftLayout() = checkTransitions(LayoutDirection.Rtl)
 
     private fun checkTransitions(direction: LayoutDirection) {
-        val service = TestComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), providers = fixtureProvider(ProviderCatalog())))
+        val service = TestComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(ProviderCatalog())))
         var catalog = ProviderCatalog()
         compose.setContent {
             CompositionLocalProvider(LocalLayoutDirection provides direction) {

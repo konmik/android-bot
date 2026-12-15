@@ -4,10 +4,11 @@ import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -39,7 +40,7 @@ class ConversationStartupFailureTest {
                 deviceControl = deviceControl,
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                    coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                         owner = thirdArg()
                         throw IllegalStateException(message)
                     }
@@ -48,8 +49,8 @@ class ConversationStartupFailureTest {
             try {
                 session.open().assertSuccess()
                 runCurrent()
-                assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
-                assertEquals(message ?: "Could not start the session.", session.state.value.chat.error)
+                assertEquals(ChatPhase.Failed, chatPhaseOf(session.state.value.chat))
+                assertEquals(message ?: "Could not start the session.", session.state.value.chat.data.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
             } finally { session.retire() }
         }
@@ -65,7 +66,7 @@ class ConversationStartupFailureTest {
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-                coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                     owner = thirdArg()
                     released.await()
                     throw IllegalStateException("Factory finished after close")
@@ -80,7 +81,7 @@ class ConversationStartupFailureTest {
             released.complete(Unit)
             unloading.await().assertSuccess()
             assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
-            assertNull(session.state.value.chat.error)
+            assertNull(session.state.value.chat.data.error)
         } finally { released.complete(Unit); session.retire() }
     }
 
@@ -94,7 +95,7 @@ class ConversationStartupFailureTest {
                 deviceControl = deviceControl,
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+                    coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                         owner.complete(thirdArg())
                         if (cancelled) throw CancellationException("factory cancelled")
                         Result.Failure("factory failed")
@@ -105,8 +106,8 @@ class ConversationStartupFailureTest {
                 session.open().assertSuccess()
                 runCurrent()
                 val failed = session.state.value.chat
-                assertEquals(ChatPhase.Failed, failed.phase)
-                assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.error)
+                assertEquals(ChatPhase.Failed, chatPhaseOf(failed))
+                assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.data.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)
                 session.retire().assertSuccess()
                 session.send(ChatPrompt("prompt", emptyList())).assertFailure()

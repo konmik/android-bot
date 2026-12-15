@@ -5,9 +5,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.runtime.agentEnvironment
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import io.mockk.every
@@ -35,9 +35,9 @@ class ConversationFailureTest {
         val session = conversationSession(ConversationOrigin.OpenChat, GlobalContext.get().get<AndroidDeviceControl>(), agentEnvironment(application), ioDispatcher = Dispatchers.IO, savedId = "invalid")
         try {
             session.open().assertSuccess()
-            val failed = withTimeout(5000) { session.state.first { it.chat.phase == ChatPhase.Failed } }.chat
-            assertFalse(failed.error.isNullOrBlank())
-            assertTrue(failed.messages.isEmpty())
+            val failed = withTimeout(5000) { session.state.first { it.chat is ChatState.Failed } }.chat as ChatState.Failed
+            assertFalse(failed.message.isBlank())
+            assertTrue(failed.data.messages.isEmpty())
             assertFalse(File(directory, "linux").exists())
             session.retire().assertSuccess()
             session.send(ChatPrompt("A prompt after closure", emptyList())).assertFailure()

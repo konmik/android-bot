@@ -3,35 +3,39 @@ package com.zoffl.mybot.settings
 
 
 
-import kotlinx.coroutines.flow.flow
-import com.zoffl.mybot.gateway.settings.ProviderHostGateway
-import io.mockk.*
-import com.zoffl.mybot.testDeviceControl
 import android.app.Application
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.async
-import kotlinx.coroutines.test.runCurrent
-import org.junit.Assert.assertTrue
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.testDeviceControl
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
-import kotlin.test.assertIs
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.stateful.settings.ProviderSetupState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -43,16 +47,18 @@ class ProviderConnectionFailureTest {
         val deviceControl = testDeviceControl(ioDispatcher)
         val cancellation = FactoryCancellation("factory cancelled")
         var owner = ""
-        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
-                Result.Success(ProviderContext())
-            } },
+        val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                owner = thirdArg()
+                throw cancellation
+            }
+        }
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                val registered = thirdArg<String>()
-                owner = registered
-            throw cancellation
-            } })
+            host = ProviderHostGateway(agentHost, ioDispatcher),
+        )
         try {
             val observed = try {
                 client.load().assertFailure()
@@ -69,16 +75,18 @@ class ProviderConnectionFailureTest {
         val ioDispatcher = StandardTestDispatcher(testScheduler)
         val deviceControl = testDeviceControl(ioDispatcher)
         val owners = mutableListOf<String>()
-        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
-                Result.Success(ProviderContext())
-            } },
+        val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                owners.add(thirdArg())
+                Result.Failure("unavailable")
+            }
+        }
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                val owner = thirdArg<String>()
-                owners.add(owner)
-            Result.Failure("unavailable")
-            } })
+            host = ProviderHostGateway(agentHost, ioDispatcher),
+        )
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
@@ -96,37 +104,34 @@ class ProviderConnectionFailureTest {
         val release = CompletableDeferred<Unit>()
         var owner = ""
         var closures = 0
-        var readers = 0
-        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
-                Result.Success(ProviderContext())
-            } },
+        val worker = HostSessionKey(1L)
+        val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                owner = thirdArg()
+                release.await()
+                Result.Success(worker)
+            }
+            every { events(worker) } returns flow { }
+            every { closeSession(worker) } answers { closures++; Unit }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+        }
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
             deviceControl = deviceControl,
             ioDispatcher = ioDispatcher,
-            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                val registered = thirdArg<String>()
-                owner = registered
-                release.await()
-                val worker = AgentSessionId("provider")
-                every { events(worker) } returns flow { readers++ }
-                every { close(worker) } answers {
-                    closures++
-                    Unit
-                }
-                coEvery { awaitClosed(worker) } returns Result.Success(Unit)
-                Result.Success(worker)
-            } })
+            host = ProviderHostGateway(agentHost, ioDispatcher),
+        )
         val waiting = backgroundScope.async { client.load() }
         runCurrent()
         assertTrue(owner.isNotEmpty())
         client.close()
         runCurrent()
-        assertTrue(waiting.isCancelled)
         client.state.first { it == Readiness.NotSetUp }
         assertEquals(Readiness.NotSetUp, client.state.value)
         release.complete(Unit)
         runCurrent()
+        assertEquals("Provider settings are closed.", waiting.await().assertFailure())
         assertEquals(1, closures)
-        assertEquals(0, readers)
         assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
         client.close()
         assertEquals(1, closures)
@@ -140,26 +145,25 @@ class ProviderConnectionFailureTest {
         var owner = ""
         var attempts = 0
         var closures = 0
-        val client = ProviderTestClient(mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers {
-                Result.Success(ProviderContext())
-            } },
-            deviceControl = deviceControl,
-            ioDispatcher = ioDispatcher,
-            host = mockk<ProviderHostGateway> { coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
-                val registered = thirdArg<String>()
+        val worker = HostSessionKey(1L)
+        val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                 attempts++
-                owner = registered
+                owner = thirdArg()
                 if (attempts == 1) {
-                    release.await()
-                    val worker = AgentSessionId("provider")
-                    every { close(worker) } answers {
-                        closures++
-                        Unit
-                    }
-                    coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                    withContext(NonCancellable) { release.await() }
                     Result.Success(worker)
                 } else Result.Failure("retry")
-            } })
+            }
+            every { closeSession(worker) } answers { closures++; Unit }
+            coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+        }
+        val client = ProviderTestClient(
+            { Result.Success(ProviderContext()) },
+            deviceControl = deviceControl,
+            ioDispatcher = ioDispatcher,
+            host = ProviderHostGateway(agentHost, ioDispatcher),
+        )
         try {
             val waiting = backgroundScope.async { client.refresh() }
             runCurrent()

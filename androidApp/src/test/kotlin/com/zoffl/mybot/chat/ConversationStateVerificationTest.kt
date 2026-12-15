@@ -3,26 +3,19 @@ package com.zoffl.mybot.chat
 import android.app.Application
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
-import com.zoffl.mybot.gateway.runtime.SessionContent
-import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionMessage
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.text
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -32,9 +25,9 @@ import io.mockk.verify
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -44,7 +37,14 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -60,14 +60,14 @@ class ConversationStateVerificationTest {
             fixture.session.open().assertSuccess()
             fixture.ready()
             fixture.onSend = {
-                assertEquals(ChatPhase.Ready, fixture.session.state.value.chat.phase)
-                assertTrue(fixture.session.state.value.chat.messages.isEmpty())
+                assertEquals(ChatPhase.Ready, chatPhaseOf(fixture.session.state.value.chat))
+                assertTrue(fixture.session.state.value.chat.data.messages.isEmpty())
                 Result.Success(Unit)
             }
             fixture.session.send(ChatPrompt("Publish after admission", emptyList())).assertSuccess()
             val submitted = fixture.session.state.value
-            assertEquals(ChatPhase.Responding, submitted.chat.phase)
-            assertEquals("Publish after admission", submitted.chat.messages.single().text)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(submitted.chat))
+            assertEquals("Publish after admission", chatMessageText(submitted.chat.data.messages.single()))
             verify(exactly = 1) { fixture.device.resume("owner", any()) }
         } finally { fixture.session.retire(); runCurrent() }
     }
@@ -78,14 +78,14 @@ class ConversationStateVerificationTest {
             fixture.session.open().assertSuccess()
             fixture.ready()
             fixture.onSend = {
-                assertEquals(ChatPhase.Ready, fixture.session.state.value.chat.phase)
+                assertEquals(ChatPhase.Ready, chatPhaseOf(fixture.session.state.value.chat))
                 Result.Failure("The session rejected admission.")
             }
             fixture.session.send(ChatPrompt("Keep this draft", emptyList())).assertFailure()
             val failed = fixture.session.state.value
-            assertEquals(ChatPhase.Failed, failed.chat.phase)
-            assertEquals("The session rejected admission.", failed.chat.error)
-            assertTrue(failed.chat.messages.isEmpty())
+            assertEquals(ChatPhase.Failed, chatPhaseOf(failed.chat))
+            assertEquals("The session rejected admission.", failed.chat.data.error)
+            assertTrue(failed.chat.data.messages.isEmpty())
         } finally { fixture.session.retire(); runCurrent() }
     }
 
@@ -94,14 +94,12 @@ class ConversationStateVerificationTest {
         try {
             fixture.session.open().assertSuccess()
             fixture.ready()
-            fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(messages = listOf(
-                SessionMessage("user", listOf(SessionContent("text", text = "Keep until clear")), id = "saved"),
-            ))))
-            assertEquals("Keep until clear", fixture.session.state.value.chat.messages.single().text)
+            fixture.emit(fixture.snapshot(messages = listOf(fixture.textMessage("user", "Keep until clear", "saved"))))
+            assertEquals("Keep until clear", chatMessageText(fixture.session.state.value.chat.data.messages.single()))
             fixture.replyToClear = true
             withContext(fixture.dispatcher) {
-                fixture.session.control(ChatControl.Clear).assertSuccess()
-                assertTrue(fixture.session.state.value.chat.messages.isEmpty())
+                fixture.session.clear().assertSuccess()
+                assertTrue(fixture.session.state.value.chat.data.messages.isEmpty())
             }
         } finally { fixture.session.retire(); runCurrent() }
     }
@@ -111,13 +109,13 @@ class ConversationStateVerificationTest {
         try {
             fixture.session.open().assertSuccess()
             runCurrent()
-            assertTrue(fixture.session.state.value.chat.requiresDeviceControlAccess)
+            assertTrue(fixture.session.state.value.chat.data.requiresDeviceControlAccess)
             fixture.deviceState.value = Readiness.Ready(DeviceControlState())
             runCurrent()
-            assertFalse(fixture.session.state.value.chat.requiresDeviceControlAccess)
+            assertFalse(fixture.session.state.value.chat.data.requiresDeviceControlAccess)
             fixture.deviceState.value = Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf("owner")))
             runCurrent()
-            assertTrue(fixture.session.state.value.chat.requiresDeviceControlAccess)
+            assertTrue(fixture.session.state.value.chat.data.requiresDeviceControlAccess)
         } finally { fixture.session.retire(); runCurrent() }
     }
 
@@ -126,14 +124,14 @@ class ConversationStateVerificationTest {
         try {
             fixture.session.open().assertSuccess()
             fixture.ready()
-            fixture.emit(SessionEvent(type = "fatal", error = "First failure"))
+            fixture.emit(fixture.fatal("First failure"))
             runCurrent()
             val failed = fixture.session.state.value
-            assertEquals(ChatPhase.Failed, failed.chat.phase)
-            assertEquals("First failure", failed.chat.error)
+            assertEquals(ChatPhase.Failed, chatPhaseOf(failed.chat))
+            assertEquals("First failure", failed.chat.data.error)
             fixture.ready()
-            fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
-            fixture.emit(SessionEvent(type = "fatal", error = "Later failure"))
+            fixture.emit(fixture.snapshot(isBusy = true, isStreaming = true, activity = "working"))
+            fixture.emit(fixture.fatal("Later failure"))
             fixture.deviceState.value = Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf("owner")))
             runCurrent()
             assertEquals(failed, fixture.session.state.value)
@@ -148,9 +146,9 @@ class ConversationStateVerificationTest {
         runCurrent()
         val closed = fixture.session.state.value
         assertFalse(closed.loaded)
-        fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
+        fixture.emit(fixture.snapshot(isBusy = true, isStreaming = true, activity = "working"))
         fixture.ready()
-        fixture.emit(SessionEvent(type = "fatal", error = "After close"))
+        fixture.emit(fixture.fatal("After close"))
         assertEquals(closed, fixture.session.state.value)
         fixture.session.send(ChatPrompt("After close", emptyList())).assertFailure()
         verify(exactly = 0) { fixture.host.send(any(), any()) }
@@ -158,68 +156,93 @@ class ConversationStateVerificationTest {
 
     @Test fun closeDefeatsDelayedCleanupCompletion() = runTest {
         val fixture = Fixture(testScheduler)
-        val cleanup = Job()
+        val cleanup = CompletableDeferred<Unit>()
         try {
             fixture.session.open().assertSuccess()
             fixture.ready()
-            fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle.copy(isBusy = true, isStreaming = true, activity = "working")))
-            every { fixture.device.finish("owner") } returns cleanup
+            fixture.emit(fixture.snapshot(isBusy = true, isStreaming = true, activity = "working"))
+            coEvery { fixture.device.finish("owner") } coAnswers { cleanup.await() }
             val delivered = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) {
-                fixture.emit(SessionEvent(type = "snapshot", data = fixture.idle))
+                fixture.emit(fixture.snapshot())
             }
             runCurrent()
-            assertEquals(ChatPhase.Finishing, fixture.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Finishing, chatPhaseOf(fixture.session.state.value.chat))
             fixture.session.send(ChatPrompt("Wait for device cleanup", emptyList())).assertFailure()
             val retiring = async { fixture.session.retire() }
             runCurrent()
             val closedChat = fixture.session.state.value.chat
-            cleanup.complete()
+            cleanup.complete(Unit)
             delivered.await()
             retiring.await().assertSuccess()
             assertEquals(closedChat, fixture.session.state.value.chat)
-        } finally { cleanup.complete(); fixture.session.retire(); runCurrent() }
+        } finally { cleanup.complete(Unit); fixture.session.retire(); runCurrent() }
     }
 
     private class Fixture(private val scheduler: TestCoroutineScheduler, requiresAccess: Boolean = false) {
-        val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         val dispatcher = StandardTestDispatcher(scheduler).limitedParallelism(1)
         val deviceState = MutableStateFlow<DeviceState>(
             if (requiresAccess) Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf("owner")))
             else Readiness.Ready(DeviceControlState()),
         )
-        private val received = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
-        private val completed = Job().apply { complete() }
-        var onSend: (SessionCommand) -> Result<Unit, String> = { Result.Success(Unit) }
+        private val received = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+        var onSend: (JsonObject) -> Result<Unit, String> = { Result.Success(Unit) }
         var replyToClear = false
-        private val worker = AgentSessionId("worker")
+        private val worker = HostSessionKey(1L)
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns received.receiveAsFlow().encodeSessionFrames()
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            every { events(worker) } returns received.receiveAsFlow()
             every { send(worker, any()) } answers {
-                val command = appJson.decodeFromJsonElement<SessionCommand>(secondArg())
-                if (replyToClear && command.type == "clear") {
-                    check(received.trySend(Result.Success(SessionEvent(type = "snapshot", data = idle))).isSuccess)
-                    check(received.trySend(Result.Success(SessionEvent(id = command.id, type = "response", command = "clear", success = true))).isSuccess)
+                val command = secondArg<JsonObject>()
+                if (replyToClear && command.getValue("type").jsonPrimitive.content == "clear") {
+                    check(received.trySend(Result.Success(snapshot())).isSuccess)
+                    check(received.trySend(Result.Success(buildJsonObject {
+                        put("id", command.getValue("id").jsonPrimitive.content)
+                        put("type", "response")
+                        put("command", "clear")
+                        put("success", true)
+                    })).isSuccess)
                     Result.Success(Unit)
                 } else onSend(command)
             }
-            every { close(worker) } answers { received.close(); Unit }
+            every { closeSession(worker) } answers { received.close(); Unit }
             coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
         val device = mockk<AndroidDeviceControl> {
             every { state } returns deviceState
             every { register(any(), any()) } returns "owner"
             every { resume(any(), any()) } just Runs
-            every { finish(any()) } returns completed
-            every { unregister(any()) } returns completed
+            coEvery { finish(any()) } returns Unit
+            coEvery { unregister(any()) } returns Unit
         }
         val session = conversationSession(deviceControl = device, host = host, ioDispatcher = dispatcher)
 
-        suspend fun emit(event: SessionEvent) {
+        fun textMessage(role: String, text: String, id: String) = buildJsonObject {
+            put("role", role)
+            put("id", id)
+            putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+        }
+
+        fun snapshot(messages: List<JsonObject> = emptyList(), isBusy: Boolean = false, isStreaming: Boolean = false, activity: String = "idle") = buildJsonObject {
+            put("type", "snapshot")
+            putJsonObject("data") {
+                put("messages", JsonArray(messages))
+                put("historyCursor", JsonNull)
+                put("hasOlderMessages", false)
+                put("isStreaming", isStreaming)
+                put("isBusy", isBusy)
+                put("thinkingLevel", "off")
+                put("activity", activity)
+                put("activityMessage", "")
+            }
+        }
+
+        fun fatal(error: String) = buildJsonObject { put("type", "fatal"); put("error", error) }
+
+        suspend fun emit(event: JsonObject) {
             received.trySend(Result.Success(event))
             scheduler.runCurrent()
         }
 
-        suspend fun ready() = emit(SessionEvent(type = "snapshot", data = idle))
+        suspend fun ready() = emit(snapshot())
     }
 }

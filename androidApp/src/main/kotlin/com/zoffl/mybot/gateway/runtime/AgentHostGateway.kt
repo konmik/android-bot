@@ -6,30 +6,31 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
-import java.util.UUID
-import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-class AgentSessionId(val value: String)
+data class HostSessionKey(val value: Long)
+data class HostRetentionId(val value: Long)
 
 private enum class SessionPhase { Running, Closing, Closed }
 
@@ -42,102 +43,107 @@ class AgentHostGateway(
     private val dispatcher: CoroutineDispatcher,
 ) {
     private class Host(val process: LinuxProcessId, dispatcher: CoroutineDispatcher) {
-        val pumps = CoroutineScope(SupervisorJob() + dispatcher)
+        val pumps = CoroutineScope(Job() + dispatcher)
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
         var queued = 0
         var diagnostics = ""
-        var stopping: CompletableDeferred<Result<Unit, String>>? = null
+        var stopping = false
+        var stopResult: Result<Unit, String>? = null
         var failure: String? = null
     }
 
-    private class Session(val host: Host, val sessionId: String, val settings: Boolean) {
+    private class Session(val key: HostSessionKey, val host: Host, val sessionId: String, val settings: Boolean) {
         val events = Channel<JsonObject>(64)
-        val closed = CompletableDeferred<Result<Unit, String>>()
+        var collectorBound = false
+        var closedAwaited = false
         var phase = SessionPhase.Running
+        var closedResult: Result<Unit, String>? = null
         var deadline: Job? = null
         var failure: String? = null
     }
 
     private sealed interface Open {
-        data class Admitted(val id: AgentSessionId) : Open
-        data class Waiting(val session: Session) : Open
+        class Admitted(val key: HostSessionKey) : Open
+        class Waiting(val session: Session) : Open
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val lock = Any()
+    private val nextKey = AtomicLong(0L)
+    private val nextRetention = AtomicLong(0L)
+    private val signal = MutableStateFlow(0L)
     private val reservations = mutableMapOf<String, Session>()
-    private val sessions = WeakHashMap<AgentSessionId, Session>()
-    private val retentions = mutableSetOf<String>()
+    private val sessions = mutableMapOf<HostSessionKey, Session>()
+    private val retentions = mutableSetOf<HostRetentionId>()
     private var current: Host? = null
-    private var starting: CompletableDeferred<Result<Unit, String>>? = null
+    private var startingId = 0L
+    private var startupInFlight = false
+    private var lastStartupResult: Result<Unit, String>? = null
 
-    suspend fun retain(): Result<String, String> = admit {
-        val token = UUID.randomUUID().toString()
+    private fun notifyStateLocked() { signal.value += 1L }
+
+    suspend fun retain(): Result<HostRetentionId, String> = admit {
+        val token = HostRetentionId(nextRetention.incrementAndGet())
         retentions.add(token)
         Result.Success(token)
     }
 
-    fun release(token: String) {
+    fun release(token: HostRetentionId) {
         synchronized(lock) {
             if (retentions.remove(token)) current?.let(::stopIfIdle)
         }
     }
 
-    suspend fun open(
+    suspend fun openSession(
         sessionId: String,
         cwd: String,
         owner: String,
         displayPolicy: DisplayPolicy,
         settings: Boolean = false,
         directory: File? = null,
-    ): Result<AgentSessionId, String> {
-        withContext(dispatcher) { storage.prepareSession(sessionId, directory) }.getOrElse { return Result.Failure(it) }
+    ): Result<HostSessionKey, String> {
+        storage.prepareSession(sessionId, directory).getOrElse { return Result.Failure(it) }
         val command = buildJsonObject {
-            put("type", "open")
-            put("sessionId", sessionId)
-            put("cwd", cwd)
-            put("settings", settings)
-            put("deviceOwner", owner)
-            put("displayPolicy", displayPolicy.name)
+            put("type", "open"); put("sessionId", sessionId); put("cwd", cwd)
+            put("settings", settings); put("deviceOwner", owner); put("displayPolicy", displayPolicy.name)
         }
         while (true) {
             val booking = admit { host ->
                 val previous = reservations[sessionId]
                 when {
-                    previous != null && previous.phase == SessionPhase.Running && previous.host.stopping == null ->
+                    previous != null && previous.phase == SessionPhase.Running && !previous.host.stopping ->
                         Result.Failure("The conversation is already open.")
                     previous != null -> Result.Success(Open.Waiting(previous))
                     else -> {
                         if (!enqueue(host, command)) Result.Failure("The agent host command queue is full.")
                         else {
-                            val id = AgentSessionId(UUID.randomUUID().toString())
-                            val session = Session(host, sessionId, settings)
+                            val key = HostSessionKey(nextKey.incrementAndGet())
+                            val session = Session(key, host, sessionId, settings)
                             reservations[sessionId] = session
-                            sessions[id] = session
-                            Result.Success(Open.Admitted(id))
+                            sessions[key] = session
+                            Result.Success(Open.Admitted(key))
                         }
                     }
                 }
             }.getOrElse { return Result.Failure(it) }
             when (booking) {
-                is Open.Admitted -> return Result.Success(booking.id)
+                is Open.Admitted -> return Result.Success(booking.key)
                 is Open.Waiting -> {
-                    val released = booking.session.closed.await()
+                    signal.first { synchronized(lock) { booking.session.closedResult != null } }
+                    val released = synchronized(lock) { booking.session.closedResult!! }
                     if (released is Result.Failure && synchronized(lock) { reservations[sessionId] === booking.session }) return released
                 }
             }
         }
     }
 
-    fun send(id: AgentSessionId, command: JsonObject): Result<Unit, String> = synchronized(lock) {
-        val session = sessions[id]
-        if (session == null || session.phase != SessionPhase.Running || session.host.stopping != null) {
+    fun send(key: HostSessionKey, command: JsonObject): Result<Unit, String> = synchronized(lock) {
+        val session = sessions[key]
+        if (session == null || session.phase != SessionPhase.Running || session.host.stopping) {
             return Result.Failure("The session is closed.")
         }
         val queued = enqueue(session.host, buildJsonObject {
-            put("type", "command")
-            put("sessionId", session.sessionId)
-            put("command", command)
+            put("type", "command"); put("sessionId", session.sessionId); put("command", command)
         })
         if (queued) Result.Success(Unit) else Result.Failure("The agent host command queue is full.")
     }
@@ -150,108 +156,145 @@ class AgentHostGateway(
         return false
     }
 
-    fun events(id: AgentSessionId): Flow<Result<JsonObject, String>> {
-        val session = synchronized(lock) { sessions[id] }
-            ?: return flowOf(Result.Failure("The session is closed."))
+    fun events(key: HostSessionKey): Flow<Result<JsonObject, String>> {
+        val session = synchronized(lock) {
+            val found = sessions[key] ?: return flowOf(Result.Failure("The session is closed."))
+            if (found.collectorBound) return flowOf(Result.Failure("The session event stream is already collected."))
+            found.collectorBound = true
+            found
+        }
         return flow {
             for (event in session.events) emit(Result.Success(event))
-            synchronized(lock) { session.failure }?.let { emit(Result.Failure(it)) }
+            val err = synchronized(lock) {
+                if (session.phase == SessionPhase.Closed && session.closedAwaited) sessions.remove(key, session)
+                session.failure
+            }
+            err?.let { emit(Result.Failure(it)) }
         }
     }
 
-    fun close(id: AgentSessionId) {
-        synchronized(lock) { sessions[id]?.let(::beginClose) }
+    fun closeSession(key: HostSessionKey) {
+        synchronized(lock) { sessions[key]?.let(::beginClose) }
     }
 
-    suspend fun awaitClosed(id: AgentSessionId): Result<Unit, String> =
-        synchronized(lock) { sessions[id]?.closed }?.await() ?: Result.Failure("Unknown session.")
+    suspend fun awaitClosed(key: HostSessionKey): Result<Unit, String> {
+        val session = synchronized(lock) { sessions[key] } ?: return Result.Failure("Unknown session.")
+        signal.first { synchronized(lock) { session.closedResult != null } }
+        return synchronized(lock) {
+            val result = session.closedResult ?: Result.Failure("Unknown session.")
+            session.closedAwaited = true
+            if (session.phase == SessionPhase.Closed && session.collectorBound) sessions.remove(key, session)
+            result
+        }
+    }
 
     private suspend fun <T> admit(book: (Host) -> Result<T, String>): Result<T, String> {
         while (true) {
-            var launch = false
-            val pending = synchronized(lock) {
+            var launchId = 0L
+            var waitHost: Host? = null
+            var waitStartId = 0L
+            synchronized(lock) {
                 val host = current
                 if (host != null) {
-                    val stopped = host.stopping ?: return book(host)
-                    if (stopped.isCompleted) releaseProcess(host) else stopped
-                } else starting ?: CompletableDeferred<Result<Unit, String>>().also {
-                    launch = true
-                    starting = it
+                    if (!host.stopping) return book(host)
+                    if (host.stopResult != null) releaseProcessLocked(host)
+                    waitHost = host
+                } else if (!startupInFlight) {
+                    startupInFlight = true
+                    startingId += 1L
+                    lastStartupResult = null
+                    launchId = startingId
+                    waitStartId = launchId
+                } else {
+                    waitStartId = startingId
                 }
             }
-            if (launch) return withContext(NonCancellable) {
-                val process = try {
-                    processes.openHost()
-                } catch (cancelled: CancellationException) {
-                    synchronized(lock) {
-                        starting = null
-                        pending.complete(Result.Failure("The agent host startup was cancelled."))
-                    }
-                    throw cancelled
-                } catch (error: Exception) {
-                    Result.Failure(error.message ?: "Could not start the agent host.")
-                }
+            if (launchId != 0L) launchHost(launchId)
+            val stoppingHost = waitHost
+            if (stoppingHost != null) {
+                signal.first { synchronized(lock) { current !== stoppingHost || stoppingHost.stopResult != null } }
+                val res = synchronized(lock) { if (current === stoppingHost) stoppingHost.stopResult else Result.Success(Unit) }
+                if (res is Result.Failure) return res
+            } else {
+                signal.first { synchronized(lock) { !startupInFlight || startingId != waitStartId } }
+                val res = synchronized(lock) { if (startingId == waitStartId) lastStartupResult else null }
+                if (res is Result.Failure) return res
+            }
+        }
+    }
+
+    private fun launchHost(id: Long) {
+        scope.launch {
+            val process = try {
+                withTimeoutOrNull(30.seconds) { processes.openHost() } ?: Result.Failure("Could not start the agent host.")
+            } catch (cancelled: CancellationException) {
                 synchronized(lock) {
-                    starting = null
+                    if (startingId == id && startupInFlight) {
+                        startupInFlight = false
+                        lastStartupResult = Result.Failure("The agent host startup was cancelled.")
+                        notifyStateLocked()
+                    }
+                }
+                throw cancelled
+            } catch (error: Exception) {
+                Result.Failure(error.message ?: "Could not start the agent host.")
+            }
+            synchronized(lock) {
+                if (startingId == id && startupInFlight) {
+                    startupInFlight = false
                     when (process) {
-                        is Result.Failure -> {
-                            pending.complete(process)
-                            process
-                        }
+                        is Result.Failure -> lastStartupResult = process
                         is Result.Success -> {
                             val host = Host(process.value, dispatcher)
                             current = host
-                            val result = book(host)
                             startPumps(host)
-                            stopIfIdle(host)
-                            pending.complete(Result.Success(Unit))
-                            result
+                            lastStartupResult = Result.Success(Unit)
                         }
                     }
+                    notifyStateLocked()
                 }
             }
-            pending.await().getOrElse { return Result.Failure(it) }
         }
     }
 
     private fun startPumps(host: Host) {
         host.pumps.launch {
-            for (command in host.commands) {
-                synchronized(lock) { host.queued-- }
-                processes.send(host.process, command.toString() + "\n").getOrElse {
-                    synchronized(lock) { stopHost(host, it) }
-                    return@launch
+            var reason: String? = null
+            try {
+                for (command in host.commands) {
+                    synchronized(lock) { host.queued-- }
+                    processes.send(host.process, command.toString() + "\n").getOrElse { reason = it; return@launch }
                 }
+            } finally {
+                if (reason != null) synchronized(lock) { stopHost(host, reason) }
             }
         }
         host.pumps.launch {
-            while (true) {
-                val chunk = processes.nextDiagnostic(host.process).getOrElse {
-                    synchronized(lock) { stopHost(host, it) }
-                    return@launch
-                } ?: return@launch
-                synchronized(lock) { host.diagnostics = (host.diagnostics + chunk).takeLast(16_384) }
+            var reason: String? = null
+            try {
+                while (true) {
+                    val chunk = processes.nextDiagnostic(host.process).getOrElse { reason = it; return@launch } ?: return@launch
+                    synchronized(lock) { host.diagnostics = (host.diagnostics + chunk).takeLast(16_384) }
+                }
+            } finally {
+                if (reason != null) synchronized(lock) { stopHost(host, reason) }
             }
         }
         host.pumps.launch {
-            while (true) {
-                val line = processes.nextLine(host.process).getOrElse {
-                    synchronized(lock) { stopHost(host, it) }
-                    return@launch
-                }
-                if (line == null) {
-                    synchronized(lock) { stopHost(host, "The agent host stopped.") }
-                    return@launch
-                }
-                val frame = captureResult("Invalid agent host response.") { appJson.decodeFromString<HostEnvelope>(line) }
-                    .getOrElse {
-                        synchronized(lock) { stopHost(host, it) }
-                        return@launch
+            var reason: String? = null
+            try {
+                while (true) {
+                    val line = processes.nextLine(host.process).getOrElse { reason = it; return@launch }
+                    if (line == null) { reason = "The agent host stopped."; return@launch }
+                    val frame = captureResult("Invalid agent host response.") { appJson.decodeFromString<HostEnvelope>(line) }
+                        .getOrElse { reason = it; return@launch }
+                    synchronized(lock) {
+                        val session = reservations[frame.sessionId]
+                        if (session != null && session.host === host && !host.stopping) receive(session, frame.event)
                     }
-                synchronized(lock) {
-                    val session = reservations[frame.sessionId]
-                    if (session != null && session.host === host && host.stopping == null) receive(session, frame.event)
                 }
+            } finally {
+                synchronized(lock) { stopHost(host, reason ?: "The agent host stopped.") }
             }
         }
     }
@@ -283,7 +326,7 @@ class AgentHostGateway(
     private fun beginClose(session: Session) {
         if (session.phase != SessionPhase.Running) return
         session.phase = SessionPhase.Closing
-        if (session.host.stopping != null) return
+        if (session.host.stopping) return
         session.deadline = scope.launch {
             delay(10_000)
             synchronized(lock) {
@@ -300,7 +343,8 @@ class AgentHostGateway(
         session.deadline?.cancel()
         session.events.close()
         reservations.remove(session.sessionId, session)
-        session.closed.complete(session.host.failure?.let { Result.Failure(it) } ?: Result.Success(Unit))
+        session.closedResult = session.host.failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+        notifyStateLocked()
         stopIfIdle(session.host)
     }
 
@@ -309,25 +353,19 @@ class AgentHostGateway(
     }
 
     private fun stopHost(host: Host, message: String?) {
-        if (current !== host || host.stopping != null) return
-        val stopped = CompletableDeferred<Result<Unit, String>>()
-        host.stopping = stopped
+        if (current !== host || host.stopping) return
+        host.stopping = true
         host.failure = message?.let { if (host.diagnostics.isBlank()) it else "$it\n${host.diagnostics.trim()}" }
         host.failure?.let { error ->
-            reservations.values.filter { it.host === host && it.phase != SessionPhase.Closed }.forEach {
-                reportFailure(it, error)
-            }
+            reservations.values.filter { it.host === host && it.phase != SessionPhase.Closed }.forEach { reportFailure(it, error) }
         }
         host.commands.cancel()
         host.pumps.cancel()
-        releaseProcess(host, stopped)
+        releaseProcessLocked(host)
     }
 
-    private fun releaseProcess(
-        host: Host,
-        stopped: CompletableDeferred<Result<Unit, String>> = CompletableDeferred(),
-    ): CompletableDeferred<Result<Unit, String>> {
-        host.stopping = stopped
+    private fun releaseProcessLocked(host: Host) {
+        host.stopResult = null
         scope.launch {
             val released = processes.release(host.process)
             synchronized(lock) {
@@ -338,12 +376,12 @@ class AgentHostGateway(
                         active.forEach(::completeClose)
                         if (host.failure != null && retentions.isNotEmpty()) recoverRetention()
                     }
-                    is Result.Failure -> active.forEach { it.closed.complete(released) }
+                    is Result.Failure -> active.forEach { it.closedResult = released }
                 }
-                stopped.complete(released)
+                host.stopResult = released
+                notifyStateLocked()
             }
         }
-        return stopped
     }
 
     private fun recoverRetention() {

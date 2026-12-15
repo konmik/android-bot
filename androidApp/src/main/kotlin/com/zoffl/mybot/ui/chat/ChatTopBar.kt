@@ -31,11 +31,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.R
 
 @Composable
-fun ChatUiState.ChatTopBar(
+fun ChatTopBar(
+    state: ChatTopBarState,
     stopEnabled: Boolean,
     clearEnabled: Boolean,
     requestError: String?,
@@ -43,7 +43,6 @@ fun ChatUiState.ChatTopBar(
     onStop: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val state = topBar
     val background = MaterialTheme.colorScheme.background
     val subtitleStyle = MaterialTheme.typography.bodySmall
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -92,7 +91,7 @@ fun ChatUiState.ChatTopBar(
                     }
                 }
             }
-            if (history.phase == ChatPhase.Responding) {
+            if (state.showStop) {
                 ChatTopBarButton(
                     onClick = onStop,
                     enabled = stopEnabled,
@@ -106,7 +105,7 @@ fun ChatUiState.ChatTopBar(
                 }
             }
         }
-        val banner = requestError ?: context.scheduledRuns.takeIf { it > 0 }
+        val banner = requestError ?: state.scheduledRuns.takeIf { it > 0 }
             ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
         banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
     }

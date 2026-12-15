@@ -2,12 +2,22 @@ package com.zoffl.mybot.device
 
 import android.app.Application
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
-import org.json.JSONObject
+import com.zoffl.mybot.gateway.device.ControlStep
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenIntents
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,7 +25,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
-import com.zoffl.mybot.gateway.device.HiddenIntents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -23,14 +32,28 @@ import com.zoffl.mybot.gateway.device.HiddenIntents
 class HiddenIntentsTest {
     private val context: Application get() = RuntimeEnvironment.getApplication()
 
+    private fun parse(context: Context, json: String): Result<Intent, DeviceError> {
+        val raw = buildJsonObject {
+            put("id", "req"); put("owner", "owner"); put("command", "intent")
+            put("args", appJson.parseToJsonElement(json).jsonObject)
+        }.toString()
+        return when (val decoded = decodeDeviceRequest(raw)) {
+            is Result.Failure -> Result.Failure(decoded.error.error)
+            is Result.Success -> {
+                val step = (decoded.value.operation as IncomingDeviceOperation.Control).step as ControlStep.LaunchIntent
+                HiddenIntents.build(context, step.spec)
+            }
+        }
+    }
+
     @Test
     fun preservesTargetCategoriesAndTypedExtras() {
-        val intent = HiddenIntents.parse(context, JSONObject("""{
+        val intent = parse(context, """{
             "action":"example.OPEN","component":"example/.Activity",
             "data":"content://example/item","type":"text/plain",
             "categories":["example.CATEGORY"],
             "extras":{"text":"42","count":42,"large":2147483648,"enabled":true,"ratio":1.5,"empty":null}
-        }""")).assertSuccess()
+        }""").assertSuccess()
 
         assertEquals("example.OPEN", intent.action)
         assertEquals(ComponentName("example", "example.Activity"), intent.component)
@@ -48,10 +71,10 @@ class HiddenIntentsTest {
 
     @Test
     fun parsesIntentUriWithoutReplacingItsFields() {
-        val intent = HiddenIntents.parse(context, JSONObject("""{
+        val intent = parse(context, """{
             "uri":"intent://example/item#Intent;scheme=https;action=example.OPEN;S.message=hello;end",
             "action":"ignored"
-        }""")).assertSuccess()
+        }""").assertSuccess()
 
         assertEquals("https://example/item", intent.dataString)
         assertEquals("example.OPEN", intent.action)
@@ -66,13 +89,13 @@ class HiddenIntentsTest {
             """{"extras":{"value":{}}}""",
             """{"component":"invalid"}""",
         )) {
-            assertEquals("invalid_arguments", HiddenIntents.parse(context, JSONObject(specification)).assertFailure().code)
+            assertEquals("invalid_arguments", parse(context, specification).assertFailure().code)
         }
     }
 
     @Test
     fun emptySpecificationUsesViewAction() {
-        val intent = HiddenIntents.parse(context, JSONObject()).assertSuccess()
+        val intent = parse(context, "{}").assertSuccess()
 
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertNull(intent.component)

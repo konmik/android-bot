@@ -1,26 +1,31 @@
 package com.zoffl.mybot.runtime
 
-import com.zoffl.mybot.stateful.chat.toChatItems
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.CompactionReason
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
+import com.zoffl.mybot.gateway.runtime.ThinkingLevel
+import com.zoffl.mybot.gateway.runtime.chatMessageText
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatRow
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.CompactionReason
-import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.ThinkingLevel
-import com.zoffl.mybot.stateful.chat.text
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
+import com.zoffl.mybot.stateful.chat.receive
+import com.zoffl.mybot.stateful.chat.toChatItems
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.result.assertFailure
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.stateful.chat.receive
 
 class SessionCompatibilityTest {
     @Test
@@ -46,11 +51,12 @@ class SessionCompatibilityTest {
     @Test
     fun commandAcknowledgementsCanOmitConversationState() {
         for (command in listOf("load_history", "abort", "clear", "set_model")) {
-            val reply = decodeSessionEvent("""{"id":"test-response","type":"response","command":"$command","success":true}""").assertSuccess()
+            val reply = decodeSessionEvent("""{"id":"test-response","type":"response","command":"$command","success":true}""").assertSuccess() as DecodedWireEvent.Response
             assertTrue(reply.success)
-            assertEquals(null, reply.data)
+            assertEquals(command, reply.command)
         }
-        assertEquals("accepted", decodeSessionEvent("""{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess().data?.disposition)
+        val promptReply = decodeSessionEvent("""{"id":"test-response","type":"response","command":"prompt","success":true,"data":{"disposition":"accepted"}}""").assertSuccess() as DecodedWireEvent.Response
+        assertTrue(promptReply.success)
     }
 
     @Test
@@ -72,8 +78,8 @@ class SessionCompatibilityTest {
 
     @Test
     fun retrySnapshotsKeepAnUnreportedLimitUnknown() {
-        val state = ChatState().receive(event("""{"type":"snapshot","attempt":2,"delayMs":1500,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"thinkingLevel":"off","activity":"retrying","activityMessage":"Retrying (attempt 2): native error"}}"""))
-        val retry = state.activity as PiActivity.Retrying
+        val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","attempt":2,"delayMs":1500,"data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":true,"thinkingLevel":"off","activity":"retrying","activityMessage":"Retrying (attempt 2): native error"}}"""))
+        val retry = state.data.activity as PiActivity.Retrying
         assertEquals(2, retry.attempt)
         assertEquals(null, retry.maxAttempts)
         assertEquals(1500L, retry.delayMs)
@@ -85,94 +91,96 @@ class SessionCompatibilityTest {
 
     @Test
     fun savedConversationsAcceptPlainTextAndStructuredAnswersWithoutShowingPrivateReasoning() {
-        val state = ChatState().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
+        val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
             {"role":"system","content":"Private system instructions"},
             {"role":"user","content":"What changed?"},
             {"role":"assistant","content":[{"type":"thinking","thinking":"Private reasoning"},{"type":"text","text":"The tests improved."}]}
         ]}}"""))
 
         assertEquals(listOf(ChatRow.Message(ChatRole.User, "What changed?"),
-            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.messages.toChatItems().map { it.row })
-        assertEquals(ChatPhase.Ready, state.phase)
+            ChatRow.Message(ChatRole.Assistant, "The tests improved.")), state.data.messages.toChatItems().map { it.row })
+        assertEquals(ChatPhase.Ready, chatPhaseOf(state))
     }
 
     @Test
     fun unrecognizedAgentEventsDoNotEraseTheConversationOrReleaseAnActivePrompt() {
-        val state = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working,
-            messages = listOf(ChatMessage(ChatRole.User, "Keep working")))
-
-        val updated = state.receive(event("""{"type":"future_agent_event","extra":"new protocol information"}"""))
-
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Keep working")), updated.messages.toChatItems().map { it.row })
-        assertEquals(ChatPhase.Responding, updated.phase)
-        assertEquals(PiActivity.Working, updated.activity)
+        assertEquals(DecodedWireEvent.Ignored, decodeSessionEvent("""{"type":"future_agent_event","extra":"new protocol information"}""").assertSuccess())
     }
 
     @Test
     fun historyFailureCanBeRetriedWithoutReleasingTheCurrentAnswer() {
-        val initial = ChatState(phase = ChatPhase.Responding, activity = PiActivity.Working, loadingHistory = true,
-            messages = listOf(ChatMessage(ChatRole.Assistant, "Current answer")), historyCursor = "recent", hasOlderMessages = true)
+        val initial = ChatState.Responding(ChatConversationData(activity = PiActivity.Working, loadingHistory = true,
+            messages = listOf(ChatMessage(ChatRole.Assistant, "Current answer")), historyCursor = "recent", hasOlderMessages = true))
 
         val failed = initial.receive(event("""{"id":"test-response","type":"response","command":"load_history","success":false}"""))
 
-        assertFalse(failed.loadingHistory)
-        assertEquals("Could not load older messages.", failed.historyError)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.messages.toChatItems().map { it.row })
-        assertEquals("recent", failed.historyCursor)
-        assertTrue(failed.hasOlderMessages)
-        assertEquals(ChatPhase.Responding, failed.phase)
+        assertFalse(failed.data.loadingHistory)
+        assertEquals("Could not load older messages.", failed.data.historyError)
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.data.messages.toChatItems().map { it.row })
+        assertEquals("recent", failed.data.historyCursor)
+        assertTrue(failed.data.hasOlderMessages)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(failed))
 
-        val retried = failed.copy(loadingHistory = true).receive(event("""{"type":"snapshot","data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[
+        val retried = failed.withData(failed.data.copy(loadingHistory = true)).receive(event("""{"type":"snapshot","data":{"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","messages":[
             {"role":"user","content":"Earlier question"},{"role":"assistant","content":"Current answer"}
         ],"historyCursor":"earlier","hasOlderMessages":false}}""")).receive(
             event("""{"id":"test-response","type":"response","command":"load_history","success":true}"""),
         )
 
-        assertEquals(listOf("Earlier question", "Current answer"), retried.messages.map { it.text })
-        assertEquals("earlier", retried.historyCursor)
-        assertFalse(retried.hasOlderMessages)
-        assertFalse(retried.loadingHistory)
-        assertEquals(null, retried.historyError)
-        assertEquals(ChatPhase.Responding, retried.phase)
-        assertEquals(PiActivity.Working, retried.activity)
+        assertEquals(listOf("Earlier question", "Current answer"), retried.data.messages.map(::chatMessageText))
+        assertEquals("earlier", retried.data.historyCursor)
+        assertFalse(retried.data.hasOlderMessages)
+        assertFalse(retried.data.loadingHistory)
+        assertEquals(null, retried.data.historyError)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(retried))
+        assertEquals(PiActivity.Working, retried.data.activity)
     }
 
     @Test
     fun reconnectingDuringSummarizationRestoresItsStatusAndConversation() {
-        val state = ChatState().receive(event("""{"type":"snapshot","reason":"manual","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"compacting","activityMessage":"Compacting (manual)...","isBusy":true,
+        val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","reason":"manual","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"compacting","activityMessage":"Compacting (manual)...","isBusy":true,
             "messages":[{"role":"user","content":"Summarize this conversation"}]}}"""))
 
-        assertEquals(PiActivity.Compacting(CompactionReason.Manual), state.activity)
-        assertEquals(ChatPhase.Responding, state.phase)
-        assertTrue(state.agentBusy)
-        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.messages.toChatItems().map { it.row })
+        assertEquals(PiActivity.Compacting(CompactionReason.Manual), state.data.activity)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(state))
+        assertTrue(state.data.agentBusy)
+        assertEquals(listOf(ChatRow.Message(ChatRole.User, "Summarize this conversation")), state.data.messages.toChatItems().map { it.row })
     }
 
     @Test
     fun reconnectingDuringRetryRestoresProgressAndKeepsTheComposerBusy() {
-        val state = ChatState().receive(event("""{"type":"snapshot","attempt":2,"maxAttempts":4,"delayMs":2500,
+        val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","attempt":2,"maxAttempts":4,"delayMs":2500,
             "data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"thinkingLevel":"off","activity":"retrying","activityMessage":"Retrying (attempt 2): native error","isBusy":true,"messages":[{"role":"user","content":"Try again"}]}}"""))
 
-        val retry = state.activity as PiActivity.Retrying
+        val retry = state.data.activity as PiActivity.Retrying
         assertEquals(2, retry.attempt)
         assertEquals(4, retry.maxAttempts)
         assertEquals(2500L, retry.delayMs)
-        assertEquals(ChatPhase.Responding, state.phase)
-        assertTrue(state.agentBusy)
-        assertEquals("Try again", state.messages.single().text)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(state))
+        assertTrue(state.data.agentBusy)
+        assertEquals("Try again", chatMessageText(state.data.messages.single()))
     }
 
     @Test
     fun aHistoryReplyCannotReplaceThePublishedModelEffortOrMessages() {
-        val state = ChatState(loadingHistory = true).receive(event("""{"type":"snapshot","data":{"model":{"provider":"pi","modelId":"current"},"modelName":"Current Model","messages":[{"role":"assistant","content":"Saved answer"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working...","thinkingLevel":"max","isBusy":true}}"""))
+        val state = ChatState.NotStarted(ChatConversationData(loadingHistory = true)).receive(event("""{"type":"snapshot","data":{"model":{"provider":"pi","modelId":"current"},"modelName":"Current Model","messages":[{"role":"assistant","content":"Saved answer"}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"working","activityMessage":"Working...","thinkingLevel":"max","isBusy":true}}"""))
         val acknowledged = state.receive(event("""{"id":"test-response","type":"response","command":"load_history","success":true,"data":{"model":{"provider":"pi","modelId":"older"},"modelName":"Older Model","messages":[],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"activity":"idle","activityMessage":"","thinkingLevel":"off","isBusy":false}}"""))
 
-        assertEquals("Current Model", acknowledged.modelName)
-        assertEquals(ThinkingLevel.Max, acknowledged.thinkingLevel)
-        assertTrue(acknowledged.agentBusy)
-        assertFalse(acknowledged.loadingHistory)
-        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), acknowledged.messages.toChatItems().map { it.row })
+        assertEquals("Current Model", acknowledged.data.modelName)
+        assertEquals(ThinkingLevel.Max, acknowledged.data.thinkingLevel)
+        assertTrue(acknowledged.data.agentBusy)
+        assertFalse(acknowledged.data.loadingHistory)
+        assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Saved answer")), acknowledged.data.messages.toChatItems().map { it.row })
     }
 
-    private fun event(json: String) = decodeSessionEvent(json).assertSuccess()
+    private fun event(json: String): PiSessionEvent = when (val decoded = decodeSessionEvent(json).assertSuccess()) {
+        is DecodedWireEvent.Snapshot -> PiSessionEvent.Snapshot(decoded.snapshot, decoded.error)
+        is DecodedWireEvent.Response -> when (decoded.command) {
+            "prompt" -> PiSessionEvent.PromptReply(decoded.success, decoded.error)
+            "load_history" -> PiSessionEvent.HistoryReply(decoded.success, decoded.error)
+            else -> error("Unexpected command ${decoded.command}")
+        }
+        is DecodedWireEvent.Fatal -> PiSessionEvent.Fatal(decoded.error)
+        DecodedWireEvent.Ignored -> error("Ignored event")
+    }
 }

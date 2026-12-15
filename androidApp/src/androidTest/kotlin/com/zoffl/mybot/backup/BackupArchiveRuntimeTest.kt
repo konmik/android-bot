@@ -6,13 +6,14 @@ import android.system.Os
 import androidx.test.core.app.ApplicationProvider
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.projects.StoredProject
+import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
@@ -32,12 +33,12 @@ class BackupArchiveRuntimeTest {
     fun archivesProjectAndChatDataWithAReadableSqliteSnapshot() = runBlocking {
         val fixture = Fixture()
         try {
-            val chat = File(fixture.storage.sessions, "conversation").apply { mkdir() }
-            val project = File(fixture.storage.projects, "example").apply { mkdir() }
+            val chat = File(fixture.storage.sessionsDirectory(), "conversation").apply { mkdir() }
+            val project = File(fixture.storage.projectsDirectory(), "example").apply { mkdir() }
             File(chat, "attachment.png").writeText("attachment bytes")
             File(chat, "auth.json").writeText("excluded credential")
             File(project, "auth.json").writeText("ordinary project file")
-            File(fixture.storage.workspace, "notes.txt").writeText("workspace notes")
+            File(fixture.storage.workspaceDirectory(), "notes.txt").writeText("workspace notes")
             val source = File(chat, "messages.db")
             val output = SQLiteDatabase.openOrCreateDatabase(source, null).use { database ->
                 assertTrue(database.enableWriteAheadLogging())
@@ -47,7 +48,7 @@ class BackupArchiveRuntimeTest {
                 assertMessage(database)
                 created
             }
-            ZipFile(output).use { zip ->
+            ZipFile(File(fixture.cache, output.name)).use { zip ->
                 assertEquals("workspace notes", zip.text("workspace/notes.txt"))
                 assertEquals("attachment bytes", zip.text("sessions/conversation/attachment.png"))
                 assertEquals("ordinary project file", zip.text("projects/example/auth.json"))
@@ -71,8 +72,8 @@ class BackupArchiveRuntimeTest {
     fun aLinkedSourceLeavesNoArchiveBehind() = runBlocking {
         val fixture = Fixture()
         try {
-            val target = File(fixture.storage.workspace, "notes.txt").apply { writeText("workspace notes") }
-            Os.symlink(target.path, File(fixture.storage.workspace, "alias.txt").path)
+            val target = File(fixture.storage.workspaceDirectory(), "notes.txt").apply { writeText("workspace notes") }
+            Os.symlink(target.path, File(fixture.storage.workspaceDirectory(), "alias.txt").path)
             fixture.archive.create().assertFailure()
             assertEquals(emptySet<String>(), fixture.cache.list().orEmpty().toSet())
         } finally {
@@ -98,15 +99,15 @@ class BackupArchiveRuntimeTest {
             every { cacheDir } returns cache
             every { filesDir } returns files
         }
-        val storage = AgentStorage(app)
+        val storage = AgentStorage(app, Dispatchers.IO)
         private val projects = mockk<ProjectStore> {
-            every { saved() } returns Result.Success(ProjectsState(listOf(Project("Example", "example")), "example"))
-            every { savedChatSessionId() } returns Result.Success("conversation-id")
+            coEvery { saved() } returns Result.Success(StoredProjectsSnapshot(listOf(StoredProject("Example", "example")), "example"))
+            coEvery { savedChatSessionId() } returns Result.Success("conversation-id")
         }
         val archive = BackupArchive(app, storage, projects, Dispatchers.IO)
 
         init {
-            listOf(storage.sessions, storage.projects, storage.workspace).forEach { assertTrue(it.mkdirs()) }
+            listOf(storage.sessionsDirectory(), storage.projectsDirectory(), storage.workspaceDirectory()).forEach { assertTrue(it.mkdirs()) }
         }
     }
 }

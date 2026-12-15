@@ -19,7 +19,6 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions
 import androidx.test.espresso.matcher.RootMatchers.isDialog
 import androidx.test.espresso.matcher.ViewMatchers.isRoot
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -41,7 +40,7 @@ class ProjectsTest {
     fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
                     device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
                     providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
@@ -67,11 +66,11 @@ class ProjectsTest {
     @Test
     fun backCannotDismissProjectCreationWhileItIsWriting() {
         val created = CompletableDeferred<Unit>()
-        val project = Project("Created project", "created", "session-created")
+        val project = Project("Created project", "created")
         var projects by mutableStateOf(ProjectsState())
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
                     device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
                     providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
@@ -101,11 +100,11 @@ class ProjectsTest {
 
     @Test
     fun createAndSelectProjects() {
-        val first = Project("First project", "first", "session-one")
+        val first = Project("First project", "first")
         var projects by mutableStateOf(ProjectsState(listOf(first)))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = projects, providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = projects, providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 onSelectProject = onSelectProject@{
@@ -116,7 +115,7 @@ class ProjectsTest {
                     Result.Success(run {
                         assertEquals("Second project", name)
                         assertEquals("second", folder)
-                        val second = Project(name, folder, "session-two")
+                        val second = Project(name, folder)
                         projects = ProjectsState(projects.projects + second, second.folder)
                         second.folder
                     })

@@ -3,10 +3,13 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.ReserveCredentialFailure
+import com.zoffl.mybot.gateway.settings.ReservedScreenCredential
 import com.zoffl.mybot.gateway.settings.ScreenCredentialAttempt
-import com.zoffl.mybot.gateway.settings.ScreenCredentialRecord
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
+import com.zoffl.mybot.gateway.settings.StoredCredentialStatus
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
@@ -16,8 +19,6 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialAttention
-import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
@@ -37,44 +38,73 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ScreenCredentialsUnitTest {
     private class Fixture {
         var stored: Triple<CredentialKind, String, ScreenCredentialAttempt>? = null
+        var version = 0L
         var readError: String? = null
         var writeError: String? = null
         var deleteError: String? = null
-        var keyboardError: String? = null
-        val store = mockk<ScreenCredentialStore> {
-            coEvery { validateKeyboardInput(any()) } coAnswers {
-                keyboardError?.let { Result.Failure(it) } ?: Result.Success(Unit)
+        var saveError: String? = null
+        var onUnlock: suspend (String, DisplayPolicy, CredentialKind, String) -> Result<Unit, DeviceError> = { _, _, _, _ -> Result.Success(Unit) }
+        val hiddenApps = mockk<HiddenApps> {
+            coEvery { unlockScreen(any(), any(), any(), any()) } coAnswers {
+                onUnlock(firstArg(), secondArg(), thirdArg(), arg(3))
             }
-            coEvery { read() } coAnswers {
+        }
+        val store = mockk<ScreenCredentialStore> {
+            coEvery { readStatus() } coAnswers {
                 readError?.let { return@coAnswers Result.Failure(it) }
                 val value = stored ?: return@coAnswers Result.Success(null)
-                Result.Success(ScreenCredentialRecord(value.first, value.second.toCharArray(), value.third))
+                Result.Success(StoredCredentialStatus(value.first, value.third))
             }
-            coEvery { write(any()) } coAnswers {
+            coEvery { save(any(), any()) } coAnswers {
+                saveError?.let { return@coAnswers Result.Failure(it) }
                 writeError?.let { return@coAnswers Result.Failure(it) }
-                val record = firstArg<ScreenCredentialRecord>()
-                stored = Triple(record.kind, record.secret.concatToString(), record.attempt)
+                stored = Triple(firstArg(), secondArg(), ScreenCredentialAttempt.Armed)
+                version++
                 Result.Success(Unit)
             }
             coEvery { delete() } coAnswers {
                 deleteError?.let { return@coAnswers Result.Failure(it) }
                 stored = null
+                version++
+                Result.Success(Unit)
+            }
+            coEvery { requireArmed() } coAnswers {
+                if (readError != null) return@coAnswers Result.Failure(ReserveCredentialFailure.Damaged)
+                val value = stored ?: return@coAnswers Result.Failure(ReserveCredentialFailure.Missing)
+                if (value.third != ScreenCredentialAttempt.Armed) Result.Failure(ReserveCredentialFailure.NotArmed(value.first))
+                else Result.Success(value.first)
+            }
+            coEvery { reserve() } coAnswers {
+                if (readError != null) return@coAnswers Result.Failure(ReserveCredentialFailure.Damaged)
+                val value = stored ?: return@coAnswers Result.Failure(ReserveCredentialFailure.Missing)
+                if (value.third != ScreenCredentialAttempt.Armed) return@coAnswers Result.Failure(ReserveCredentialFailure.NotArmed(value.first))
+                if (writeError != null) return@coAnswers Result.Failure(ReserveCredentialFailure.WriteFailed(value.first))
+                stored = value.copy(third = ScreenCredentialAttempt.Reserved)
+                Result.Success(ReservedScreenCredential(++version, value.first, value.second))
+            }
+            coEvery { confirm(any()) } coAnswers {
+                val reserved = firstArg<ReservedScreenCredential>()
+                if (version != reserved.version) return@coAnswers Result.Failure("The unlock attempt has no reservation.")
+                writeError?.let { return@coAnswers Result.Failure(it) }
+                stored = Triple(reserved.kind, reserved.secret, ScreenCredentialAttempt.Armed)
+                version++
                 Result.Success(Unit)
             }
         }
-        val credentials = ScreenCredentials(store)
+        var screenUnlocked = false
+        val screen = mockk<ScreenStatus> { coEvery { unlocked() } coAnswers { Result.Success(screenUnlocked) } }
+        val credentials = ScreenCredentials(store, hiddenApps, screen)
 
-        fun deviceControl(screen: ScreenStatus, hiddenApps: HiddenApps, dispatcher: CoroutineDispatcher): AndroidDeviceControl {
-            val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow(AdbConnectionState(connected = true)).asStateFlow() }
+        fun deviceControl(dispatcher: CoroutineDispatcher): AndroidDeviceControl {
+            val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
             val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), credentials, screen, dispatcher)
+            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), mockk(), credentials, dispatcher)
         }
     }
 
@@ -85,9 +115,7 @@ class ScreenCredentialsUnitTest {
         fixture.credentials.initialize()
         assertEquals(Readiness.NotSetUp, fixture.credentials.state.value)
 
-        val draft = ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())
-        fixture.credentials.save(draft).assertSuccess()
-        assertTrue(draft.copyCharacters().all { it == '\u0000' })
+        fixture.credentials.save(CredentialKind.Pin, "528194").assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), fixture.credentials.state.value)
         assertEquals(Triple(CredentialKind.Pin, "528194", ScreenCredentialAttempt.Armed), fixture.stored)
 
@@ -99,35 +127,30 @@ class ScreenCredentialsUnitTest {
     @Test
     fun invalidDraftsAreRejectedAndZeroedWithoutMutatingState() = runTest {
         val fixture = Fixture()
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        fixture.keyboardError = "The screen password contains unsupported characters."
-        val draft = ScreenCredentialDraft(CredentialKind.Password, "pass1234".toCharArray())
-        assertEquals("The screen password contains unsupported characters.", fixture.credentials.save(draft).assertFailure())
-        assertTrue(draft.copyCharacters().all { it == '\u0000' })
+        fixture.credentials.save(CredentialKind.None, "").assertSuccess()
+        fixture.saveError = "The screen password contains unsupported characters."
+        assertEquals("The screen password contains unsupported characters.", fixture.credentials.save(CredentialKind.Password, "pass1234").assertFailure())
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), fixture.credentials.state.value)
     }
 
     @Test
     fun confirmingWithoutReservationFailsAndConfirmedUnlockRearms() = runTest {
         val fixture = Fixture()
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.Password, "Private % 42".toCharArray())).assertSuccess()
-        fixture.credentials.confirmUnlock().assertFailure()
+        fixture.credentials.save(CredentialKind.Password, "Private % 42").assertSuccess()
+        fixture.store.confirm(ReservedScreenCredential(999L, CredentialKind.Password, "Private % 42")).assertFailure()
 
-        var awake = false
         var attempts = 0
-        val unlocker = fixture.deviceControl(
-            mockk<ScreenStatus> { every { unlocked() } answers { awake } },
-            mockk<HiddenApps> {
-                coEvery { unlockScreen("owner", DisplayPolicy.PhysicalAllowed, CredentialKind.Password, any()) } coAnswers {
-                    assertEquals(ScreenCredentialAttempt.Reserved, fixture.stored?.third)
-                    assertEquals("Private % 42", arg<CharArray>(3).concatToString())
-                    attempts++
-                    awake = true
-                    Result.Success(Unit)
-                }
-            },
-            StandardTestDispatcher(testScheduler),
-        )
+        fixture.onUnlock = { owner, policy, kind, secret ->
+            assertEquals("owner", owner)
+            assertEquals(DisplayPolicy.PhysicalAllowed, policy)
+            assertEquals(CredentialKind.Password, kind)
+            assertEquals(ScreenCredentialAttempt.Reserved, fixture.stored?.third)
+            assertEquals("Private % 42", secret)
+            attempts++
+            fixture.screenUnlocked = true
+            Result.Success(Unit)
+        }
+        val unlocker = fixture.deviceControl(StandardTestDispatcher(testScheduler))
         unlocker.requireUnlocked("owner").assertSuccess()
         unlocker.requireUnlocked("owner").assertSuccess()
         assertEquals(1, attempts)
@@ -138,20 +161,15 @@ class ScreenCredentialsUnitTest {
     @Test
     fun unconfirmedOrCancelledUnlockRemainsReservedAndBlocksRemovalUntilFinished() = runTest {
         val fixture = Fixture()
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        fixture.credentials.save(CredentialKind.Pin, "528194").assertSuccess()
         val entered = CompletableDeferred<Unit>()
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val unlocker = fixture.deviceControl(
-            mockk<ScreenStatus> { every { unlocked() } returns false },
-            mockk<HiddenApps> {
-                coEvery { unlockScreen(any(), any(), any(), any()) } coAnswers {
-                    entered.complete(Unit)
-                    CompletableDeferred<Unit>().await()
-                    Result.Success(Unit)
-                }
-            },
-            dispatcher,
-        )
+        fixture.onUnlock = { _, _, _, _ ->
+            entered.complete(Unit)
+            CompletableDeferred<Unit>().await()
+            Result.Success(Unit)
+        }
+        val unlocker = fixture.deviceControl(dispatcher)
         val attempt = launch { unlocker.requireUnlocked("owner") }
         entered.await()
         val removal = async { fixture.credentials.remove().assertSuccess() }
@@ -162,14 +180,9 @@ class ScreenCredentialsUnitTest {
         removal.await()
         assertEquals(Readiness.NotSetUp, fixture.credentials.state.value)
 
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        val failingUnlocker = fixture.deviceControl(
-            mockk<ScreenStatus> { every { unlocked() } returns false },
-            mockk<HiddenApps> {
-                coEvery { unlockScreen(any(), any(), any(), any()) } returns Result.Failure(DeviceError("adb_failed", "Failed"))
-            },
-            dispatcher,
-        )
+        fixture.credentials.save(CredentialKind.Pin, "528194").assertSuccess()
+        fixture.onUnlock = { _, _, _, _ -> Result.Failure(DeviceError("adb_failed", "Failed")) }
+        val failingUnlocker = fixture.deviceControl(dispatcher)
         assertEquals("screen_unlock_failed", failingUnlocker.requireUnlocked("owner").assertFailure().code)
         assertEquals(ScreenCredentialAttempt.Reserved, fixture.stored?.third)
         assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.Pin)), fixture.credentials.state.value)
@@ -179,14 +192,16 @@ class ScreenCredentialsUnitTest {
     @Test
     fun externallyRemovedOrReservedRecordFailsClosedEvenWhenCachedReady() = runTest {
         val fixture = Fixture()
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        fixture.screenUnlocked = true
+        fixture.credentials.save(CredentialKind.None, "").assertSuccess()
         fixture.stored = null
-        assertEquals("screen_unlock_required", fixture.credentials.requireReady().assertFailure().code)
-        assertEquals(Readiness.Partial(CredentialAttention()), fixture.credentials.state.value)
+        assertEquals("screen_unlock_required", fixture.credentials.requireUnlocked("owner").assertFailure().code)
+        assertEquals(Readiness.NotSetUp, fixture.credentials.state.value)
 
-        fixture.credentials.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        fixture.screenUnlocked = false
+        fixture.credentials.save(CredentialKind.None, "").assertSuccess()
         fixture.stored = Triple(CredentialKind.None, "", ScreenCredentialAttempt.Reserved)
-        assertEquals("screen_unlock_required", fixture.credentials.reserveUnlock().assertFailure().code)
+        assertEquals("screen_unlock_required", fixture.credentials.requireUnlocked("owner").assertFailure().code)
         assertEquals(Readiness.Partial(CredentialAttention(CredentialKind.None)), fixture.credentials.state.value)
     }
 }

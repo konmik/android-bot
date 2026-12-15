@@ -37,13 +37,16 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.CompactionReason
+import com.zoffl.mybot.gateway.runtime.CompletedAssistantMessage
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
-import com.zoffl.mybot.stateful.chat.PiActivity
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertTrue
@@ -51,7 +54,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import kotlin.math.abs
-import com.zoffl.mybot.stateful.chat.CompactionReason
 
 class ChatLayoutTest {
     @get:Rule
@@ -59,7 +61,7 @@ class ChatLayoutTest {
 
     @Test
     fun chatInputKeepsEightDpAboveTheButtons() {
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), {}) }
+        compose.setContent { ChatScreen(ChatState.Ready(), {}) }
         assertComposerActionGap()
         compose.onNode(hasSetTextAction()).performTextInput("First line\nSecond line\nThird line")
         assertComposerActionGap()
@@ -75,7 +77,7 @@ class ChatLayoutTest {
         }
         compose.setContent {
             InterceptPlatformTextInput(interceptor) {
-                ChatScreen(ChatState(phase = ChatPhase.Ready), { sent.add(it) })
+                ChatScreen(ChatState.Ready(), { sent.add(it) })
             }
         }
         val editor = compose.onNode(hasSetTextAction())
@@ -100,7 +102,7 @@ class ChatLayoutTest {
             val holder = rememberSaveableStateHolder()
             if (showChat.value) {
                 holder.SaveableStateProvider("chat") {
-                    ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, onBack = { showChat.value = false })
+                    ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, onBack = { showChat.value = false })
                 }
             } else {
                 Button(onClick = { showChat.value = true }) { Text("Open chat") }
@@ -117,7 +119,7 @@ class ChatLayoutTest {
         val showChat = mutableStateOf(false)
         compose.setContent {
             if (showChat.value) {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {})
+                ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {})
             } else {
                 Button(onClick = { showChat.value = true }) { Text("Open chat") }
             }
@@ -151,15 +153,15 @@ class ChatLayoutTest {
 
     @Test
     fun asynchronousHistoryOpensAtAnswerTail() {
-        val state = mutableStateOf(ChatState())
+        val state = mutableStateOf<ChatState>(ChatState.NotStarted())
         compose.setContent { ChatScreen(state.value, {}) }
         compose.runOnIdle {
-            state.value = state.value.copy(phase = ChatPhase.Ready, messages = listOf(
+            state.value = ChatState.Ready(state.value.data.copy(messages = listOf(
                 ChatMessage(ChatRole.User, listOf(ChatContent.Text("Existing question.")), id = "existing-user"),
                 ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(
                     (1..80).joinToString("\n\n") { "Existing answer paragraph $it." } + "\n\nExisting answer tail.",
                 )), id = "existing-answer"),
-            ))
+            )))
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Existing answer tail.").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         tailAboveComposer("Existing answer tail.")
@@ -167,12 +169,12 @@ class ChatLayoutTest {
 
     @Test
     fun sendingFirstMessageStartsAtTop() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent {
             ChatScreen(state.value, { text ->
-                state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(
+                state.value = ChatState.Responding(state.value.data.copy(messages = listOf(
                     ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "first-user"),
-                ))
+                )))
             })
         }
         compose.onNode(hasSetTextAction()).performTextInput("First question.")
@@ -181,10 +183,10 @@ class ChatLayoutTest {
         val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertFirstMessageAtTop("First question.")
         compose.runOnIdle {
-            state.value = state.value.copy(messages = listOf(
+            state.value = state.value.withData(state.value.data.copy(messages = listOf(
                 ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
                 ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("A reply.")), id = "native-answer"),
-            ))
+            )))
         }
         val saved = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals("Saving the submitted message must preserve its position", user.top, saved.top, 1f)
@@ -202,7 +204,7 @@ class ChatLayoutTest {
     }
 
     private fun assertFirstMessagePlacementAfterResize(saveDuringPlacement: Boolean) {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         val height = mutableStateOf(600.dp)
         val savedMessages = listOf(
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("First question.")), id = "native-user"),
@@ -211,9 +213,9 @@ class ChatLayoutTest {
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(height.value)) {
                 ChatScreen(state.value, { text ->
-                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(
+                    state.value = ChatState.Responding(state.value.data.copy(messages = listOf(
                         ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "first-user"),
-                    ))
+                    )))
                 })
             }
         }
@@ -226,12 +228,12 @@ class ChatLayoutTest {
             repeat(2) { compose.mainClock.advanceTimeByFrame() }
             compose.runOnUiThread {
                 height.value = 400.dp
-                if (saveDuringPlacement) state.value = state.value.copy(messages = savedMessages)
+                if (saveDuringPlacement) state.value = state.value.withData(state.value.data.copy(messages = savedMessages))
             }
             repeat(90) { compose.mainClock.advanceTimeByFrame() }
             val user = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             assertFirstMessageAtTop("First question.")
-            compose.runOnUiThread { state.value = state.value.copy(messages = savedMessages) }
+            compose.runOnUiThread { state.value = state.value.withData(state.value.data.copy(messages = savedMessages)) }
             repeat(8) { frame ->
                 compose.mainClock.advanceTimeByFrame()
                 val saved = compose.onNodeWithText("First question.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -244,14 +246,14 @@ class ChatLayoutTest {
 
     @Test
     fun submittedBubbleBottomFollowsKeyboardAndGrowingComposer() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }))
+        })))
         val prompt = "First line\nSecond line\nThird line\nFourth line\nFifth line"
         compose.setContent {
             ChatScreen(state.value, { text ->
-                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
-                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+                state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages +
+                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user")))
             })
         }
         val editor = compose.onNode(hasSetTextAction())
@@ -274,16 +276,16 @@ class ChatLayoutTest {
 
     @Test
     fun submittedBubbleBottomFollowsViewportResizeAfterPlacementSettles() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(3) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = List(3) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }, hasOlderMessages = true, loadingHistory = true))
+        }, hasOlderMessages = true, loadingHistory = true)))
         val height = mutableStateOf(600.dp)
         val prompt = "A question with\nmore than one line."
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(height.value)) {
                 ChatScreen(state.value, { text ->
-                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
-                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+                    state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages +
+                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user")))
                 })
             }
         }
@@ -302,15 +304,15 @@ class ChatLayoutTest {
 
     @Test
     fun draggingDuringSubmissionPreservesReadingPositionAfterViewportResize() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }))
+        })))
         val height = mutableStateOf(600.dp)
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(height.value)) {
                 ChatScreen(state.value, { text ->
-                    state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
-                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user"))
+                    state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages +
+                        ChatMessage(ChatRole.User, listOf(ChatContent.Text(text)), id = "submitted-user")))
                 })
             }
         }
@@ -363,7 +365,7 @@ class ChatLayoutTest {
             val holder = rememberSaveableStateHolder()
             if (showChat.value) {
                 holder.SaveableStateProvider("chat") {
-                    ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, onBack = { showChat.value = false })
+                    ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, onBack = { showChat.value = false })
                 }
             } else {
                 Button(onClick = { showChat.value = true }) { Text("Open chat") }
@@ -408,7 +410,7 @@ class ChatLayoutTest {
         val messages = List(30) { index ->
             ChatMessage(if (index % 2 == 0) ChatRole.User else ChatRole.Assistant, "Message $index")
         }
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, projectName = "Project") }
+        compose.setContent { ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, projectName = "Project") }
         val history = compose.onNode(hasScrollToIndexAction())
         val editor = compose.onNode(hasSetTextAction())
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Message 29").fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
@@ -439,16 +441,16 @@ class ChatLayoutTest {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         } + ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply in progress.")), id = "streaming-reply")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = messages))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = messages)))
         compose.setContent { ChatScreen(state.value, {}) }
         val initialTail = tailAboveComposer("Reply in progress.")
 
-        compose.runOnIdle { state.value = state.value.copy(error = "A request failed. Try again.") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = "A request failed. Try again.")) }
         val tailNode = compose.onNodeWithText("Reply in progress.").assertIsDisplayed().fetchSemanticsNode()
         val notice = compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The reply tail must remain fully above the expanded composer. Tail=${tailNode.boundsInRoot} Notice=$notice",
             tailNode.boundsInRoot.height >= tailNode.size.height - 1f && tailNode.boundsInRoot.bottom < notice.top)
-        compose.runOnIdle { state.value = state.value.copy(error = null) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = null)) }
         val finalTail = tailAboveComposer("Reply in progress.")
         assertEquals("Shrinking the composer must return the reply to its original bottom position", initialTail, finalTail)
         compose.mainClock.autoAdvance = false
@@ -471,7 +473,7 @@ class ChatLayoutTest {
         val height = mutableStateOf(600.dp)
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(height.value)) {
-                ChatScreen(ChatState(phase = ChatPhase.Responding, messages = messages), {})
+                ChatScreen(ChatState.Responding(ChatConversationData(messages = messages)), {})
             }
         }
         val initialTail = tailAboveComposer("Reply in progress.")
@@ -490,7 +492,7 @@ class ChatLayoutTest {
         compose.setContent {
             val animatedHeight = animateDpAsState(height.value)
             Box(Modifier.fillMaxWidth().height(animatedHeight.value)) {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {})
+                ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {})
             }
         }
         val initialTail = tailAboveComposer("Apricot.")
@@ -505,7 +507,7 @@ class ChatLayoutTest {
         val messages = List(60) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         } + ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply in progress.")), id = "streaming-reply")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = messages))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = messages)))
         val height = mutableStateOf(600.dp)
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(height.value)) {
@@ -515,11 +517,11 @@ class ChatLayoutTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
         val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
-        compose.runOnIdle { state.value = state.value.copy(error = "A request failed. Try again.") }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = "A request failed. Try again.")) }
         compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed()
         assertEquals("Growing the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
-        compose.runOnIdle { state.value = state.value.copy(error = null) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = null)) }
         assertEquals("Shrinking the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
         compose.runOnIdle { height.value = 400.dp }
@@ -534,7 +536,7 @@ class ChatLayoutTest {
     fun longAssistantReplyOpensWithItsTailAboveComposer() {
         val reply = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\nFinal reply paragraph."
         val messages = listOf(ChatMessage(ChatRole.User, "Explain this."), ChatMessage(ChatRole.Assistant, reply))
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, projectName = "Project") }
+        compose.setContent { ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, projectName = "Project") }
 
         val tailNode = compose.onNodeWithText("Final reply paragraph.").assertIsDisplayed().fetchSemanticsNode()
         val tail = tailNode.boundsInRoot
@@ -554,22 +556,22 @@ class ChatLayoutTest {
         val finished = answer.copy(content = listOf(ChatContent.Text((paragraphs + tail).joinToString("\n\n"))))
         val earlier = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Earlier question.")), id = "earlier")
         val question = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Explain this answer.")), id = "question")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(earlier)))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = listOf(earlier))))
         compose.setContent {
             Box(Modifier.fillMaxWidth().height(480.dp)) { ChatScreen(state.value, {}) }
         }
         compose.runOnIdle {
-            state.value = state.value.copy(phase = ChatPhase.Responding, messages = listOf(earlier, question))
+            state.value = ChatState.Responding(state.value.data.copy(messages = listOf(earlier, question)))
         }
         assertMessageBottomAtCenter("Explain this answer.")
-        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + answer) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages + answer)) }
         compose.onNodeWithText(head).assertIsDisplayed()
         val area = chatAreaBounds()
         val unfinishedTail = compose.onNodeWithText(partialTail).fetchSemanticsNode().boundsInRoot
         assertTrue("The reply must start partly under the composer. Reply=$unfinishedTail Chat=$area", unfinishedTail.bottom > area.bottom)
 
         compose.runOnIdle {
-            state.value = state.value.copy(messages = listOf(earlier, question, finished), completedAssistantMessage = completion)
+            state.value = state.value.withData(state.value.data.copy(messages = listOf(earlier, question, finished), completedAssistantMessage = completion))
         }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(tail).fetchSemanticsNodes().isNotEmpty() }
         val finalHead = compose.onNodeWithText(head).assertIsDisplayed().fetchSemanticsNode()
@@ -579,7 +581,7 @@ class ChatLayoutTest {
         assertTrue("The full reply must clear the composer. Reply=${finalTail.boundsInRoot} Chat=$area",
             finalTail.boundsInRoot.bottom <= area.bottom && finalTail.boundsInRoot.height >= finalTail.size.height - 1f)
 
-        compose.runOnIdle { state.value = state.value.copy(agentBusy = true) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(agentBusy = true)) }
         assertEquals(finalHead.boundsInRoot, compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot)
         assertEquals(finalTail.boundsInRoot, compose.onNodeWithText(tail).fetchSemanticsNode().boundsInRoot)
 
@@ -588,8 +590,8 @@ class ChatLayoutTest {
         assertTrue(compose.onNodeWithText(tail).fetchSemanticsNode().boundsInRoot.bottom > area.bottom)
         compose.runOnIdle {
             val reloaded = completion.copy(messageId = completion.durableId)
-            state.value = state.value.copy(messages = listOf(earlier, question, finished.copy(id = reloaded.messageId)),
-                completedAssistantMessage = reloaded)
+            state.value = state.value.withData(state.value.data.copy(messages = listOf(earlier, question, finished.copy(id = reloaded.messageId)),
+                completedAssistantMessage = reloaded))
         }
         assertEquals(beforeRestart, compose.onNodeWithText(head).fetchSemanticsNode().boundsInRoot)
     }
@@ -601,16 +603,16 @@ class ChatLayoutTest {
         }
         val question = ChatMessage(ChatRole.User, listOf(ChatContent.Text("New question.")), id = "question")
         val reply = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("New answer.")), id = "answer")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = past))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = past)))
         compose.setContent { Box(Modifier.fillMaxWidth().height(480.dp)) { ChatScreen(state.value, {}) } }
         compose.runOnIdle {
-            state.value = state.value.copy(phase = ChatPhase.Responding, messages = past + question + reply)
+            state.value = ChatState.Responding(state.value.data.copy(messages = past + question + reply))
         }
         compose.onNodeWithText("New question.").assertIsDisplayed()
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
         val earlier = compose.onNodeWithText("Earlier message 0.").assertIsDisplayed()
         val before = earlier.fetchSemanticsNode().boundsInRoot
-        compose.runOnIdle { state.value = state.value.copy(completedAssistantMessage = reply.completion()) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(completedAssistantMessage = reply.completion())) }
         assertEquals(before, earlier.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
     }
 
@@ -619,7 +621,7 @@ class ChatLayoutTest {
         val tail = "Final reply line."
         val text = (1..80).joinToString("\n\n") { "Reply paragraph $it." } + "\n\n$tail"
         val reply = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(text)), id = "generation:reply:0:1")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(reply)))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = listOf(reply))))
         compose.setContent { ChatScreen(state.value, {}) }
         tailAboveComposer(tail)
 
@@ -628,7 +630,7 @@ class ChatLayoutTest {
         assertTrue("Dragging within the reply must move its tail out of view",
             compose.onAllNodesWithText(tail).fetchSemanticsNodes().none { it.boundsInRoot.bottom in area.top..area.bottom })
 
-        compose.runOnIdle { state.value = state.value.copy(completedAssistantMessage = reply.completion()) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(completedAssistantMessage = reply.completion())) }
         tailAboveComposer(tail)
     }
 
@@ -637,7 +639,7 @@ class ChatLayoutTest {
         val marker = "Reading this paragraph"
         val paragraphs = (1..80).joinToString("\n\n") { "Streamed paragraph $it." }
         val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("$paragraphs\n\n$marker 80.")), id = "streaming-reply")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(message)))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = listOf(message))))
         compose.setContent { ChatScreen(state.value, {}, projectName = "Project") }
         val reading = compose.onNodeWithText(marker, substring = true)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker, substring = true).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
@@ -650,7 +652,7 @@ class ChatLayoutTest {
                     (81..count).joinToString("\n\n") { "Streamed paragraph $it." } +
                     "\n\nLatest streamed paragraph $count."
                 compose.runOnUiThread {
-                    state.value = state.value.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(reply)))))
+                    state.value = state.value.withData(state.value.data.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(reply))))))
                 }
                 compose.waitUntil(10_000) {
                     compose.mainClock.advanceTimeByFrame()
@@ -664,7 +666,7 @@ class ChatLayoutTest {
                         reading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
                 }
             }
-            compose.runOnUiThread { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
+            compose.runOnUiThread { state.value = ChatState.Ready(state.value.data.copy(completedAssistantMessage = message.completion())) }
             val intermediatePositions = buildSet {
                 repeat(40) {
                     compose.mainClock.advanceTimeByFrame()
@@ -678,7 +680,7 @@ class ChatLayoutTest {
             compose.mainClock.autoAdvance = true
         }
         val tail = tailAboveComposer("Latest streamed paragraph 99.")
-        compose.runOnIdle { state.value = state.value.copy(agentBusy = true) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(agentBusy = true)) }
         assertEquals(tail, tailAboveComposer("Latest streamed paragraph 99."))
     }
 
@@ -686,7 +688,7 @@ class ChatLayoutTest {
     fun aShortStreamedReplyStaysStillAsItBecomesLongThenRevealsItsTail() {
         val marker = "Read the beginning here"
         val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("$marker 00.")), id = "short-stream")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(message)))
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = listOf(message))))
         compose.setContent { ChatScreen(state.value, {}) }
         val reading = compose.onNodeWithText(marker, substring = true)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker, substring = true).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
@@ -696,7 +698,7 @@ class ChatLayoutTest {
             for (count in listOf(2, 80)) {
                 val updatedMarker = "$marker ${count.toString().padStart(2, '0')}."
                 val text = updatedMarker + "\n\n" + (1..count).joinToString("\n\n") { "New paragraph $it." }
-                compose.runOnUiThread { state.value = state.value.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(text))))) }
+                compose.runOnUiThread { state.value = state.value.withData(state.value.data.copy(messages = listOf(message.copy(content = listOf(ChatContent.Text(text)))))) }
                 compose.waitUntil(10_000) {
                     compose.mainClock.advanceTimeByFrame()
                     assertEquals("Growing a short reply must not move its beginning", before,
@@ -707,7 +709,7 @@ class ChatLayoutTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = message.completion()) }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(completedAssistantMessage = message.completion())) }
         tailAboveComposer("New paragraph 80.")
     }
 
@@ -716,15 +718,15 @@ class ChatLayoutTest {
         val marker = "Keep reading here."
         val reply = (1..80).joinToString("\n\n") { "Earlier paragraph $it." } + "\n\n$marker"
         val message = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text(reply)), id = "earlier-reply")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(message)))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = listOf(message))))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         val before = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.mainClock.autoAdvance = false
         try {
             compose.runOnUiThread {
-                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
-                    ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("New streamed reply.")), id = "new-reply"))
+                state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages +
+                    ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("New streamed reply.")), id = "new-reply")))
             }
             repeat(8) {
                 compose.mainClock.advanceTimeByFrame()
@@ -752,16 +754,16 @@ class ChatLayoutTest {
 
     @Test
     fun firstMessageStartsAtTopAndLaterMessagesEndAtCenter() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent {
             ChatScreen(state.value, { prompt ->
-                state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages +
-                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "message-${state.value.messages.size}"))
+                state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages +
+                    ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "message-${state.value.data.messages.size}")))
             })
         }
         var previous: String? = null
         for (prompt in listOf("First message.", "Second message.", "Third message.")) {
-            compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready) }
+            compose.runOnIdle { state.value = ChatState.Ready(state.value.data) }
             compose.onNode(hasSetTextAction()).performTextInput(prompt)
             closeSoftKeyboard()
             compose.onNodeWithContentDescription("Send").performClick()
@@ -782,15 +784,14 @@ class ChatLayoutTest {
     }
 
     private fun assertSendingScrollsSmoothly(messageCount: Int, prompt: String = "Continue.", prependHistory: Boolean = false) {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, hasOlderMessages = prependHistory, loadingHistory = prependHistory, messages = List(messageCount) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(hasOlderMessages = prependHistory, loadingHistory = prependHistory, messages = List(messageCount) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }))
+        })))
         compose.setContent {
             ChatScreen(state.value, { prompt ->
-                state.value = state.value.copy(
-                    phase = ChatPhase.Responding,
-                    messages = state.value.messages + ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "next-user-message"),
-                )
+                state.value = ChatState.Responding(state.value.data.copy(
+                    messages = state.value.data.messages + ChatMessage(ChatRole.User, listOf(ChatContent.Text(prompt)), id = "next-user-message"),
+                ))
             })
         }
         compose.onNode(hasSetTextAction()).performTextInput(prompt)
@@ -811,9 +812,9 @@ class ChatLayoutTest {
             val frames = List(90) { frame ->
                 if (prependHistory && frame == 8) {
                     compose.runOnUiThread {
-                        state.value = state.value.copy(hasOlderMessages = false, loadingHistory = false, messages = List(10) { index ->
+                        state.value = state.value.withData(state.value.data.copy(hasOlderMessages = false, loadingHistory = false, messages = List(10) { index ->
                             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Older message $index")), id = "older-message-$index")
-                        } + state.value.messages)
+                        } + state.value.data.messages))
                     }
                 }
                 compose.mainClock.advanceTimeByFrame()
@@ -840,19 +841,19 @@ class ChatLayoutTest {
 
     @Test
     fun submittedTurnReservesReplySpaceAndStaysStillWhileStreaming() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }))
+        })))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Message 0"))
         val user = ChatMessage(ChatRole.User, listOf(ChatContent.Text("Explain the next step.")), id = "new-turn")
         val marker = "Start reading this reply"
         val bot = ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("$marker 00.")), id = "new-answer")
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Responding, messages = state.value.messages + user) }
+        compose.runOnIdle { state.value = ChatState.Responding(state.value.data.copy(messages = state.value.data.messages + user)) }
         val userBounds = compose.onNodeWithText("Explain the next step.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertMessageBottomAtCenter("Explain the next step.")
         compose.onNodeWithText("Message 29").assertIsDisplayed()
-        compose.runOnIdle { state.value = state.value.copy(messages = state.value.messages + bot) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages + bot)) }
         val reading = compose.onNodeWithText(marker, substring = true)
         compose.waitUntil(10_000) { compose.onAllNodesWithText(marker, substring = true).fetchSemanticsNodes().any { it.boundsInRoot.height > 0f } }
         val replyBounds = reading.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -863,7 +864,7 @@ class ChatLayoutTest {
             for (count in listOf(3, 80)) {
                 val updatedMarker = "$marker ${count.toString().padStart(2, '0')}."
                 val text = updatedMarker + "\n\n" + (1..count).joinToString("\n\n") { "More reply content $it." }
-                compose.runOnUiThread { state.value = state.value.copy(messages = state.value.messages.dropLast(1) + bot.copy(content = listOf(ChatContent.Text(text)))) }
+                compose.runOnUiThread { state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages.dropLast(1) + bot.copy(content = listOf(ChatContent.Text(text))))) }
                 compose.waitUntil(10_000) {
                     compose.mainClock.advanceTimeByFrame()
                     assertEquals("Streaming must preserve the submitted user message", userBounds,
@@ -876,7 +877,7 @@ class ChatLayoutTest {
         } finally {
             compose.mainClock.autoAdvance = true
         }
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Ready, completedAssistantMessage = bot.completion()) }
+        compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(completedAssistantMessage = bot.completion())) }
         tailAboveComposer("More reply content 80.")
     }
 
@@ -942,7 +943,7 @@ class ChatLayoutTest {
         val messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}) }
+        compose.setContent { ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}) }
         val history = compose.onNode(hasScrollToIndexAction()).fetchSemanticsNode().boundsInRoot
         val editor = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         assertTrue("The history viewport must extend behind the composer", history.bottom > editor.bottom)
@@ -955,7 +956,7 @@ class ChatLayoutTest {
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
         val notice = "1 scheduled task"
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, scheduledRuns = 1) }
+        compose.setContent { ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, scheduledRuns = 1) }
         val history = compose.onNode(hasScrollToIndexAction())
         val viewport = history.fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
@@ -968,7 +969,7 @@ class ChatLayoutTest {
 
     @Test
     fun statusChangesKeepTheTitleAndFloatingControlsInPlace() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = listOf(ChatMessage(ChatRole.User, "Hello."))))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = listOf(ChatMessage(ChatRole.User, "Hello.")))))
         compose.setContent { ChatScreen(state.value, {}, projectName = "Project") }
         val title = compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot
         val back = compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot
@@ -978,7 +979,7 @@ class ChatLayoutTest {
             PiActivity.Compacting(CompactionReason.Manual) to "Compacting (manual)...",
             PiActivity.Idle to "",
         )) {
-            compose.runOnIdle { state.value = state.value.copy(activity = activity, activityMessage = message) }
+            compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activity = activity, activityMessage = message)) }
             if (message.isNotEmpty()) compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: $message").assertIsDisplayed()
             assertEquals("Status changes must not move the title", title, compose.onNodeWithText("Project").fetchSemanticsNode().boundsInRoot)
             assertEquals("Status changes must not move Back", back, compose.onNodeWithContentDescription("Back").fetchSemanticsNode().boundsInRoot)
@@ -989,7 +990,7 @@ class ChatLayoutTest {
     @Test
     fun shortConversationStaysAtBottom() {
         val messages = listOf(ChatMessage(ChatRole.User, "Hello."), ChatMessage(ChatRole.Assistant, "Short reply."))
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready, messages = messages), {}, projectName = "Project") }
+        compose.setContent { ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, projectName = "Project") }
 
         val reply = compose.onNodeWithText("Short reply.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val input = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
@@ -999,16 +1000,16 @@ class ChatLayoutTest {
 
     @Test
     fun newRepliesStayAtBottom() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = List(30) { index ->
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = List(30) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
-        }))
+        })))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithText("Message 29").assertIsDisplayed()
         for (index in 1..3) {
             compose.runOnIdle {
-                state.value = state.value.copy(messages = state.value.messages + ChatMessage(
+                state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages + ChatMessage(
                     ChatRole.Assistant, listOf(ChatContent.Text("Reply $index")), id = "reply-$index",
-                ))
+                )))
             }
             val reply = compose.onNodeWithText("Reply $index").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
             val input = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
@@ -1026,15 +1027,15 @@ class ChatLayoutTest {
         val messages = listOf(continuation,
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Later question.")), id = "later-question"),
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Later answer.")), id = "later-answer"))
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = messages, hasOlderMessages = true, loadingHistory = true))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = messages, hasOlderMessages = true, loadingHistory = true)))
         compose.setContent { ChatScreen(state.value, {}) }
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(marker))
         val before = compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
-            state.value = state.value.copy(messages = listOf(
+            state.value = state.value.withData(state.value.data.copy(messages = listOf(
                 ChatMessage(ChatRole.User, listOf(ChatContent.Text("Original question.")), id = "original-question"),
                 ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Earlier part of this answer.")), id = "earlier-answer"),
-            ) + messages, hasOlderMessages = false, loadingHistory = false)
+            ) + messages, hasOlderMessages = false, loadingHistory = false))
         }
         assertEquals("Loading the beginning of a turn must preserve its visible continuation", before,
             compose.onNodeWithText(marker).assertIsDisplayed().fetchSemanticsNode().boundsInRoot)
@@ -1050,16 +1051,15 @@ class ChatLayoutTest {
         val messages = List(120) { index ->
             ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
         }
-        val state = mutableStateOf(ChatState(
-            phase = ChatPhase.Ready,
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(
             messages = messages.takeLast(50),
             hasOlderMessages = true,
-        ))
+        )))
         var requests = 0
         compose.setContent {
             ChatScreen(state.value, {}, onLoadOlder = {
                 requests++
-                if (publishLoadingFrame) state.value = state.value.copy(loadingHistory = true, historyError = null)
+                if (publishLoadingFrame) state.value = state.value.withData(state.value.data.copy(loadingHistory = true, historyError = null))
             })
         }
         compose.onNodeWithText("Message 119").assertIsDisplayed()
@@ -1069,33 +1069,33 @@ class ChatLayoutTest {
         compose.waitUntil { requests == 1 }
         val before = compose.onNodeWithText("Message 70").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.runOnIdle {
-            state.value = state.value.copy(loadingHistory = true, historyError = null)
-            state.value = state.value.copy(
+            state.value = state.value.withData(state.value.data.copy(loadingHistory = true, historyError = null))
+            state.value = state.value.withData(state.value.data.copy(
                 messages = messages.takeLast(100),
                 historyPageRevision = 1,
                 loadingHistory = false,
-            )
+            ))
         }
         val afterPage = compose.onNodeWithText("Message 70").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals("Loading older messages must keep the same reading position", before.top, afterPage.top, 1f)
         compose.runOnIdle {
             assertEquals(1, requests)
-            state.value = state.value.copy(messages = state.value.messages + ChatMessage(
+            state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages + ChatMessage(
                 ChatRole.Assistant, listOf(ChatContent.Text("New response.")), id = "new-response",
-            ))
+            )))
         }
         val afterReply = compose.onNodeWithText("Message 70").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertEquals("New replies must not move someone reading history", afterPage.top, afterReply.top, 1f)
         history.performScrollToNode(hasText("Message 20"))
         compose.waitUntil { requests == 2 }
         compose.runOnIdle {
-            state.value = state.value.copy(loadingHistory = true, historyError = null)
-            state.value = state.value.copy(
+            state.value = state.value.withData(state.value.data.copy(loadingHistory = true, historyError = null))
+            state.value = state.value.withData(state.value.data.copy(
                 messages = messages,
                 historyPageRevision = 2,
                 hasOlderMessages = false,
                 loadingHistory = false,
-            )
+            ))
         }
         history.performScrollToNode(hasText("Message 0"))
         compose.onNodeWithText("Message 0").assertIsDisplayed()

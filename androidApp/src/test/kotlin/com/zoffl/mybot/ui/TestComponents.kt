@@ -1,10 +1,12 @@
 package com.zoffl.mybot.ui
 
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.every
 
@@ -17,6 +19,7 @@ import android.net.Uri
 import com.zoffl.mybot.gateway.chat.ChatImage
 import androidx.lifecycle.SavedStateHandle
 import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
@@ -27,10 +30,10 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSettings
-import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -42,7 +45,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 
 data class TestComponentState(
-    val chat: ChatState = ChatState(),
+    val chat: ChatState = ChatState.NotStarted(),
     val projects: ProjectsState = ProjectsState(),
     val searchSettings: SearchState = Readiness.Loading,
     val provider: ProviderState = Readiness.Loading,
@@ -54,7 +57,7 @@ data class TestComponentState(
 fun readyProvider(): ProviderState {
     val model = AvailableModel("fixture", "model", "Model")
     val catalog = ProviderCatalog(providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
-        models = listOf(model), defaultModel = model.ref)
+        models = listOf(model), defaultModel = modelRefOf(model))
     return Readiness.Ready(ProviderSessionState(catalog, model))
 }
 
@@ -73,7 +76,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
     fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
-        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.cwd == cwd) sessions.value.chat else ChatState(cwd = cwd)))
+        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.data.cwd == cwd) sessions.value.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))))
     }
 
     fun updateChat(cwd: String?, transform: (ChatState) -> ChatState) {
@@ -86,7 +89,7 @@ class TestComponents(initial: TestComponentState = TestComponentState(), dispatc
 
     fun update(transform: (TestComponentState) -> TestComponentState) {
         val next = transform(snapshot())
-        chats[next.chat.cwd]?.let { it.value = it.value.copy(chat = next.chat) }
+        chats[next.chat.data.cwd]?.let { it.value = it.value.copy(chat = next.chat) }
         sessions.value = sessions.value.copy(chat = next.chat, projects = next.projects)
         providers.value = next.provider
         device.value = next.device
@@ -100,13 +103,12 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     actions: ProjectSession,
     dictation: Dictation = Dictation(mockk<SpeechGateway> {
         every { events } returns emptyFlow()
-        every { isAvailable() } returns Result.Success(false)
-        every { hasMicrophonePermission() } returns false
-        every { cancel() } returns Result.Success(Unit)
-    }),
+        coEvery { isAvailable() } returns Result.Success(false)
+        coEvery { cancel() } returns Result.Success(Unit)
+    }, components.permissions, MainDispatcher()),
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
     importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },
-    cameraCaptures: CameraCaptures = CameraCaptures(mockk())) =
+    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), Dispatchers.Unconfined)) =
     fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures)
 
 fun createNewProjectViewModel(components: TestComponents, projects: ProjectChats) =

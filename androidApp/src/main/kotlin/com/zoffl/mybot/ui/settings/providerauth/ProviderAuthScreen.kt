@@ -26,13 +26,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,23 +58,14 @@ fun ProviderAuthScreen(
         destination.draftId?.let { putString("draft-id", it) }
     }),
 ) {
-    LaunchedEffect(model) { model.signIn() }
     val state by model.state.collectAsState()
-    val auth = state.auth
+    val active = state as? ProviderAuthUiState.Active
     val scope = rememberCoroutineScope()
-    var response by remember(auth.prompt?.id) { mutableStateOf("") }
-    var linkError by remember(auth.url, auth.userCode) { mutableStateOf<String?>(null) }
-    var copyStatus by remember(auth.url, auth.userCode) { mutableStateOf<String?>(null) }
+    var response by remember(active?.prompt) { mutableStateOf("") }
+    var linkError by remember(active?.url, active?.userCode) { mutableStateOf<String?>(null) }
+    var copyStatus by remember(active?.url, active?.userCode) { mutableStateOf<String?>(null) }
     var cancelling by remember { mutableStateOf(false) }
     var cancelError by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(auth.url, auth.eventType) {
-        if (auth.eventType == "auth_url") {
-            val url = auth.url ?: return@LaunchedEffect
-            val result = model.openBrowser(url)
-            if (result is Result.Failure) linkError = result.error
-        }
-    }
 
     val cancel: () -> Unit = {
         if (!cancelling) {
@@ -93,25 +84,23 @@ fun ProviderAuthScreen(
     }
 
     fun copyValue(value: String, message: String) {
-        val targetUrl = auth.url
-        val targetCode = auth.userCode
         scope.launch {
             when (val result = model.copy(value)) {
-                is Result.Success -> if (model.state.value.auth.url == targetUrl && model.state.value.auth.userCode == targetCode) {
-                    copyStatus = message
-                }
+                is Result.Success -> copyStatus = message
                 is Result.Failure -> linkError = result.error
             }
         }
     }
 
+    val finished = state is ProviderAuthUiState.Finished
     BackHandler(enabled = destination.draftId != null, onBack = cancel)
-    LifecycleResumeEffect(state.finished) {
-        if (state.finished) onComplete()
+    LifecycleResumeEffect(finished) {
+        if (finished) onComplete()
         onPauseOrDispose { }
     }
-    val visibleError = cancelError ?: state.error
-    val starting = auth.url == null && auth.userCode == null && auth.prompt == null
+    val visibleError = cancelError ?: (state as? ProviderAuthUiState.Failed)?.error ?: active?.error
+    val displayedLinkError = linkError ?: active?.linkError
+    val starting = state is ProviderAuthUiState.Starting
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
@@ -136,8 +125,8 @@ fun ProviderAuthScreen(
             ) {
                 TextButton(onClick = cancel, enabled = !cancelling) { Text("Cancel") }
                 Button(
-                    onClick = { auth.prompt?.let { model.respond(it.id, response) } },
-                    enabled = !cancelling && auth.prompt != null && auth.prompt.type != "select",
+                    onClick = { model.respond(response) },
+                    enabled = !cancelling && active?.prompt != null && active.prompt.type != "select",
                 ) { Text("Continue") }
             }
         },
@@ -148,38 +137,42 @@ fun ProviderAuthScreen(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (!starting) auth.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                auth.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
-                auth.url?.let { url ->
-                    Text(
-                        url,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = {
-                            auth.userCode?.let { copyValue(it, "Code copied to clipboard") }
-                            val result = model.openBrowser(url)
-                            if (result is Result.Failure) linkError = result.error
-                        }) { Text("Open browser") }
-                        TextButton(onClick = { copyValue(url, "URL copied to clipboard") }) { Text("Copy URL") }
+                if (active != null) {
+                    active.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
+                    active.url?.let { url ->
+                        Text(
+                            url,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = {
+                                active.userCode?.let { copyValue(it, "Code copied to clipboard") }
+                                scope.launch {
+                                    val result = model.openBrowser(url)
+                                    if (result is Result.Failure) linkError = result.error
+                                }
+                            }) { Text("Open browser") }
+                            TextButton(onClick = { copyValue(url, "URL copied to clipboard") }) { Text("Copy URL") }
+                        }
+                    }
+                    copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    displayedLinkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                    active.prompt?.let { prompt ->
+                        ProviderAuthPrompt(
+                            prompt = prompt,
+                            answer = response,
+                            onEdit = { response = it },
+                            onSubmit = { model.respond(response) },
+                            onChoose = { optionId -> model.choose(optionId) },
+                        )
                     }
                 }
-                copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                linkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                auth.prompt?.let { prompt ->
-                    ProviderAuthPrompt(
-                        prompt = prompt,
-                        answer = response,
-                        onEdit = { response = it },
-                        onSubmit = { model.respond(prompt.id, response) },
-                        onChoose = { promptId, optionId -> model.choose(promptId, optionId) },
-                    )
-                }
             }
-            LoadingLayer(cancelling || starting && visibleError == null && !state.finished, Modifier.matchParentSize())
+            LoadingLayer(cancelling || starting, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

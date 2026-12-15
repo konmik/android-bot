@@ -19,6 +19,7 @@ import java.security.MessageDigest
 import java.util.TimeZone
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -102,7 +103,7 @@ class AgentInstallerValidationTest {
         publish(emptyList())
         assetsByPath["index.json"] = "damaged".toByteArray()
         assertEquals("Agent entry index is damaged.", installer().prepare().assertFailure())
-        val stage = File(app.filesDir, "linux/environments/$environmentId-$abi.installing")
+        val stage = File(app.filesDir, "linux/environments/$environmentId-$abi.installing").apply { mkdirs() }
         val abandoned = File(stage, "abandoned.txt").apply { writeText("partial install") }
         publish(listOf(EnvironmentEntry("future", "unsupported", 0)))
         assertEquals("Unknown agent entry type.", installer().prepare().assertFailure())
@@ -177,7 +178,7 @@ class AgentInstallerValidationTest {
         }
     }
 
-    private fun installer() = AgentInstaller(app, AgentStorage(app))
+    private fun installer() = AgentInstaller(app, AgentStorage(app, Dispatchers.Unconfined), Dispatchers.Unconfined)
 
     private fun addTimezone(root: File) {
         File(root, "etc").mkdirs()

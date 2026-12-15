@@ -13,7 +13,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
@@ -32,7 +32,7 @@ class DefaultModelScopeTest {
         val second = AvailableModel("fixture", "outside-scope", "Outside scope model")
         val catalog = ProviderCatalog(
             providers = listOf(ModelProvider("fixture", "Fixture provider", true, emptyList(), null)),
-            models = listOf(first), displayModels = listOf(first, second), defaultModel = first.ref,
+            models = listOf(first), displayModels = listOf(first, second), defaultModel = modelRefOf(first),
             scope = "scoped", hasScopes = true,
         )
         val queries = mutableListOf<ProviderQuery>()

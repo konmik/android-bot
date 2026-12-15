@@ -7,19 +7,21 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import kotlin.math.abs
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
 
-fun sampleScreenshot(encodedPng: String): Result<IntArray, DeviceError> {
+suspend fun sampleScreenshot(encodedPng: String, ioDispatcher: CoroutineDispatcher): Result<IntArray, DeviceError> = withContext(ioDispatcher) {
     val bytes = captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Unreadable screenshot") }) {
         Base64.decode(encodedPng, Base64.DEFAULT)
-    }.getOrElse { return Result.Failure(it) }
+    }.getOrElse { return@withContext Result.Failure(it) }
     val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        ?: return Result.Failure(DeviceError("screenshot_failed", "Unreadable screenshot"))
+        ?: return@withContext Result.Failure(DeviceError("screenshot_failed", "Unreadable screenshot"))
     try {
         val sample = bitmap.scale(64, 64)
         try {
             val pixels = IntArray(4096)
             sample.getPixels(pixels, 0, 64, 0, 0, 64, 64)
-            return Result.Success(pixels)
+            Result.Success(pixels)
         } finally { if (sample !== bitmap) sample.recycle() }
     } finally { bitmap.recycle() }
 }

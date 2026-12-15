@@ -36,37 +36,35 @@ fun SearchCatalogueScreen(
     val state by model.state.collectAsState()
     var query by rememberSaveable { mutableStateOf("") }
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    val engines = state.engines.filter { engine ->
+    val busy = state is SearchCatalogueUiState.Loading
+    val message = (state as? SearchCatalogueUiState.Failed)?.message
+    val rows = (state as? SearchCatalogueUiState.Loaded)?.rows.orEmpty().filter { engine ->
         engine.displayName.contains(query, ignoreCase = true) || engine.id.contains(query, ignoreCase = true)
     }
     SettingsPage(SettingsDestination.SearchCatalogue()) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSearchField(query, { query = it }, "Search engines")
-            state.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    itemsIndexed(engines, key = { _, engine -> engine.id }) { index, engine ->
+                    itemsIndexed(rows, key = { _, engine -> engine.id }) { index, engine ->
                         SettingsRow(
                             engine.displayName,
-                            when {
-                                engine.requiresKey -> "API key required"
-                                engine.hasApiKey -> "API key optional"
-                                else -> "No API key needed"
-                            },
-                            enabled = !state.busy,
+                            engine.summary,
+                            enabled = !busy,
                             icon = engineIcon,
                             shape = RoundedCornerShape(
                                 topStart = if (index == 0) 20.dp else 4.dp,
                                 topEnd = if (index == 0) 20.dp else 4.dp,
-                                bottomStart = if (index == engines.lastIndex) 20.dp else 4.dp,
-                                bottomEnd = if (index == engines.lastIndex) 20.dp else 4.dp,
+                                bottomStart = if (index == rows.lastIndex) 20.dp else 4.dp,
+                                bottomEnd = if (index == rows.lastIndex) 20.dp else 4.dp,
                             ),
                             onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) },
                         )
                     }
-                    if (!state.busy && state.message == null && engines.isEmpty()) item { Text("No matching engines") }
+                    if (!busy && message == null && rows.isEmpty()) item { Text("No matching engines") }
                 }
-                ContentReloadProgress(state.busy)
+                ContentReloadProgress(busy)
             }
         }
     }

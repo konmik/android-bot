@@ -2,12 +2,10 @@ package com.zoffl.mybot.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
-import com.zoffl.mybot.fixtures.mockConversation
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.speech.Dictation
@@ -16,6 +14,7 @@ import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -41,19 +40,21 @@ class ChatOpeningTest {
     @After fun tearDown() { Dispatchers.resetMain() }
 
     private class ProjectsScenario {
-        val state = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState()))
+        val state = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted()))
         val selections = mutableListOf<String?>()
         var pending: CompletableDeferred<Unit>? = null
         var selectionFailure: Exception? = null
         val mock = mockk<ProjectChats> {
             every { this@mockk.state } returns this@ProjectsScenario.state
+            every { rejectedPrompts } returns emptyFlow()
             coEvery { select(any()) } coAnswers {
                 val projectFolder = firstArg<String?>()
                 selections += projectFolder
                 selectionFailure?.let { throw it }
                 pending?.await()
                 val cwd = projectFolder?.let { "/projects/$it" } ?: "/workspace"
-                this@ProjectsScenario.state.value = ProjectChatsState(ProjectsState(), ChatState(cwd = cwd))
+                val chat = ChatState.NotStarted(ChatConversationData(cwd = cwd))
+                this@ProjectsScenario.state.value = ProjectChatsState(ProjectsState(), sessions = mapOf(cwd to ProjectSessionState("fixture", cwd, chat)), chat = chat)
                 Result.Success(cwd)
             }
         }
@@ -61,38 +62,36 @@ class ChatOpeningTest {
 
     private fun createOpeningModel(projectFolder: String?, sessions: ProjectChats,
         saved: SavedStateHandle = SavedStateHandle()): ChatViewModel {
-        val cwd = projectFolder?.let { "/projects/$it" } ?: "/workspace"
-        val session = MutableStateFlow(ProjectSessionState("fixture", cwd, ChatState(cwd = cwd)))
-        val actions = mockConversation(session, mockChatActions({}, null, {}))
-        every { sessions.context(cwd) } returns Result.Success(actions)
         return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<Dictation>(relaxed = true) {
-            every { state } returns MutableStateFlow(DictationState())
-        }, mockk(relaxed = true), mockk(relaxed = true), ProjectLock())
+            every { state } returns MutableStateFlow(DictationState.Idle())
+        }, mockk(relaxed = true))
     }
+
+    private fun ChatViewModel.conversation(): ChatUiState.Conversation = assertIs(state.value)
 
     @Test fun directoryRemainsFixedWhileOpeningAndAfterLaunchArgumentsChange() = runTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val saved = SavedStateHandle()
         val model = createOpeningModel("first", projects.mock, saved)
-        assertEquals("/projects/first", model.state.value.history.cwd)
-        assertTrue(model.state.value.context.isOpeningProject)
+        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertTrue(model.conversation().opening)
         saved["project-folder"] = "second"
         saved["cwd"] = "/projects/second"
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/first", model.state.value.history.cwd)
-        assertFalse(model.state.value.context.isOpeningProject)
+        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertFalse(model.conversation().opening)
         assertEquals(listOf("first"), projects.selections)
     }
 
     @Test fun generalChatHasItsDirectoryBeforeOpeningCompletes() = runTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createOpeningModel(null, projects.mock)
-        assertEquals("/workspace", model.state.value.history.cwd)
-        assertTrue(model.state.value.context.isOpeningProject)
+        assertEquals("/workspace", model.conversation().history.cwd)
+        assertTrue(model.conversation().opening)
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/workspace", model.state.value.history.cwd)
+        assertEquals("/workspace", model.conversation().history.cwd)
         assertEquals(listOf<String?>(null), projects.selections)
     }
 
@@ -100,20 +99,20 @@ class ChatOpeningTest {
         val pending = CompletableDeferred<Unit>()
         val projects = ProjectsScenario().also { it.pending = pending }
         val model = createOpeningModel("project", projects.mock)
-        assertEquals("/projects/project", model.state.value.history.cwd)
-        assertTrue(model.state.value.context.isOpeningProject)
+        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertTrue(model.conversation().opening)
         pending.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.state.value.history.cwd)
-        assertFalse(model.state.value.context.isOpeningProject)
+        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertFalse(model.conversation().opening)
     }
 
     @Test fun eachEntryLoadsTheProjectFromItsLaunchArgumentOnce() = runTest {
         val projects = ProjectsScenario()
         val first = createOpeningModel("first", projects.mock)
         val second = createOpeningModel("second", projects.mock)
-        assertEquals("/projects/first", first.state.value.history.cwd)
-        assertEquals("/projects/second", second.state.value.history.cwd)
+        assertEquals("/projects/first", first.conversation().history.cwd)
+        assertEquals("/projects/second", second.conversation().history.cwd)
         assertEquals(listOf("first", "second"), projects.selections)
     }
 
@@ -121,12 +120,12 @@ class ChatOpeningTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createOpeningModel("project", projects.mock)
         val observer = backgroundScope.launch { model.state.collect() }
-        assertTrue(model.state.value.context.isOpeningProject)
+        assertTrue(model.conversation().opening)
         observer.cancel()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.state.value.history.cwd)
-        assertEquals("/projects/project", projects.state.value.chat.cwd)
+        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", projects.state.value.chat.data.cwd)
     }
 
     @Test fun resubscribingToAChatDoesNotSelectItsProjectAgain() = runTest {
@@ -137,16 +136,17 @@ class ChatOpeningTest {
         observer.cancel()
         backgroundScope.launch { model.state.collect() }
         runCurrent()
-        assertEquals("/projects/project", model.state.value.history.cwd)
-        assertFalse(model.state.value.context.isOpeningProject)
+        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertFalse(model.conversation().opening)
         assertEquals(listOf("project"), projects.selections)
     }
 
     @Test fun clearingTheOwnerCancelsANonCooperativeSelection() = runTest {
         val released = CompletableDeferred<Unit>()
-        val state = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState()))
+        val state = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted()))
         val projects = mockk<ProjectChats> {
             every { this@mockk.state } returns state
+            every { rejectedPrompts } returns emptyFlow()
             coEvery { select(any()) } coAnswers {
                 withContext(NonCancellable) { released.await() }
                 Result.Success("/projects/project")
@@ -157,8 +157,8 @@ class ChatOpeningTest {
         store.clear()
         released.complete(Unit)
         runCurrent()
-        assertTrue(model.state.value.context.isOpeningProject)
-        assertEquals("/projects/project", model.state.value.history.cwd)
+        assertTrue(model.conversation().opening)
+        assertEquals("/projects/project", model.conversation().history.cwd)
     }
 
     @Test fun clearingTheOwnerIgnoresALateSelectionFailure() = runTest {
@@ -173,9 +173,8 @@ class ChatOpeningTest {
         store.clear()
         released.complete(Unit)
         runCurrent()
-        assertTrue(model.state.value.context.isOpeningProject)
-        assertNull(model.state.value.context.error)
-        assertEquals("/projects/project", model.state.value.history.cwd)
+        assertTrue(model.conversation().opening)
+        assertEquals("/projects/project", model.conversation().history.cwd)
     }
 
     @Test fun clearingTheOwnerCancelsAnUnfinishedSelection() = runTest {
@@ -186,19 +185,18 @@ class ChatOpeningTest {
         store.clear()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.state.value.history.cwd)
-        assertNull(projects.state.value.chat.cwd)
+        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertNull(projects.state.value.chat.data.cwd)
     }
 
     @Test fun anUnexpectedSelectionFailureIsShownAndANewEntryCanOpen() = runTest {
         val projects = ProjectsScenario().apply { selectionFailure = IllegalStateException() }
         val model = createOpeningModel("project", projects.mock)
-        assertEquals("Could not open the project.", model.state.value.context.error)
-        assertFalse(model.state.value.context.isOpeningProject)
+        assertEquals("Could not open the project.", assertIs<ChatUiState.Failed>(model.state.value).error)
         projects.selectionFailure = null
         val opened = createOpeningModel("project", projects.mock)
-        assertEquals("/projects/project", opened.state.value.history.cwd)
-        assertNull(opened.state.value.context.error)
+        assertEquals("/projects/project", opened.conversation().history.cwd)
+        assertFalse(opened.conversation().opening)
     }
 
 }

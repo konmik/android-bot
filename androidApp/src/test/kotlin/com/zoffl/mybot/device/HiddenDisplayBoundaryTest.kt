@@ -1,39 +1,58 @@
 package com.zoffl.mybot.device
 
-import org.junit.After
-import org.junit.Before
-import io.mockk.unmockkStatic
-import io.mockk.every
-import io.mockk.mockk
 import android.app.ActivityManager
 import android.app.Application
-import android.graphics.PixelFormat
-import android.hardware.display.DisplayManager
-import android.media.ImageReader
+import android.companion.CompanionDeviceManager
+import android.content.ComponentName
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.pm.ResolveInfo
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenDisplayLaunch
+import com.zoffl.mybot.gateway.device.HiddenShell
+import com.zoffl.mybot.gateway.device.HiddenTasks
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import java.util.concurrent.Executors
-import org.json.JSONObject
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.mockk
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.device.HiddenDisplayController
-import com.zoffl.mybot.gateway.device.HiddenTarget
-import com.zoffl.mybot.gateway.device.HiddenTasks
+import org.robolectric.shadows.AssociationInfoBuilder
+import org.robolectric.shadows.ShadowDisplayManager
+import org.robolectric.shadows.ShadowProcess
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = HiddenDisplayBoundaryTest.NativeApplication::class)
 class HiddenDisplayBoundaryTest {
+    private val component = ComponentName("com.example.hidden", "com.example.hidden.MainActivity")
+
     @Before
     fun mockNativeServiceAccess() {
+        ShadowProcess.setUid(2000)
         mockNativeStatic("android.app.ActivityTaskManager", "getService") { (RuntimeEnvironment.getApplication() as NativeApplication).service }
+        val intent = Intent(Intent.ACTION_MAIN).setComponent(component)
+        shadowOf(app.packageManager).addResolveInfoForIntent(intent, ResolveInfo().apply {
+            activityInfo = ActivityInfo().apply { packageName = component.packageName; name = component.className }
+        })
+        shadowOf(app.getSystemService(CompanionDeviceManager::class.java)).addAssociation(
+            AssociationInfoBuilder.newBuilder().setId(9).setPackageName("com.android.shell")
+                .setDeviceMacAddress("02:00:00:00:4d:42").build(),
+        )
     }
 
     @After
@@ -44,70 +63,64 @@ class HiddenDisplayBoundaryTest {
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
 
     @Test
-    fun describesTheActualDisplayAndTheSelectedTask() = withTarget { controller, target ->
-        target.recordTask(41, selected = true)
-        val value = controller.describe(target).assertSuccess()
-        assertEquals(target.displayId, value.getInt("displayId"))
-        assertEquals(640, value.getInt("screenWidth"))
-        assertEquals(480, value.getInt("screenHeight"))
-        assertEquals(41, value.getInt("taskId"))
+    fun describesTheActualDisplayAndTheSelectedTask() = withTarget { controller, launch ->
+        val value = controller.describeOwner("owner", launch.generation, true).assertSuccess()
+        assertEquals(launch.geometry.displayId, value.geometry.displayId)
+        assertEquals(launch.geometry.screenWidth, value.geometry.screenWidth)
+        assertEquals(launch.geometry.screenHeight, value.geometry.screenHeight)
+        assertEquals(41, value.taskId)
     }
 
     @Test
-    fun aRemovedDisplayCannotBeDescribed() = withTarget { controller, target ->
-        target.close()
-        assertEquals("display_unavailable", controller.describe(target).assertFailure().code)
+    fun aRemovedDisplayCannotBeDescribed() = withTarget { controller, launch ->
+        ShadowDisplayManager.removeDisplay(launch.geometry.displayId)
+        assertEquals("display_unavailable", controller.describeOwner("owner", launch.generation, true).assertFailure().code)
     }
 
     @Test
-    fun aDisplayWithoutAnAppTaskCannotBeControlled() = withTarget { controller, target ->
-        assertEquals("hidden_target_required", controller.guard(target).assertFailure().code)
+    fun aDisplayWithoutAnAppTaskCannotBeControlled() = withTarget { controller, _ ->
+        app.currentTasks = emptyList()
+        assertEquals("hidden_target_required", controller.guardOwner("owner").assertFailure().code)
     }
 
     @Test
-    fun aTaskOnTheHiddenDisplayCanBeControlled() = withTarget { controller, target ->
-        app.currentTasks = listOf(task(41, target.displayId))
-        controller.guard(target).assertSuccess()
+    fun aTaskOnTheHiddenDisplayCanBeControlled() = withTarget { controller, launch ->
+        app.currentTasks = listOf(task(41, launch.geometry.displayId))
+        controller.guardOwner("owner").assertSuccess()
     }
 
     @Test
-    fun movingATrackedTaskToTheMainDisplayProtectsTheUserFromFurtherControl() = withTarget { controller, target ->
-        target.recordTask(41, selected = true)
+    fun movingATrackedTaskToTheMainDisplayProtectsTheUserFromFurtherControl() = withTarget { controller, launch ->
         app.currentTasks = listOf(task(41, Display.DEFAULT_DISPLAY))
-        assertEquals("user_takeover", controller.guard(target).assertFailure().code)
-        assertTrue(target.isTakenOver())
+        assertEquals("user_takeover", controller.guardOwner("owner").assertFailure().code)
+        assertEquals("hidden_target_required", controller.describeOwner("owner", launch.generation, true).assertFailure().code)
     }
 
     @Test
-    fun anAlreadyTakenOverDisplayCannotBeControlledAgain() = withTarget { controller, target ->
-        target.takeOver()
-        app.currentTasks = listOf(task(41, target.displayId))
-        assertEquals("user_takeover", controller.guard(target).assertFailure().code)
-    }
-
-    @Test
-    fun nativeTaskQueryFailuresAreReturnedToTheCaller() = withTarget { controller, target ->
+    fun nativeTaskQueryFailuresAreReturnedToTheCaller() = withTarget { controller, _ ->
         app.queryFailure = SecurityException("The task service refused the shell request")
-        assertEquals("adb_failed", controller.guard(target).assertFailure().code)
+        assertEquals("adb_failed", controller.guardOwner("owner").assertFailure().code)
     }
 
     private fun task(id: Int, displayId: Int) = ActivityManager.RunningTaskInfo().apply {
         taskId = id
+        topActivity = component
         javaClass.getField("displayId").setInt(this, displayId)
     }
 
-    private fun withTarget(block: (HiddenDisplayController, HiddenTarget) -> Unit) {
-        val reader = ImageReader.newInstance(640, 480, PixelFormat.RGBA_8888, 2)
-        val display = app.getSystemService(DisplayManager::class.java)
-            .createVirtualDisplay("Hidden display test", 640, 480, 160, reader.surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
-        val target = HiddenTarget(display, reader)
-        val executor = Executors.newSingleThreadScheduledExecutor()
-        try {
-            HiddenDisplayController(app, HiddenTasks.create().assertSuccess(), Handler(Looper.getMainLooper()),
-                executor, "com.example/.InputMethod", mockk<(JSONObject) -> Unit> { every { this@mockk.invoke(any<JSONObject>()) } returns Unit }).use { controller -> block(controller, target) }
-        } finally {
-            if (!target.isReleased()) target.close()
-            executor.shutdownNow()
+    private fun withTarget(block: suspend (HiddenDisplayController, HiddenDisplayLaunch) -> Unit) = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val shell = mockk<HiddenShell> {
+            coEvery { command(*anyVararg()) } answers {
+                val args = firstArg<Array<String>>()
+                if (args.firstOrNull() == "am") app.currentTasks = listOf(task(41, args[4].toInt()))
+                Result.Success("")
+            }
+        }
+        HiddenDisplayController(app, HiddenTasks.create(dispatcher).assertSuccess(), Handler(Looper.getMainLooper()),
+            "com.example/.InputMethod", shell, dispatcher).use { controller ->
+            val launch = controller.launchChecked("owner", IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())).assertSuccess()
+            block(controller, launch)
         }
     }
 
@@ -127,6 +140,4 @@ class HiddenDisplayBoundaryTest {
             }
         }
     }
-
-
 }

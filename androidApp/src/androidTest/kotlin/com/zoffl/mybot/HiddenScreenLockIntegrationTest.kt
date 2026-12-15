@@ -8,18 +8,15 @@ import android.os.ParcelFileDescriptor
 import android.view.Display
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.gateway.device.DeviceAction
-import com.zoffl.mybot.gateway.device.DeviceCommand
+import com.zoffl.mybot.gateway.device.ActionDisplay
+import com.zoffl.mybot.gateway.device.ControlStep
+import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.int
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -59,36 +56,28 @@ class HiddenScreenLockIntegrationTest {
             }
             UiAutomation::class.java.getMethod("destroy").invoke(automation)
 
-            val launched = deviceControl.execute(owner, DeviceCommand(DeviceAction.Intent, buildJsonObject {
-                put("component", component)
-                put("hidden", true)
-            })).assertSuccess().jsonObject
-            val hiddenDisplay = launched.getValue("displayId").jsonPrimitive.int
+            val launched = (deviceControl.executeStep(owner, ControlStep.LaunchIntent(IntentLaunchSpec(component = component)), ActionDisplay.Hidden, 45_000)
+                .assertSuccess() as DeviceResult.Launched).result
+            val hiddenDisplay = checkNotNull(launched.displayId)
             assertTrue("The app must launch on a hidden display", hiddenDisplay > 0)
             assertMainScreenLocked("hidden launch", keyguard, displays)
 
-            val screenshot = deviceControl.execute(owner, DeviceCommand(DeviceAction.Screenshot, buildJsonObject {})).assertSuccess().jsonObject
-            assertEquals(hiddenDisplay, screenshot.getValue("displayId").jsonPrimitive.int)
+            val screenshot = (deviceControl.executeStep(owner, ControlStep.Screenshot, ActionDisplay.Hidden, 45_000)
+                .assertSuccess() as DeviceResult.Captured).result
+            assertEquals(hiddenDisplay, screenshot.displayId)
             assertMainScreenLocked("hidden screenshot", keyguard, displays)
 
-            deviceControl.execute(owner, DeviceCommand(DeviceAction.Tap, buildJsonObject {
-                put("x", 1)
-                put("y", 1)
-                put("screenshotId", screenshot.getValue("screenshotId"))
-            })).assertSuccess()
+            deviceControl.executeStep(owner, ControlStep.Tap(1f, 1f, screenshot.screenshotId, null), ActionDisplay.Hidden, 45_000).assertSuccess()
             assertMainScreenLocked("hidden tap", keyguard, displays)
-            deviceControl.execute(owner, DeviceCommand(DeviceAction.Press, buildJsonObject { put("action", "back") })).assertSuccess()
+            deviceControl.executeStep(owner, ControlStep.Press("back"), ActionDisplay.Hidden, 45_000).assertSuccess()
             assertMainScreenLocked("hidden back", keyguard, displays)
 
-            deviceControl.execute(owner, DeviceCommand(DeviceAction.Intent, buildJsonObject {
-                put("component", component)
-                put("hidden", false)
-            })).assertSuccess()
+            deviceControl.executeStep(owner, ControlStep.LaunchIntent(IntentLaunchSpec(component = component)), ActionDisplay.Physical, 45_000).assertSuccess()
             assertFalse("A visible launch must unlock the device", keyguard.isDeviceLocked)
             assertFalse("A visible launch must dismiss the main keyguard", keyguard.isKeyguardLocked)
             assertEquals(Display.STATE_ON, displays.getDisplay(0).state)
         } finally {
-            deviceControl.unregister(owner).join()
+            deviceControl.unregister(owner)
         }
     }
 

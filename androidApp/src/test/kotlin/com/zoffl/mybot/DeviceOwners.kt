@@ -1,14 +1,16 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.gateway.device.AdbTransport
-import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
+import com.zoffl.mybot.gateway.device.AdbTransportStatus
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.LaunchResult
 import com.zoffl.mybot.gateway.settings.ScreenStatus
+import com.zoffl.mybot.stateful.device.AdbConnection
+import com.zoffl.mybot.stateful.device.AdbConnectionState
+import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -17,40 +19,53 @@ import io.mockk.mockk
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.serialization.json.buildJsonObject
+import kotlinx.coroutines.flow.emptyFlow
 
 class DeviceTestOwners(
     ioDispatcher: CoroutineDispatcher,
     backend: DeviceAdbBackend = mockk {
         every { forget(any()) } returns Unit
-        coEvery { execute(any(), any(), any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        coEvery { launchIntent(any(), any(), any(), any()) } returns Result.Success(LaunchResult(true))
+        coEvery { tap(any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { longPress(any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { swipe(any(), any(), any(), any(), any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { type(any(), any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { editorAction(any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { press(any(), any(), any()) } returns Result.Success(Unit)
+        coEvery { waitForIdle(any(), any(), any()) } returns Result.Success(Unit)
     },
-    val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState()),
+    val connectionState: MutableStateFlow<AdbConnectionState> = MutableStateFlow(AdbConnectionState.Disconnected()),
 ) {
     private val transport = mockk<AdbTransport> {
-        every { snapshot() } answers {
-            val current = connectionState.value
-            AdbTransportSnapshot(
-                connected = current.connected,
-                generation = current.generation,
-                connecting = current.connecting,
-                authorization = current.authorization,
-            )
+        every { events } returns emptyFlow()
+        every { status() } answers {
+            when (val current = connectionState.value) {
+                is AdbConnectionState.Disconnected -> AdbTransportStatus.Disconnected(current.generation, current.authorization)
+                is AdbConnectionState.Connecting -> AdbTransportStatus.Connecting(current.generation, current.authorization)
+                is AdbConnectionState.Connected -> AdbTransportStatus.Connected(current.generation, current.authorization)
+            }
         }
-        every { forgetTarget(any()) } returns Unit
-        coEvery { rpc(any(), any(), any()) } returns Result.Success(buildJsonObject {})
+        every { requireConnected() } returns Result.Success(Unit)
+        coEvery { bindOwner(any(), any()) } returns Result.Success(Unit)
+        coEvery { clearTarget(any()) } returns Result.Success(Unit)
+        coEvery { apps(any(), any()) } returns Result.Success(emptyList())
     }
     private val connection = mockk<AdbConnection> {
         every { state } returns connectionState.asStateFlow()
     }
     private val credentials = mockk<ScreenCredentials> {
-        coEvery { requireReady() } returns Result.Success(Unit)
+        coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
     }
-    private val screen = mockk<ScreenStatus> {
-        every { unlocked() } returns true
-    }
-    val hiddenApps = HiddenApps(transport)
-    val deviceControl = AndroidDeviceControl(connection, AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), ioDispatcher), hiddenApps, backend, credentials, screen, ioDispatcher)
+    val hiddenApps = HiddenApps(transport, ioDispatcher)
+    val deviceControl = AndroidDeviceControl(
+        connection,
+        AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), ioDispatcher),
+        hiddenApps,
+        backend,
+        AdbInputLeases(connection, ioDispatcher),
+        credentials,
+        ioDispatcher,
+    )
 }
 
 fun testDeviceControl(ioDispatcher: CoroutineDispatcher): AndroidDeviceControl = DeviceTestOwners(ioDispatcher).deviceControl

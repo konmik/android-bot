@@ -61,7 +61,7 @@ class ChatImageMalformedInputTest {
         assertTrue(!source.exists())
         val existing = app.cacheDir.listFiles().orEmpty().toSet()
         val images = StoredChatImages(app, ioDispatcher = StandardTestDispatcher(testScheduler))
-        assertTrue(images.importFile("current", source).assertFailure().isNotBlank())
+        assertTrue(images.import("current", Uri.fromFile(source)).assertFailure().isNotBlank())
         assertEquals(existing, app.cacheDir.listFiles().orEmpty().toSet())
         assertTrue(File(app.filesDir, "linux/data/sessions/current/attachments").listFiles().isNullOrEmpty())
     }

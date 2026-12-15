@@ -7,10 +7,11 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -23,13 +24,13 @@ class ChatHistoryCompactionTest {
         val messages = List(200) { index ->
             ChatMessage(ChatRole.User, "Message $index").copy(id = "message-$index")
         }
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready, messages = messages.takeLast(50),
-            hasOlderMessages = true))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(messages = messages.takeLast(50),
+            hasOlderMessages = true)))
         var requests = 0
         compose.setContent {
             ChatTestScreen(state.value, {}, onLoadOlder = {
                 requests++
-                state.value = state.value.copy(loadingHistory = true, historyError = null)
+                state.value = state.value.withData(state.value.data.copy(loadingHistory = true, historyError = null))
             })
         }
         compose.onNodeWithText("Message 199").assertIsDisplayed()
@@ -38,8 +39,8 @@ class ChatHistoryCompactionTest {
         compose.waitUntil(5_000) { requests == 1 }
         compose.onNodeWithText("Message 150").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(messages = messages.takeLast(10), historyPageRevision = 1,
-                hasOlderMessages = false, loadingHistory = false)
+            state.value = state.value.withData(state.value.data.copy(messages = messages.takeLast(10), historyPageRevision = 1,
+                hasOlderMessages = false, loadingHistory = false))
         }
         history.performScrollToNode(hasText("Message 190"))
         compose.onNodeWithText("Message 190").assertIsDisplayed()

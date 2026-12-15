@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -11,7 +12,8 @@ fun mockChatActions(
     sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
     loadOlder: suspend () -> Unit,
     steer: suspend (ChatPrompt) -> Boolean = { false },
-    control: suspend (ChatControl) -> Boolean = { false },
+    stop: suspend () -> Boolean = { false },
+    clear: suspend () -> Boolean = { false },
 ): ProjectSession = mockk {
     coEvery { this@mockk.send(any()) } coAnswers {
         val prompt = firstArg<ChatPrompt>()
@@ -23,7 +25,10 @@ fun mockChatActions(
     coEvery { this@mockk.steer(any()) } coAnswers {
         if (steer(firstArg())) Result.Success(Unit) else Result.Failure("Steer failed.")
     }
-    coEvery { this@mockk.control(any()) } coAnswers {
-        if (control(firstArg())) Result.Success(Unit) else Result.Failure("Control failed.")
+    coEvery { this@mockk.stop() } coAnswers {
+        if (stop()) Result.Success(Unit) else Result.Failure("Stop failed.")
+    }
+    coEvery { this@mockk.clear() } coAnswers {
+        if (clear()) Result.Success(Unit) else Result.Failure("Clear failed.")
     }
 }

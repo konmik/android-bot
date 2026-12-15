@@ -8,10 +8,11 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollToNode
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -24,16 +25,15 @@ class ChatHistoryRecoveryTest {
         val messages = List(70) { index ->
             ChatMessage(ChatRole.User, "Message $index").copy(id = "message-$index")
         }
-        val state = mutableStateOf(ChatState(
-            phase = ChatPhase.Ready,
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(
             messages = messages.takeLast(50),
             hasOlderMessages = true,
-        ))
+        )))
         var requests = 0
         compose.setContent {
             ChatTestScreen(state.value, {}, onLoadOlder = {
                 requests++
-                state.value = state.value.copy(loadingHistory = true, historyError = null)
+                state.value = state.value.withData(state.value.data.copy(loadingHistory = true, historyError = null))
             })
         }
         compose.onNodeWithText("Message 69").assertIsDisplayed()
@@ -44,7 +44,7 @@ class ChatHistoryRecoveryTest {
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("Message 20").assertIsDisplayed()
         val error = "The history connection is unavailable."
-        compose.runOnIdle { state.value = state.value.copy(loadingHistory = false, historyError = error) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = error)) }
         compose.onNodeWithText("Message 20").assertIsDisplayed()
         history.performScrollToNode(hasText(error))
         compose.onNodeWithText(error).assertIsDisplayed()

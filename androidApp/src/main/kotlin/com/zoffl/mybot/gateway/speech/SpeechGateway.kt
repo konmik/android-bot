@@ -1,61 +1,47 @@
 package com.zoffl.mybot.gateway.speech
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.core.content.ContextCompat
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.handleFailure
 import java.util.Locale
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withContext
 
 sealed interface SpeechEvent {
-    data class EndOfSpeech(val requestId: String) : SpeechEvent
-    data class Transcript(val requestId: String, val text: String, val error: String? = null) : SpeechEvent
-    data class Error(val requestId: String, val message: String) : SpeechEvent
+    data object EndOfSpeech : SpeechEvent
+    data class Transcript(val text: String, val error: String? = null) : SpeechEvent
+    data class Error(val message: String) : SpeechEvent
 }
 
-fun speechErrorMessage(error: Int): String = when (error) {
-    SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to use dictation."
-    SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Offline dictation does not support this language."
-    SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Download the offline speech language in Android settings."
-    SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was recognized. Try again."
-    SpeechRecognizer.ERROR_AUDIO -> "Could not record from the microphone."
-    else -> "Offline dictation failed. Try again."
-}
-
-fun extractSpeechTranscript(results: Bundle?): String? =
-    results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-
-class SpeechGateway(context: Context) {
+class SpeechGateway(context: Context, private val mainDispatcher: MainDispatcher) {
     private val applicationContext = context.applicationContext
-    private var activeRequestId: String? = null
+    private var activeId = 0L
     private var recognizer: SpeechRecognizer? = null
-    private val eventStream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64)
+    private val eventStream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: Flow<SpeechEvent> = eventStream.asSharedFlow()
 
-    fun isAvailable(): Result<Boolean, String> =
+    suspend fun isAvailable(): Result<Boolean, String> = withContext(mainDispatcher) {
         captureResult("Could not check offline dictation availability.") {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
         }
+    }
 
-    fun hasMicrophonePermission(): Boolean =
-        ContextCompat.checkSelfPermission(applicationContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    fun start(requestId: String): Result<Unit, String> {
-        cancel().handleFailure { }
+    suspend fun start(): Result<Unit, String> = withContext(mainDispatcher) {
+        cancelOnMain().handleFailure { }
+        val requestId = ++activeId
         val result = captureResult("Could not start offline dictation.") {
             val current = SpeechRecognizer.createOnDeviceSpeechRecognizer(applicationContext)
             recognizer = current
-            activeRequestId = requestId
             current.setRecognitionListener(listenerFor(requestId))
             current.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -64,25 +50,26 @@ class SpeechGateway(context: Context) {
             })
         }
         if (result is Result.Failure) {
-            activeRequestId = null
+            if (activeId == requestId) activeId++
             destroyRecognizer()
         }
-        return result
+        result
     }
 
-    fun stop(requestId: String): Result<Unit, String> {
-        if (activeRequestId != requestId) return Result.Success(Unit)
-        val current = recognizer ?: return Result.Success(Unit)
+    suspend fun stop(): Result<Unit, String> = withContext(mainDispatcher) {
+        val current = recognizer ?: return@withContext Result.Success(Unit)
         val result = captureResult("Could not finish dictation.") { current.stopListening() }
         if (result is Result.Failure) {
-            activeRequestId = null
+            activeId++
             destroyRecognizer()
         }
-        return result
+        result
     }
 
-    fun cancel(): Result<Unit, String> {
-        activeRequestId = null
+    suspend fun cancel(): Result<Unit, String> = withContext(mainDispatcher) { cancelOnMain() }
+
+    private fun cancelOnMain(): Result<Unit, String> {
+        activeId++
         val current = recognizer ?: return Result.Success(Unit)
         recognizer = null
         val cancelled = captureResult("Could not cancel dictation.") { current.cancel() }
@@ -100,7 +87,7 @@ class SpeechGateway(context: Context) {
         return captureResult("Could not finish dictation.") { current.destroy() }
     }
 
-    private fun listenerFor(requestId: String): RecognitionListener = object : RecognitionListener {
+    private fun listenerFor(requestId: Long): RecognitionListener = object : RecognitionListener {
         override fun onReadyForSpeech(params: Bundle?) {}
         override fun onBeginningOfSpeech() {}
         override fun onRmsChanged(rmsdB: Float) {}
@@ -109,26 +96,32 @@ class SpeechGateway(context: Context) {
         override fun onEvent(eventType: Int, params: Bundle?) {}
 
         override fun onEndOfSpeech() {
-            if (activeRequestId == requestId) eventStream.tryEmit(SpeechEvent.EndOfSpeech(requestId))
+            if (activeId == requestId) eventStream.tryEmit(SpeechEvent.EndOfSpeech)
         }
 
         override fun onError(error: Int) {
-            if (activeRequestId != requestId) return
-            activeRequestId = null
+            if (activeId != requestId) return
+            activeId++
             destroyRecognizer()
-            eventStream.tryEmit(SpeechEvent.Error(requestId, speechErrorMessage(error)))
+            eventStream.tryEmit(SpeechEvent.Error(speechErrorMessage(error)))
         }
 
         override fun onResults(results: Bundle?) {
-            if (activeRequestId != requestId) return
-            activeRequestId = null
+            if (activeId != requestId) return
+            activeId++
             val cleanupError = (destroyRecognizer() as? Result.Failure)?.error
-            val text = extractSpeechTranscript(results)
-            if (text == null) {
-                eventStream.tryEmit(SpeechEvent.Error(requestId, "No speech was recognized. Try again."))
-            } else {
-                eventStream.tryEmit(SpeechEvent.Transcript(requestId, text, cleanupError))
-            }
+            val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            if (text == null) eventStream.tryEmit(SpeechEvent.Error("No speech was recognized. Try again."))
+            else eventStream.tryEmit(SpeechEvent.Transcript(text, cleanupError))
         }
+    }
+
+    private fun speechErrorMessage(error: Int): String = when (error) {
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Allow microphone access to use dictation."
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED -> "Offline dictation does not support this language."
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE -> "Download the offline speech language in Android settings."
+        SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "No speech was recognized. Try again."
+        SpeechRecognizer.ERROR_AUDIO -> "Could not record from the microphone."
+        else -> "Offline dictation failed. Try again."
     }
 }

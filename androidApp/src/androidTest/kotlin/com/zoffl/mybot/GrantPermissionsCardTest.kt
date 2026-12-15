@@ -7,10 +7,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -60,7 +59,7 @@ class GrantPermissionsCardTest {
     }
 
     @Test fun notificationChatReturnsToGrantCardWithoutStartingTheBot() {
-        val project = Project("Permission bot", "bot", "bot-session")
+        val project = Project("Permission bot", "bot")
         val components = readyComponents().apply { update { it.copy(projects = ProjectsState(listOf(project))) } }
         val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
         val navigation = requests.receiveAsFlow()
@@ -81,7 +80,7 @@ class GrantPermissionsCardTest {
 
     private fun readyComponents() = TestComponents(TestComponentState(
         searchSettings = fixtureSearch("fixture"),
-        chat = ChatState(phase = ChatPhase.Ready),
+        chat = ChatState.Ready(),
         device = fixtureDevice(true),
         credentialStatus = storedScreenCredential(),
         providers = fixtureProvider(authenticatedModelCatalog()),

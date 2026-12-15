@@ -1,12 +1,8 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -14,25 +10,23 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun AppInformationScreen(
-    model: AppInformationViewModel = koinViewModel(),
-) {
+fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val lifecycleOwner = LocalLifecycleOwner.current
-    LaunchedEffect(model, lifecycleOwner) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            model.observeRam()
-        }
+    val ramRows = when (val section = state.ram) {
+        is UsageSectionState.Loading -> section.rows
+        is UsageSectionState.Loaded -> section.rows
+    }
+    val diskRows = when (val section = state.disk) {
+        is UsageSectionState.Loading -> section.rows
+        is UsageSectionState.Loaded -> section.rows
     }
     SettingsPage(SettingsDestination.AppInformation()) {
-        SettingsCategory("App") {
-            SettingsRow("Version", state.version)
+        SettingsCategory("App") { SettingsRow("Version", state.version) }
+        SettingsCategory("RAM", loading = state.ram is UsageSectionState.Loading) {
+            for (row in ramRows) SettingsRow(row.label, row.value)
         }
-        SettingsCategory("RAM", loading = state.ramLoading) {
-            for (row in state.ramRows) SettingsRow(row.label, row.value)
-        }
-        SettingsCategory("Disk usage", loading = state.diskLoading) {
-            for (row in state.diskRows) SettingsRow(row.label, row.value)
+        SettingsCategory("Disk usage", loading = state.disk is UsageSectionState.Loading) {
+            for (row in diskRows) SettingsRow(row.label, row.value)
         }
     }
 }

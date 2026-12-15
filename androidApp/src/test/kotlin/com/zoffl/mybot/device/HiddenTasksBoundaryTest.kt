@@ -12,6 +12,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.device.HiddenTasks
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [37], application = HiddenTasksBoundaryTest.NativeApplication::class)
@@ -28,14 +30,14 @@ class HiddenTasksBoundaryTest {
     }
 
     @Test
-    fun aMissingTaskServiceCannotCreateAController() {
-        assertEquals("adb_failed", HiddenTasks.create().assertFailure().code)
+    fun aMissingTaskServiceCannotCreateAController() = runTest {
+        assertEquals("adb_failed", HiddenTasks.create(StandardTestDispatcher(testScheduler)).assertFailure().code)
     }
 
     @Test
-    fun aDeniedTaskServiceReturnsAFailureInsteadOfThrowing() {
+    fun aDeniedTaskServiceReturnsAFailureInsteadOfThrowing() = runTest {
         (RuntimeEnvironment.getApplication() as NativeApplication).denied = true
-        assertEquals("adb_failed", HiddenTasks.create().assertFailure().code)
+        assertEquals("adb_failed", HiddenTasks.create(StandardTestDispatcher(testScheduler)).assertFailure().code)
     }
 
     class NativeApplication : Application() {

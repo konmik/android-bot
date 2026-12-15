@@ -11,9 +11,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertEquals
@@ -51,7 +52,7 @@ class ChatOpeningTest {
             if (showChat.value) {
                 holder.SaveableStateProvider("calendar") {
                     ChatScreen(
-                        ChatState(phase = ChatPhase.Ready, cwd = "/projects/calendar", messages = messages),
+                        ChatState.Ready(ChatConversationData(cwd = "/projects/calendar", messages = messages)),
                         {}, onBack = { showChat.value = false }, projectName = "Calendar Confirmer",
                     )
                 }

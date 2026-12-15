@@ -15,12 +15,9 @@ fun decodeAdbReply(value: JsonObject): Result<JsonObject, DeviceError> {
         return if (result is JsonObject) Result.Success(result) else malformedReply()
     }
     if (failure !is JsonObject) return malformedReply()
-    val details = (failure["details"] as? JsonObject)
-        ?: JsonObject(failure.filterKeys { it != "code" && it != "message" }).takeIf { it.isNotEmpty() }
     return Result.Failure(DeviceError(
         (failure["code"] as? JsonPrimitive)?.contentOrNull ?: "hidden_launch_failed",
         (failure["message"] as? JsonPrimitive)?.contentOrNull ?: "Hidden app control failed.",
-        details,
     ))
 }
 

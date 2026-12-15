@@ -16,8 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.ThinkingLevel
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import kotlinx.coroutines.delay
 import kotlin.time.Duration.Companion.milliseconds
 

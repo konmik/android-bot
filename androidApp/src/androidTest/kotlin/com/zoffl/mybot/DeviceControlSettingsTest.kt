@@ -6,8 +6,8 @@ import android.provider.Settings
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.device.AdbPairingLauncher
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import io.mockk.every
 import io.mockk.mockk
 
@@ -30,12 +30,12 @@ import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.TestApp as App
-import androidx.lifecycle.SavedStateHandle
 import kotlinx.coroutines.flow.MutableStateFlow
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
@@ -56,10 +56,9 @@ class DeviceControlSettingsTest {
         var pairingStarts = 0
         val launcher = mockk<AdbPairingLauncher> { every { start() } answers { pairingStarts++ } }
         val model = fixtureAdb(
-            SavedStateHandle(),
             service.device,
             MutableStateFlow(AdbSetupState()),
-            MutableStateFlow(PairingStatus("")),
+            MutableStateFlow<PairingStatus>(PairingStatus.Ready("")),
             permissions = mockPermissions(permissionsState),
             pairingLauncher = launcher,
         )
@@ -85,8 +84,8 @@ class DeviceControlSettingsTest {
 
     @Test
     fun pairingProgressBecomesAnActionableError() {
-        val pairing = MutableStateFlow(PairingStatus("Pairing with this phone...", kind = AdbSetupStatusKind.Progress))
-        val model = fixtureAdb(SavedStateHandle(), TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Pairing("token", "Pairing with this phone...", showOnScreen = true, kind = AdbSetupStatusKind.Progress))
+        val model = fixtureAdb(TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
         compose.setContent {
             MaterialTheme {
                 AdbSetupScreen(onDone = {}, model = model)
@@ -95,7 +94,7 @@ class DeviceControlSettingsTest {
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Pairing with this phone...").assertDoesNotExist()
         compose.runOnIdle {
-            pairing.value = PairingStatus("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
+            pairing.value = PairingStatus.Waiting("token", "Enter the six-digit pairing code.", showOnScreen = true, kind = AdbSetupStatusKind.Error)
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
         compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
@@ -109,10 +108,9 @@ class DeviceControlSettingsTest {
         var pairingStarted = 0
         val launcher = mockk<AdbPairingLauncher> { every { start() } answers { pairingStarted++ } }
         val model = fixtureAdb(
-            SavedStateHandle(),
             service.device,
             enabled,
-            MutableStateFlow(PairingStatus("")),
+            MutableStateFlow<PairingStatus>(PairingStatus.Ready("")),
             pairingLauncher = launcher,
         )
         compose.setContent {
@@ -137,10 +135,10 @@ class DeviceControlSettingsTest {
     @Test
     fun mainScreenOffersDeviceControlSetupWithoutShowingItInChat() {
         val device = mutableStateOf(fixtureDevice(false))
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("My bot", "bot", "bot-session"))), device = device.value)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.value, providers = fixtureProvider(authenticatedModelCatalog()), credentialStatus = storedScreenCredential(), projects = ProjectsState(listOf(Project("My bot", "bot"))), device = device.value)),
                 onSend = {},
             )
         }
@@ -155,7 +153,7 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("Start pairing").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.runOnIdle {
-            state.value = state.value.copy(requiresDeviceControlAccess = true)
+            state.value = state.value.withData(state.value.data.copy(requiresDeviceControlAccess = true))
             device.value = fixtureDevice(true)
         }
         card.assertDoesNotExist()
@@ -163,7 +161,7 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("My bot").assertIsDisplayed()
         compose.onNodeWithContentDescription("New project").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = ChatState(phase = ChatPhase.Ready, cwd = "/projects/another-chat")
+            state.value = ChatState.Ready(ChatConversationData(cwd = "/projects/another-chat"))
             device.value = fixtureDevice(false)
         }
         card.assertIsDisplayed()
@@ -176,7 +174,7 @@ class DeviceControlSettingsTest {
         card.assertDoesNotExist()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(requiresDeviceControlAccess = true)
+            state.value = state.value.withData(state.value.data.copy(requiresDeviceControlAccess = true))
             device.value = fixtureDevice(false)
         }
         card.assertIsDisplayed()
@@ -188,7 +186,7 @@ class DeviceControlSettingsTest {
         val connected = mutableStateOf(false)
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(connected.value))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(connected.value))),
                 onSend = {},
             )
         }

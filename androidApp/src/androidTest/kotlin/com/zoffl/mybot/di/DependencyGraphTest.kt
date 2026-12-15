@@ -55,7 +55,6 @@ class DependencyGraphTest {
             assertTrue(factory.instantiateActivity(app.classLoader, MainActivity::class.java.name, null) is MainActivity)
             val service = factory.instantiateService(app.classLoader, SessionService::class.java.name, null) as SessionService
             assertNull(service.onBind(Intent()))
-            assertTrue(!service.state.value.available)
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
             assertNotSame(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null),
                 factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null))

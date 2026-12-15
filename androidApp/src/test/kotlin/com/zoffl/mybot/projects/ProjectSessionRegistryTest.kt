@@ -3,15 +3,16 @@ package com.zoffl.mybot.projects
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.backup.ProjectBackup
-import com.zoffl.mybot.stateful.chat.ChatPrompt
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
@@ -74,7 +75,7 @@ class ProjectSessionRegistryTest {
         val entered = CompletableDeferred<Unit>()
         val connection = BackupConnection("backup.example.test", "22", "user", "secret", "/archives")
         val settings = mockk<BackupSettings> {
-            every { state } returns MutableStateFlow(BackupSettingsState(connection = connection))
+            every { state } returns MutableStateFlow(BackupSettingsState.Loaded(connection))
             coEvery { load() } returns Result.Success(connection)
         }
         val archive = mockk<BackupArchive> {
@@ -99,7 +100,7 @@ class ProjectSessionRegistryTest {
         lock.releaseProjectChange(lock.reserveProjectChange().assertSuccess())
         session.open().assertSuccess()
         val busyArchive = mockk<BackupArchive> {
-            coEvery { create() } returns Result.Success(File("backup.zip"))
+            coEvery { create() } returns Result.Success(BackupArtifact("backup.zip"))
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
         assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp).run().assertFailure())
@@ -209,7 +210,7 @@ class ProjectSessionRegistryTest {
 
     @Test
     fun closingAndRetiringASubtreeKeepTheFirstWorkerFailureAndLeaveSiblingsOpen() = runTest {
-        val registry = registry(testScheduler) { Result.Failure("Could not close ${it.value}.") }
+        val registry = registry(testScheduler) { Result.Failure("Could not close $it.") }
         val parent = project("first", "/projects/calendar")
         val child = project("second", "/projects/calendar/report")
         val sibling = project("sibling", "/projects/calendar-old")
@@ -254,24 +255,27 @@ class ProjectSessionRegistryTest {
     private fun registry(
         scheduler: TestCoroutineScheduler,
         lock: ProjectLock = ProjectLock(),
-        closeWorker: suspend (AgentSessionId) -> Result<Unit, String> = { Result.Success(Unit) },
+        closeWorker: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) },
     ): ProjectSessionRegistry {
         val dispatcher = StandardTestDispatcher(scheduler)
         val device = DeviceTestOwners(dispatcher).deviceControl
-        val owners = mutableMapOf<AgentSessionId, String>()
+        val owners = mutableMapOf<HostSessionKey, String>()
+        val ids = mutableMapOf<HostSessionKey, String>()
+        var nextKey = 0L
         val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
-                val worker = AgentSessionId(firstArg())
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                val worker = HostSessionKey(++nextKey)
+                ids[worker] = firstArg()
                 owners[worker] = thirdArg()
                 Result.Success(worker)
             }
             every { send(any(), any()) } returns Result.Success(Unit)
             every { events(any()) } returns flow { awaitCancellation() }
-            every { close(any()) } just Runs
+            every { closeSession(any()) } just Runs
             coEvery { awaitClosed(any()) } coAnswers {
-                val worker = firstArg<AgentSessionId>()
+                val worker = firstArg<HostSessionKey>()
                 owners.remove(worker)
-                closeWorker(worker)
+                closeWorker(ids.getValue(worker))
             }
         }
         val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }

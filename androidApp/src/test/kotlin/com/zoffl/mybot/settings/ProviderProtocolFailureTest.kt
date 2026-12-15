@@ -1,15 +1,12 @@
 package com.zoffl.mybot.settings
 
 import android.app.Application
-import com.zoffl.mybot.fixtures.decodeProviderFrames
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
-import com.zoffl.mybot.gateway.settings.ProviderOperation
-import com.zoffl.mybot.gateway.settings.encodeProviderCommand
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.AppVisibility
@@ -17,11 +14,11 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -31,7 +28,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -41,7 +37,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
@@ -78,7 +73,7 @@ class ProviderProtocolFailureTest {
         Transport(StandardTestDispatcher(testScheduler)).use { transport ->
             val previous = ProviderCatalog(models = listOf(AvailableModel("test", "model", "Model")), refreshing = true)
             val initial = async { transport.execute() }
-            transport.reply(transport.commands.receive(), success = true, data = appJson.encodeToJsonElement(previous))
+            transport.reply(transport.commands.receive(), success = true, data = previous.toWireJson())
             initial.await().assertSuccess()
             runCurrent()
             val loading = async { transport.execute() }
@@ -222,40 +217,41 @@ class ProviderProtocolFailureTest {
         val sessions = mockk<ProjectChats> {
             coEvery { providerContext() } returns Result.Success(ProviderContext())
         }
-        val gateway = ProviderGateway(
+        private var nextKey = 0L
+        private val agentHost = mockk<AgentHostGateway> {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                connections++
+                owner = thirdArg()
+                val worker = HostSessionKey(++nextKey)
+                every { events(worker) } returns flow {
+                    for (event in events) emit(Result.Success(appJson.parseToJsonElement(event).jsonObject))
+                    readerFailure?.let { throw it }
+                }
+                every { send(worker, any()) } answers {
+                    if (writeFailure != null) Result.Failure(writeFailure?.message ?: "Provider settings stopped.")
+                    else {
+                        check(commands.trySend(secondArg()).isSuccess)
+                        Result.Success(Unit)
+                    }
+                }
+                every { closeSession(worker) } answers {
+                    closures++
+                    events.close()
+                    Unit
+                }
+                coEvery { awaitClosed(worker) } returns Result.Success(Unit)
+                Result.Success(worker)
+            }
+        }
+        val coordinator = ProviderSessionCoordinator(
             deviceControl,
             dispatcher,
-            mockk<ProviderHostGateway> {
-                coEvery { open(any(), any(), any(), any()) } coAnswers {
-                    val registered = thirdArg<String>()
-                    connections++
-                    owner = registered
-                    val worker = AgentSessionId("provider")
-                    every { events(worker) } returns flow {
-                        for (event in events) emit(appJson.parseToJsonElement(event).jsonObject)
-                        readerFailure?.let { throw it }
-                    }.decodeProviderFrames()
-                    every { send(worker, any()) } answers {
-                        if (writeFailure != null) Result.Failure(writeFailure?.message ?: "Provider settings stopped.")
-                        else {
-                            check(commands.trySend(encodeProviderCommand(secondArg())).isSuccess)
-                            Result.Success(Unit)
-                        }
-                    }
-                    every { close(worker) } answers {
-                        closures++
-                        events.close()
-                        Unit
-                    }
-                    coEvery { awaitClosed(worker) } returns Result.Success(Unit)
-                    Result.Success(worker)
-                }
-            },
+            ProviderHostGateway(agentHost, dispatcher),
             sessions,
             ProjectLock(),
             AppVisibility(),
         )
-        val client = ProviderModelsClient(gateway, dispatcher)
+        val client = ProviderModelsClient(coordinator, dispatcher)
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working
@@ -263,9 +259,9 @@ class ProviderProtocolFailureTest {
             Readiness.Loading, Readiness.NotSetUp -> false
         }
 
-        suspend fun execute() = gateway.execute(ProviderOperation.GetCatalog).map { it.catalog }
+        suspend fun execute() = coordinator.getCatalog()
 
-        suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = appJson.encodeToJsonElement(ProviderCatalog())) {
+        suspend fun reply(command: JsonObject, success: Boolean?, data: JsonElement = ProviderCatalog().toWireJson()) {
             events.send(buildJsonObject {
                 put("type", "response")
                 put("id", command.getValue("id"))

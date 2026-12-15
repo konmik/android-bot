@@ -15,12 +15,13 @@ import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.zoffl.mybot.gateway.runtime.readCommandTail
+import kotlinx.coroutines.test.StandardTestDispatcher
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ShellOutputTest {
     @Test fun outputKeepsOnlyItsBoundedTail() = runTest {
         val output = "discarded".repeat(3000) + "kept"
-        assertEquals(output.takeLast(16384), readCommandTail(output.reader(), 16384).assertSuccess())
+        assertEquals(output.takeLast(16384), readCommandTail(output.reader(), 16384, StandardTestDispatcher(testScheduler)).assertSuccess())
     }
 
     @Test fun anActiveReadFailureIsPreserved() = runTest {
@@ -29,7 +30,7 @@ class ShellOutputTest {
             every { read(any<ByteArray>(), any(), any()) } throws expected
             every { close() } just Runs
         }
-        assertEquals(expected.message, readCommandTail(input.reader(), 16384).assertFailure())
+        assertEquals(expected.message, readCommandTail(input.reader(), 16384, StandardTestDispatcher(testScheduler)).assertFailure())
     }
 
     @Test fun pipeClosureCannotReplaceCancellationWithAReadFailure() = runTest {
@@ -46,7 +47,7 @@ class ShellOutputTest {
         val failure = runCatching {
             withTimeout(10) {
                 coroutineScope {
-                    async { readCommandTail(input.reader(), 16384).assertSuccess() }
+                    async { readCommandTail(input.reader(), 16384, StandardTestDispatcher(testScheduler)).assertSuccess() }
                     try { awaitCancellation() } finally { input.close() }
                 }
             }

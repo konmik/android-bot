@@ -1,15 +1,17 @@
 package com.zoffl.mybot.runtime
 
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatToolCallDetails
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.PhoneTapLocation
+import com.zoffl.mybot.gateway.runtime.PhoneToolAction
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
+import com.zoffl.mybot.gateway.runtime.ScreenshotSize
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.chat.ChatContent
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.ChatToolCallDetails
-import com.zoffl.mybot.stateful.chat.PhoneTapLocation
-import com.zoffl.mybot.stateful.chat.PhoneToolAction
-import com.zoffl.mybot.stateful.chat.ScreenshotSize
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.ui.chat.ChatTimelineRow
 import com.zoffl.mybot.ui.chat.ToolStepKind
@@ -35,8 +37,8 @@ class ChatToolProtocolTest {
             ]}}""",
         ).assertSuccess()
 
-        val state = ChatState().receive(snapshot)
-        val timeline = chatTimeline(state.messages)
+        val state = ChatState.NotStarted().receive(PiSessionEvent.Snapshot((snapshot as DecodedWireEvent.Snapshot).snapshot, snapshot.error))
+        val timeline = chatTimeline(state.data.messages)
         val tools = (timeline.turns.single().rows.single().row as ChatTimelineRow.Tools).timeline
 
         assertEquals(4, tools.groups.size)
@@ -75,8 +77,8 @@ class ChatToolProtocolTest {
             ]}}""",
         ).assertSuccess()
 
-        val state = ChatState().receive(snapshot)
-        val timeline = chatTimeline(state.messages)
+        val state = ChatState.NotStarted().receive(PiSessionEvent.Snapshot((snapshot as DecodedWireEvent.Snapshot).snapshot, snapshot.error))
+        val timeline = chatTimeline(state.data.messages)
         val groups = (timeline.turns.single().rows.single().row as ChatTimelineRow.Tools).timeline.groups
 
         assertEquals("Find apps", groups[0].steps.single().header.label)
@@ -122,7 +124,7 @@ class ChatToolProtocolTest {
             ]}}""",
         ).assertSuccess()
 
-        val call = ChatState().receive(snapshot).messages.single().content.single() as ChatContent.ToolCall
+        val call = ChatState.NotStarted().receive(PiSessionEvent.Snapshot((snapshot as DecodedWireEvent.Snapshot).snapshot, snapshot.error)).data.messages.single().content.single() as ChatContent.ToolCall
         assertEquals(
             ChatToolCallDetails.Phone(
                 actions = listOf(

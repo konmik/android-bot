@@ -11,9 +11,11 @@ import io.mockk.coEvery
 import org.koin.core.module.dsl.viewModel
 import kotlinx.coroutines.flow.map
 import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.search.engines
+import com.zoffl.mybot.stateful.search.searchEngineIds
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -26,6 +28,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -33,13 +36,12 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.cwd
+import com.zoffl.mybot.stateful.projects.projectCwd
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatControl
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
@@ -84,26 +86,25 @@ import kotlinx.coroutines.withContext
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.SearchConfiguration
-import com.zoffl.mybot.util.appJson
 import java.io.File
 import java.util.UUID
 import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.settings.normalized
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 fun interface ProviderLogin {
@@ -111,7 +112,7 @@ fun interface ProviderLogin {
 }
 
 fun interface AuthResponse {
-    operator fun invoke(promptId: String, value: String): Result<Unit, String>
+    operator fun invoke(value: String): Result<Unit, String>
 }
 
 private class TestAppActions(
@@ -127,7 +128,8 @@ private class TestAppActions(
     val create: suspend (String, String) -> Result<String, String>,
     val send: (String) -> Unit,
     val sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
-    val control: suspend (ChatControl) -> Boolean,
+    val stop: suspend () -> Boolean,
+    val clear: suspend () -> Boolean,
     val loadOlder: () -> Unit,
     val loadBackup: suspend () -> Result<BackupConnection, String>,
     val saveBackup: suspend (BackupConnection) -> Result<Unit, String>,
@@ -135,31 +137,29 @@ private class TestAppActions(
     val monitor: suspend () -> MonitorSnapshot,
     val disk: suspend () -> DiskSnapshot,
     val tick: suspend () -> Unit,
-    val saveCredential: suspend (ScreenCredentialDraft) -> Result<Unit, String>,
+    val saveCredential: suspend (CredentialKind, String) -> Result<Unit, String>,
     val removeCredential: suspend () -> Result<Unit, String>,
 )
 
 private class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: StoredWebSearch?) : ViewModel() {
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    val authentication = MutableStateFlow(ProviderAuthState())
+    val authentication = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
     private val providerScenario = ProviderScenario(this, scope)
     val providers = providerScenario.mock
     private fun providerAuthentication(): ProviderAuthentication = providerScenario.authMock
     private var selectedProjectFolder: String? = null
-    private val chatState = MutableStateFlow(ProjectChatsState(chat = service.state.value.chat, projects = service.state.value.projects))
-    private val conversations = mutableMapOf<String, ProjectSession>()
-    private fun chatSnapshot(app: TestComponentState) = ProjectChatsState(
-        chat = app.chat.copy(cwd = app.projects.projects.find { it.folder == selectedProjectFolder }?.cwd ?: app.chat.cwd ?: OPEN_CHAT_CWD),
-        projects = app.projects,
-    )
+    private val chatState = MutableStateFlow(chatSnapshot(service.state.value))
+    private fun chatSnapshot(app: TestComponentState): ProjectChatsState {
+        val cwd = app.projects.projects.find { it.folder == selectedProjectFolder }?.let(::projectCwd) ?: app.chat.data.cwd ?: OPEN_CHAT_CWD
+        val chat = app.chat.withData(app.chat.data.copy(cwd = cwd))
+        val session = service.chat(cwd).value.copy(chat = chat)
+        return ProjectChatsState(projects = app.projects, sessions = mapOf(cwd to session), chat = chat)
+    }
     init { scope.launch { service.state.collect { chatState.value = chatSnapshot(it) } } }
     val chats = mockk<ProjectChats> {
         every { state } returns chatState
-        every { context(any()) } answers {
-            val cwd = firstArg<String>()
-            Result.Success(conversations.getOrPut(cwd) { mockConversation(service.chat(cwd), chatActions()) })
-        }
+        every { rejectedPrompts } returns emptyFlow()
         coEvery { create(any(), any()) } coAnswers {
             val name = firstArg<String>()
             val folder = secondArg<String>()
@@ -171,31 +171,36 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
                 is Result.Failure -> result
                 is Result.Success -> {
                     selectedProjectFolder = projectFolder
-                    val cwd = if (projectFolder == null) OPEN_CHAT_CWD else service.state.first {
+                    val cwd = if (projectFolder == null) OPEN_CHAT_CWD else projectCwd(service.state.first {
                         it.projects.projects.any { project -> project.folder == projectFolder }
-                    }.projects.projects.first { it.folder == projectFolder }.cwd
-                    service.update { it.copy(chat = it.chat.copy(cwd = cwd)) }
+                    }.projects.projects.first { it.folder == projectFolder })
+                    service.update { it.copy(chat = it.chat.withData(it.chat.data.copy(cwd = cwd))) }
                     chatState.value = chatSnapshot(service.state.value)
                     Result.Success(cwd)
                 }
             }
         }
+        coEvery { send(any(), any()) } coAnswers { chatActions().send(secondArg()) }
+        coEvery { steer(any(), any()) } coAnswers { chatActions().steer(secondArg()) }
+        coEvery { stop(any()) } coAnswers { chatActions().stop() }
+        coEvery { clear(any()) } coAnswers { chatActions().clear() }
+        coEvery { loadOlder(any()) } coAnswers { chatActions().loadOlder() }
     }
     private val credentialState = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
     val credentials = mockk<ScreenCredentials> {
         every { state } returns credentialState
-        coEvery { save(any()) } coAnswers { actions.saveCredential(firstArg()) }
+        coEvery { save(any(), any()) } coAnswers { actions.saveCredential(firstArg(), secondArg()) }
         coEvery { remove() } coAnswers { actions.removeCredential() }
     }
     private var savedBackup: BackupConnection? = null
-    val backupState = MutableStateFlow(BackupSettingsState())
+    val backupState = MutableStateFlow<BackupSettingsState>(BackupSettingsState.Unloaded)
     val backup = mockk<BackupSettings> {
         every { state } returns backupState
         coEvery { load() } coAnswers {
             val result = savedBackup?.let { Result.Success(it) } ?: actions.loadBackup()
             backupState.value = when (result) {
-                is Result.Success -> BackupSettingsState(connection = result.value)
-                is Result.Failure -> backupState.value.copy(error = result.error)
+                is Result.Success -> BackupSettingsState.Loaded(result.value)
+                is Result.Failure -> BackupSettingsState.Failed(backupConnectionOf(backupState.value), result.error)
             }
             result
         }
@@ -205,7 +210,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
                 if (result is Result.Success) {
                     val normalized = connection.normalized()
                     savedBackup = normalized
-                    backupState.value = BackupSettingsState(connection = normalized)
+                    backupState.value = BackupSettingsState.Loaded(normalized)
                 }
             }
         }
@@ -218,12 +223,12 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
                 while (currentCoroutineContext().isActive) {
                     val snapshot = captureResult({ MonitorSnapshot() }) { actions.monitor() }.getOrElse { it }
                     currentCoroutineContext().ensureActive()
-                    emit(snapshot)
+                    emit(Result.Success(snapshot))
                     actions.tick()
                 }
             }
         }
-        coEvery { disk() } coAnswers { actions.disk() }
+        coEvery { disk() } coAnswers { Result.Success(actions.disk()) }
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats
@@ -232,36 +237,36 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     private fun systemMonitor(): DeviceSystemMonitor = monitor
     private fun backupArchive() = mockk<BackupArchive> {
         var created = 0
-        coEvery { create() } coAnswers { Result.Success(File("backup-${++created}.zip")) }
+        coEvery { create() } coAnswers { Result.Success(BackupArtifact("backup-${++created}.zip")) }
         coEvery { remove(any()) } returns Result.Success(Unit)
     }
     private fun backupSftp() = mockk<BackupSftp> { coEvery { upload(any(), any()) } coAnswers { actions.backup() } }
     private fun chatActions() = mockChatActions({ actions.send(it) }, { text, images ->
         actions.sendImages?.invoke(text, images) ?: run { actions.send(text); true }
-    }, { actions.loadOlder() }, control = { actions.control(it) })
+    }, { actions.loadOlder() }, stop = { actions.stop() }, clear = { actions.clear() })
     private val initialSearch = service.state.value.searchSettings
     private val searchSettings = when (initialSearch) {
         is Readiness.Ready -> initialSearch.state.settings
         is Readiness.Partial -> initialSearch.state.settings
         Readiness.Loading, Readiness.NotSetUp -> null
     }
-    private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply {
-        mkdirs()
+    private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply { mkdirs() }
+    private val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.Main.immediate).apply {
         searchSettings?.let { settings ->
             val defaultEngine = (initialSearch as? Readiness.Ready)?.state?.defaultEngine
-            val config = SearchConfiguration(engines = settings.engines, defaultEngine = defaultEngine)
-            File(this, "search.json").writeText(appJson.encodeToString(config))
+            val config = SearchConfiguration(engines = searchEngineIds(settings), defaultEngine = defaultEngine)
+            runBlocking { write(config) }
         }
     }
     val search = fixtureSearch ?: StoredWebSearch(
-        SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns searchDirectory }, Dispatchers.Main.immediate),
+        searchStore,
         fixtureSearchCatalogue(searchSettings?.providers.orEmpty()),
     )
     private fun webSearch() = search
     private fun appPermissions() = service.permissions
     private fun setupReadiness() = fixtureReadiness(providers.state, service.device, credentials.state, search.state, Dispatchers.Main.immediate, service.permissions)
     private fun deviceControl(): AndroidDeviceControl = mockDeviceControl(service.device)
-    private fun appVersion() = mockk<AndroidAppVersion> { every { read() } answers { service.state.value.appVersion } }
+    private fun appVersion() = mockk<AndroidAppVersion> { coEvery { read() } coAnswers { service.state.value.appVersion?.let { Result.Success(it) } ?: Result.Failure("Unavailable") } }
     val module = module {
         singleOf(::deviceControl)
         singleOf(::appVersion)
@@ -296,13 +301,13 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
             else {
                 val model = current?.models?.firstOrNull { it.provider == provider }
                 if (model == null) Result.Failure("This provider has no available models supporting images.")
-                else this@ProviderScenario.setDefault(model.ref)
+                else this@ProviderScenario.setDefault(modelRefOf(model))
             }
         }
         coEvery { saveProvider(any()) } coAnswers { this@ProviderScenario.saveProvider(firstArg()) }
         coEvery { discardProvider(any()) } coAnswers { this@ProviderScenario.discardProvider(firstArg()) }
     }
-    private val authState = MutableStateFlow(ProviderAuthState())
+    private val authState = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
     val authMock = mockk<ProviderAuthentication> {
         every { state } returns authState
         coEvery { signIn(any(), any(), any(), any()) } coAnswers {
@@ -311,18 +316,20 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         coEvery { previewPrompt(any(), any()) } coAnswers {
             this@ProviderScenario.previewPrompt(firstArg(), secondArg())
         }
-        every { respond(any(), any()) } answers {
-            val result = dependencies.actions.respond(firstArg(), secondArg())
-            if (result is Result.Failure) authState.value = authState.value.copy(error = result.error)
+        every { respond(any()) } answers {
+            val result = dependencies.actions.respond(firstArg())
+            if (result is Result.Failure) {
+                (authState.value as? ProviderAuthState.Active)?.let { authState.value = it.copy(error = result.error) }
+            }
             result
         }
-        every { choose(any(), any()) } answers {
-            val promptId = firstArg<String>()
-            val optionId = secondArg<String>()
-            val prompt = authState.value.prompt
-            if (prompt != null && prompt.id == promptId && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-                val result = dependencies.actions.respond(promptId, optionId)
-                if (result is Result.Failure) authState.value = authState.value.copy(error = result.error)
+        every { choose(any()) } answers {
+            val optionId = firstArg<String>()
+            val active = authState.value as? ProviderAuthState.Active
+            val prompt = active?.prompt
+            if (prompt != null && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
+                val result = dependencies.actions.respond(optionId)
+                if (result is Result.Failure) authState.value = active.copy(error = result.error)
                 result
             } else Result.Success(Unit)
         }
@@ -408,7 +415,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
     private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
         val previewId = UUID.randomUUID().toString()
         val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            authState.mapNotNull { auth -> if (auth.running) auth.prompt else null }.first()
+            authState.mapNotNull { auth -> (auth as? ProviderAuthState.Active)?.prompt }.first()
         }
         val attempt = async { signIn(provider, method, previewId, null) }
         val prepared = try {
@@ -430,17 +437,18 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         var pendingPrepared = prepared
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
-                val incoming = current.prompt
+                val active = current as? ProviderAuthState.Active ?: ProviderAuthState.Active()
+                val incoming = active.prompt
                 val expected = pendingPrepared
                 if (incoming != null && expected != null) {
                     pendingPrepared = null
-                    if (expected.prompt.copy(id = incoming.id) == incoming) {
-                        val result = dependencies.actions.respond(incoming.id, expected.answer)
-                        authState.value = current.copy(running = true, prompt = null, error = (result as? Result.Failure)?.error)
+                    if (expected.prompt == incoming) {
+                        val result = dependencies.actions.respond(expected.answer)
+                        authState.value = active.copy(prompt = null, error = (result as? Result.Failure)?.error)
                         return@collectLatest
                     }
                 }
-                authState.value = current.copy(running = true)
+                authState.value = active
             }
         }
         val pending = scope.async {
@@ -458,7 +466,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
         }
         try { pending.await() }
         catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
-        finally { pending.cancel(); observation.cancel(); authState.value = ProviderAuthState() }
+        finally { pending.cancel(); observation.cancel(); authState.value = ProviderAuthState.Idle }
     }
 }
 
@@ -466,7 +474,7 @@ private class ProviderScenario(private val dependencies: TestAppDependencies, pr
 fun TestApp(
     onSend: (String) -> Unit,
     components: TestComponents,
-    providerAuth: ProviderAuthState = ProviderAuthState(),
+    providerAuth: ProviderAuthState = ProviderAuthState.Idle,
     search: StoredWebSearch? = null,
     loadProviders: suspend () -> Result<ProviderCatalog, String> = {
         Result.Success(when (val provider = components.providers.value) {
@@ -480,7 +488,7 @@ fun TestApp(
     cancelProviderRefresh: () -> Unit = {},
     loginProvider: ProviderLogin = ProviderLogin { _, _ -> Result.Failure("No authentication fixture.") },
     setDefaultModel: suspend (ModelRef) -> Result<ProviderCatalog, String> = { model -> loadProviders().map { it.copy(defaultModel = model) } },
-    respondToAuth: AuthResponse = AuthResponse { _, _ -> Result.Success(Unit) },
+    respondToAuth: AuthResponse = AuthResponse { Result.Success(Unit) },
     cancelAuth: () -> Unit = {},
     onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
     onCreateProject: suspend (String, String) -> Result<String, String> = { _, _ -> Result.Failure("No creation fixture.") },
@@ -490,17 +498,18 @@ fun TestApp(
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { awaitCancellation() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
-    saveScreenCredential: suspend (ScreenCredentialDraft) -> Result<Unit, String> = { Result.Failure("No screen credential saver fixture.") },
+    saveScreenCredential: suspend (CredentialKind, String) -> Result<Unit, String> = { _, _ -> Result.Failure("No screen credential saver fixture.") },
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
-    onChatControl: suspend (ChatControl) -> Boolean = { false },
+    onStop: suspend () -> Boolean = { false },
+    onClear: suspend () -> Boolean = { false },
     initialDestination: Destination? = null,
     navigationRequests: Flow<Destination.Chat> = emptyFlow(),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
-        onSend, onSendImages, onChatControl, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
+        onSend, onSendImages, onStop, onClear, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
         saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }

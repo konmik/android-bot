@@ -1,14 +1,13 @@
 package com.zoffl.mybot.settings
 
-import com.zoffl.mybot.gateway.settings.encodeProviderCommand
-import com.zoffl.mybot.fixtures.decodeProviderFrames
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.channels.Channel
 import java.io.Closeable
-import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
-
-import com.zoffl.mybot.gateway.settings.ProviderHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.spyk
@@ -19,8 +18,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.util.appJson
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
@@ -37,10 +34,11 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -56,6 +54,7 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 
@@ -80,8 +79,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
-                host = mockk<ProviderHostGateway> {
-                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                host = mockk<AgentHostGateway> {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                         val owner = thirdArg<String>()
                         connections++
                         if (connections == 1) first.connection(this@mockk, owner) else second.connection(this@mockk, owner)
@@ -118,8 +117,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
-                host = mockk<ProviderHostGateway> {
-                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                host = mockk<AgentHostGateway> {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -172,8 +171,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
-                host = mockk<ProviderHostGateway> {
-                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                host = mockk<AgentHostGateway> {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -182,8 +181,8 @@ class ProviderModelsClientTest {
                 val login = backgroundScope.async { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 client.setUiVisible(false)
-                client.authentication.state.first { it.running }
-                assertTrue(client.authentication.state.value.running)
+                client.authentication.state.first { it is ProviderAuthState.Active }
+                assertTrue(client.authentication.state.value is ProviderAuthState.Active)
                 assertEquals(Readiness.Loading, client.state.value)
                 advanceTimeBy(599_000)
                 runCurrent()
@@ -207,8 +206,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
-                host = mockk<ProviderHostGateway> {
-                    coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+                host = mockk<AgentHostGateway> {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -222,7 +221,7 @@ class ProviderModelsClientTest {
                 assertFalse(transport.closed.isCompleted)
                 transport.event(buildJsonObject {
                     put("type", "catalog")
-                    put("data", appJson.encodeToJsonElement(ProviderCatalog()))
+                    put("data", catalogJson(ProviderCatalog()))
                 })
                 client.state.first { current ->
                     when (current) {
@@ -246,8 +245,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -256,7 +255,7 @@ class ProviderModelsClientTest {
                 }
             })
             try {
-                val first = async(Dispatchers.IO) { runCatching { client.load() } }
+                val first = async(Dispatchers.IO) { client.load() }
                 withTimeout(5_000) { entered.await() }
                 val queued = async(start = CoroutineStart.UNDISPATCHED) { runCatching { client.load() } }
                 assertEquals(Readiness.Loading, client.state.value)
@@ -266,7 +265,7 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
                 release.complete(Unit)
-                assertTrue(withTimeout(5_000) { first.await() }.isFailure)
+                withTimeout(5_000) { first.await() }.assertFailure()
                 withTimeout(5_000) { transport.closed.await() }
                 assertTrue(transport.commands.isEmpty())
             } finally {
@@ -281,8 +280,8 @@ class ProviderModelsClientTest {
         val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Failure("Project service is disconnected.") } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                      Result.Failure("Unexpected connection.")
                 }
             })
@@ -299,8 +298,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
                 transport.connection(this@mockk, owner)
@@ -328,8 +327,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -339,12 +338,11 @@ class ProviderModelsClientTest {
                 login.cancelAndJoin()
                 withTimeout(5_000) { login.join() }
                 assertTrue(login.isCancelled)
-                transport.prompt(AuthPrompt("late", "secret", "Late prompt"))
+                transport.prompt("late", AuthPrompt("secret", "Late prompt"))
                 val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
-                transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(catalog)) })
+                transport.event(buildJsonObject { put("type", "catalog"); put("data", catalogJson(catalog)) })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, catalog) } }
-                assertNull(client.authentication.state.value.prompt)
-                assertFalse(client.authentication.state.value.running)
+                assertFalse(client.authentication.state.value is ProviderAuthState.Active)
                 assertFalse(transport.closed.isCompleted)
             } finally { client.close() }
         }
@@ -358,8 +356,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
                 transport.connection(this@mockk, owner)
@@ -398,8 +396,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -409,7 +407,7 @@ class ProviderModelsClientTest {
             try {
                 val request = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 val command = transport.command()
-                transport.event(buildJsonObject { put("type", "catalog"); put("data", appJson.encodeToJsonElement(fresh)) })
+                transport.event(buildJsonObject { put("type", "catalog"); put("data", catalogJson(fresh)) })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, fresh) } }
                 transport.respond(command, projected)
                 assertEquals(projected, withTimeout(5_000) { request.await() })
@@ -428,8 +426,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -463,8 +461,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -475,7 +473,7 @@ class ProviderModelsClientTest {
                 transport.respond(transport.command(), refreshing)
                 transport.event(buildJsonObject {
                     put("type", "catalog")
-                    put("data", appJson.encodeToJsonElement(completed))
+                    put("data", catalogJson(completed))
                 })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, completed) } }
                 assertFalse(request.isCompleted)
@@ -498,8 +496,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -508,11 +506,11 @@ class ProviderModelsClientTest {
                 }
             })
             try {
-                val result = async(Dispatchers.IO) { runCatching { client.load() } }
+                val result = async(Dispatchers.IO) { client.load() }
                 withTimeout(5_000) { entered.await() }
                 client.close()
                 release.complete(Unit)
-                assertTrue(withTimeout(5_000) { result.await() }.isFailure)
+                withTimeout(5_000) { result.await() }.assertFailure()
                 withTimeout(5_000) { transport.closed.await() }
                 withTimeout(5_000) { client.state.first { it == Readiness.NotSetUp } }
                 assertEquals(Readiness.NotSetUp, client.state.value)
@@ -529,8 +527,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -558,8 +556,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -585,7 +583,7 @@ class ProviderModelsClientTest {
                 assertEquals("login", command.getValue("type").jsonPrimitive.content)
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { next.await() }
-                assertFalse(client.authentication.state.value.running)
+                assertFalse(client.authentication.state.value is ProviderAuthState.Active)
             } finally { client.close() }
         }
     }
@@ -593,62 +591,61 @@ class ProviderModelsClientTest {
     @Test
     fun consecutiveNativeAuthenticationPromptsKeepTheirOwnIds(): Unit = runBlocking {
         val prompts = listOf(
-            AuthPrompt("choice", "select", "Choose a method", options = listOf(AuthOption("browser", "Browser"))),
-            AuthPrompt("profile", "text", "Enter a profile"),
-            AuthPrompt("credential", "secret", "Enter a credential"),
-            AuthPrompt("callback", "manual_code", "Enter the callback"),
+            "choice" to AuthPrompt("select", "Choose a method", options = listOf(AuthOption("browser", "Browser"))),
+            "profile" to AuthPrompt("text", "Enter a profile"),
+            "credential" to AuthPrompt("secret", "Enter a credential"),
+            "callback" to AuthPrompt("manual_code", "Enter the callback"),
         )
         Transport().use { transport ->
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
             transport.onCommand = { command ->
                 if (command.getValue("type").jsonPrimitive.content == "auth_response") {
-                    val index = prompts.indexOfFirst { it.id == command.getValue("promptId").jsonPrimitive.content }
-                    transport.prompt(prompts[index + 1])
+                    val index = prompts.indexOfFirst { it.first == command.getValue("promptId").jsonPrimitive.content }
+                    val (nextId, nextPrompt) = prompts[index + 1]
+                    transport.prompt(nextId, nextPrompt)
                 }
             }
             try {
                 val login = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
-                transport.prompt(prompts.first())
-                withTimeout(5_000) { client.authentication.state.first { it.prompt?.id == prompts.first().id } }
+                transport.prompt(prompts.first().first, prompts.first().second)
+                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.prompt == prompts.first().second } }
                 for (index in 0 until prompts.lastIndex) {
-                    val previous = prompts[index]
-                    val next = prompts[index + 1]
-                    client.respond(previous.id, "native-answer-$index").assertSuccess()
+                    val (previousId, _) = prompts[index]
+                    val (_, next) = prompts[index + 1]
+                    client.respond("native-answer-$index").assertSuccess()
                     val answer = transport.command()
                     assertEquals("auth_response", answer.getValue("type").jsonPrimitive.content)
-                    assertEquals(previous.id, answer.getValue("promptId").jsonPrimitive.content)
-                    withTimeout(5_000) { client.authentication.state.first { it.prompt?.id == next.id } }
-                    transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", previous.id) })
+                    assertEquals(previousId, answer.getValue("promptId").jsonPrimitive.content)
+                    withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.prompt == next } }
+                    transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", previousId) })
                     transport.event(buildJsonObject {
                         put("type", "auth_event")
                         put("event", buildJsonObject { put("type", "progress"); put("message", "Native step $index") })
                     })
-                    val state = withTimeout(5_000) { client.authentication.state.first { it.message == "Native step $index" } }
+                    val state = withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == "Native step $index" } } as ProviderAuthState.Active
                     assertEquals(next, state.prompt)
-                    client.respond(previous.id, "stale-answer").assertSuccess()
-                    assertEquals(next, client.authentication.state.value.prompt)
                     assertTrue(transport.commands.isEmpty())
                 }
-                transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", prompts.last().id) })
+                transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", prompts.last().first) })
                 transport.event(buildJsonObject {
                     put("type", "auth_event")
                     put("event", buildJsonObject { put("type", "progress"); put("message", "Native callback completed") })
                 })
-                withTimeout(5_000) { client.authentication.state.first { it.message == "Native callback completed" } }
-                assertNull(client.authentication.state.value.prompt)
-                client.respond(prompts.last().id, "late-callback").assertSuccess()
+                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == "Native callback completed" } }
+                assertNull((client.authentication.state.value as ProviderAuthState.Active).prompt)
+                client.respond("late-callback").assertSuccess()
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { login.await() }
-                assertFalse(client.authentication.state.value.running)
+                assertFalse(client.authentication.state.value is ProviderAuthState.Active)
             } finally { client.close() }
         }
     }
@@ -659,8 +656,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -693,7 +690,7 @@ class ProviderModelsClientTest {
 
     @Test
     fun connectionAndCommandUseTheSameCapturedProject(): Unit = runBlocking {
-        val original = ProviderContext("project-session", "/projects/actual", ModelRef("native", "model"))
+        val original = ProviderContext("/projects/actual", ModelRef("native", "model"))
         var context = original
         val entered = CompletableDeferred<String>()
         val release = CompletableDeferred<Unit>()
@@ -701,8 +698,8 @@ class ProviderModelsClientTest {
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 entered.complete(cwd)
                 release.await()
@@ -716,7 +713,7 @@ class ProviderModelsClientTest {
                 context = ProviderContext()
                 release.complete(Unit)
                 val command = transport.command()
-                assertEquals(appJson.encodeToJsonElement(original), command.getValue("context"))
+                assertEquals(contextJson(original), command.getValue("context"))
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { request.await() }
             } finally { client.close() }
@@ -726,14 +723,14 @@ class ProviderModelsClientTest {
     @Test
     fun providerRequestsWaitForProjectContextAndUseItsProject() = runBlocking<Unit> {
         val context = CompletableDeferred<ProviderContext>()
-        val actual = ProviderContext("session", "/projects/real-project")
+        val actual = ProviderContext("/projects/real-project")
         Transport().use { transport ->
             val opened = CompletableDeferred<String>()
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(context.await()) } },
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
-            host = mockk<ProviderHostGateway> {
-                coEvery { this@mockk.open(any(), any(), any(), any()) } coAnswers {
+            host = mockk<AgentHostGateway> {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
                     val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 opened.complete(cwd)
                 transport.connection(this@mockk, owner)
@@ -746,39 +743,78 @@ class ProviderModelsClientTest {
                 context.complete(actual)
                 val command = transport.command()
                 assertEquals(actual.cwd, withTimeout(5_000) { opened.await() })
-                assertEquals(appJson.encodeToJsonElement(actual), command.getValue("context"))
+                assertEquals(contextJson(actual), command.getValue("context"))
                 transport.respond(command, ProviderCatalog())
                 withTimeout(5_000) { request.await() }
                 val query = async(Dispatchers.IO) { client.query(ProviderQuery()).assertSuccess() }
                 val next = transport.command()
-                assertEquals(appJson.encodeToJsonElement(actual), next.getValue("context"))
+                assertEquals(contextJson(actual), next.getValue("context"))
                 transport.respond(next, ProviderCatalog())
                 withTimeout(5_000) { query.await() }
             } finally { client.close() }
         }
     }
 
-    private class Transport : Closeable {
+    private fun modelRefJson(model: ModelRef): JsonObject = buildJsonObject {
+        put("provider", model.provider)
+        put("modelId", model.modelId)
+    }
+
+    private fun modelJson(model: AvailableModel): JsonObject = buildJsonObject {
+        put("provider", model.provider)
+        put("modelId", model.modelId)
+        put("name", model.name)
+    }
+
+    private fun contextJson(context: ProviderContext): JsonObject = buildJsonObject {
+        put("cwd", context.cwd)
+        put("model", context.model?.let(::modelRefJson) ?: JsonNull)
+    }
+
+    private fun catalogJson(catalog: ProviderCatalog): JsonObject = buildJsonObject {
+        put("providers", JsonArray(emptyList()))
+        put("models", JsonArray(catalog.models.map(::modelJson)))
+        put("defaultModel", catalog.defaultModel?.let(::modelRefJson) ?: JsonNull)
+        put("displayModels", JsonArray(catalog.displayModels.map(::modelJson)))
+        put("providerMatches", JsonArray(catalog.providerMatches.map(::JsonPrimitive)))
+        put("scope", catalog.scope)
+        put("hasScopes", catalog.hasScopes)
+        put("diagnostics", JsonArray(catalog.diagnostics.map(::JsonPrimitive)))
+        put("refreshing", catalog.refreshing)
+        catalog.refreshError?.let { put("refreshError", it) }
+        catalog.selectionError?.let { put("selectionError", it) }
+        catalog.connectedDraftId?.let { put("connectedDraftId", it) }
+    }
+
+    private fun promptJson(id: String, prompt: AuthPrompt): JsonObject = buildJsonObject {
+        put("id", id)
+        put("type", prompt.type)
+        put("message", prompt.message)
+        prompt.placeholder?.let { put("placeholder", it) }
+        put("options", JsonArray(prompt.options.map { buildJsonObject { put("id", it.id); put("label", it.label) } }))
+    }
+
+    private inner class Transport : Closeable {
+        private val nextKey = AtomicLong(0L)
         @Volatile private var loginId: String? = null
         private val events = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val commands = LinkedBlockingQueue<JsonObject>()
         var onCommand: (JsonObject) -> Unit = {}
-        fun connection(host: ProviderHostGateway, owner: String): Result<AgentSessionId, String> {
-            val id = AgentSessionId(UUID.randomUUID().toString())
-            every { host.events(id) } returns events.receiveAsFlow().decodeProviderFrames()
+        fun connection(host: AgentHostGateway, owner: String): Result<HostSessionKey, String> {
+            val id = HostSessionKey(nextKey.incrementAndGet())
+            every { host.events(id) } returns events.receiveAsFlow().map { Result.Success(it) }
             every { host.send(id, any()) } answers {
-                val command = encodeProviderCommand(secondArg())
+                val command = secondArg<JsonObject>()
                 if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
                 commands.add(command)
                 onCommand(command)
                 Result.Success(Unit)
             }
-            every { host.close(id) } answers {
+            every { host.closeSession(id) } answers {
                 if (closed.complete(Unit)) {
                     end()
                 }
-                Unit
             }
             coEvery { host.awaitClosed(id) } coAnswers { closed.await(); Result.Success(Unit) }
             return Result.Success(id)
@@ -792,12 +828,12 @@ class ProviderModelsClientTest {
             put("type", "response")
             put("id", command.getValue("id").jsonPrimitive.content)
             put("success", true)
-            put("data", appJson.encodeToJsonElement(catalog))
+            put("data", catalogJson(catalog))
         })
 
-        fun prompt(prompt: AuthPrompt) = event(buildJsonObject {
+        fun prompt(id: String, prompt: AuthPrompt) = event(buildJsonObject {
             put("type", "auth_prompt")
-            put("prompt", appJson.encodeToJsonElement(prompt))
+            put("prompt", promptJson(id, prompt))
         })
 
         fun event(value: JsonObject) {

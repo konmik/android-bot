@@ -1,34 +1,48 @@
 package com.zoffl.mybot.schedule
 
-import com.zoffl.mybot.service.schedule.ScheduleService
-import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
-
-import android.util.AtomicFile
-
-
-import com.zoffl.mybot.fixtures.mockScheduledConversations
-import com.zoffl.mybot.fixtures.mockScheduledProjects
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.stateful.projects.ProjectLock
-import com.zoffl.mybot.stateful.projects.ProjectSession
-import com.zoffl.mybot.stateful.projects.SessionLocation
-import io.mockk.*
 import android.app.Application
 import android.app.Service
 import android.content.Intent
-import com.zoffl.mybot.util.Result
+import android.provider.Settings
+import android.util.AtomicFile
+import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockScheduledConversations
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduleAccess
+import com.zoffl.mybot.gateway.schedule.ScheduleWakeLock
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskRun
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.SessionLocation
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.schedule.TaskReference
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
-import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.util.map
+import io.mockk.*
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,21 +54,20 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import com.zoffl.mybot.stateful.schedule.TaskReference
-import com.zoffl.mybot.stateful.schedule.TaskRun
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Rule
 import org.junit.Before
-import org.junit.After
+import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
@@ -63,21 +76,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
-import android.provider.Settings
-import com.zoffl.mybot.gateway.device.DeviceRequest
-import com.zoffl.mybot.gateway.device.DisplayPolicy
-import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
-import com.zoffl.mybot.gateway.schedule.ScheduleAccess
-import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.mybot.service.device.DeviceCommandRouter
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.util.map
-import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.json.JsonObject
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.TaskAction
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])
@@ -102,8 +100,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun compactReferencesSurviveReloadAndPreserveStoredIdentities() {
-        val fixture = Fixture()
+    fun compactReferencesSurviveReloadAndPreserveStoredIdentities() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val first = fixture.schedules()
         val created = fixture.add(first).assertSuccess().getValue("task").jsonObject
         val reference = created.getValue("id").jsonPrimitive.content
@@ -129,8 +127,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun malformedReferencesCannotChangeStoredTasks() {
-        val fixture = Fixture()
+    fun malformedReferencesCannotChangeStoredTasks() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val file = File(fixture.root, "scheduled-tasks.json")
@@ -145,15 +143,15 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun taskHistoryProjectionOmitsInternalIdentities() {
-        val fixture = Fixture()
+    fun taskHistoryProjectionOmitsInternalIdentities() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val original = fixture.task(schedules)
         val run = TaskRun(UUID.randomUUID().toString(), "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z",
-            status = "completed", finishedAt = "2026-01-01T00:00:01Z", output = "result", error = "failure", sessionId = UUID.randomUUID().toString())
+            status = "completed", finishedAt = "2026-01-01T00:00:01Z", output = "result", error = "failure")
         val stored = original.copy(lastRun = run, priorRuns = listOf(run.copy(id = UUID.randomUUID().toString())))
-        File(fixture.root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(stored)))
+        fixture.store.save(listOf(stored)).assertSuccess()
         val reopened = fixture.schedules()
         val task = fixture.list(reopened).single().jsonObject
         assertEquals(setOf("id", "name", "schedule", "action", "cwd", "timeoutSeconds", "status", "nextRunAt", "lastRun", "priorRuns"), task.keys)
@@ -169,29 +167,35 @@ class ScheduleFailureBoundaryTest {
         val app = spyk(RuntimeEnvironment.getApplication()) {
             every { filesDir } returns root
         }
+        val store = ScheduledTaskStore(app, dispatcher)
         val control = DeviceTestOwners(dispatcher).deviceControl
         private val owner = control.register(DisplayPolicy.VirtualOnly)
         val launcher = mockk<LinuxProcesses>()
         var allowed = true
         var alarmFailure: String? = null
         var permissionFailure: RuntimeException? = null
-        val armed = linkedMapOf<String, ScheduledTask>()
+        val armed = linkedMapOf<String, String?>()
         private val alarms = mockk<AndroidScheduleAlarms> {
             every { currentTime() } answers { now }
-            every { canSchedule() } answers { permissionFailure?.let { throw it }; allowed }
-            every { access() } answers { ScheduleAccess(canSchedule(), true, Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${app.packageName}") }
-            every { arm(any(), any()) } answers {
-                val task = firstArg<ScheduledTask>()
+            coEvery { canSchedule() } answers {
+                permissionFailure?.let { Result.Failure(it.message ?: "Could not check exact alarm permission.") } ?: Result.Success(allowed)
+            }
+            coEvery { access() } coAnswers {
+                canSchedule().map { ScheduleAccess(it, true, Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, "package:${app.packageName}") }
+            }
+            coEvery { arm(any(), any(), any(), any()) } answers {
+                val id = firstArg<String>()
+                val nextRunAt = thirdArg<String?>()
                 alarmFailure?.let { Result.Failure(it) } ?: run {
-                    armed[task.id] = task
-                Result.Success(Unit)
+                    armed[id] = nextRunAt
+                    Result.Success(Unit)
                 }
             }
-            every { cancel(any()) } answers {
-                val task = firstArg<ScheduledTask>()
+            coEvery { cancel(any(), any(), any()) } answers {
+                val id = firstArg<String>()
                 alarmFailure?.let { Result.Failure(it) } ?: run {
-                    armed.remove(task.id)
-                Result.Success(Unit)
+                    armed.remove(id)
+                    Result.Success(Unit)
                 }
             }
         }
@@ -199,26 +203,38 @@ class ScheduleFailureBoundaryTest {
         var executions = 0
         var runPrompt: suspend () -> Result<String?, String> = { Result.Success(null) }
         private val location = SessionLocation("session", "/workspace", ConversationOrigin.OpenChat)
-        private val session = mockk<ProjectSession>()
-
-        fun schedules() = ScheduleTasks(ScheduledTaskStore(app), alarms)
-        fun command(schedules: ScheduleTasks, requestId: String, args: JsonObject) = runBlocking {
-            DeviceCommandRouter(
-                mockk(), mockk(), mockk(), mockk(), schedules, alarms,
-                mockScheduledConversations(location, session), control, mockk(),
-            ).execute(DeviceRequest(requestId, owner, "schedule", args)).map { it.jsonObject }
-        }
-        fun runner(schedules: ScheduleTasks) = spyk(ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session))) {
-            coEvery { run(session, any(), "Read calendar") } coAnswers {
+        private val session = mockk<ProjectSession> {
+            coEvery { runScheduledTurn("Read calendar") } coAnswers {
                 executions++
                 runPrompt()
             }
         }
-        fun add(schedules: ScheduleTasks, requestId: String = "request") = command(schedules, requestId, buildJsonObject {
+        val projects = mockk<ProjectChats> {
+            coEvery { sessionForScheduled("/workspace") } returns Result.Success(session)
+        }
+
+        fun schedules() = ScheduleTasks(ScheduledTaskStore(app, dispatcher), alarms)
+        suspend fun command(schedules: ScheduleTasks, requestId: String, args: JsonObject): Result<JsonObject, DeviceError> {
+            val raw = buildJsonObject {
+                put("id", requestId); put("owner", owner); put("command", "schedule"); put("args", args)
+            }.toString()
+            val request = when (val decoded = decodeDeviceRequest(raw)) {
+                is Result.Failure -> return Result.Failure(decoded.error.error)
+                is Result.Success -> decoded.value
+            }
+            val result = DeviceCommandRouter(
+                mockk(), mockk(), projects, schedules, alarms,
+                mockScheduledConversations(location, session), control, mockk(),
+            ).execute(request)
+            return result.map {
+                appJson.parseToJsonElement(encodeDeviceResponse(requestId, Result.Success(it))).jsonObject.getValue("result").jsonObject
+            }
+        }
+        suspend fun add(schedules: ScheduleTasks, requestId: String = "request") = command(schedules, requestId, buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         })
-        fun addIntent(schedules: ScheduleTasks) = command(schedules, "intent", buildJsonObject {
+        suspend fun addIntent(schedules: ScheduleTasks) = command(schedules, "intent", buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
             put("timeoutSeconds", 1)
             put("action", buildJsonObject {
@@ -226,10 +242,10 @@ class ScheduleFailureBoundaryTest {
                 put("intent", buildJsonObject { put("action", "android.settings.SETTINGS") })
             })
         })
-        fun list(schedules: ScheduleTasks) = command(schedules, "list", buildJsonObject { put("operation", "list") })
+        suspend fun list(schedules: ScheduleTasks) = command(schedules, "list", buildJsonObject { put("operation", "list") })
             .assertSuccess().getValue("tasks").jsonArray
-        fun task(schedules: ScheduleTasks): ScheduledTask = appJson.decodeFromString<List<ScheduledTask>>(File(root, "scheduled-tasks.json").readText()).single()
-        fun alter(schedules: ScheduleTasks, operation: String, id: String) = command(schedules, operation, buildJsonObject {
+        suspend fun task(schedules: ScheduleTasks): ScheduledTask = ScheduledTaskStore(app, dispatcher).load().assertSuccess().single()
+        suspend fun alter(schedules: ScheduleTasks, operation: String, id: String) = command(schedules, operation, buildJsonObject {
             put("operation", operation); put("id", TaskReference.encode(id))
         })
     }
@@ -243,7 +259,10 @@ class ScheduleFailureBoundaryTest {
         val fixture = Fixture(dispatcher)
         val schedules = fixture.schedules()
         val controller = ServiceController.of(
-            ScheduleService(schedules, setup, fixture.runner(schedules), fixture.launcher, fixture.control, ProjectLock(), dispatcher),
+            ScheduleService(
+                schedules, setup, fixture.projects, fixture.launcher, fixture.control,
+                ProjectLock(), ScheduleWakeLock(fixture.app), MainDispatcher(), dispatcher,
+            ),
             Intent(),
         )
         try {
@@ -387,8 +406,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun unavailableAlarmPermissionDoesNotCreateATaskAndCanBeRetried() {
-        val fixture = Fixture()
+    fun unavailableAlarmPermissionDoesNotCreateATaskAndCanBeRetried() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.allowed = false
         assertEquals("permission_required", fixture.add(schedules).assertFailure().code)
@@ -401,8 +420,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun aRejectedAlarmRollsBackTheTaskAndAllowsTheSameRequestToRetry() {
-        val fixture = Fixture()
+    fun aRejectedAlarmRollsBackTheTaskAndAllowsTheSameRequestToRetry() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.alarmFailure = "Alarm service unavailable"
         assertEquals("invalid_arguments", fixture.add(schedules).assertFailure().code)
@@ -413,8 +432,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun aCancelFailurePublishesRevocationAndADeleteCanBeRetried() {
-        val fixture = Fixture()
+    fun aCancelFailurePublishesRevocationAndADeleteCanBeRetried() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val task = fixture.task(schedules)
@@ -429,8 +448,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun anUnavailablePersistenceDirectoryDoesNotPublishAnAddedTask() {
-        val fixture = Fixture()
+    fun anUnavailablePersistenceDirectoryDoesNotPublishAnAddedTask() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.root.listFiles().orEmpty().forEach { check(it.deleteRecursively()) }
         check(fixture.root.delete())
@@ -448,8 +467,8 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun nativeAlarmPermissionFailuresAreReportedAndDoNotPreventRetry() {
-        val fixture = Fixture()
+    fun nativeAlarmPermissionFailuresAreReportedAndDoNotPreventRetry() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         for (failure in listOf(SecurityException("Permission denied"), SecurityException())) {
             fixture.permissionFailure = failure
@@ -467,27 +486,23 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun staleAndMissingDeliveriesCannotClaimAnOccurrence() {
-        val fixture = Fixture()
+    fun staleAndMissingDeliveriesCannotClaimAnOccurrence() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val task = fixture.task(schedules)
         val due = checkNotNull(task.nextRunAt)
-        val job = Job()
-        try {
-            assertNull(schedules.claim("missing", task.generation, due, job).assertSuccess())
-            assertNull(schedules.claim(task.id, "old-generation", due, job).assertSuccess())
-            assertNull(schedules.claim(task.id, task.generation, "2026-01-03T00:00:00Z", job).assertSuccess())
-            fixture.alter(schedules, "cancel", task.id).assertSuccess()
-            assertNull(schedules.claim(task.id, task.generation, due, job).assertSuccess())
-            assertEquals("cancelled", fixture.task(schedules).status)
-            assertFalse(job.isCancelled)
-        } finally { job.cancel() }
+        assertNull(schedules.claim("missing", task.generation, due).assertSuccess())
+        assertNull(schedules.claim(task.id, "old-generation", due).assertSuccess())
+        assertNull(schedules.claim(task.id, task.generation, "2026-01-03T00:00:00Z").assertSuccess())
+        fixture.alter(schedules, "cancel", task.id).assertSuccess()
+        assertNull(schedules.claim(task.id, task.generation, due).assertSuccess())
+        assertEquals("cancelled", fixture.task(schedules).status)
     }
 
     @Test
-    fun typedScheduleFieldsRejectNonStringCronAndTimezoneWithoutAddingTasks() {
-        val fixture = Fixture()
+    fun typedScheduleFieldsRejectNonStringCronAndTimezoneWithoutAddingTasks() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         for (field in listOf("cron", "timezone")) {
             val args = buildJsonObject {
@@ -501,212 +516,189 @@ class ScheduleFailureBoundaryTest {
     }
 
     @Test
-    fun aBackupOnlyTaskFileIsRecoveredBeforeListing() {
-        val fixture = Fixture()
+    fun aBackupOnlyTaskFileIsRecoveredBeforeListing() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val first = fixture.schedules()
         fixture.add(first).assertSuccess()
         val task = fixture.task(first)
         val file = File(fixture.root, "scheduled-tasks.json")
+        val content = file.readText()
         check(file.delete())
-        File(file.path + ".bak").writeText(appJson.encodeToString(listOf(task)))
+        File(file.path + ".bak").writeText(content)
         val recovered = fixture.schedules()
-        assertEquals(task, fixture.task(recovered))
+        assertEquals(listOf(task), recovered.tasks().assertSuccess())
         assertTrue(file.isFile)
         assertFalse(File(file.path + ".bak").exists())
     }
 
     @Test
     fun corruptPersistedTasksAreNotOverwrittenByCommandsOrExecutionBookkeeping() = runTest {
-        val fixture = Fixture()
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val file = File(fixture.root, "scheduled-tasks.json").apply { writeText("not-json") }
         val schedules = fixture.schedules()
-        val error = fixture.add(schedules).assertFailure()
-        assertEquals("schedule_failed", error.code)
+        assertEquals("invalid_arguments", fixture.add(schedules).assertFailure().code)
+        assertEquals("schedule_failed", fixture.command(schedules, "list", buildJsonObject { put("operation", "list") }).assertFailure().code)
         assertTrue(schedules.restore().assertFailure().isNotBlank())
         assertTrue(schedules.deleteForDirectory("/workspace").assertFailure().isNotBlank())
         val task = ScheduledTask("missing", schedule = TaskSchedule.At("2026-01-02T00:00:00Z"),
             action = TaskAction.Pi("Read calendar"), cwd = "/workspace", generation = "generation", requestId = "request")
-        val job = Job()
-        try {
-            assertTrue(schedules.claim(task.id, task.generation, "2026-01-02T00:00:00Z", job).assertFailure().isNotBlank())
-            assertTrue(schedules.finish(task, "completed").assertFailure().isNotBlank())
-        } finally { job.cancel() }
+        assertTrue(schedules.claim(task.id, task.generation, "2026-01-02T00:00:00Z").assertFailure().isNotBlank())
+        assertTrue(schedules.finish(task, "completed").assertFailure().isNotBlank())
         assertEquals("not-json", file.readText())
         assertTrue(fixture.armed.isEmpty())
     }
 
     @Test
-    fun anEarlyDeliveryWithAnUnavailableAlarmCanBeRearmedAfterRecovery() {
-        val fixture = Fixture()
+    fun anEarlyDeliveryWithAnUnavailableAlarmCanBeRearmedAfterRecovery() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val task = fixture.task(schedules)
-        val job = Job()
-        try {
-            fixture.alarmFailure = "Alarm service unavailable"
-            assertEquals("Alarm service unavailable", schedules.claim(task.id, task.generation,
-                checkNotNull(task.nextRunAt), job).assertFailure())
-            assertTrue(schedules.restore().assertFailure().isNotBlank())
-            fixture.alarmFailure = null
-            assertNull(schedules.claim(task.id, task.generation, checkNotNull(task.nextRunAt), job).assertSuccess())
-            schedules.restore().assertSuccess()
-            assertEquals("scheduled", fixture.task(schedules).status)
-            assertEquals(task.nextRunAt, fixture.armed.getValue(task.id).nextRunAt)
-        } finally { job.cancel() }
+        fixture.alarmFailure = "Alarm service unavailable"
+        assertEquals("Alarm service unavailable", schedules.claim(task.id, task.generation,
+            checkNotNull(task.nextRunAt)).assertFailure())
+        assertTrue(schedules.restore().assertFailure().isNotBlank())
+        fixture.alarmFailure = null
+        assertNull(schedules.claim(task.id, task.generation, checkNotNull(task.nextRunAt)).assertSuccess())
+        schedules.restore().assertSuccess()
+        assertEquals("scheduled", fixture.task(schedules).status)
+        assertEquals(task.nextRunAt, fixture.armed.getValue(task.id))
     }
 
     @Test
-    fun completionAfterCancellationOrDeletionCannotReviveTheTask() {
-        val fixture = Fixture()
+    fun completionAfterCancellationOrDeletionCannotReviveTheTask() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val task = fixture.task(schedules)
         fixture.now = Instant.parse("2026-01-02T00:00:00Z")
-        val job = Job()
-        try {
-            val claimed = checkNotNull(schedules.claim(task.id, task.generation, checkNotNull(task.nextRunAt), job).assertSuccess())
-            fixture.alter(schedules, "cancel", task.id).assertSuccess()
-            schedules.finish(claimed, "completed", "late output").assertSuccess()
-            assertEquals("cancelled", fixture.task(schedules).status)
-            assertEquals("cancelled", fixture.task(schedules).lastRun!!.status)
-            fixture.alter(schedules, "delete", task.id).assertSuccess()
-            schedules.finish(claimed, "completed", "late output").assertSuccess()
-            assertTrue(fixture.list(schedules).isEmpty())
-        } finally { job.cancel() }
+        val claimed = checkNotNull(schedules.claim(task.id, task.generation, checkNotNull(task.nextRunAt)).assertSuccess())
+        fixture.alter(schedules, "cancel", task.id).assertSuccess()
+        schedules.finish(claimed, "completed", "late output").assertSuccess()
+        assertEquals("cancelled", fixture.task(schedules).status)
+        assertEquals("cancelled", fixture.task(schedules).lastRun!!.status)
+        fixture.alter(schedules, "delete", task.id).assertSuccess()
+        schedules.finish(claimed, "completed", "late output").assertSuccess()
+        assertTrue(fixture.list(schedules).isEmpty())
     }
 
     @Test
-    fun alarmFailureDuringClaimLeavesAFinishedOccurrence() {
-        val fixture = Fixture()
+    fun alarmFailureDuringClaimLeavesAFinishedOccurrence() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val task = fixture.task(schedules)
         val due = checkNotNull(task.nextRunAt)
         fixture.now = Instant.parse(due)
         fixture.alarmFailure = "Alarm unavailable"
-        val job = Job()
-        try {
-            assertEquals("Alarm unavailable", schedules.claim(task.id, task.generation, due, job).assertFailure())
-            val saved = fixture.task(schedules)
-            assertEquals("failed", saved.status)
-            assertEquals("failed", saved.lastRun?.status)
-            assertEquals("Alarm unavailable", saved.lastRun?.error)
-            assertNull(schedules.claim(task.id, task.generation, due, job).assertSuccess())
-        } finally { job.cancel() }
+        assertEquals("Alarm unavailable", schedules.claim(task.id, task.generation, due).assertFailure())
+        val saved = fixture.task(schedules)
+        assertEquals("failed", saved.status)
+        assertEquals("failed", saved.lastRun?.status)
+        assertEquals("Alarm unavailable", saved.lastRun?.error)
+        assertNull(schedules.claim(task.id, task.generation, due).assertSuccess())
     }
 
     @Test
-    fun lateCompletionLeavesTheCurrentRunCancellableEvenIfAlarmCancellationFails() {
-        val fixture = Fixture()
-        val schedules = fixture.schedules()
-        fixture.command(schedules, "recurring", buildJsonObject {
-            put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
-            put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
-        }).assertSuccess()
-        val firstJob = Job()
-        val nextJob = Job()
-        try {
-            val original = fixture.task(schedules)
-            val due = checkNotNull(original.nextRunAt)
-            fixture.now = Instant.parse(due)
-            val first = checkNotNull(schedules.claim(original.id, original.generation, due, firstJob).assertSuccess())
-            schedules.finish(first, "completed").assertSuccess()
-            val nextDue = checkNotNull(first.nextRunAt)
-            fixture.now = Instant.parse(nextDue)
-            val next = checkNotNull(schedules.claim(first.id, first.generation, nextDue, nextJob).assertSuccess())
-            schedules.finish(first, "completed", "late output").assertSuccess()
-            assertEquals(next, fixture.task(schedules))
-            assertTrue(nextJob.isActive)
-
-            fixture.alarmFailure = "Alarm unavailable"
-            fixture.alter(schedules, "cancel", next.id).assertFailure()
-            assertTrue(nextJob.isCancelled)
-            assertEquals("cancelled", fixture.task(schedules).lastRun?.status)
-        } finally { firstJob.cancel(); nextJob.cancel() }
-    }
-
-    @Test
-    fun overlappingCronDeliveryAdvancesTheAlarmWithoutStartingASecondRun() {
-        val fixture = Fixture()
+    fun lateCompletionLeavesTheCurrentRunCancellableEvenIfAlarmCancellationFails() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.command(schedules, "recurring", buildJsonObject {
             put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
             put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
         }).assertSuccess()
         val original = fixture.task(schedules)
-        val firstJob = Job()
-        val nextJob = Job()
-        try {
-            fixture.now = Instant.parse(checkNotNull(original.nextRunAt))
-            val running = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt), firstJob).assertSuccess())
-            fixture.now = Instant.parse(checkNotNull(running.nextRunAt))
-            fixture.alarmFailure = "Alarm unavailable"
-            assertEquals("Alarm unavailable", schedules.claim(running.id, running.generation, checkNotNull(running.nextRunAt), nextJob).assertFailure())
-            val advanced = fixture.task(schedules)
-            assertEquals(running.lastRun, advanced.lastRun)
-            assertEquals("2026-01-01T00:03:00Z", advanced.nextRunAt)
-            fixture.alarmFailure = null
-            schedules.resume().assertSuccess()
-            assertEquals(advanced.nextRunAt, fixture.armed.getValue(advanced.id).nextRunAt)
-            fixture.now = Instant.parse(checkNotNull(advanced.nextRunAt))
-            assertNull(schedules.claim(advanced.id, advanced.generation, checkNotNull(advanced.nextRunAt), nextJob).assertSuccess())
-            val skipped = fixture.task(schedules)
-            assertEquals(running.lastRun, skipped.lastRun)
-            assertTrue(skipped.priorRuns.isEmpty())
-            assertEquals("2026-01-01T00:04:00Z", skipped.nextRunAt)
-            schedules.finish(running, "completed", "First result").assertSuccess()
-            val completed = fixture.task(schedules)
-            assertEquals("scheduled", completed.status)
-            assertEquals("completed", completed.lastRun?.status)
-            assertEquals("First result", completed.lastRun?.output)
-            assertEquals(skipped.nextRunAt, completed.nextRunAt)
-        } finally { firstJob.cancel(); nextJob.cancel() }
+        val due = checkNotNull(original.nextRunAt)
+        fixture.now = Instant.parse(due)
+        val first = checkNotNull(schedules.claim(original.id, original.generation, due).assertSuccess())
+        schedules.finish(first, "completed").assertSuccess()
+        val nextDue = checkNotNull(first.nextRunAt)
+        fixture.now = Instant.parse(nextDue)
+        val next = checkNotNull(schedules.claim(first.id, first.generation, nextDue).assertSuccess())
+        schedules.finish(first, "completed", "late output").assertSuccess()
+        assertEquals(next, fixture.task(schedules))
+        schedules.requireActive(next).assertSuccess()
+
+        fixture.alarmFailure = "Alarm unavailable"
+        fixture.alter(schedules, "cancel", next.id).assertFailure()
+        schedules.requireActive(next).assertFailure()
+        assertEquals("cancelled", fixture.task(schedules).lastRun?.status)
     }
 
     @Test
-    fun failedClaimPersistenceKeepsTheOccurrenceAvailableForRetry() {
-        val fixture = Fixture()
+    fun overlappingCronDeliveryAdvancesTheAlarmWithoutStartingASecondRun() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val schedules = fixture.schedules()
+        fixture.command(schedules, "recurring", buildJsonObject {
+            put("operation", "add"); put("cwd", "/workspace"); put("cron", "* * * * *"); put("timezone", "UTC")
+            put("action", buildJsonObject { put("type", "pi"); put("prompt", "Read calendar") })
+        }).assertSuccess()
+        val original = fixture.task(schedules)
+        fixture.now = Instant.parse(checkNotNull(original.nextRunAt))
+        val running = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt)).assertSuccess())
+        fixture.now = Instant.parse(checkNotNull(running.nextRunAt))
+        fixture.alarmFailure = "Alarm unavailable"
+        assertEquals("Alarm unavailable", schedules.claim(running.id, running.generation, checkNotNull(running.nextRunAt)).assertFailure())
+        val advanced = fixture.task(schedules)
+        assertEquals(running.lastRun, advanced.lastRun)
+        assertEquals("2026-01-01T00:03:00Z", advanced.nextRunAt)
+        fixture.alarmFailure = null
+        schedules.resume().assertSuccess()
+        assertEquals(advanced.nextRunAt, fixture.armed.getValue(advanced.id))
+        fixture.now = Instant.parse(checkNotNull(advanced.nextRunAt))
+        assertNull(schedules.claim(advanced.id, advanced.generation, checkNotNull(advanced.nextRunAt)).assertSuccess())
+        val skipped = fixture.task(schedules)
+        assertEquals(running.lastRun, skipped.lastRun)
+        assertTrue(skipped.priorRuns.isEmpty())
+        assertEquals("2026-01-01T00:04:00Z", skipped.nextRunAt)
+        schedules.finish(running, "completed", "First result").assertSuccess()
+        val completed = fixture.task(schedules)
+        assertEquals("scheduled", completed.status)
+        assertEquals("completed", completed.lastRun?.status)
+        assertEquals("First result", completed.lastRun?.output)
+        assertEquals(skipped.nextRunAt, completed.nextRunAt)
+    }
+
+    @Test
+    fun failedClaimPersistenceKeepsTheOccurrenceAvailableForRetry() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val original = fixture.task(schedules)
         fixture.now = Instant.parse(checkNotNull(original.nextRunAt))
         val blocker = File(fixture.root, "scheduled-tasks.json.new").apply { if (exists()) check(delete()); check(mkdir()) }
         val child = File(blocker, "block").apply { writeText("Occupied temporary output") }
-        val job = Job()
         try {
-            assertTrue(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt), job).assertFailure().isNotBlank())
+            assertTrue(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt)).assertFailure().isNotBlank())
             assertEquals(original, fixture.task(schedules))
-            assertEquals(original.nextRunAt, fixture.armed.getValue(original.id).nextRunAt)
+            assertEquals(original.nextRunAt, fixture.armed.getValue(original.id))
             check(child.delete()); check(blocker.delete())
-            val claimed = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt), job).assertSuccess())
+            val claimed = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt)).assertSuccess())
             assertEquals("running", claimed.status)
             assertEquals(1, fixture.list(schedules).size)
             schedules.finish(claimed, "completed", "Retried").assertSuccess()
             assertEquals("Retried", fixture.task(schedules).lastRun?.output)
-        } finally { child.delete(); blocker.delete(); job.cancel() }
+        } finally { child.delete(); blocker.delete() }
     }
 
     @Test
-    fun failedCompletionPersistenceRetainsTheRunningResultForRetry() {
-        val fixture = Fixture()
+    fun failedCompletionPersistenceRetainsTheRunningResultForRetry() = runTest {
+        val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val schedules = fixture.schedules()
         fixture.add(schedules).assertSuccess()
         val original = fixture.task(schedules)
         fixture.now = Instant.parse(checkNotNull(original.nextRunAt))
-        val job = Job()
+        val claimed = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt)).assertSuccess())
+        val blocker = File(fixture.root, "scheduled-tasks.json.new").apply { if (exists()) check(delete()); check(mkdir()) }
+        val child = File(blocker, "block").apply { writeText("Occupied temporary output") }
         try {
-            val claimed = checkNotNull(schedules.claim(original.id, original.generation, checkNotNull(original.nextRunAt), job).assertSuccess())
-            val blocker = File(fixture.root, "scheduled-tasks.json.new").apply { if (exists()) check(delete()); check(mkdir()) }
-            val child = File(blocker, "block").apply { writeText("Occupied temporary output") }
-            try {
-                assertTrue(schedules.finish(claimed, "completed", "Result").assertFailure().isNotBlank())
-                assertEquals(claimed, fixture.task(schedules))
-            } finally { check(child.delete()); check(blocker.delete()) }
-            schedules.finish(claimed, "completed", "Result").assertSuccess()
-            val completed = fixture.task(schedules)
-            assertEquals("completed", completed.status)
-            assertEquals(claimed.lastRun?.id, completed.lastRun?.id)
-            assertEquals("Result", completed.lastRun?.output)
-        } finally { job.cancel() }
+            assertTrue(schedules.finish(claimed, "completed", "Result").assertFailure().isNotBlank())
+            assertEquals(claimed, fixture.task(schedules))
+        } finally { check(child.delete()); check(blocker.delete()) }
+        schedules.finish(claimed, "completed", "Result").assertSuccess()
+        val completed = fixture.task(schedules)
+        assertEquals("completed", completed.status)
+        assertEquals(claimed.lastRun?.id, completed.lastRun?.id)
+        assertEquals("Result", completed.lastRun?.output)
     }
 }

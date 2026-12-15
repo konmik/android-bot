@@ -19,6 +19,7 @@ import org.robolectric.annotation.Config
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
@@ -31,7 +32,7 @@ class ChatAttachmentStoreContractTest {
     }, Dispatchers.IO)
 
     @Test
-    fun invalidOrBlockedAttachmentDestinationsPreserveThePendingImage() {
+    fun invalidOrBlockedAttachmentDestinationsPreserveThePendingImage() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
         val pending = File(root, "pending.png").apply { writeText("selected image") }
@@ -42,7 +43,7 @@ class ChatAttachmentStoreContractTest {
     }
 
     @Test
-    fun duplicateContentReusesTheSavedAttachmentWithoutReplacingIt() {
+    fun duplicateContentReusesTheSavedAttachmentWithoutReplacingIt() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
         val first = File(root, "first").apply { writeText("image content") }
@@ -57,7 +58,7 @@ class ChatAttachmentStoreContractTest {
     }
 
     @Test
-    fun aBlockedSavedFilenameDoesNotConsumeTheNextPendingImage() {
+    fun aBlockedSavedFilenameDoesNotConsumeTheNextPendingImage() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
         val original = File(root, "original").apply { writeText("image content") }
@@ -72,7 +73,7 @@ class ChatAttachmentStoreContractTest {
     }
 
     @Test
-    fun imagePathsStayWithinTheirOwnedDirectories() {
+    fun imagePathsStayWithinTheirOwnedDirectories() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
         val hash = "a".repeat(64)
@@ -86,7 +87,7 @@ class ChatAttachmentStoreContractTest {
     }
 
     @Test
-    fun aRemovedPendingImageProducesNoSavedAttachment() {
+    fun aRemovedPendingImageProducesNoSavedAttachment() = runTest {
         val root = temporary.newFolder()
         val store = store(root)
         assertTrue(store.save("current", File(root, "missing"), "png", "image/png").assertFailure().isNotBlank())

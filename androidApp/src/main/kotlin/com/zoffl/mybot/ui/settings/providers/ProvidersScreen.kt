@@ -12,7 +12,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
@@ -29,10 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.ModelEffort
-import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.ProviderRoute
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -48,85 +45,75 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val loaded = state as? ProvidersUiState.Loaded
     var effortSaving by remember { mutableStateOf(false) }
-    var effortError by remember(state.effort?.model) { mutableStateOf<String?>(null) }
+    var effortError by remember(loaded?.effort?.model) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val catalog = state.catalog
-    val refreshing = catalog?.refreshing == true
+    val refreshing = loaded?.refreshing == true
     val enabled = !refreshing
-    SettingsPage(SettingsDestination.Providers()) {
-        if (catalog == null) {
-            if (state.loading) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Preparing provider settings...")
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
-                }
-            }
-            state.loadError?.let { Text(it) }
-            return@SettingsPage
-        }
-        val modelName: (ModelRef) -> String = { ref -> catalog.displayModels.firstOrNull { it.ref == ref }?.name ?: ref.modelId }
-        val providerName: (ModelRef) -> String = { ref -> catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider }
-        Box(Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                Column {
-                    SettingsCategory("Default model") {
-                        val selected = catalog.defaultModel
-                        SettingsRow(
-                            selected?.let(modelName) ?: "No default model",
-                            selected?.let(providerName).orEmpty(),
-                            enabled = enabled,
-                            onClick = onDefaultModel,
-                        )
-                        state.effort?.let { effort ->
-                            EffortSelector(effort, enabled = enabled && !effortSaving) { level ->
-                                if (effortSaving) return@EffortSelector
-                                effortSaving = true
-                                effortError = null
-                                scope.launch {
-                                    try {
-                                        model.selectEffort(effort.model, level).handleFailure { effortError = it }
-                                    } finally {
-                                        effortSaving = false
+
+    SettingsPage(SettingsDestination.Providers(), loading = state is ProvidersUiState.Loading) {
+        when (val current = state) {
+            ProvidersUiState.Loading -> Text("Preparing provider settings...")
+            is ProvidersUiState.Failed -> Text(current.error)
+            is ProvidersUiState.Loaded -> {
+                Box(Modifier.fillMaxWidth()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column {
+                            SettingsCategory("Default model") {
+                                SettingsRow(
+                                    current.defaultModelName,
+                                    current.defaultProviderName,
+                                    enabled = enabled,
+                                    onClick = onDefaultModel,
+                                )
+                                current.effort?.let { effort ->
+                                    EffortSelector(effort, enabled = enabled && !effortSaving) { level ->
+                                        if (effortSaving || level == effort.level) return@EffortSelector
+                                        effortSaving = true
+                                        effortError = null
+                                        scope.launch {
+                                            try {
+                                                model.selectEffort(effort.model, level).handleFailure { effortError = it }
+                                            } finally {
+                                                effortSaving = false
+                                            }
+                                        }
                                     }
                                 }
                             }
+                            effortError?.let {
+                                Text(
+                                    it,
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                        SettingsCategory("Providers") {
+                            if (current.configuredProviders.isEmpty()) SettingsRow("No configured providers")
+                            current.configuredProviders.forEach { provider ->
+                                SettingsRow(provider.name, provider.status, enabled = provider.enabled) {
+                                    onNavigate(provider.destination)
+                                }
+                            }
+                            SettingsRow("Add provider", "Use an account or API key", enabled = enabled) {
+                                onNavigate(ProviderRoute.Selection)
+                            }
                         }
                     }
-                    effortError?.let {
-                        Text(
-                            it,
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
+                    ContentReloadProgress(refreshing)
                 }
-                SettingsCategory("Providers") {
-                    val configured = catalog.providers.filter { it.configured }
-                    if (configured.isEmpty()) SettingsRow("No configured providers")
-                    configured.forEach { provider ->
-                        SettingsRow(provider.name, provider.status.orEmpty(), enabled = enabled && provider.methods.isNotEmpty()) {
-                            val method = provider.methods.singleOrNull()
-                            onNavigate(when {
-                                method == null -> ProviderRoute.ProviderMethods(provider.id)
-                                method.interactive -> ProviderRoute.Authentication(provider.id, method.id)
-                                else -> ProviderRoute.Setup(provider.id, method.id)
-                            })
-                        }
-                    }
-                    SettingsRow("Add provider", "Use an account or API key", enabled = enabled) { onNavigate(ProviderRoute.Selection) }
+                current.selectionError?.let {
+                    Text(
+                        it,
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
             }
-            ContentReloadProgress(refreshing)
-        }
-        catalog.selectionError?.let {
-            Text(
-                it,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
         }
     }
 }

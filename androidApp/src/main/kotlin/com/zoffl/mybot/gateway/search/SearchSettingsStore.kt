@@ -1,7 +1,6 @@
 package com.zoffl.mybot.gateway.search
 
 import android.app.Application
-import com.zoffl.mybot.stateful.search.SearchConfiguration
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -12,6 +11,10 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class SearchConfiguration(val engines: Set<String>? = null, val apiKeys: Map<String, String> = emptyMap(), val defaultEngine: String? = null)
 
 class SearchSettingsStore(
     private val app: Application,
@@ -23,7 +26,7 @@ class SearchSettingsStore(
         fileLock.withLock {
             captureResult("Could not load search settings.") {
                 val file = File(app.noBackupFilesDir, "search.json")
-                if (file.exists()) appJson.decodeFromString<SearchConfiguration>(file.readText()) else SearchConfiguration()
+                if (!file.exists()) SearchConfiguration() else appJson.decodeFromString<SearchConfiguration>(file.readText())
             }
         }
     }

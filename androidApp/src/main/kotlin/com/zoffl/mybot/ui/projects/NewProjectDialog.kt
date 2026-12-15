@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -39,6 +40,7 @@ fun NewProjectDialog(
     model: NewProjectViewModel = koinViewModel(),
 ) {
     val ui by model.state.collectAsState()
+    val setupRequired = ui is NewProjectUiState.SetupRequired
     var projectName by rememberSaveable { mutableStateOf("") }
     var projectFolder by rememberSaveable { mutableStateOf("") }
     var projectError by remember { mutableStateOf<String?>(null) }
@@ -47,11 +49,9 @@ fun NewProjectDialog(
     val scope = rememberCoroutineScope()
     val canCreateProject = projectName.isNotBlank() && projectFolder.isNotBlank()
 
-    LaunchedEffect(ui.setupRequired) {
-        if (ui.setupRequired) createJob?.cancel()
-    }
-    LifecycleResumeEffect(ui.setupRequired) {
-        if (ui.setupRequired) onUnavailable()
+    LaunchedEffect(setupRequired) { if (setupRequired) createJob?.cancel() }
+    LifecycleResumeEffect(setupRequired) {
+        if (setupRequired) onUnavailable()
         onPauseOrDispose { }
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -80,7 +80,7 @@ fun NewProjectDialog(
                         singleLine = true,
                         enabled = !saving,
                         modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("Created in the app\u2019s projects folder.") },
+                        supportingText = { Text("Created in the app's projects folder.") },
                     )
                     projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 }
@@ -88,7 +88,7 @@ fun NewProjectDialog(
                     TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
                     TextButton(
                         onClick = {
-                            if (saving || ui.setupRequired || !canCreateProject) return@TextButton
+                            if (saving || setupRequired || !canCreateProject) return@TextButton
                             saving = true
                             projectError = null
                             createJob = scope.launch {
@@ -107,7 +107,7 @@ fun NewProjectDialog(
                     ) { Text("Create") }
                 }
             }
-            LoadingLayer(saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+            LoadingLayer(saving, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
     BackHandler(enabled = saving) { }

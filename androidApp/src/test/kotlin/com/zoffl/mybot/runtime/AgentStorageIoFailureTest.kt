@@ -1,77 +1,75 @@
 package com.zoffl.mybot.runtime
 
-import io.mockk.every
-
-import io.mockk.mockk
-
 import android.content.Context
-
-import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import io.mockk.every
+import io.mockk.mockk
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import com.zoffl.mybot.gateway.runtime.AgentStorage
 
 class AgentStorageIoFailureTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun aRelativeWorkspaceIsCreatedUnderProjectsAndCanBeRetried() {
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
-        val workspace = File(storage.projects, "notes")
+    fun aRelativeWorkspaceIsCreatedUnderProjectsAndCanBeRetried() = runTest {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val workspace = File(storage.projectsDirectory(), "notes")
         val sessionId = UUID.randomUUID().toString()
-        check(storage.projects.mkdirs())
+        check(storage.projectsDirectory().mkdirs())
         workspace.writeText("workspace blocker")
-        storage.prepareSession(sessionId, File("notes")).assertFailure()
-        assertFalse(File(storage.sessions, sessionId).exists())
+        storage.prepareSession(sessionId, workspace).assertFailure()
+        assertFalse(File(storage.sessionsDirectory(), sessionId).exists())
 
         check(workspace.delete())
-        storage.prepareSession(sessionId, File("notes")).assertSuccess()
+        storage.prepareSession(sessionId, workspace).assertSuccess()
         assertTrue(workspace.isDirectory)
-        assertTrue(File(storage.sessions, sessionId).isDirectory)
+        assertTrue(File(storage.sessionsDirectory(), sessionId).isDirectory)
     }
 
     @Test
-    fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() {
+    fun aBlockedInstallationLockPreservesTheBlockerAndCanBeRetried() = runTest {
         val lock = File(temporary.root, "linux/installation.lock").apply { mkdirs() }
         val marker = File(lock, "keep.txt").apply { writeText("keep this directory") }
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
-        var called = false
-        storage.prepare { called = true; Result.Success(Unit) }.assertFailure()
-        assertFalse(called)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        storage.prepare().assertFailure()
         assertEquals("keep this directory", marker.readText())
         assertTrue(marker.delete())
         assertTrue(lock.delete())
-        assertEquals("recovered", storage.prepare { Result.Success("recovered") }.assertSuccess())
+        storage.prepare().assertSuccess()
     }
 
     @Test
-    fun failedNativeIoReleasesTheInstallationLockForTheNextAttempt() {
-        val file = File(temporary.root, "configuration.txt")
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
-        val error = storage.prepare { Result.Success(file.readText()) }.assertFailure()
-        assertTrue(error.contains("configuration.txt"))
-        file.writeText("restored configuration")
-        assertEquals("restored configuration", storage.prepare { Result.Success(file.readText()) }.assertSuccess())
+    fun failedNativeIoReleasesTheInstallationLockForTheNextAttempt() = runTest {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
+        val blocker = storage.projectsDirectory().apply { parentFile!!.mkdirs(); writeText("blocker") }
+        storage.prepare().assertFailure()
+        assertTrue(blocker.delete())
+        storage.prepare().assertSuccess()
     }
 
     @Test
-    fun cancellationRemainsCancellationAndReleasesTheInstallationLock() {
-        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root })
+    fun cancellationRemainsCancellationAndReleasesTheInstallationLock() = runTest {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, StandardTestDispatcher(testScheduler))
         val cancelled = CancellationException("installation cancelled")
-        assertSame(cancelled, assertThrows(CancellationException::class.java) {
-            storage.prepare<Unit> { throw cancelled }.assertSuccess()
-        })
-        assertEquals("next installation", storage.prepare { Result.Success("next installation") }.assertSuccess())
+        val thrown = runCatching {
+            val job = Job().apply { cancel(cancelled) }
+            withContext(job) { storage.prepare() }
+        }.exceptionOrNull()
+        assertSame(cancelled, thrown)
+        storage.prepare().assertSuccess()
     }
 }

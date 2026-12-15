@@ -18,14 +18,16 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
 import com.zoffl.mybot.gateway.runtime.parseToolCallDetails
-import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -59,7 +61,7 @@ class ToolTimelineTest {
         bitmap.recycle()
         val screenshotOutput = """{"results":[{"command":"screenshot","result":{"width":320,"height":640}}]}"""
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+            ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Check the device."),
                 ChatMessage(ChatRole.Assistant, listOf(
                     parsedToolCall("screen", "phone", """{"screenshot":true}"""),
@@ -68,7 +70,7 @@ class ToolTimelineTest {
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text(screenshotOutput), ChatContent.Image(image)), toolCallId = "screen", toolName = "phone", screenshotSize = parseScreenshotSize(screenshotOutput)),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Click completed")), toolCallId = "tap", toolName = "phone"),
                 ChatMessage(ChatRole.Assistant, "Settings is open."),
-            )), {}, projectName = "Personal")
+            ))), {}, projectName = "Personal")
         }
         waitForText("Screenshot")
         compose.onNodeWithText("Click completed").assertDoesNotExist()
@@ -100,11 +102,11 @@ class ToolTimelineTest {
     @Test
     fun failedToolStaysNeutralUntilItsDetailsAreOpened() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+            ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Read the file."),
                 ChatMessage(ChatRole.Assistant, listOf(ChatContent.ToolCall("read", "read", """{"path":"/project/notes.txt"}"""))),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("ENOENT: no such file or directory")), toolCallId = "read", toolName = "read", isError = true),
-            )), {})
+            ))), {})
         }
         waitForText("Read file")
         saveScreenshot("chat-tool-failure-collapsed.png")
@@ -121,18 +123,18 @@ class ToolTimelineTest {
 
     @Test
     fun streamingToolBecomesFailedAndKeepsItsDetailsOpen() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = listOf(
             ChatMessage(ChatRole.User, "Read the protected file."),
             ChatMessage(ChatRole.Assistant, listOf(ChatContent.ToolCall("read", "read", """{"path":"/protected"}"""))),
-        )))
+        ))))
         compose.setContent { ChatScreen(state.value, {}) }
         waitForText("Read file")
         compose.onNodeWithText("Running").assertIsDisplayed()
         compose.onNodeWithText("Read file").performClick()
         compose.onNodeWithText("Arguments").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(phase = ChatPhase.Ready, messages = state.value.messages +
-                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read", toolName = "read", isError = true))
+            state.value = ChatState.Ready(state.value.data.copy(messages = state.value.data.messages +
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read", toolName = "read", isError = true)))
         }
         waitForText("Failed")
         compose.onNodeWithText("Failed").assertIsDisplayed()
@@ -143,7 +145,7 @@ class ToolTimelineTest {
     @Test
     fun onlyConsecutiveCallsOfTheSameTypeShareAGroup() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+            ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Check the files."),
                 ChatMessage(ChatRole.Assistant, listOf(
                     parsedToolCall("read-1", "read", """{"path":"/project/first.kt"}"""),
@@ -154,7 +156,7 @@ class ToolTimelineTest {
                 )),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("First contents")), toolCallId = "read-1", toolName = "read"),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Second contents")), toolCallId = "read-2", toolName = "read"),
-            )), {})
+            ))), {})
         }
         waitForText("Search files")
         compose.onAllNodesWithText("Read files").assertCountEquals(2)
@@ -199,7 +201,7 @@ class ToolTimelineTest {
     @Test
     fun botTextSeparatesGroupsOfTheSameType() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
+            ChatScreen(ChatState.Responding(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Check the files."),
                 ChatMessage(ChatRole.Assistant, listOf(
                     ChatContent.ToolCall("read-1", "read", "first"),
@@ -208,7 +210,7 @@ class ToolTimelineTest {
                     ChatContent.ToolCall("read-3", "read", "third"),
                     ChatContent.ToolCall("read-4", "read", "fourth"),
                 )),
-            )), {})
+            ))), {})
         }
         waitForText("Now check the remaining files.")
         compose.onAllNodesWithText("Read files").assertCountEquals(2)
@@ -224,19 +226,19 @@ class ToolTimelineTest {
         val calls = ChatMessage(ChatRole.Assistant, listOf(
             ChatContent.ToolCall("read-1", "read", "first file"),
         ), id = "calls")
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Responding, messages = listOf(
+        val state = mutableStateOf<ChatState>(ChatState.Responding(ChatConversationData(messages = listOf(
             ChatMessage(ChatRole.User, "Read the files."), calls,
-        )))
+        ))))
         compose.setContent { ChatScreen(state.value, {}) }
         waitForText("Read file")
         compose.onNodeWithText("Read file").performClick()
         compose.onNodeWithText("first file").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(messages = listOf(
-                state.value.messages.first(),
+            state.value = state.value.withData(state.value.data.copy(messages = listOf(
+                state.value.data.messages.first(),
                 calls.copy(content = calls.content + ChatContent.ToolCall("read-2", "read", "second file")),
                 ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("First contents")), toolCallId = "read-1", toolName = "read"),
-            ))
+            )))
         }
         waitForText("2")
         compose.onNodeWithText("first file").assertIsDisplayed()
@@ -244,8 +246,8 @@ class ToolTimelineTest {
         compose.onNodeWithText("1 running").assertIsDisplayed()
         compose.onAllNodesWithText("Running").assertCountEquals(1)
         compose.runOnIdle {
-            state.value = state.value.copy(phase = ChatPhase.Ready, messages = state.value.messages +
-                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read-2", toolName = "read", isError = true))
+            state.value = ChatState.Ready(state.value.data.copy(messages = state.value.data.messages +
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Permission denied")), toolCallId = "read-2", toolName = "read", isError = true)))
         }
         waitForText("1 failed")
         compose.onNodeWithText("1 failed").assertIsDisplayed()
@@ -265,9 +267,9 @@ class ToolTimelineTest {
         compose.onNodeWithText("Read files").performClick()
         compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()
         compose.runOnIdle {
-            state.value = state.value.copy(messages = state.value.messages.map {
+            state.value = state.value.withData(state.value.data.copy(messages = state.value.data.messages.map {
                 if (it.id == "calls") it.copy(content = it.content + ChatContent.ToolCall("read-3", "read", "third file")) else it
-            })
+            }))
         }
         waitForText("3")
         compose.onNodeWithText("Permission denied").performScrollTo().assertIsDisplayed()

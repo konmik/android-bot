@@ -17,9 +17,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasData
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.hamcrest.Matchers.allOf
@@ -36,10 +36,10 @@ class ChatMarkdownTest {
     fun answersRenderMarkdownAndUpdateWhileStreaming() {
         val answer = mutableStateOf("# Heading\n\n**Strong** and *emphasis*\n\n- First\n- Second\n\n`inline`\n\n```kotlin\nval answer = 42\n```")
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Responding, messages = listOf(
+            ChatScreen(ChatState.Responding(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Keep **my input** literal"),
                 ChatMessage(ChatRole.Assistant, answer.value),
-            )), {})
+            ))), {})
         }
         waitForText("Heading")
         compose.onNodeWithText("Heading").assertIsDisplayed()
@@ -58,9 +58,9 @@ class ChatMarkdownTest {
     @Test
     fun orderedListNumbersShareTheItemBaseline() {
         compose.setContent {
-            ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+            ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.Assistant, "9. Apple\n10. Banana"),
-            )), {})
+            ))), {})
         }
         waitForText("Banana")
         assertEquals("Apple and its number must share a baseline", textBaseline("Apple"), textBaseline("9."), 1f)
@@ -73,9 +73,9 @@ class ChatMarkdownTest {
         try {
             Intents.intending(hasAction(Intent.ACTION_VIEW)).respondWith(ActivityResult(Activity.RESULT_OK, null))
             compose.setContent {
-                ChatScreen(ChatState(phase = ChatPhase.Ready, messages = listOf(
+                ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                     ChatMessage(ChatRole.Assistant, "[Website](https://example.com/page)\n\n[Call](tel:123456789)\n\n[Email](mailto:hello@example.com)\n\n[App](app-test://item/42)\n\nhttps://example.org/plain"),
-                )), {})
+                ))), {})
             }
             for ((label, uri) in listOf(
                 "Website" to "https://example.com/page",

@@ -33,6 +33,8 @@ import org.junit.Assert.*
 import org.junit.Test
 import android.util.AtomicFile
 import android.view.KeyCharacterMap
+import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.ReservedScreenCredential
 import com.zoffl.mybot.gateway.settings.ScreenCredentialAttempt
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.stateful.device.AdbConnection
@@ -42,8 +44,6 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import com.zoffl.mybot.stateful.settings.CredentialKind
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 
 class ScreenCredentialsTest {
@@ -55,12 +55,17 @@ class ScreenCredentialsTest {
     }
     private val file get() = File(context.noBackupFilesDir, "screen-credential")
 
-    private fun credentials() = ScreenCredentials(ScreenCredentialStore(context, Dispatchers.IO))
+    private fun backing() = ScreenCredentialStore(context, Dispatchers.IO)
+    private fun credentials(
+        hiddenApps: HiddenApps = mockk(),
+        store: ScreenCredentialStore = backing(),
+        screen: ScreenStatus = mockk { coEvery { unlocked() } returns Result.Success(false) },
+    ) = ScreenCredentials(store, hiddenApps, screen)
 
-    private fun unlocker(credentials: ScreenCredentials, screen: ScreenStatus, unlock: HiddenApps): AndroidDeviceControl {
-        val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow(AdbConnectionState(connected = true)).asStateFlow() }
+    private fun unlocker(credentials: ScreenCredentials, unlock: HiddenApps): AndroidDeviceControl {
+        val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
         val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-        return AndroidDeviceControl(connection, setup, unlock, mockk(), credentials, screen, Dispatchers.IO)
+        return AndroidDeviceControl(connection, setup, unlock, mockk(), mockk(), credentials, Dispatchers.IO)
     }
 
     @After
@@ -72,24 +77,19 @@ class ScreenCredentialsTest {
     @Test
     fun noCredentialReplacesTheSecretSurvivesReopeningAndCanBeRemoved() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        val reopened = credentials()
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
+        store.save(CredentialKind.None, "").assertSuccess()
+        val reopenedStore = backing()
+        val reopened = credentials(store = reopenedStore)
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), reopened.state.value)
-        val reserved = reopened.reserveUnlock().assertSuccess()
-        try {
-            reserved.use { attempt ->
-                assertEquals(CredentialKind.None, attempt.kind)
-                assertTrue(attempt.copyCharacters().isEmpty())
-            }
-            reopened.confirmUnlock().assertSuccess()
-        } finally {
-            reopened.finishUnlock()
-        }
-        reopened.save(ScreenCredentialDraft(CredentialKind.Password, "Private % 42".toCharArray())).assertSuccess()
+        val reserved = reopenedStore.reserve().assertSuccess()
+        assertEquals(CredentialKind.None, reserved.kind)
+        assertTrue(reserved.secret.isEmpty())
+        reopenedStore.confirm(reserved).assertSuccess()
+        reopened.save(CredentialKind.Password, "Private % 42").assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
-        reopened.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        reopened.save(CredentialKind.None, "").assertSuccess()
         reopened.remove().assertSuccess()
         val removed = credentials()
         removed.initialize()
@@ -100,9 +100,9 @@ class ScreenCredentialsTest {
     @Test
     fun noCredentialRejectsSecretsAndPinAndPasswordStillRequireThem() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        store.save(CredentialKind.None, "").assertSuccess()
         for ((kind, secret) in listOf(CredentialKind.None to "1234", CredentialKind.Pin to "", CredentialKind.Password to "")) {
-            store.save(ScreenCredentialDraft(kind, secret.toCharArray())).assertFailure()
+            store.save(kind, secret).assertFailure()
             assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
         }
         val reopened = credentials()
@@ -112,37 +112,34 @@ class ScreenCredentialsTest {
 
     @Test
     fun confirmingRequiresASuccessfulReservation() = runBlocking {
-        val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
-        store.confirmUnlock().assertFailure()
-        val reserved = store.reserveUnlock().assertSuccess()
-        try {
-            reserved.close()
-            store.confirmUnlock().assertSuccess()
-        } finally {
-            store.finishUnlock()
-        }
+        val backing = backing()
+        val store = credentials(store = backing)
+        store.save(CredentialKind.None, "").assertSuccess()
+        backing.confirm(ReservedScreenCredential(0L, CredentialKind.None, "")).assertFailure()
+        val reserved = backing.reserve().assertSuccess()
+        backing.confirm(reserved).assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
     }
 
     @Test
     fun noCredentialUnlockWakesWithoutSecretAndConfirmedUseCanRepeat() = runBlocking {
-        val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         var awake = false
         var attempts = 0
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { awake } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
                 val kind = thirdArg<CredentialKind>()
-                val secret = arg<CharArray>(3)
-            assertEquals(CredentialKind.None, kind)
-            assertTrue(secret.isEmpty())
-            attempts++
-            awake = true
-            Result.Success(Unit)
-
-                }
-            })
+                val secret = arg<String>(3)
+                assertEquals(CredentialKind.None, kind)
+                assertTrue(secret.isEmpty())
+                attempts++
+                awake = true
+                Result.Success(Unit)
+            }
+        }
+        val screen = mockk<ScreenStatus> { coEvery { this@mockk.unlocked() } answers { Result.Success(awake) } }
+        val store = credentials(unlock, screen = screen)
+        store.save(CredentialKind.None, "").assertSuccess()
+        val unlocker = unlocker(store, unlock = unlock)
         repeat(2) { awake = false; unlocker.requireUnlocked("test").assertSuccess() }
         unlocker.requireUnlocked("test").assertSuccess()
         assertEquals(2, attempts)
@@ -153,16 +150,17 @@ class ScreenCredentialsTest {
 
     @Test
     fun noCredentialCannotBypassAnUnconfirmedUnlock() = runBlocking {
-        val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
         var attempts = 0
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
- attempts++
-            Result.Success(Unit)
-
-                }
-            })
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                attempts++
+                Result.Success(Unit)
+            }
+        }
+        val screen = mockk<ScreenStatus> { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } }
+        val store = credentials(unlock, screen = screen)
+        store.save(CredentialKind.None, "").assertSuccess()
+        val unlocker = unlocker(store, unlock = unlock)
         repeat(2) { assertFailure { unlocker.requireUnlocked("test") } }
         assertEquals(1, attempts)
         val reopened = credentials()
@@ -177,7 +175,7 @@ class ScreenCredentialsTest {
         store.initialize()
         assertEquals(Readiness.NotSetUp, store.state.value)
         val value = "Private % 42"
-        store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray())).assertSuccess()
+        store.save(CredentialKind.Password, value).assertSuccess()
         val first = file.readBytes()
         assertFalse(first.toString(Charsets.UTF_8).contains(value))
         assertFalse(first.toString(Charsets.UTF_16BE).contains(value))
@@ -186,7 +184,7 @@ class ScreenCredentialsTest {
         val reopened = credentials()
         reopened.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Password)), reopened.state.value)
-        store.save(ScreenCredentialDraft(CredentialKind.Password, value.toCharArray())).assertSuccess()
+        store.save(CredentialKind.Password, value).assertSuccess()
         assertFalse(first.contentEquals(file.readBytes()))
         store.remove().assertSuccess()
         assertEquals(Readiness.NotSetUp, store.state.value)
@@ -196,28 +194,27 @@ class ScreenCredentialsTest {
     @Test
     fun uncertainAttemptIsReservedBeforeSubmissionAndCannotRetryAfterRestart() = runBlocking {
         var attempts = 0
-        val store = credentials()
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
-
-            attempts++
-            val reopened = credentials()
-            reopened.initialize()
-            assertTrue(reopened.state.value is Readiness.Partial)
-            Result.Failure(DeviceError("transport_lost", "transport lost"))
-
-                }
-            })
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                attempts++
+                val reopened = credentials()
+                reopened.initialize()
+                assertTrue(reopened.state.value is Readiness.Partial)
+                Result.Failure(DeviceError("transport_lost", "transport lost"))
+            }
+        }
+        val store = credentials(unlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } })
+        val unlocker = unlocker(store, unlock = unlock)
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         repeat(2) { assertFailure { unlocker.requireUnlocked("test") } }
-        val reopened = credentials()
-        val reopenedUnlocker = unlocker(reopened, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
- attempts++
-            Result.Success(Unit)
-
-                }
-            })
+        val reopenedUnlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                attempts++
+                Result.Success(Unit)
+            }
+        }
+        val reopened = credentials(reopenedUnlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } })
+        val reopenedUnlocker = unlocker(reopened, unlock = reopenedUnlock)
         assertFailure { reopenedUnlocker.requireUnlocked("test") }
         assertEquals(1, attempts)
         assertTrue(reopened.state.value is Readiness.Partial)
@@ -227,20 +224,20 @@ class ScreenCredentialsTest {
     fun confirmedUnlockRearmsAndReplacementIsExplicitRecovery() = runBlocking {
         var awake = false
         var attempts = 0
-        val store = credentials()
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { awake } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
                 val kind = thirdArg<CredentialKind>()
-                val secret = arg<CharArray>(3)
-            assertEquals(CredentialKind.Password, kind)
-            assertEquals("Private % 42", secret.concatToString())
-            attempts++
-            awake = true
-            Result.Success(Unit)
-
-                }
-            })
-        store.save(ScreenCredentialDraft(CredentialKind.Password, "Private % 42".toCharArray())).assertSuccess()
+                val secret = arg<String>(3)
+                assertEquals(CredentialKind.Password, kind)
+                assertEquals("Private % 42", secret)
+                attempts++
+                awake = true
+                Result.Success(Unit)
+            }
+        }
+        val store = credentials(unlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(awake) } })
+        val unlocker = unlocker(store, unlock = unlock)
+        store.save(CredentialKind.Password, "Private % 42").assertSuccess()
         repeat(2) { awake = false; unlocker.requireUnlocked("test").assertSuccess() }
         assertEquals(2, attempts)
         unlocker.requireUnlocked("test").assertSuccess()
@@ -255,15 +252,15 @@ class ScreenCredentialsTest {
     fun cancelledAttemptStaysBlockedAndRemovalWaitsForAttempt() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         val finish = CompletableDeferred<Unit>()
-        val store = credentials()
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
- entered.complete(Unit); finish.await()
-            Result.Success(Unit)
-
-                }
-            })
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                entered.complete(Unit); finish.await()
+                Result.Success(Unit)
+            }
+        }
+        val store = credentials(unlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } })
+        val unlocker = unlocker(store, unlock = unlock)
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         val attempt = launch { unlocker.requireUnlocked("test").assertSuccess() }
         entered.await()
         val removal = async { store.remove().assertSuccess() }
@@ -272,7 +269,7 @@ class ScreenCredentialsTest {
         removal.await()
         assertEquals(Readiness.NotSetUp, store.state.value)
         assertFalse(file.exists())
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), store.state.value)
     }
 
@@ -280,47 +277,46 @@ class ScreenCredentialsTest {
     fun cancelledSubmissionRemainsReservedUntilExplicitReplacement() = runBlocking {
         val entered = CompletableDeferred<Unit>()
         var attempts = 0
-        val store = credentials()
-        val unlocker = unlocker(store, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
-
-            attempts++
-            entered.complete(Unit)
-            CompletableDeferred<Unit>().await()
-            Result.Success(Unit)
-
-                }
-            })
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        val unlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                attempts++
+                entered.complete(Unit)
+                CompletableDeferred<Unit>().await()
+                Result.Success(Unit)
+            }
+        }
+        val store = credentials(unlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } })
+        val unlocker = unlocker(store, unlock = unlock)
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         val attempt = launch { unlocker.requireUnlocked("test").assertSuccess() }
         entered.await()
         attempt.cancelAndJoin()
         assertTrue(store.state.value is Readiness.Partial)
-        val reopened = credentials()
-        val reopenedUnlocker = unlocker(reopened, mockk<ScreenStatus> { every { this@mockk.unlocked() } answers { false } }, unlock = mockk<HiddenApps> {
-                coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
- attempts++
-            Result.Success(Unit)
-
-                }
-            })
+        val reopenedUnlock = mockk<HiddenApps> {
+            coEvery { this@mockk.unlockScreen(any(), any(), any(), any()) } coAnswers {
+                attempts++
+                Result.Success(Unit)
+            }
+        }
+        val reopened = credentials(reopenedUnlock, screen = mockk { coEvery { this@mockk.unlocked() } answers { Result.Success(false) } })
+        val reopenedUnlocker = unlocker(reopened, unlock = reopenedUnlock)
         assertFailure { reopenedUnlocker.requireUnlocked("test") }
         assertEquals(1, attempts)
-        reopened.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        reopened.save(CredentialKind.Pin, "528194").assertSuccess()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)), reopened.state.value)
     }
 
     @Test
     fun tamperedRecordAndMissingKeyFailClosed() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         val bytes = file.readBytes()
         bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
         file.writeBytes(bytes)
         val tampered = credentials()
         tampered.initialize()
         assertTrue(tampered.state.value is Readiness.Partial)
-        store.save(ScreenCredentialDraft(CredentialKind.Pin, "528194".toCharArray())).assertSuccess()
+        store.save(CredentialKind.Pin, "528194").assertSuccess()
         KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry("${context.packageName}.screen-credential") }
         val missingKey = credentials()
         missingKey.initialize()
@@ -330,7 +326,7 @@ class ScreenCredentialsTest {
     @Test
     fun rejectedReplacementsClearTheirDraftsAndPreserveTheSavedCredential() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        store.save(CredentialKind.None, "").assertSuccess()
         val original = file.readBytes()
         val unmappable = "pass\uD83D\uDE00"
         assertNull(KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(unmappable.toCharArray()))
@@ -341,29 +337,21 @@ class ScreenCredentialsTest {
             Triple(CredentialKind.Password, "abc\n", "The screen password contains unsupported characters."),
             Triple(CredentialKind.Password, unmappable, "The screen password contains unsupported characters."),
         )) {
-            val draft = ScreenCredentialDraft(kind, value.toCharArray())
-            assertEquals(error, store.save(draft).assertFailure())
-            assertTrue(draft.copyCharacters().all { it == '\u0000' })
+            assertEquals(error, store.save(kind, value).assertFailure())
             assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), store.state.value)
             assertArrayEquals(original, file.readBytes())
         }
-        val reopened = credentials()
-        val reserved = reopened.reserveUnlock().assertSuccess()
-        try {
-            reserved.use {
-                assertEquals(CredentialKind.None, it.kind)
-                assertTrue(it.copyCharacters().isEmpty())
-            }
-            reopened.confirmUnlock().assertSuccess()
-        } finally {
-            reopened.finishUnlock()
-        }
+        val reopenedStore = backing()
+        val reserved = reopenedStore.reserve().assertSuccess()
+        assertEquals(CredentialKind.None, reserved.kind)
+        assertTrue(reserved.secret.isEmpty())
+        reopenedStore.confirm(reserved).assertSuccess()
     }
 
     @Test
     fun authenticatedMalformedRecordsRequireReplacementWithoutExposingASecret() = runBlocking {
         val store = credentials()
-        store.save(ScreenCredentialDraft(CredentialKind.None, charArrayOf())).assertSuccess()
+        store.save(CredentialKind.None, "").assertSuccess()
         val alias = "${context.packageName}.screen-credential"
         val key = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.getKey(alias, null)
         fun writeRecord(version: Int, kind: Int, attempt: Int, size: Int, characters: Int) {
@@ -380,19 +368,14 @@ class ScreenCredentialsTest {
             file.writeBytes(encrypted)
         }
         writeRecord(1, CredentialKind.None.ordinal, ScreenCredentialAttempt.Armed.ordinal, 0, 0)
-        val valid = credentials()
+        val validStore = backing()
+        val valid = credentials(store = validStore)
         valid.initialize()
         assertEquals(Readiness.Ready(ScreenCredentialState(CredentialKind.None)), valid.state.value)
-        val reserved = valid.reserveUnlock().assertSuccess()
-        try {
-            reserved.use {
-                assertEquals(CredentialKind.None, it.kind)
-                assertTrue(it.copyCharacters().isEmpty())
-            }
-            valid.confirmUnlock().assertSuccess()
-        } finally {
-            valid.finishUnlock()
-        }
+        val reserved = validStore.reserve().assertSuccess()
+        assertEquals(CredentialKind.None, reserved.kind)
+        assertTrue(reserved.secret.isEmpty())
+        validStore.confirm(reserved).assertSuccess()
         for ((version, kind, attempt, size) in listOf(
             listOf(0, CredentialKind.None.ordinal, 0, 0),
             listOf(1, -1, 0, 0),
@@ -409,7 +392,7 @@ class ScreenCredentialsTest {
             val reopened = credentials()
             reopened.initialize()
             assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
-            val error = reopened.reserveUnlock().assertFailure()
+            val error = reopened.requireUnlocked("test").assertFailure()
             assertEquals("screen_unlock_required", error.code)
         }
     }
@@ -421,7 +404,7 @@ class ScreenCredentialsTest {
             val reopened = credentials()
             reopened.initialize()
             assertEquals(Readiness.Partial(CredentialAttention()), reopened.state.value)
-            assertEquals("screen_unlock_required", reopened.reserveUnlock().assertFailure().code)
+            assertEquals("screen_unlock_required", reopened.requireUnlocked("test").assertFailure().code)
         }
     }
 

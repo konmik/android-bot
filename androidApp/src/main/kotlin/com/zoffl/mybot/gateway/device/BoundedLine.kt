@@ -2,18 +2,32 @@ package com.zoffl.mybot.gateway.device
 
 import com.zoffl.mybot.util.Result
 import java.io.Reader
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
-fun readBoundedLine(reader: Reader, maximumChars: Int, overflowError: DeviceError): Result<String?, DeviceError> {
+suspend fun readBoundedLine(
+    reader: Reader,
+    maximumChars: Int,
+    overflowError: DeviceError,
+    ioDispatcher: CoroutineDispatcher,
+): Result<String?, DeviceError> = withContext(ioDispatcher) {
     val line = StringBuilder()
-    while (true) {
+    var result: Result<String?, DeviceError>? = null
+    while (result == null) {
+        currentCoroutineContext().ensureActive()
         val value = reader.read()
-        if (value == -1) return Result.Success(line.toString().takeIf { it.isNotEmpty() })
-        if (value == '\n'.code) return Result.Success(line.toString())
-        if (value == '\r'.code) continue
-        if (line.length >= maximumChars) {
-            do { val remaining = reader.read() } while (remaining != -1 && remaining != '\n'.code)
-            return Result.Failure(overflowError)
+        when {
+            value == -1 -> result = Result.Success(line.toString().takeIf { it.isNotEmpty() })
+            value == '\n'.code -> result = Result.Success(line.toString())
+            value == '\r'.code -> {}
+            line.length >= maximumChars -> {
+                do { val remaining = reader.read() } while (remaining != -1 && remaining != '\n'.code)
+                result = Result.Failure(overflowError)
+            }
+            else -> line.append(value.toChar())
         }
-        line.append(value.toChar())
     }
+    result
 }

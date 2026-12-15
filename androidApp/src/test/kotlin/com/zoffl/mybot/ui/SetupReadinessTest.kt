@@ -6,11 +6,10 @@ import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchSettings
@@ -24,10 +23,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertSame
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SetupReadinessTest {
@@ -47,7 +44,6 @@ class SetupReadinessTest {
         assertEquals(fixture.device.value, Readiness.Ready(ready.device))
         assertEquals(fixture.credential.value, Readiness.Ready(ready.credential))
         assertEquals(fixture.search.value, Readiness.Ready(ready.search))
-        assertTrue(fixture.readiness.canProceed())
     }
 
     @Test
@@ -83,20 +79,19 @@ class SetupReadinessTest {
         fixture.search.value = Readiness.Partial(SearchSetupState(SearchSettings()))
         runCurrent()
         assertIs<SetupPartial>(fixture.readiness.state.value)
-        assertFalse(fixture.readiness.canProceed())
     }
 
     @Test
-    fun commandsRejectReadinessLossBeforeThePublishedStateCatchesUp() = runTest {
+    fun stateReflectsReadinessLossAndRecovery() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         runCurrent()
         fixture.device.value = Readiness.NotSetUp
         assertIs<SetupReady>(fixture.readiness.state.value)
-        assertFalse(fixture.readiness.canProceed())
         runCurrent()
         assertIs<SetupPartial>(fixture.readiness.state.value)
         fixture.device.value = Readiness.Ready(DeviceControlState())
-        assertTrue(fixture.readiness.canProceed())
+        runCurrent()
+        assertIs<SetupReady>(fixture.readiness.state.value)
     }
 
     @Test
@@ -115,14 +110,5 @@ class SetupReadinessTest {
         runCurrent()
         assertSame(first.last(), second.last())
         assertIs<SetupReady>(first.last())
-    }
-
-    @Test
-    fun credentialDraftNeverPrintsSecret() {
-        val secret = "Private % 42"
-        val draft = ScreenCredentialDraft(CredentialKind.Password, secret.toCharArray())
-        assertFalse(draft.toString().contains(secret))
-        draft.close()
-        assertFalse(draft.toString().contains(secret))
     }
 }

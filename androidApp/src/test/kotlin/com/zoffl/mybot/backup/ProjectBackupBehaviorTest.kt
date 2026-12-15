@@ -8,6 +8,8 @@ import com.jcraft.jsch.Session
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.projects.StoredProject
+import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
@@ -15,16 +17,16 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.backup.ProjectBackupState
-import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
-import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.unmockkConstructor
 import io.mockk.verify
 import io.mockk.verifyOrder
 import java.io.ByteArrayInputStream
@@ -40,6 +42,7 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,15 +55,17 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class ProjectBackupBehaviorTest {
+    @After fun tearDown() { unmockkConstructor(JSch::class) }
+
     @Test
     fun backingUpAColdWorkspaceUsesTheSavedDestinationAndItsStableChatIdentity() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         fixture.settings.save(BackupConnection("backup.example.test", "2222", "backup-user", "secret", "/archives")).assertSuccess()
-        val source = File(fixture.storage.workspace, "notes.txt").apply { writeText("Keep these notes") }
-        val identity = fixture.store.ensureChatSessionId().assertSuccess()
+        val source = File(fixture.storage.workspaceDirectory(), "notes.txt").apply { writeText("Keep these notes") }
+        val identity = fixture.store.ensureOpenChatSessionId().assertSuccess()
         val name = fixture.backup.run().assertSuccess()
         assertEquals(ProjectBackupState.Saved(name), fixture.backup.state.value)
-        verify { fixture.ssh.getSession("backup-user", "backup.example.test", 2222) }
+        verify { anyConstructed<JSch>().getSession("backup-user", "backup.example.test", 2222) }
         verifyOrder {
             fixture.channel.cd("/archives")
             fixture.channel.put(".$name.part")
@@ -85,11 +90,11 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun unreadableConnectionSettingsPreventUploadAndDoNotPreventALaterBackup() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
         assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
         assertEquals(ProjectBackupState.Failed(null), fixture.backup.state.value)
-        verify(exactly = 0) { fixture.ssh.getSession(any(), any(), any()) }
+        verify(exactly = 0) { anyConstructed<JSch>().getSession(any(), any(), any()) }
         assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
         fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
         val name = fixture.backup.run().assertSuccess()
@@ -99,7 +104,7 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun failedPublicationRemovesThePartialUploadAndPreservesTheFirstFailure() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         val connection = BackupConnection("backup.example.test", "22", "user", "secret", "/")
         fixture.settings.save(connection).assertSuccess()
         every { fixture.channel.rename(any(), any()) } throws IOException("rename failed")
@@ -112,7 +117,7 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun cancellationDuringTransferRemovesBothTemporaryFilesBeforePublication() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
         val transfer = async(start = CoroutineStart.LAZY) { fixture.backup.run() }
         every { fixture.channel.put(any<String>()) } answers {
@@ -130,7 +135,7 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun requiredLocalCleanupCanFailAfterPublication() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         val connection = BackupConnection("backup.example.test", "22", "user", "secret", "/")
         fixture.settings.save(connection).assertSuccess()
         val archive = fixture.archive.create().assertSuccess()
@@ -144,19 +149,19 @@ class ProjectBackupBehaviorTest {
             assertEquals(ProjectBackupState.Failed(connection), backup.state.value)
             verify(exactly = 1) { fixture.channel.rename(".${archive.name}.part", archive.name) }
         } finally {
-            assertTrue(archive.delete())
+            assertTrue(File(fixture.app.cacheDir, archive.name).delete())
         }
     }
 
     @Test
     fun reopeningTransportRemembersTheKeyForTheSavedEndpoint() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         fixture.settings.save(BackupConnection("backup.example.test", "22", "user", "secret", "/")).assertSuccess()
         fixture.backup.run().assertSuccess()
         val file = File(fixture.app.noBackupFilesDir, "backup-known-hosts")
         val original = "backup.example.test ssh-ed25519 ${fixture.key.key}\n"
         assertEquals(original, file.readText())
-        val reopened = Fixture(testScheduler)
+        val reopened = Fixture(testScheduler).prepare()
         reopened.backup.run().assertSuccess()
         verify { reopened.session.setConfig("StrictHostKeyChecking", "yes") }
         verify { reopened.session.setConfig("PreferredAuthentications", "password,keyboard-interactive") }
@@ -165,7 +170,7 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun existingOpenSshTrustRejectsAChangedServerKeyBeforeUploading() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         fixture.settings.save(BackupConnection("backup.example.test", "2222", "user", "secret", "/")).assertSuccess()
         val known = File(fixture.app.noBackupFilesDir, "backup-known-hosts")
         val original = "[backup.example.test]:2222 ssh-ed25519 ${fixture.key.key}\n"
@@ -179,23 +184,23 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun invalidMetadataLeavesNoArchiveInCache() = runTest {
-        val fixture = Fixture(testScheduler)
+        val fixture = Fixture(testScheduler).prepare()
         val invalidFolders = listOf("", ".", "..", "nested/notes", "nested\\notes", "C:notes", "\u0001notes")
         for (folder in invalidFolders) {
-            fixture.store.save(ProjectsState(listOf(Project("Notes", folder)))).assertSuccess()
+            fixture.store.save(StoredProjectsSnapshot(listOf(StoredProject("Notes", folder)))).assertSuccess()
             fixture.archive.create().assertFailure()
             assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
         }
-        fixture.store.save(ProjectsState(selectedFolder = "../notes")).assertSuccess()
+        fixture.store.save(StoredProjectsSnapshot(selectedFolder = "../notes")).assertSuccess()
         fixture.archive.create().assertFailure()
-        fixture.store.save(ProjectsState(listOf(Project("Notes", "notes", "../session")))).assertSuccess()
+        fixture.store.save(StoredProjectsSnapshot(listOf(StoredProject("Notes", "notes", "../session")))).assertSuccess()
         fixture.archive.create().assertFailure()
         assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
 
-        fixture.store.save(ProjectsState(listOf(Project("Notes", "n")), selectedFolder = "n")).assertSuccess()
+        fixture.store.save(StoredProjectsSnapshot(listOf(StoredProject("Notes", "n")), selectedFolder = "n")).assertSuccess()
         val output = fixture.archive.create().assertSuccess()
         try {
-            ZipInputStream(output.inputStream()).use { assertEquals("projects.json", it.nextEntry.name) }
+            ZipInputStream(File(fixture.app.cacheDir, output.name).inputStream()).use { assertEquals("projects.json", it.nextEntry.name) }
         } finally {
             fixture.archive.remove(output).assertSuccess()
         }
@@ -203,8 +208,8 @@ class ProjectBackupBehaviorTest {
 
     @Test
     fun anInvalidSourceLeavesNoArchiveInCache() = runTest {
-        val fixture = Fixture(testScheduler)
-        val source = fixture.storage.workspace
+        val fixture = Fixture(testScheduler).prepare()
+        val source = fixture.storage.workspaceDirectory()
         assertTrue(source.delete())
         source.writeText("Blocked workspace")
         fixture.archive.create().assertFailure()
@@ -213,19 +218,19 @@ class ProjectBackupBehaviorTest {
         assertTrue(source.delete())
         val output = fixture.archive.create().assertSuccess()
         fixture.archive.remove(output).assertSuccess()
-        assertFalse(output.exists())
+        assertFalse(File(fixture.app.cacheDir, output.name).exists())
     }
 
     @Test
     fun sessionCredentialCopiesAreExcludedWhileConversationAndWorkspaceFilesAreKept() = runTest {
-        val fixture = Fixture(testScheduler)
-        val session = File(fixture.storage.sessions, "session").apply { mkdir() }
+        val fixture = Fixture(testScheduler).prepare()
+        val session = File(fixture.storage.sessionsDirectory(), "session").apply { mkdir() }
         listOf("auth.json", "auth.json.tmp", "search.json~").forEach { File(session, it).writeText("credential") }
         File(session, "conversation.jsonl").writeText("session history")
-        File(fixture.storage.workspace, "auth.json").writeText("ordinary workspace file")
+        File(fixture.storage.workspaceDirectory(), "auth.json").writeText("ordinary workspace file")
         val output = fixture.archive.create().assertSuccess()
         try {
-            val files = ZipInputStream(output.inputStream()).use { archive ->
+            val files = ZipInputStream(File(fixture.app.cacheDir, output.name).inputStream()).use { archive ->
                 generateSequence { archive.nextEntry }.filterNot { it.isDirectory }.map { it.name }.toSet()
             }
             assertEquals(setOf("projects.json", "sessions/session/conversation.jsonl", "workspace/auth.json"), files)
@@ -236,9 +241,9 @@ class ProjectBackupBehaviorTest {
 
     private class Fixture(scheduler: TestCoroutineScheduler) {
         val app: Application = RuntimeEnvironment.getApplication()
-        val storage = AgentStorage(app)
         private val dispatcher = StandardTestDispatcher(scheduler)
-        val store = ProjectStore(app, storage)
+        val storage = AgentStorage(app, dispatcher)
+        val store = ProjectStore(app, storage, dispatcher)
         val archive = BackupArchive(app, storage, store, dispatcher)
         val settingsStore = BackupSettingsStore(app, dispatcher)
         val settings = BackupSettings(settingsStore)
@@ -253,17 +258,21 @@ class ProjectBackupBehaviorTest {
             every { hostKey } returns key
             every { openChannel("sftp") } returns channel
         }
-        private val trust = JSch()
-        val ssh = mockk<JSch> {
-            every { setKnownHosts(any<InputStream>()) } answers { trust.setKnownHosts(firstArg<InputStream>()) }
-            every { hostKeyRepository } answers { trust.hostKeyRepository }
-            every { getSession(any(), any(), any()) } returns session
-        }
-        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, ssh, dispatcher))
+        fun backupUsing(archives: BackupArchive) = ProjectBackup(settings, lock, sessions, archives, BackupSftp(app, dispatcher))
         val backup = backupUsing(archive)
 
         init {
-            storage.prepare { Result.Success(Unit) }.assertSuccess()
+            unmockkConstructor(JSch::class)
+            mockkConstructor(JSch::class)
+            every { anyConstructed<JSch>().setKnownHosts(any<InputStream>()) } answers { callOriginal() }
+            every { anyConstructed<JSch>().hostKeyRepository } answers { callOriginal() }
+            every { anyConstructed<JSch>().instanceLogger } answers { callOriginal() }
+            every { anyConstructed<JSch>().getSession(any(), any(), any()) } returns session
+        }
+
+        suspend fun prepare(): Fixture {
+            storage.prepare().assertSuccess()
+            return this
         }
     }
 }

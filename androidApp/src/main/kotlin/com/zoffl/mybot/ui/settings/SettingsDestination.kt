@@ -39,20 +39,6 @@ sealed interface SettingsDestination : SettingsRoute {
     data class AppInformation(val id: String = "app-information") : SettingsDestination
 }
 
-val SettingsDestination.title: String
-    get() = when (this) {
-        is SettingsDestination.Home -> "Settings"
-        is SettingsDestination.Providers -> "Providers and models"
-        is SettingsDestination.DefaultModel -> "Default model"
-        is SettingsDestination.Search -> "Web search"
-        is SettingsDestination.SearchCatalogue -> "Add search engine"
-        is SettingsDestination.SearchEditor -> if (adding) "Add search engine" else "Edit search engine"
-        is SettingsDestination.DeviceControl -> "Device control"
-        is SettingsDestination.ScreenCredential -> "Screen unlock"
-        is SettingsDestination.BackupConnection -> "Connection"
-        is SettingsDestination.AppInformation -> "App information"
-    }
-
 @Serializable
 sealed interface ProviderRoute : SettingsRoute {
     @Serializable

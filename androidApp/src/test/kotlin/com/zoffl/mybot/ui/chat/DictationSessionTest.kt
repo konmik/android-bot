@@ -1,30 +1,34 @@
 package com.zoffl.mybot.ui.chat
 
 import android.app.Application
-import android.os.Bundle
-import android.speech.SpeechRecognizer
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.fixtures.mockPermissions
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
-import com.zoffl.mybot.gateway.speech.extractSpeechTranscript
-import com.zoffl.mybot.gateway.speech.speechErrorMessage
 import com.zoffl.mybot.stateful.speech.Dictation
-import com.zoffl.mybot.stateful.speech.DictationPhase
+import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -42,6 +46,8 @@ class DictationSessionTest {
     private val dispatcher = UnconfinedTestDispatcher()
     private val observers = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private val gateway = SpeechGatewayScenario()
+    private val permissionState = MutableStateFlow(AppPermissionState(emptyList()))
+    private val permissions = mockPermissions(permissionState)
     private lateinit var session: Dictation
     private val transcripts = mutableListOf<String>()
     private val recognitionProgressChanges = mutableListOf<Boolean>()
@@ -50,15 +56,17 @@ class DictationSessionTest {
     @Before
     fun observeSession() {
         Dispatchers.setMain(dispatcher)
-        session = Dictation(gateway.mock).apply { setResumed(true) }
+        session = Dictation(gateway.mock, permissions, MainDispatcher())
         observers.launch {
             var previous = session.state.value
             session.state.collect { current ->
-                val wasRecognizing = previous.phase != DictationPhase.Idle
-                val recognizing = current.phase != DictationPhase.Idle
+                val wasRecognizing = previous !is DictationState.Idle
+                val recognizing = current !is DictationState.Idle
                 if (wasRecognizing != recognizing) recognitionProgressChanges += recognizing
-                if (previous.error != current.error && current.error != null) errors += current.error
-                if (previous.transcript != current.transcript && current.transcript != null) transcripts += current.transcript.text
+                if (previous.error != current.error && current.error != null) errors += current.error!!
+                val prevTranscript = (previous as? DictationState.Idle)?.transcript
+                val currTranscript = (current as? DictationState.Idle)?.transcript
+                if (prevTranscript != currTranscript && currTranscript != null) transcripts += currTranscript.text
                 previous = current
             }
         }
@@ -66,108 +74,102 @@ class DictationSessionTest {
 
     @After
     fun clearObserversAndDispatcher() {
-        session.cancel()
+        runBlocking { session.cancel() }
         observers.cancel()
         Dispatchers.resetMain()
     }
 
     @Test
-    fun speechProgressReturnsToIdleAfterResults() {
+    fun speechProgressReturnsToIdleAfterResults() = runTest {
         session.toggle()
-        assertEquals(DictationPhase.Listening, session.state.value.phase)
+        assertIs<DictationState.Listening>(session.state.value)
         gateway.endOfSpeech()
-        assertEquals(DictationPhase.Finishing, session.state.value.phase)
+        assertIs<DictationState.Finishing>(session.state.value)
         gateway.transcript("Spoken words")
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         assertEquals(listOf("Spoken words"), transcripts)
     }
 
     @Test
-    fun transcriptBeforeACollectorIsRetained() {
+    fun transcriptBeforeACollectorIsRetained() = runTest {
         val localGateway = SpeechGatewayScenario()
-        val pending = Dictation(localGateway.mock).apply { setResumed(true) }
+        val pending = Dictation(localGateway.mock, permissions, MainDispatcher())
         pending.toggle()
         localGateway.transcript("Retained words")
-        assertEquals("Retained words", pending.state.value.transcript?.text)
+        assertEquals("Retained words", assertIs<DictationState.Idle>(pending.state.value).transcript?.text)
     }
 
     @Test
-    fun cancellingBufferedDictationKeepsItOutOfTheNextRecording() {
+    fun cancellingBufferedDictationKeepsItOutOfTheNextRecording() = runTest {
         val localGateway = SpeechGatewayScenario()
-        val pending = Dictation(localGateway.mock).apply { setResumed(true) }
+        val pending = Dictation(localGateway.mock, permissions, MainDispatcher())
         pending.toggle()
         localGateway.transcript("Cancelled words")
         pending.cancel()
-        assertNull(pending.state.value.transcript)
+        assertNull(assertIs<DictationState.Idle>(pending.state.value).transcript)
         pending.toggle()
-        assertNull(pending.state.value.transcript)
+        assertIs<DictationState.Listening>(pending.state.value)
         localGateway.transcript("Current words")
-        assertEquals("Current words", pending.state.value.transcript?.text)
+        assertEquals("Current words", assertIs<DictationState.Idle>(pending.state.value).transcript?.text)
     }
 
     @Test
-    fun finalTranscriptArrivesOnceAndLateEventsAreIgnored() {
+    fun finalTranscriptArrivesOnceAndLateEventsAreIgnored() = runTest {
         session.toggle()
-        val requestId = gateway.lastRequestId
-        gateway.emit(SpeechEvent.Transcript(requestId, "Final words."))
-        gateway.emit(SpeechEvent.Transcript(requestId, "Duplicate"))
-        gateway.emit(SpeechEvent.Error(requestId, "No speech was recognized. Try again."))
+        gateway.emit(SpeechEvent.Transcript("Final words."))
+        gateway.emit(SpeechEvent.Transcript("Duplicate"))
+        gateway.emit(SpeechEvent.Error("No speech was recognized. Try again."))
         assertEquals(listOf("Final words."), transcripts)
         assertEquals(listOf(true, false), recognitionProgressChanges)
         assertTrue(errors.isEmpty())
     }
 
     @Test
-    fun stopWaitsForFinalTranscriptAndIgnoresRepeatedTaps() {
+    fun stopWaitsForFinalTranscriptAndIgnoresRepeatedTaps() = runTest {
         session.toggle()
         session.toggle()
         session.toggle()
         assertEquals(1, gateway.stops)
-        assertEquals(DictationPhase.Finishing, session.state.value.phase)
+        assertIs<DictationState.Finishing>(session.state.value)
         assertTrue(transcripts.isEmpty())
         assertEquals(listOf(true), recognitionProgressChanges)
         gateway.transcript("Stopped words")
         assertEquals(listOf("Stopped words"), transcripts)
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
     }
 
     @Test
-    fun backgroundingDiscardsLateResultsAndAllowsANewRecording() {
+    fun cancellingDiscardsLateResultsAndAllowsANewRecording() = runTest {
         session.toggle()
-        val firstRequest = gateway.lastRequestId
-        session.setResumed(false)
-        gateway.emit(SpeechEvent.Transcript(firstRequest, "Discard me"))
+        session.cancel()
+        gateway.emit(SpeechEvent.Transcript("Discard me"))
         assertEquals(1, gateway.cancels)
         assertTrue(transcripts.isEmpty())
-        session.setResumed(true)
         session.toggle()
-        gateway.emit(SpeechEvent.EndOfSpeech(firstRequest))
-        assertEquals(DictationPhase.Listening, session.state.value.phase)
-        gateway.emit(SpeechEvent.Transcript(firstRequest, "Still stale"))
+        assertIs<DictationState.Listening>(session.state.value)
         gateway.transcript("Current words")
         assertEquals(listOf("Current words"), transcripts)
     }
 
     @Test
-    fun cancellationInvalidatesRecordingCallbacks() {
+    fun cancellationInvalidatesRecordingCallbacks() = runTest {
         session.toggle()
-        val requestId = gateway.lastRequestId
-        session.setEnabled(false)
-        gateway.emit(SpeechEvent.Transcript(requestId, "Wrong chat"))
-        gateway.emit(SpeechEvent.Error(requestId, "Could not record from the microphone."))
+        session.cancel()
+        gateway.emit(SpeechEvent.Transcript("Wrong chat"))
+        gateway.emit(SpeechEvent.Error("Could not record from the microphone."))
         assertTrue(transcripts.isEmpty())
         assertTrue(errors.isEmpty())
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
     }
 
     @Test
-    fun denialAndMissingOfflineSupportDoNotStartGateway() {
-        gateway.permissionGranted = false
+    fun denialAndMissingOfflineSupportDoNotStartGateway() = runTest {
+        permissionState.value = AppPermissionState(listOf(AppPermission.Microphone))
         session.toggle()
         assertEquals(1, errors.size)
         assertEquals(0, gateway.starts)
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
-        gateway.permissionGranted = true
+        assertIs<DictationState.Idle>(session.state.value)
+        permissionState.value = AppPermissionState(emptyList())
         gateway.availableResult = Result.Success(false)
         session.toggle()
         assertEquals(2, errors.size)
@@ -176,30 +178,29 @@ class DictationSessionTest {
     }
 
     @Test
-    fun availabilityFailureLeavesPermissionAndMicrophoneUntouchedAndAllowsRetry() {
-        gateway.permissionGranted = false
+    fun availabilityFailureLeavesPermissionAndMicrophoneUntouchedAndAllowsRetry() = runTest {
+        permissionState.value = AppPermissionState(listOf(AppPermission.Microphone))
         gateway.availableResult = Result.Failure("Could not check offline dictation availability.")
         session.toggle()
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         assertEquals(0, gateway.starts)
         assertTrue(recognitionProgressChanges.isEmpty())
         assertTrue(errors.single().contains("availability"))
         gateway.availableResult = Result.Success(true)
-        gateway.permissionGranted = true
+        permissionState.value = AppPermissionState(emptyList())
         session.toggle()
         gateway.transcript("Recovered")
         assertEquals(listOf("Recovered"), transcripts)
     }
 
     @Test
-    fun startFailuresLeaveDictationIdleAndIgnoreLateEvents() {
+    fun startFailuresLeaveDictationIdleAndIgnoreLateEvents() = runTest {
         gateway.startResult = Result.Failure("Speech service refused recording")
         session.toggle()
-        val failedRequest = gateway.lastRequestId
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         val reportedErrors = errors.toList()
-        gateway.emit(SpeechEvent.Transcript(failedRequest, "Discarded"))
-        gateway.emit(SpeechEvent.Error(failedRequest, "Late error"))
+        gateway.emit(SpeechEvent.Transcript("Discarded"))
+        gateway.emit(SpeechEvent.Error("Late error"))
         assertTrue(transcripts.isEmpty())
         assertEquals(reportedErrors, errors)
         assertEquals(listOf(true, false), recognitionProgressChanges)
@@ -210,14 +211,13 @@ class DictationSessionTest {
     }
 
     @Test
-    fun stopFailuresReleaseDictationAndAllowAnotherRecording() {
+    fun stopFailuresReleaseDictationAndAllowAnotherRecording() = runTest {
         session.toggle()
-        val failedRequest = gateway.lastRequestId
         gateway.stopResult = Result.Failure("Speech service could not stop")
         session.toggle()
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         val reportedErrors = errors.toList()
-        gateway.emit(SpeechEvent.Transcript(failedRequest, "Too late"))
+        gateway.emit(SpeechEvent.Transcript("Too late"))
         assertTrue(transcripts.isEmpty())
         assertEquals(reportedErrors, errors)
         gateway.stopResult = Result.Success(Unit)
@@ -227,16 +227,15 @@ class DictationSessionTest {
     }
 
     @Test
-    fun cleanupFailuresAreReportedWithoutKeepingRecordingActive() {
+    fun cleanupFailuresAreReportedWithoutKeepingRecordingActive() = runTest {
         session.toggle()
-        val requestId = gateway.lastRequestId
         gateway.cancelResult = Result.Failure("Could not cancel microphone input")
         session.cancel()
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         assertEquals(listOf(true, false), recognitionProgressChanges)
         assertEquals(1, gateway.cancels)
         assertEquals(listOf("Could not cancel microphone input"), errors)
-        gateway.emit(SpeechEvent.Transcript(requestId, "Cancelled recording"))
+        gateway.emit(SpeechEvent.Transcript("Cancelled recording"))
         assertTrue(transcripts.isEmpty())
         gateway.cancelResult = Result.Success(Unit)
         session.toggle()
@@ -245,110 +244,51 @@ class DictationSessionTest {
     }
 
     @Test
-    fun aCleanupFailureDoesNotDiscardTheFinalTranscript() {
+    fun aCleanupFailureDoesNotDiscardTheFinalTranscript() = runTest {
         session.toggle()
-        gateway.emit(SpeechEvent.Transcript(gateway.lastRequestId, "Keep these words", error = "Recognizer cleanup failed"))
+        gateway.emit(SpeechEvent.Transcript("Keep these words", error = "Recognizer cleanup failed"))
         assertEquals(listOf("Keep these words"), transcripts)
         assertEquals(listOf("Recognizer cleanup failed"), errors)
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        assertIs<DictationState.Idle>(session.state.value)
         assertEquals(listOf(true, false), recognitionProgressChanges)
     }
 
     @Test
-    fun speechErrorMappingReportsWhatTheUserCanFix() {
-        val cases = listOf(
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to "microphone access",
-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED to "does not support",
-            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE to "offline speech language",
-            SpeechRecognizer.ERROR_NO_MATCH to "No speech",
-            SpeechRecognizer.ERROR_SPEECH_TIMEOUT to "No speech",
-            SpeechRecognizer.ERROR_AUDIO to "microphone",
-            SpeechRecognizer.ERROR_RECOGNIZER_BUSY to "failed",
-        )
-        for ((code, expected) in cases) {
-            assertTrue(speechErrorMessage(code).contains(expected))
-        }
-    }
-
-    @Test
-    fun emptyRecognitionResultsExtractAsNullAndNonEmptyResultsTrim() {
-        val empty = listOf(null, Bundle(), Bundle().apply {
-            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf())
-        }, Bundle().apply {
-            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("   "))
-        })
-        for (bundle in empty) {
-            assertNull(extractSpeechTranscript(bundle))
-        }
-        val filled = Bundle().apply {
-            putStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION, arrayListOf("  Final words.  "))
-        }
-        assertEquals("Final words.", extractSpeechTranscript(filled))
-    }
-
-    @Test
-    fun cancellingAfterSpeechEndsDiscardsThePendingFinalResult() {
+    fun cancellingAfterSpeechEndsDiscardsThePendingFinalResult() = runTest {
         session.toggle()
-        val requestId = gateway.lastRequestId
         gateway.endOfSpeech()
         session.cancel()
-        gateway.emit(SpeechEvent.EndOfSpeech(requestId))
-        gateway.emit(SpeechEvent.Transcript(requestId, "Discarded finishing recording"))
-        assertEquals(DictationPhase.Idle, session.state.value.phase)
+        gateway.emit(SpeechEvent.EndOfSpeech)
+        gateway.emit(SpeechEvent.Transcript("Discarded finishing recording"))
+        assertIs<DictationState.Idle>(session.state.value)
         assertEquals(1, gateway.cancels)
         assertEquals(listOf(true, false), recognitionProgressChanges)
         assertTrue(transcripts.isEmpty())
         assertTrue(errors.isEmpty())
     }
 
-    @Test
-    fun disabledOrPausedDictationDoesNotStartRecording() {
-        session.setEnabled(false)
-        gateway.permissionGranted = false
-        session.toggle()
-        gateway.permissionGranted = true
-        session.toggle()
-        session.setEnabled(true)
-        session.setResumed(false)
-        gateway.permissionGranted = false
-        session.toggle()
-        gateway.permissionGranted = true
-        session.toggle()
-        assertEquals(0, gateway.starts)
-        assertTrue(recognitionProgressChanges.isEmpty())
-        assertTrue(errors.isEmpty())
-        session.setResumed(true)
-        session.toggle()
-        gateway.transcript("Visible recording")
-        assertEquals(listOf("Visible recording"), transcripts)
-    }
-
     private class SpeechGatewayScenario {
         private val stream = MutableSharedFlow<SpeechEvent>(extraBufferCapacity = 64)
-        var lastRequestId = ""
         var starts = 0
         var stops = 0
         var cancels = 0
         var availableResult: Result<Boolean, String> = Result.Success(true)
-        var permissionGranted = true
         var startResult: Result<Unit, String> = Result.Success(Unit)
         var stopResult: Result<Unit, String> = Result.Success(Unit)
         var cancelResult: Result<Unit, String> = Result.Success(Unit)
 
         val mock = mockk<SpeechGateway> {
             every { events } returns stream
-            every { isAvailable() } answers { availableResult }
-            every { hasMicrophonePermission() } answers { permissionGranted }
-            every { start(any()) } answers {
-                lastRequestId = firstArg()
+            coEvery { isAvailable() } coAnswers { availableResult }
+            coEvery { start() } coAnswers {
                 starts++
                 startResult
             }
-            every { stop(any()) } answers {
+            coEvery { stop() } coAnswers {
                 stops++
                 stopResult
             }
-            every { cancel() } answers {
+            coEvery { cancel() } coAnswers {
                 cancels++
                 cancelResult
             }
@@ -358,7 +298,7 @@ class DictationSessionTest {
             check(stream.tryEmit(event))
         }
 
-        fun endOfSpeech() = emit(SpeechEvent.EndOfSpeech(lastRequestId))
-        fun transcript(text: String) = emit(SpeechEvent.Transcript(lastRequestId, text))
+        fun endOfSpeech() = emit(SpeechEvent.EndOfSpeech)
+        fun transcript(text: String) = emit(SpeechEvent.Transcript(text))
     }
 }

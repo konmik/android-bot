@@ -1,86 +1,49 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.util.primitive
 import android.content.Context
 import android.os.SystemClock
 import android.util.Base64
-import java.io.File
-import java.util.UUID
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
-import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.serialization.json.*
-import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.flatMap
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
+import java.io.File
+import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+
+data class InputLeaseGrant(val token: String, val expiresAt: Long)
+
+data class ScreenshotResult(
+    val screenshotId: String, val displayId: Int, val rotation: Int, val path: String,
+    val width: Int, val height: Int, val screenWidth: Int, val screenHeight: Int,
+    val scaleX: Double, val scaleY: Double,
+)
 
 class DeviceAdbBackend(
     private val context: Context,
     private val frames: ScreenshotFrames,
     private val hiddenApps: HiddenApps,
-    private val inputLeases: AdbInputLeases,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    fun forget(owner: String) { inputLeases.revoke(owner); frames.forget(owner) }
+    fun forget(owner: String) { frames.forget(owner) }
 
-    suspend fun execute(owner: String, policy: DisplayPolicy, display: ActionDisplay, action: DeviceAction, args: JsonObject): Result<JsonElement, DeviceError> {
+    suspend fun launchIntent(owner: String, policy: DisplayPolicy, display: ActionDisplay, spec: IntentLaunchSpec): Result<LaunchResult, DeviceError> {
         currentCoroutineContext().ensureActive()
-        return when (action) {
-            DeviceAction.Intent -> {
-                frames.forget(owner)
-                if (display == ActionDisplay.Hidden) hiddenApps.launch(owner, policy, args)
-                else hiddenApps.launchVisible(owner, policy, args)
-            }
-            DeviceAction.Screenshot -> screenshot(owner, policy)
-            DeviceAction.Tap, DeviceAction.LongPress, DeviceAction.Swipe -> {
-                val geometry = hiddenApps.command(owner, policy, "display").getOrElse { return Result.Failure(it) }
-                val displayId = geometry.number("displayId").getOrElse { return Result.Failure(it) }
-                val rotation = geometry.number("rotation").getOrElse { return Result.Failure(it) }
-                val width = geometry.number("screenWidth").getOrElse { return Result.Failure(it) }
-                val height = geometry.number("screenHeight").getOrElse { return Result.Failure(it) }
-                fun point(x: String, y: String): Result<Pair<Float, Float>, DeviceError> {
-                    val first = args.getValue(x).jsonPrimitive.float
-                    val second = args.getValue(y).jsonPrimitive.float
-                    return frames.point(owner, args.primitive("screenshotId")?.contentOrNull,
-                        displayId, rotation, width, height, first, second)
-                }
-                val first = point(if (action == DeviceAction.Swipe) "x1" else "x", if (action == DeviceAction.Swipe) "y1" else "y").getOrElse { return Result.Failure(it) }
-                val last = if (action == DeviceAction.Swipe) point("x2", "y2").getOrElse { return Result.Failure(it) } else first
-                val default = when (action) { DeviceAction.Tap -> 80; DeviceAction.LongPress -> 650; else -> 400 }
-                val duration = args["durationMs"]?.jsonPrimitive?.int ?: default
-                hiddenApps.command(owner, policy, action.command, buildJsonObject {
-                    put("x", first.first); put("y", first.second); put("x2", last.first); put("y2", last.second)
-                    put("durationMs", duration); put("screenWidth", width); put("screenHeight", height); put("rotation", rotation)
-                })
-            }
-            DeviceAction.Type, DeviceAction.EditorAction -> input(owner, policy, action.command, args)
-            DeviceAction.Press -> hiddenApps.command(owner, policy, action.command, args)
-            DeviceAction.Wait -> waitFor(owner, policy, args)
-        }
+        frames.forget(owner)
+        return if (display == ActionDisplay.Hidden) hiddenApps.launch(owner, policy, spec)
+        else hiddenApps.launchVisible(owner, policy, spec)
     }
 
-    private suspend fun input(owner: String, policy: DisplayPolicy, command: String, args: JsonObject): Result<JsonObject, DeviceError> {
-        val lease = inputLeases.begin(owner)
-        try {
-            return hiddenApps.command(owner, policy, command, buildJsonObject {
-                args.forEach { (key, value) -> put(key, value) }
-                put("inputOwner", owner); put("inputLease", lease.token); put("inputDeadline", lease.expiresAt)
-            })
-        } finally { inputLeases.revoke(owner, lease.token) }
-    }
-
-    private suspend fun screenshot(owner: String, policy: DisplayPolicy): Result<JsonObject, DeviceError> {
-        val capture = hiddenApps.command(owner, policy, "capture").getOrElse { return Result.Failure(it) }
-        val displayId = capture.number("displayId").getOrElse { return Result.Failure(it) }
-        val rotation = capture.number("rotation").getOrElse { return Result.Failure(it) }
-        val width = capture.number("screenWidth").getOrElse { return Result.Failure(it) }
-        val height = capture.number("screenHeight").getOrElse { return Result.Failure(it) }
-        val imageWidth = capture.number("width").getOrElse { return Result.Failure(it) }
-        val imageHeight = capture.number("height").getOrElse { return Result.Failure(it) }
-        val frame = ScreenshotGeometry(UUID.randomUUID().toString(), displayId, rotation, width, height, imageWidth, imageHeight)
+    suspend fun screenshot(owner: String, policy: DisplayPolicy): Result<ScreenshotResult, DeviceError> = withContext(ioDispatcher) {
+        val capture = hiddenApps.capture(owner, policy).getOrElse { return@withContext Result.Failure(it) }
+        val geom = capture.geometry
+        val frame = ScreenshotGeometry(UUID.randomUUID().toString(), geom.displayId, geom.rotation, geom.screenWidth, geom.screenHeight, capture.width, capture.height)
         val directory = File(context.filesDir, "device-control/screenshots")
         var allocatedFile: File? = null
         var saved = false
@@ -90,46 +53,69 @@ class DeviceAdbBackend(
                 directory.listFiles()?.sortedByDescending { it.lastModified() }?.drop(7)?.forEach { it.delete() }
                 File.createTempFile("capture-", ".png", directory).also { file ->
                     allocatedFile = file
-                    file.writeBytes(Base64.decode(capture.getValue("png").jsonPrimitive.content, Base64.DEFAULT))
+                    file.writeBytes(Base64.decode(capture.pngBase64, Base64.DEFAULT))
                 }
-            }.getOrElse { return Result.Failure(it) }
+            }.getOrElse { return@withContext Result.Failure(it) }
             currentCoroutineContext().ensureActive()
-            hiddenApps.checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
+            hiddenApps.checkAvailable(owner, policy).handleFailure { return@withContext Result.Failure(it) }
             frames.save(owner, frame)
             saved = true
-            return Result.Success(buildJsonObject {
-                put("screenshotId", frame.id); put("displayId", displayId); put("rotation", frame.rotation)
-                put("path", "/device-control/screenshots/${file.name}")
-                put("width", frame.imageWidth); put("height", frame.imageHeight)
-                put("screenWidth", frame.screenWidth); put("screenHeight", frame.screenHeight)
-                put("scaleX", frame.screenWidth.toDouble() / frame.imageWidth); put("scaleY", frame.screenHeight.toDouble() / frame.imageHeight)
-            })
-        } finally { if (!saved) allocatedFile?.delete() }
+            Result.Success(ScreenshotResult(
+                frame.id, geom.displayId, frame.rotation, "/device-control/screenshots/${file.name}",
+                frame.imageWidth, frame.imageHeight, frame.screenWidth, frame.screenHeight,
+                frame.screenWidth.toDouble() / frame.imageWidth, frame.screenHeight.toDouble() / frame.imageHeight,
+            ))
+        } finally {
+            if (!saved) allocatedFile?.let { captureResult({}) { it.delete() }.handleFailure { } }
+        }
     }
 
-    private suspend fun waitFor(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> {
-        val quiet = args["quietMs"]?.jsonPrimitive?.int ?: 500
+    suspend fun tap(owner: String, policy: DisplayPolicy, x: Float, y: Float, screenshotId: String?, durationMs: Int?): Result<Unit, DeviceError> =
+        gesture(owner, policy, "tap", x, y, x, y, screenshotId, durationMs ?: 80)
+
+    suspend fun longPress(owner: String, policy: DisplayPolicy, x: Float, y: Float, screenshotId: String?, durationMs: Int?): Result<Unit, DeviceError> =
+        gesture(owner, policy, "long-press", x, y, x, y, screenshotId, durationMs ?: 650)
+
+    suspend fun swipe(
+        owner: String, policy: DisplayPolicy, x1: Float, y1: Float, x2: Float, y2: Float, screenshotId: String?, durationMs: Int?,
+    ): Result<Unit, DeviceError> = gesture(owner, policy, "swipe", x1, y1, x2, y2, screenshotId, durationMs ?: 400)
+
+    suspend fun type(owner: String, policy: DisplayPolicy, lease: InputLeaseGrant, value: String): Result<Unit, DeviceError> =
+        hiddenApps.typeText(owner, policy, lease.token, lease.expiresAt, value)
+
+    suspend fun editorAction(owner: String, policy: DisplayPolicy, lease: InputLeaseGrant): Result<Unit, DeviceError> =
+        hiddenApps.editorAction(owner, policy, lease.token, lease.expiresAt)
+
+    suspend fun press(owner: String, policy: DisplayPolicy, action: String): Result<Unit, DeviceError> =
+        hiddenApps.press(owner, policy, action)
+
+    suspend fun waitForIdle(owner: String, policy: DisplayPolicy, quietMs: Int): Result<Unit, DeviceError> {
         var stableAt = SystemClock.uptimeMillis()
         var previous: IntArray? = null
-        do {
-            val capture = hiddenApps.command(owner, policy, "capture").getOrElse { return Result.Failure(it) }
-            val current = captureResult({ error -> DeviceError("screenshot_failed", error.message ?: "Unreadable screenshot") }) {
-                capture.getValue("png").jsonPrimitive.content
-            }.flatMap(::sampleScreenshot).getOrElse { return Result.Failure(it) }
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val capture = hiddenApps.capture(owner, policy).getOrElse { return Result.Failure(it) }
+            val current = sampleScreenshot(capture.pngBase64, ioDispatcher).getOrElse { return Result.Failure(it) }
             val baseline = previous
-            val changed = baseline == null || screenshotSamplesDiffer(current, baseline)
-            if (changed) { previous = current; stableAt = SystemClock.uptimeMillis() }
-            if (SystemClock.uptimeMillis() - stableAt >= quiet) break
+            if (baseline == null || screenshotSamplesDiffer(current, baseline)) {
+                previous = current
+                stableAt = SystemClock.uptimeMillis()
+            }
+            if (SystemClock.uptimeMillis() - stableAt >= quietMs) break
             delay(100.milliseconds)
-        } while (true)
-        hiddenApps.command(owner, policy, "display").handleFailure { return Result.Failure(it) }
-        return Result.Success(buildJsonObject { put("idle", true) })
+        }
+        return hiddenApps.displayGeometry(owner, policy).map {}
     }
 
-    private fun JsonObject.number(name: String): Result<Int, DeviceError> {
-        val number = (this[name] as? JsonPrimitive)?.intOrNull
-            ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
-        return Result.Success(number)
+    private suspend fun gesture(
+        owner: String, policy: DisplayPolicy, operation: String,
+        x1: Float, y1: Float, x2: Float, y2: Float, screenshotId: String?, durationMs: Int,
+    ): Result<Unit, DeviceError> {
+        val geom = hiddenApps.displayGeometry(owner, policy).getOrElse { return Result.Failure(it) }
+        val first = frames.point(owner, screenshotId, geom.displayId, geom.rotation, geom.screenWidth, geom.screenHeight, x1, y1)
+            .getOrElse { return Result.Failure(it) }
+        val last = if (operation == "swipe") frames.point(owner, screenshotId, geom.displayId, geom.rotation, geom.screenWidth, geom.screenHeight, x2, y2)
+            .getOrElse { return Result.Failure(it) } else first
+        return hiddenApps.swipe(owner, policy, operation, first.first, first.second, last.first, last.second, durationMs, geom)
     }
-
 }

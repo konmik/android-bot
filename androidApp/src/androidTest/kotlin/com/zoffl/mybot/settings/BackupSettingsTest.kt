@@ -7,6 +7,8 @@ import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import io.mockk.every
 import io.mockk.mockk
 import java.io.File
@@ -23,11 +25,11 @@ class BackupSettingsTest {
         try {
             val settings = BackupSettings(BackupSettingsStore(app, Dispatchers.IO))
             assertEquals(BackupConnection(), settings.load().assertSuccess())
-            assertEquals(BackupConnection(), settings.state.value.connection)
+            assertEquals(BackupConnection(), backupConnectionOf(settings.state.value))
             assertEquals("22", settings.load().assertSuccess().port)
             val connection = BackupConnection("backup.example.com", "2022", "test-user", " test-password ", "/backups")
             settings.save(connection).assertSuccess()
-            assertEquals(connection, settings.state.value.connection)
+            assertEquals(connection, backupConnectionOf(settings.state.value))
             assertEquals(connection, BackupSettings(BackupSettingsStore(app, Dispatchers.IO)).load().assertSuccess())
             for (invalid in listOf(
                 connection.copy(host = ""),
@@ -39,7 +41,7 @@ class BackupSettingsTest {
                 connection.copy(folder = "relative"),
             )) {
                 settings.save(invalid).assertFailure()
-                assertEquals(connection, settings.state.value.connection)
+                assertEquals(connection, backupConnectionOf(settings.state.value))
                 assertEquals(connection, BackupSettings(BackupSettingsStore(app, Dispatchers.IO)).load().assertSuccess())
             }
         } finally {
@@ -55,7 +57,7 @@ class BackupSettingsTest {
             directory.mkdirs()
             File(directory, "backup-connection.json").writeText("malformed")
             val settings = BackupSettings(BackupSettingsStore(app, Dispatchers.IO))
-            assertEquals(settings.load().assertFailure(), settings.state.value.error)
+            assertEquals(settings.load().assertFailure(), (settings.state.value as BackupSettingsState.Failed).error)
         } finally {
             directory.deleteRecursively()
         }

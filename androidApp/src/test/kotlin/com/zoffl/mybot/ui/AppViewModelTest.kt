@@ -4,20 +4,24 @@ import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureReadiness
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
+import com.zoffl.mybot.fixtures.mockProjects
 import com.zoffl.mybot.fixtures.mockSearch
+import com.zoffl.mybot.gateway.search.SearchConfiguration
+import com.zoffl.mybot.gateway.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
-import com.zoffl.mybot.stateful.search.SearchConfiguration
-import com.zoffl.mybot.stateful.search.SearchEngine
-import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
-import com.zoffl.mybot.util.appJson
+import com.zoffl.mybot.util.Result
+import io.mockk.Runs
+import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -31,9 +35,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModelTest {
@@ -49,45 +51,47 @@ class AppViewModelTest {
         device = Readiness.Ready(DeviceControlState()),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.None))), dispatcher)
 
+    private fun createModel(components: TestComponents, readiness: SetupReadiness = components.readiness, search: StoredWebSearch = mockSearch(components.search)): AppViewModel {
+        every { components.permissions.initialize() } just Runs
+        val projects = mockProjects(components.sessions).apply { coEvery { initialize() } returns Result.Success(Unit) }
+        return AppViewModel(readiness, search, components.permissions, projects)
+    }
+
     @Test fun initialStateReflectsReadinessBeforeCollectionStarts() = runTest(dispatcher) {
         val components = readyComponents()
-        val model = AppViewModel(components.readiness, mockSearch(components.search))
+        val model = createModel(components)
         store.put("app", model)
 
-        assertEquals(AppUiState(canOpenChat = true), model.state.value)
+        assertEquals(AppUiState.Ready, model.state.value)
     }
 
     @Test fun sourceReadinessLossBlocksChatBeforeAggregateStateIsPublished() = runTest(dispatcher) {
         val components = readyComponents()
-        val model = AppViewModel(components.readiness, mockSearch(components.search))
+        val model = createModel(components)
         store.put("app", model)
         runCurrent()
-        assertTrue(model.canOpenChat())
-        assertEquals(AppUiState(canOpenChat = true), model.state.value)
+        assertEquals(AppUiState.Ready, model.state.value)
 
         components.device.value = Readiness.NotSetUp
 
-        assertEquals(AppUiState(canOpenChat = true), model.state.value)
-        assertFalse(model.canOpenChat())
+        assertEquals(AppUiState.Ready, model.state.value)
         runCurrent()
-        assertEquals(AppUiState(), model.state.value)
+        assertEquals(AppUiState.SetupRequired, model.state.value)
     }
 
     @Test fun rootLoadsPersistedSearchWithoutAHomeOrChatViewModel() = runTest(dispatcher) {
-        File(directory.root, "search.json").writeText(appJson.encodeToString(
-            SearchConfiguration(engines = setOf("fixture"), defaultEngine = "fixture")))
+        val searchStore = SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher)
+        searchStore.write(SearchConfiguration(engines = setOf("fixture"), defaultEngine = "fixture"))
         val components = readyComponents()
-        val settings = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, dispatcher),
-            fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))))
+        val settings = StoredWebSearch(searchStore, fixtureSearchCatalogue(listOf(SearchEngine("fixture", "Fixture", false, false))))
         val readiness = fixtureReadiness(components.providers, components.device, components.credentials, settings.state, dispatcher)
-        val model = AppViewModel(readiness, settings)
+        val model = createModel(components, readiness, settings)
         store.put("app", model)
-        assertFalse(model.canOpenChat())
+        assertEquals(AppUiState.SetupRequired, model.state.value)
 
         runCurrent()
 
         assertEquals("fixture", assertIs<SetupReady>(readiness.state.value).search.defaultEngine)
-        assertEquals(AppUiState(canOpenChat = true), model.state.value)
-        assertTrue(model.canOpenChat())
+        assertEquals(AppUiState.Ready, model.state.value)
     }
 }

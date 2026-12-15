@@ -1,17 +1,38 @@
 package com.zoffl.mybot.gateway.schedule
 
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.captureResult
 import android.app.AlarmManager
 import android.app.Application
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.net.toUri
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
 import java.time.Instant
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.withContext
+
+class WakeLockTicket
+
+class ScheduleWakeLock(private val app: Application) {
+    private val locks = ConcurrentHashMap<WakeLockTicket, PowerManager.WakeLock>()
+
+    fun acquire(timeoutMs: Long): WakeLockTicket {
+        val ticket = WakeLockTicket()
+        val wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
+        wake.acquire(timeoutMs)
+        locks[ticket] = wake
+        return ticket
+    }
+
+    fun release(ticket: WakeLockTicket) {
+        val wake = locks.remove(ticket) ?: return
+        captureResult("Could not release wake lock.") { if (wake.isHeld) wake.release() }
+    }
+}
 
 data class ScheduleAccess(
     val exactAlarmsAllowed: Boolean,
@@ -20,33 +41,42 @@ data class ScheduleAccess(
     val settingsData: String,
 )
 
-class AndroidScheduleAlarms(private val app: Application) {
+class AndroidScheduleAlarms(private val app: Application, private val ioDispatcher: CoroutineDispatcher) {
     private val manager = app.getSystemService(AlarmManager::class.java)
 
     fun currentTime(): Instant = Instant.now()
 
-    fun canSchedule() = manager.canScheduleExactAlarms()
+    suspend fun canSchedule(): Result<Boolean, String> = withContext(ioDispatcher) {
+        captureResult("Could not check exact alarm permission.") { manager.canScheduleExactAlarms() }
+    }
 
-    fun access(): ScheduleAccess = ScheduleAccess(
-        exactAlarmsAllowed = canSchedule(),
-        notificationsAllowed = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
-        settingsAction = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-        settingsData = "package:${app.packageName}",
-    )
-
-    fun arm(task: ScheduledTask, now: Instant): Result<Unit, String> {
-        val due = task.nextRunAt ?: return Result.Failure("The scheduled occurrence is missing.")
-        return captureResult({ it.message ?: "Could not schedule the task." }) {
-        val pending = PendingIntent.getBroadcast(app, 0, intent(task), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(Instant.parse(due).toEpochMilli(), now.toEpochMilli() + 100), pending)
+    suspend fun access(): Result<ScheduleAccess, String> = withContext(ioDispatcher) {
+        captureResult("Could not check schedule permissions.") {
+            ScheduleAccess(
+                exactAlarmsAllowed = manager.canScheduleExactAlarms(),
+                notificationsAllowed = app.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+                settingsAction = Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                settingsData = "package:${app.packageName}",
+            )
         }
     }
 
-    fun cancel(task: ScheduledTask): Result<Unit, String> = captureResult({ it.message ?: "Could not cancel the task alarm." }) {
-        val pending = PendingIntent.getBroadcast(app, 0, intent(task), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
-        if (pending != null) { manager.cancel(pending); pending.cancel() }
+    suspend fun arm(id: String, generation: String, nextRunAt: String?, now: Instant): Result<Unit, String> = withContext(ioDispatcher) {
+        val due = nextRunAt ?: return@withContext Result.Failure("The scheduled occurrence is missing.")
+        captureResult({ it.message ?: "Could not schedule the task." }) {
+            val pending = PendingIntent.getBroadcast(app, 0, intent(id, generation, nextRunAt), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(Instant.parse(due).toEpochMilli(), now.toEpochMilli() + 100), pending)
+        }
     }
 
-    private fun intent(task: ScheduledTask) = Intent(app, ScheduleReceiver::class.java).setAction("com.zoffl.mybot.SCHEDULE_DUE")
-        .setData("mybot-schedule:${task.id}".toUri()).putExtra("id", task.id).putExtra("generation", task.generation).putExtra("due", task.nextRunAt)
+    suspend fun cancel(id: String, generation: String, nextRunAt: String?): Result<Unit, String> = withContext(ioDispatcher) {
+        captureResult({ it.message ?: "Could not cancel the task alarm." }) {
+            val pending = PendingIntent.getBroadcast(app, 0, intent(id, generation, nextRunAt), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            if (pending != null) { manager.cancel(pending); pending.cancel() }
+        }
+    }
+
+    private fun intent(id: String, generation: String, nextRunAt: String?) = Intent()
+        .setClassName(app, "com.zoffl.mybot.service.schedule.ScheduleReceiver").setAction("com.zoffl.mybot.SCHEDULE_DUE")
+        .setData("mybot-schedule:$id".toUri()).putExtra("id", id).putExtra("generation", generation).putExtra("due", nextRunAt)
 }

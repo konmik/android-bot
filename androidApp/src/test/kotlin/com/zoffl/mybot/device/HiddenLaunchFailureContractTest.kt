@@ -1,26 +1,27 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.buildJsonObject
-import org.junit.Assert.assertEquals
-import org.junit.Test
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.Result
 import io.mockk.mockk
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
 
 class HiddenLaunchFailureContractTest {
     @Test
     fun disconnectedLaunchRetainsItsFailureUntilTheOwnerClearsTheTarget() = runTest {
         for (policy in DisplayPolicy.entries) {
             val owner = "owner"
-            val transport = AdbTransport(mockk(), StandardTestDispatcher(testScheduler))
-            val apps = HiddenApps(transport)
-            val failure = apps.launch(owner, policy, buildJsonObject {}).assertFailure()
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val transport = AdbTransport(mockk(), mockk(), dispatcher)
+            val apps = HiddenApps(transport, dispatcher)
+            val failure = apps.launch(owner, policy, IntentLaunchSpec()).assertFailure()
             assertEquals("adb_disconnected", failure.code)
             assertEquals(failure, apps.checkAvailable(owner, policy).assertFailure())
             apps.clear(owner)
@@ -30,14 +31,16 @@ class HiddenLaunchFailureContractTest {
             }
         }
     }
+
     @Test
     fun failedVisibleLaunchAndDisconnectKeepTheTargetFailureUntilRelease() = runTest {
         for (policy in DisplayPolicy.entries) {
             val owner = "owner"
-            val transport = AdbTransport(mockk(), StandardTestDispatcher(testScheduler))
-            val apps = HiddenApps(transport)
-            val failure = apps.launch(owner, policy, buildJsonObject {}).assertFailure()
-            assertEquals("adb_disconnected", apps.launchVisible(owner, policy, buildJsonObject {}).assertFailure().code)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val transport = AdbTransport(mockk(), mockk(), dispatcher)
+            val apps = HiddenApps(transport, dispatcher)
+            val failure = apps.launch(owner, policy, IntentLaunchSpec()).assertFailure()
+            assertEquals("adb_disconnected", apps.launchVisible(owner, policy, IntentLaunchSpec()).assertFailure().code)
             assertEquals(failure, apps.checkAvailable(owner, policy).assertFailure())
             transport.disconnect()
             assertEquals(failure, apps.checkAvailable(owner, policy).assertFailure())

@@ -1,24 +1,25 @@
 package com.zoffl.mybot.schedule
 
-
-
-import com.zoffl.mybot.fixtures.mockScheduledConversations
-import com.zoffl.mybot.fixtures.mockScheduledProjects
-import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
-import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import android.app.Application
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
-import com.zoffl.mybot.stateful.projects.SessionLocation
-import io.mockk.*
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.testDeviceControl
-import android.app.Application
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.util.appJson
-import java.io.File
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.spyk
 import java.time.Instant
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -31,12 +32,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
-import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.TaskAction
-import com.zoffl.mybot.stateful.schedule.TaskSchedule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -50,18 +45,16 @@ class ScheduleResumeTest {
             every { filesDir } returns root
         }
         var now: Instant = Instant.parse("2026-01-01T00:00:00Z")
-        val armed = linkedMapOf<String, ScheduledTask>()
+        val armed = linkedMapOf<String, String?>()
         private val alarms = mockk<AndroidScheduleAlarms> {
             every { currentTime() } answers { now }
-            every { canSchedule() } answers { true }
-            every { arm(any(), any()) } answers {
-                val task = firstArg<ScheduledTask>()
-                armed[task.id] = task
+            coEvery { canSchedule() } answers { Result.Success(true) }
+            coEvery { arm(any(), any(), any(), any()) } answers {
+                armed[firstArg()] = thirdArg()
                 Result.Success(Unit)
             }
-            every { cancel(any()) } answers {
-                val task = firstArg<ScheduledTask>()
-                armed.remove(task.id)
+            coEvery { cancel(any(), any(), any()) } answers {
+                armed.remove(firstArg())
                 Result.Success(Unit)
             }
         }
@@ -71,67 +64,68 @@ class ScheduleResumeTest {
             generation = "generation", requestId = "request", nextRunAt = "2026-01-01T00:01:00Z",
         )
         var executions = 0
-
-        init { File(root, "scheduled-tasks.json").writeText(appJson.encodeToString(listOf(task))) }
-
-        private val location = SessionLocation("session", task.cwd, ConversationOrigin.OpenChat)
-        private val session = mockk<ProjectSession>()
-
-        fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app), alarms)
-
-        fun runner(schedules: ScheduleTasks): ScheduledPromptRunner = spyk(
-            ScheduledPromptRunner(schedules, mockScheduledProjects(location), mockScheduledConversations(location, session)),
-        ) {
-            coEvery { run(session, any(), "Check calendar") } coAnswers {
+        private val session = mockk<ProjectSession> {
+            coEvery { runScheduledTurn("Check calendar") } coAnswers {
                 executions++
                 Result.Success("checked")
             }
         }
+        private val projects = mockk<ProjectChats> {
+            coEvery { sessionForScheduled(task.cwd) } returns Result.Success(session)
+        }
+
+        suspend fun seed(): Fixture {
+            ScheduledTaskStore(app, dispatcher).save(listOf(task)).assertSuccess()
+            return this
+        }
+
+        fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app, dispatcher), alarms)
+
+        fun service(schedules: ScheduleTasks): ScheduleService = ScheduleService(
+            schedules, mockk(), projects, mockk(), deviceControl, ProjectLock(), mockk(), MainDispatcher(), dispatcher,
+        )
     }
 
     @Test
     fun repeatedActivityResumeKeepsAnAlreadyDueOccurrenceAndExecutesItOnce() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val fixture = Fixture(StandardTestDispatcher(testScheduler)).seed()
         val schedules = fixture.schedules()
         schedules.resume().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
 
         repeat(2) { schedules.resume().assertSuccess() }
 
-        assertEquals(fixture.task.nextRunAt, fixture.armed.getValue(fixture.task.id).nextRunAt)
-        val job = Job()
-        try {
-            val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!, job).assertSuccess())
-            val result = fixture.runner(schedules).execute(claimed, claimed.action as TaskAction.Pi).assertSuccess()
-            schedules.finish(claimed, result.first, result.second).assertSuccess()
-            assertEquals(1, fixture.executions)
-            assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
-            assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt, job).assertSuccess())
-        } finally { job.cancel() }
+        assertEquals(fixture.task.nextRunAt, fixture.armed.getValue(fixture.task.id))
+        val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
+        val result = fixture.service(schedules).execute(claimed).assertSuccess()
+        schedules.finish(claimed, result.first, result.second).assertSuccess()
+        assertEquals(1, fixture.executions)
+        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
+        assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt).assertSuccess())
     }
 
     @Test
     fun recoveryRestoreSkipsMissedRecurringOccurrences() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val fixture = Fixture(StandardTestDispatcher(testScheduler)).seed()
         val schedules = fixture.schedules()
         schedules.restore().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
 
         schedules.restore().assertSuccess()
 
-        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
+        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
         assertEquals(0, fixture.executions)
     }
 
     @Test
     fun firstActivityResumeAfterReloadSkipsMissedRecurringOccurrences() = runTest {
-        val fixture = Fixture(StandardTestDispatcher(testScheduler))
+        val fixture = Fixture(StandardTestDispatcher(testScheduler)).seed()
         fixture.schedules().resume().assertSuccess()
         fixture.now = Instant.parse("2026-01-01T00:01:01Z")
 
         fixture.schedules().resume().assertSuccess()
 
-        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id).nextRunAt)
+        assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
         assertEquals(0, fixture.executions)
     }
 }

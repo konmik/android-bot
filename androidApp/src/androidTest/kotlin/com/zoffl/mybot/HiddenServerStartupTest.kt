@@ -40,7 +40,7 @@ class HiddenServerStartupTest {
         if (Build.VERSION.SDK_INT >= 37) {
             automation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
         }
-        testAdbSetup().start(app)
+        testAdbSetup().start()
         testAdbSetup().disconnect().assertSuccess()
     }
 

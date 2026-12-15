@@ -4,10 +4,11 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
@@ -16,6 +17,8 @@ import com.zoffl.mybot.ui.TestComponentState
 import com.zoffl.mybot.ui.TestComponents
 import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.util.Result
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,14 +57,15 @@ class ChatAttachmentLifecycleTest {
     @Test
     fun cameraImportDeletesTheTemporaryCaptureAfterSucceeding() = runTest {
         val capture = temporary.newFile("capture.jpg")
-        val components = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
+        val components = TestComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/first"))))
+        val cameraCaptures = CameraCaptures(mockk { every { cacheDir } returns temporary.root }, Dispatchers.Unconfined)
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", components,
             actions = mockChatActions({}, null, {}), importAttachment = {
                 assertEquals(Uri.fromFile(capture), it)
                 Result.Success(image)
-            }).also { store.put("chat", it) }
+            }, cameraCaptures = cameraCaptures).also { store.put("chat", it) }
 
-        assertEquals(image, model.importCameraCapture(capture.path).assertSuccess())
+        assertEquals(image, model.importCameraCapture(capture.name).assertSuccess())
         assertFalse(capture.exists())
     }
 
@@ -69,9 +73,9 @@ class ChatAttachmentLifecycleTest {
     fun suspendedSessionRejectsAttachmentImportWithoutReading() = runTest {
         val picked = Uri.parse("content://fixture/image.png")
         val session = MutableStateFlow(ProjectSessionState("first", "/projects/first",
-            ChatState(phase = ChatPhase.Ready, cwd = "/projects/first"), availability = SessionAvailability.Suspended))
+            ChatState.Ready(ChatConversationData(cwd = "/projects/first")), availability = SessionAvailability.Suspended))
         var loads = 0
-        val components = TestComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready, cwd = "/projects/first")))
+        val components = TestComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/first"))))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", components,
             actions = mockChatActions({}, null, {}), chat = Result.Success(session),
             importAttachment = { loads++; Result.Success(image) }).also { store.put("chat", it) }

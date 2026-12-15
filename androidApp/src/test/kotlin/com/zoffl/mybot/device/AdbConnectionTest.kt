@@ -1,12 +1,10 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.gateway.device.AdbTransport
+import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.result.assertFailure
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -16,39 +14,37 @@ class AdbConnectionTest {
     @Test
     fun commandsFailWhenNoHelperIsConnected() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val leases = mockk<AdbInputLeases>(relaxed = true)
-        val transport = AdbTransport(mockk(), dispatcher)
-        val connection = AdbConnection(transport, leases, dispatcher)
+        val transport = AdbTransport(mockk(), mockk(), dispatcher)
+        val connection = AdbConnection(transport, dispatcher)
 
-        assertEquals(AdbConnectionState(), connection.state.value)
+        assertEquals(AdbConnectionState.Disconnected(), connection.state.value)
         assertEquals("adb_disconnected", transport.requireConnected().assertFailure().code)
-        assertEquals("adb_disconnected", transport.rpc("owner", "ping").assertFailure().code)
-        verify(exactly = 0) { leases.begin(any()) }
+        assertEquals("adb_disconnected", transport.clearTarget("owner").assertFailure().code)
     }
 
     @Test
     fun staleCleanupCannotRetireAnotherGeneration() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(mockk(), dispatcher), mockk(relaxed = true), dispatcher)
+        val connection = AdbConnection(AdbTransport(mockk(), mockk(), dispatcher), dispatcher)
         val initial = connection.state.value
 
         connection.disconnectTransport(expectedGeneration = initial.generation)
         val retired = connection.state.value
-        assertEquals(initial.copy(generation = initial.generation + 1), retired)
+        assertEquals(AdbConnectionState.Disconnected(generation = initial.generation + 1), retired)
 
         connection.disconnectTransport(expectedGeneration = initial.generation)
         assertEquals(retired, connection.state.value)
 
         connection.disconnectTransport(expectedGeneration = retired.generation)
-        assertEquals(retired.copy(generation = retired.generation + 1), connection.state.value)
+        assertEquals(AdbConnectionState.Disconnected(generation = retired.generation + 1), connection.state.value)
     }
 
     @Test
     fun invalidConnectionDoesNotPublishConnectingOrConnectedState() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val connection = AdbConnection(AdbTransport(mockk(), dispatcher), mockk(relaxed = true), dispatcher)
+        val connection = AdbConnection(AdbTransport(mockk(), mockk(), dispatcher), dispatcher)
 
         connection.connect(0).assertFailure()
-        assertEquals(AdbConnectionState(), connection.state.value)
+        assertEquals(AdbConnectionState.Disconnected(), connection.state.value)
     }
 }

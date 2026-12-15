@@ -1,64 +1,78 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.util.primitive
-import java.util.concurrent.ConcurrentHashMap
-import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.put
-import kotlinx.coroutines.NonCancellable
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ActionDisplay { Physical, Hidden }
 
-class HiddenApps(private val transport: AdbTransport) {
+data class LaunchResult(val hidden: Boolean, val displayId: Int? = null, val taskId: Int? = null)
+
+class HiddenApps(private val transport: AdbTransport, ioDispatcher: CoroutineDispatcher) {
     private sealed interface Target {
         data class Hidden(val connectionGeneration: Long, val generation: Long) : Target
         data class TakenOver(val connectionGeneration: Long, val generation: Long) : Target
         data class Unavailable(val code: String, val message: String) : Target
     }
 
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val launchLock = Mutex()
-    private val targets = ConcurrentHashMap<String, Target>()
-    private val boundOwners = ConcurrentHashMap<String, Long>()
     private val bindLock = Mutex()
-    private val clearOwners = ConcurrentHashMap.newKeySet<String>()
+    private val targets = ConcurrentHashMap<String, Target>()
+    private val takenOver = ConcurrentHashMap<String, Pair<Long, Long>>()
+    private val boundOwners = ConcurrentHashMap<String, Long>()
+    private val clearVersions = ConcurrentHashMap<String, Long>()
+    private val nextClearVersion = AtomicLong(0L)
 
-    suspend fun launch(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.events.collect { event ->
+                if (event is AdbTransportEvent.TargetTakenOver) {
+                    recordTakeover(event.owner, event.connectionGeneration, event.targetGeneration)
+                }
+            }
+        }
+    }
+
+    suspend fun launch(owner: String, policy: DisplayPolicy, spec: IntentLaunchSpec): Result<LaunchResult, DeviceError> = launchLock.withLock {
         val previous = target(owner)
-        val generation = transport.snapshot().generation
+        val generation = transport.status().generation
         var failure: DeviceError? = null
         val pending = Target.Unavailable("hidden_launch_failed", "Hidden app launch did not finish.")
         targets[owner] = pending
         try {
             transport.requireConnected().handleFailure { failure = it; return@withLock Result.Failure(it) }
-            for (released in clearOwners.toList()) {
-                transport.rpc(released, "clear").handleFailure { failure = it; return@withLock Result.Failure(it) }
-                clearOwners.remove(released)
-            }
-            val result = bindAndRpc(owner, policy, "launch", args).getOrElse { failure = it; return@withLock Result.Failure(it) }
-            val targetGeneration = validateHiddenLaunchReply(result).getOrElse { failure = it; return@withLock Result.Failure(it) }
+            flushClears().handleFailure { failure = it; return@withLock Result.Failure(it) }
+            ensureBound(owner, policy).handleFailure { failure = it; return@withLock Result.Failure(it) }
+            val launched = transport.launchHidden(owner, spec).getOrElse { failure = it; return@withLock Result.Failure(it) }
             val accepted = targets.compute(owner) { _, _ ->
-                val connectionState = transport.snapshot()
-                val published = connectionState.targets[owner]
+                val status = transport.status()
+                val taken = takenOver[owner]
                 when {
-                    generation != connectionState.generation || !connectionState.connected ->
+                    generation != status.generation || status !is AdbTransportStatus.Connected ->
                         Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.")
-                    published?.connectionGeneration == generation && published.generation == targetGeneration && published.status == AdbTargetStatus.TakenOver ->
-                        Target.TakenOver(generation, targetGeneration)
-                    else -> Target.Hidden(generation, targetGeneration)
+                    taken != null && taken.first == generation && taken.second == launched.generation ->
+                        Target.TakenOver(generation, launched.generation)
+                    else -> Target.Hidden(generation, launched.generation)
                 }
             }!!
             when (accepted) {
-                is Target.Hidden -> Result.Success(result)
+                is Target.Hidden -> Result.Success(LaunchResult(true, launched.geometry.displayId, launched.taskId))
                 is Target.TakenOver -> { val error = takeover(); failure = error; Result.Failure(error) }
                 is Target.Unavailable -> { val error = DeviceError(accepted.code, accepted.message); failure = error; Result.Failure(error) }
             }
@@ -67,110 +81,159 @@ class HiddenApps(private val transport: AdbTransport) {
         }
     }
 
+    suspend fun launchVisible(owner: String, policy: DisplayPolicy, spec: IntentLaunchSpec): Result<LaunchResult, DeviceError> = launchLock.withLock {
+        transport.requireConnected().handleFailure { return@withLock Result.Failure(it) }
+        ensureBound(owner, policy).handleFailure { return@withLock Result.Failure(it) }
+        transport.launchVisible(owner, spec).handleFailure { return@withLock Result.Failure(it) }
+        targets.remove(owner)
+        takenOver.remove(owner)
+        clearVersions.remove(owner)
+        Result.Success(LaunchResult(false))
+    }
+
+    fun checkAvailable(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> = resolveDisplay(owner, policy).map {}
+
+    fun resolveDisplay(owner: String, policy: DisplayPolicy): Result<ActionDisplay, DeviceError> {
+        when (val current = target(owner)) {
+            is Target.TakenOver -> return Result.Failure(takeover())
+            is Target.Hidden -> {
+                val status = transport.status()
+                return if (current.connectionGeneration == status.generation && status is AdbTransportStatus.Connected) Result.Success(ActionDisplay.Hidden)
+                else Result.Failure(DeviceError("adb_disconnected", "The hidden display disconnected. Launch the app again."))
+            }
+            is Target.Unavailable -> return Result.Failure(DeviceError(current.code, current.message))
+            null -> if (policy == DisplayPolicy.VirtualOnly) {
+                return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
+            }
+        }
+        return Result.Success(ActionDisplay.Physical)
+    }
+
+    fun clear(owner: String) {
+        targets.remove(owner)
+        takenOver.remove(owner)
+        clearVersions[owner] = nextClearVersion.incrementAndGet()
+    }
+
+    suspend fun release(owner: String) {
+        clear(owner)
+        boundOwners.remove(owner)
+        val version = clearVersions[owner] ?: return
+        if (transport.status() !is AdbTransportStatus.Connected) return
+        withContext(NonCancellable) {
+            withTimeoutOrNull(3.seconds) {
+                launchLock.withLock {
+                    if (transport.status() is AdbTransportStatus.Connected && transport.clearTarget(owner) is Result.Success) {
+                        clearVersions.remove(owner, version)
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun displayGeometry(owner: String, policy: DisplayPolicy): Result<HiddenDisplayGeometry, DeviceError> =
+        guarded(owner, policy) { gen -> transport.displayGeometry(owner, gen) }
+
+    suspend fun capture(owner: String, policy: DisplayPolicy): Result<HiddenCaptureResult, DeviceError> =
+        guarded(owner, policy) { gen -> transport.capture(owner, gen) }
+
+    suspend fun swipe(
+        owner: String, policy: DisplayPolicy, operation: String,
+        x: Float, y: Float, x2: Float, y2: Float, durationMs: Int, geometry: HiddenDisplayGeometry,
+    ): Result<Unit, DeviceError> = guarded(owner, policy) { gen ->
+        transport.swipe(owner, operation, x, y, x2, y2, durationMs, geometry, gen)
+    }
+
+    suspend fun press(owner: String, policy: DisplayPolicy, action: String): Result<Unit, DeviceError> =
+        guarded(owner, policy, checkAfter = action != "back") { gen -> transport.press(owner, action, gen) }
+
+    suspend fun typeText(owner: String, policy: DisplayPolicy, leaseToken: String, leaseDeadline: Long, value: String): Result<Unit, DeviceError> =
+        guarded(owner, policy) { gen -> transport.typeText(owner, leaseToken, leaseDeadline, value, gen) }
+
+    suspend fun editorAction(owner: String, policy: DisplayPolicy, leaseToken: String, leaseDeadline: Long): Result<Unit, DeviceError> =
+        guarded(owner, policy) { gen -> transport.editorAction(owner, leaseToken, leaseDeadline, gen) }
+
+    suspend fun lookup(owner: String, policy: DisplayPolicy, query: String): Result<List<InstalledApp>, DeviceError> {
+        transport.requireConnected().handleFailure { return Result.Failure(it) }
+        ensureBound(owner, policy).handleFailure { return Result.Failure(it) }
+        return transport.apps(owner, query)
+    }
+
+    suspend fun unlockScreen(owner: String, policy: DisplayPolicy, kind: CredentialKind, secret: String): Result<Unit, DeviceError> {
+        ensureBound(owner, policy).handleFailure { return Result.Failure(it) }
+        return transport.unlockScreen(owner, kind, secret)
+    }
+
+    private suspend fun <T> guarded(
+        owner: String,
+        policy: DisplayPolicy,
+        checkAfter: Boolean = true,
+        call: suspend (Long?) -> Result<T, DeviceError>,
+    ): Result<T, DeviceError> {
+        val currentTarget = target(owner)
+        checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
+        transport.requireConnected().handleFailure { return Result.Failure(it) }
+        val pendingClear = clearVersions[owner]
+        if (pendingClear != null) {
+            transport.clearTarget(owner).handleFailure { return Result.Failure(it) }
+            clearVersions.remove(owner, pendingClear)
+        }
+        ensureBound(owner, policy).handleFailure { return Result.Failure(it) }
+        val result = call((currentTarget as? Target.Hidden)?.generation).getOrElse { return Result.Failure(it) }
+        if (checkAfter) checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
+        return Result.Success(result)
+    }
+
+    private suspend fun flushClears(): Result<Unit, DeviceError> {
+        for ((released, version) in clearVersions.entries.toList()) {
+            transport.clearTarget(released).handleFailure { return Result.Failure(it) }
+            clearVersions.remove(released, version)
+        }
+        return Result.Success(Unit)
+    }
+
+    private suspend fun ensureBound(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> = bindLock.withLock {
+        val generation = transport.status().generation
+        if (boundOwners[owner] != generation) {
+            transport.bindOwner(owner, policy).handleFailure { return@withLock Result.Failure(it) }
+            if (generation != transport.status().generation) {
+                return@withLock Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+            }
+            boundOwners[owner] = generation
+        }
+        Result.Success(Unit)
+    }
+
     private fun finishLaunch(owner: String, pending: Target, previous: Target?, generation: Long, failure: DeviceError?) {
         targets.computeIfPresent(owner) { _, current ->
             when {
                 current !== pending -> current
-                previous is Target.TakenOver && generation == transport.snapshot().generation -> previous
+                previous is Target.TakenOver && generation == transport.status().generation -> previous
                 failure != null -> Target.Unavailable(failure.code, failure.message)
                 else -> pending
             }
         }
     }
 
-    suspend fun launchVisible(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> = launchLock.withLock {
-        transport.requireConnected().handleFailure { return@withLock Result.Failure(it) }
-        val result = bindAndRpc(owner, policy, "visible-launch", args).getOrElse { return@withLock Result.Failure(it) }
-        targets.remove(owner)
-        clearOwners.remove(owner)
-        Result.Success(result)
-    }
-
-    fun checkAvailable(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> = resolveDisplay(owner, policy).map { }
-
-    fun resolveDisplay(owner: String, policy: DisplayPolicy): Result<ActionDisplay, DeviceError> {
-        when (val target = target(owner)) {
-            is Target.TakenOver -> return Result.Failure(takeover())
-            is Target.Hidden -> {
-                val connectionState = transport.snapshot()
-                return if (target.connectionGeneration == connectionState.generation && connectionState.connected) Result.Success(ActionDisplay.Hidden)
-                    else Result.Failure(DeviceError("adb_disconnected", "The hidden display disconnected. Launch the app again."))
-            }
-            is Target.Unavailable -> return Result.Failure(DeviceError(target.code, target.message))
-            null -> {
-                if (policy == DisplayPolicy.VirtualOnly) return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
-            }
+    private fun recordTakeover(owner: String, connectionGen: Long, targetGen: Long) {
+        takenOver.compute(owner) { _, existing ->
+            if (existing != null && existing.first == connectionGen && existing.second > targetGen) existing
+            else connectionGen to targetGen
         }
-        return Result.Success(ActionDisplay.Physical)
-    }
-    fun clear(owner: String) {
-        targets.remove(owner)
-        transport.forgetTarget(owner)
-        clearOwners.add(owner)
-    }
-
-    suspend fun release(owner: String) = withContext(NonCancellable) {
-        launchLock.withLock {
-            clear(owner)
-            boundOwners.remove(owner)
-            if (transport.snapshot().connected) {
-                when (transport.rpc(owner, "clear")) {
-                    is Result.Success -> clearOwners.remove(owner)
-                    is Result.Failure -> Unit
-                }
-            }
+        targets.computeIfPresent(owner) { _, current ->
+            if (current is Target.Hidden && current.connectionGeneration == connectionGen && current.generation == targetGen) {
+                Target.TakenOver(connectionGen, targetGen)
+            } else current
         }
-    }
-
-    suspend fun command(owner: String, policy: DisplayPolicy, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
-        val target = targets[owner]
-        checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
-        transport.requireConnected().handleFailure { return Result.Failure(it) }
-        if (owner in clearOwners) {
-            transport.rpc(owner, "clear").handleFailure { return Result.Failure(it) }
-            clearOwners.remove(owner)
-        }
-        val guardedArgs = if (target is Target.Hidden) JsonObject(args + ("targetGeneration" to JsonPrimitive(target.generation))) else args
-        val result = bindAndRpc(owner, policy, operation, guardedArgs).getOrElse { return Result.Failure(it) }
-        if (operation != "press" || args.primitive("action")?.contentOrNull != "back") checkAvailable(owner, policy).handleFailure { return Result.Failure(it) }
-        return Result.Success(result)
-    }
-
-    suspend fun lookup(owner: String, policy: DisplayPolicy, args: JsonObject): Result<JsonObject, DeviceError> {
-        if (args.keys.any { it != "query" } || args["query"]?.let { it !is JsonPrimitive || !it.isString } == true) {
-            return Result.Failure(DeviceError("invalid_arguments", "apps accepts an optional query string."))
-        }
-        transport.requireConnected().handleFailure { return Result.Failure(it) }
-        return bindAndRpc(owner, policy, "apps", args)
-    }
-
-    private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
-
-    suspend fun unlockScreen(owner: String, policy: DisplayPolicy, kind: CredentialKind, secret: CharArray): Result<Unit, DeviceError> {
-        val result = bindAndRpc(owner, policy, "unlock-screen", buildJsonObject {
-            put("kind", kind.name)
-            put("secret", secret.concatToString())
-        }).getOrElse { return Result.Failure(it) }
-        return validateScreenUnlockReply(result)
-    }
-
-    private suspend fun bindAndRpc(owner: String, policy: DisplayPolicy, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> {
-        bindLock.withLock {
-            val generation = transport.snapshot().generation
-            if (boundOwners[owner] != generation) {
-                transport.rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).handleFailure { return Result.Failure(it) }
-                if (generation != transport.snapshot().generation) return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
-                boundOwners[owner] = generation
-            }
-        }
-        return transport.rpc(owner, operation, args)
     }
 
     private fun target(owner: String): Target? {
         val current = targets[owner]
-        val published = transport.snapshot().targets[owner]
-        return if (current is Target.Hidden && published?.connectionGeneration == current.connectionGeneration &&
-            published.generation == current.generation && published.status == AdbTargetStatus.TakenOver)
-            Target.TakenOver(current.connectionGeneration, current.generation) else current
+        val taken = takenOver[owner]
+        return if (current is Target.Hidden && taken != null && taken.first == current.connectionGeneration && taken.second == current.generation) {
+            Target.TakenOver(current.connectionGeneration, current.generation)
+        } else current
     }
+
+    private fun takeover() = DeviceError("user_takeover", "The user opened this app. Hidden control has stopped.")
 }

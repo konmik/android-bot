@@ -1,13 +1,13 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatRole
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.ChatToolCallDetails
+import com.zoffl.mybot.gateway.runtime.PhoneToolAction
 import com.zoffl.mybot.stateful.chat.ChatRow
 import com.zoffl.mybot.stateful.chat.ChatTool
-import com.zoffl.mybot.stateful.chat.ChatToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
-import com.zoffl.mybot.stateful.chat.PhoneToolAction
 import com.zoffl.mybot.stateful.chat.toChatItems
 
 data class ChatTimelineState(
@@ -167,14 +167,14 @@ fun toolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?): Too
         val first = group.first()
         val groupHeader = if (group.size > 1) groupHeader(group) else null
         ToolStepGroupState(
-            key = first.key,
+            key = toolStepKey(first),
             header = groupHeader,
             steps = group.map { it.screenState(inGroup = groupHeader != null) },
         )
     })
 }
 
-private val ToolStep.key: String get() = "${tool.id}:$index"
+private fun toolStepKey(step: ToolStep): String = "${step.tool.id}:${step.index}"
 
 private fun groupHeader(group: List<ToolStep>): ToolStepHeaderState {
     val first = group.first()
@@ -201,7 +201,7 @@ private fun groupHeader(group: List<ToolStep>): ToolStepHeaderState {
 private fun ToolStep.screenState(inGroup: Boolean): ToolStepState {
     val thumbnail = image.takeIf { kind == ToolStepKind.Screenshot }
     return ToolStepState(
-        key = key,
+        key = toolStepKey(this),
         header = ToolStepHeaderState(
             label = if (inGroup) callLabel() else label,
             kind = kind,

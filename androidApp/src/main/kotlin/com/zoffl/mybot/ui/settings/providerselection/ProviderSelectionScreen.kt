@@ -25,8 +25,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
@@ -49,10 +51,21 @@ fun ProviderSelectionScreen(
 ) {
     val state by model.state.collectAsState()
     var search by rememberSaveable { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
 
     LaunchedEffect(model, search) {
-        model.load(search)
+        searching = true
+        try {
+            model.load(search)
+        } finally {
+            searching = false
+        }
     }
+
+    val loaded = state as? ProviderSelectionUiState.Loaded
+    val filtered = loaded?.providers.orEmpty()
+    val error = loaded?.error ?: (state as? ProviderSelectionUiState.Failed)?.error
+    val initialLoading = state is ProviderSelectionUiState.Loading
 
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -75,8 +88,7 @@ fun ProviderSelectionScreen(
         Box(Modifier.fillMaxSize().padding(insets)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp)) {
                 SettingsSearchField(search, { search = it }, "Search providers")
-                state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                val filtered = state.providers
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
                 Box(Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp)) {
                     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -84,7 +96,7 @@ fun ProviderSelectionScreen(
                             SettingsRow(
                                 provider.name,
                                 provider.status.orEmpty(),
-                                enabled = !state.loading,
+                                enabled = !searching && !initialLoading,
                                 icon = providerIcon,
                                 shape = RoundedCornerShape(
                                     topStart = if (index == 0) 20.dp else 4.dp,
@@ -95,7 +107,7 @@ fun ProviderSelectionScreen(
                                 onClick = { onNavigate(ProviderRoute.Editor(provider.id)) },
                             )
                         }
-                        if (filtered.isEmpty() && (state.loaded || !state.loading)) item {
+                        if (filtered.isEmpty() && !initialLoading && !searching) item {
                             Text(
                                 "No matching providers",
                                 modifier = Modifier.padding(16.dp),
@@ -104,8 +116,8 @@ fun ProviderSelectionScreen(
                             )
                         }
                     }
-                    LoadingLayer(state.loading && !state.loaded, Modifier.matchParentSize())
-                    ContentReloadProgress(state.loading && state.loaded)
+                    LoadingLayer(initialLoading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                    ContentReloadProgress(searching && !initialLoading)
                 }
             }
         }

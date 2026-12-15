@@ -5,9 +5,17 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import com.zoffl.mybot.gateway.device.ControlStep
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.HiddenIntents
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import org.json.JSONObject
+import com.zoffl.mybot.util.Result
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,23 +25,37 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.device.HiddenIntents
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])
 class HiddenLauncherIntentTest {
     private val app get() = RuntimeEnvironment.getApplication()
 
+    private fun parse(args: JsonObject): Result<Intent, DeviceError> {
+        val raw = buildJsonObject {
+            put("id", "req"); put("owner", "owner"); put("command", "intent"); put("args", args)
+        }.toString()
+        return when (val decoded = decodeDeviceRequest(raw)) {
+            is Result.Failure -> Result.Failure(decoded.error.error)
+            is Result.Success -> {
+                val step = (decoded.value.operation as IncomingDeviceOperation.Control).step as ControlStep.LaunchIntent
+                HiddenIntents.build(app, step.spec)
+            }
+        }
+    }
+
     @Test
     fun anApplicationWithoutALauncherReturnsAnArgumentFailure() {
-        assertEquals("invalid_arguments", HiddenIntents.parse(app, JSONObject().put("package", "missing.app")).assertFailure().code)
+        assertEquals("invalid_arguments", parse(buildJsonObject { put("package", "missing.app") }).assertFailure().code)
     }
 
     @Test
     fun aPackageLaunchUsesItsLauncherAndPreservesSuppliedExtras() {
         val component = registerLauncher()
-        val intent = HiddenIntents.parse(app, JSONObject().put("package", component.packageName)
-            .put("extras", JSONObject().put("message", "Open inbox").put("count", 4))).assertSuccess()
+        val intent = parse(buildJsonObject {
+            put("package", component.packageName)
+            put("extras", buildJsonObject { put("message", "Open inbox"); put("count", 4) })
+        }).assertSuccess()
         assertEquals(component, intent.component)
         assertEquals(Intent.ACTION_MAIN, intent.action)
         assertEquals(setOf(Intent.CATEGORY_LAUNCHER), intent.categories)
@@ -45,15 +67,17 @@ class HiddenLauncherIntentTest {
     @Test
     fun aPackageLaunchRejectsCompoundExtras() {
         val component = registerLauncher()
-        val request = JSONObject().put("package", component.packageName)
-            .put("extras", JSONObject().put("value", JSONObject()))
-        assertEquals("invalid_arguments", HiddenIntents.parse(app, request).assertFailure().code)
+        val request = buildJsonObject {
+            put("package", component.packageName)
+            put("extras", buildJsonObject { put("value", buildJsonObject {}) })
+        }
+        assertEquals("invalid_arguments", parse(request).assertFailure().code)
     }
 
     @Test
     fun explicitSelectorsKeepTheirTargetWithoutRequiringALauncher() {
         for ((field, value) in listOf("action" to "example.OPEN", "data" to "content://example/item", "component" to "missing.app/.Activity")) {
-            val intent = HiddenIntents.parse(app, JSONObject().put("package", "missing.app").put(field, value)).assertSuccess()
+            val intent = parse(buildJsonObject { put("package", "missing.app"); put(field, value) }).assertSuccess()
             assertEquals("missing.app", intent.`package`)
             assertEquals(if (field == "action") value else Intent.ACTION_VIEW, intent.action)
             assertEquals(if (field == "data") value else null, intent.dataString)
@@ -64,8 +88,7 @@ class HiddenLauncherIntentTest {
 
     @Test
     fun anUnterminatedIntentUriReturnsAnArgumentFailure() {
-        assertEquals("invalid_arguments", HiddenIntents.parse(app,
-            JSONObject().put("uri", "intent:#Intent;scheme=https")).assertFailure().code)
+        assertEquals("invalid_arguments", parse(buildJsonObject { put("uri", "intent:#Intent;scheme=https") }).assertFailure().code)
     }
 
     private fun registerLauncher(): ComponentName {

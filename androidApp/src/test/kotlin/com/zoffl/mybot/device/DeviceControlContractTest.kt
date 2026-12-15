@@ -1,17 +1,23 @@
 package com.zoffl.mybot.device
 
 import com.zoffl.mybot.gateway.device.ActionDisplay
-import com.zoffl.mybot.gateway.device.DeviceAction
+import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.DeviceRequest
+import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
+import com.zoffl.mybot.gateway.device.LaunchResult
+import com.zoffl.mybot.gateway.device.ScreenshotResult
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.encodeDeviceResponse
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.gateway.device.AdbAuthorization
+import com.zoffl.mybot.stateful.device.AdbInputLease
+import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -34,18 +40,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.boolean
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,11 +61,10 @@ class DeviceControlContractTest {
         fixture.control.resume(owner, DisplayPolicy.VirtualOnly)
         assertEquals(DisplayPolicy.VirtualOnly, fixture.control.displayPolicy(owner).assertSuccess())
 
-        val closed = fixture.control.unregister(owner)
+        fixture.control.unregister(owner)
         assertEquals("invalid_owner", fixture.control.displayPolicy(owner).assertFailure().code)
         fixture.control.resume(owner, DisplayPolicy.PhysicalAllowed)
         assertEquals("invalid_owner", fixture.control.displayPolicy(owner).assertFailure().code)
-        closed.join()
     }
 
     @Test
@@ -79,7 +77,7 @@ class DeviceControlContractTest {
         runCurrent()
         assertEquals(Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner))), fixture.control.state.value)
 
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
         runCurrent()
         assertEquals(Readiness.NotSetUp, fixture.control.state.value)
     }
@@ -88,13 +86,13 @@ class DeviceControlContractTest {
     fun reconnectingKeepsSetupReadyUntilAuthorizationIsRejected() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler), autoConnect = true)
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
-        fixture.connectionState.value = AdbConnectionState(authorization = AdbAuthorization.Accepted)
+        fixture.connectionState.value = AdbConnectionState.Disconnected(authorization = AdbAuthorization.Accepted)
         runCurrent()
 
         assertEquals(Readiness.Ready(DeviceControlState(connected = false)), fixture.control.state.value)
         assertEquals("adb_disconnected", fixture.execute(owner).assertFailure().code)
 
-        fixture.connectionState.value = AdbConnectionState(authorization = AdbAuthorization.PairingRequired)
+        fixture.connectionState.value = AdbConnectionState.Disconnected(authorization = AdbAuthorization.PairingRequired)
         runCurrent()
 
         assertEquals(Readiness.NotSetUp, fixture.control.state.value)
@@ -102,11 +100,11 @@ class DeviceControlContractTest {
         runCurrent()
         assertEquals(Readiness.Partial(DeviceControlSetupState(accessRequiredOwners = setOf(owner))), fixture.control.state.value)
 
-        fixture.connectionState.value = AdbConnectionState(connected = true, generation = 1, authorization = AdbAuthorization.Accepted)
+        fixture.connectionState.value = AdbConnectionState.Connected(generation = 1)
         runCurrent()
         assertEquals(Readiness.Ready(DeviceControlState()), fixture.control.state.value)
         fixture.execute(owner).assertSuccess()
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
     }
 
     @Test
@@ -119,7 +117,7 @@ class DeviceControlContractTest {
         runCurrent()
         assertEquals(Readiness.Ready(DeviceControlState(active = true)), fixture.control.state.value)
 
-        fixture.control.finish(owner).join()
+        fixture.control.finish(owner)
         runCurrent()
         assertEquals(Readiness.Ready(DeviceControlState()), fixture.control.state.value)
     }
@@ -133,11 +131,11 @@ class DeviceControlContractTest {
         fixture.execute(first).assertSuccess()
         assertEquals("busy", fixture.execute(second).assertFailure().code)
         fixture.execute(first).assertSuccess()
-        fixture.control.finish(first).join()
+        fixture.control.finish(first)
         fixture.execute(second).assertSuccess()
 
         assertEquals(listOf("$first:screenshot", "$first:screenshot", "$second:screenshot"), fixture.effects)
-        fixture.control.unregister(second).join()
+        fixture.control.unregister(second)
     }
 
     @Test
@@ -145,10 +143,10 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val complete = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             complete.await()
-            Result.Success(buildJsonObject { put("typed", true) })
+            Result.Success(Unit)
         }
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         val first = async { fixture.execute(owner, "type", """{"value":"hello"}""") }
@@ -158,7 +156,7 @@ class DeviceControlContractTest {
         complete.complete(Unit)
         first.await().assertSuccess()
         fixture.execute(owner).assertSuccess()
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
     }
 
     @Test
@@ -168,7 +166,7 @@ class DeviceControlContractTest {
         val commandCleanup = CompletableDeferred<Unit>()
         val releaseEntered = CompletableDeferred<Unit>()
         val hiddenCleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { commandCleanup.await() } }
@@ -182,8 +180,9 @@ class DeviceControlContractTest {
         val command = async { fixture.execute(first, "type", """{"value":"hello"}""") }
         entered.await()
 
-        val release = fixture.control.finish(first)
-        val repeatedRelease = fixture.control.finish(first)
+        val release = launch { fixture.control.finish(first) }
+        val repeatedRelease = launch { fixture.control.finish(first) }
+        runCurrent()
         fixture.control.resume(first)
         runCurrent()
         assertFalse(release.isCompleted)
@@ -200,14 +199,14 @@ class DeviceControlContractTest {
         command.join()
 
         fixture.execute(second).assertSuccess()
-        fixture.control.unregister(second).join()
+        fixture.control.unregister(second)
     }
 
     @Test
     fun stopCancelsControlAndOnlyANewMessageResumesThatConversation() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             awaitCancellation()
         }
@@ -221,11 +220,11 @@ class DeviceControlContractTest {
         assertTrue(command.isCompleted)
         assertEquals("cancelled", fixture.execute(stopped).assertFailure().code)
         fixture.execute(other).assertSuccess()
-        fixture.control.finish(other).join()
+        fixture.control.finish(other)
 
         fixture.control.resume(stopped)
         fixture.execute(stopped).assertSuccess()
-        fixture.control.unregister(stopped).join()
+        fixture.control.unregister(stopped)
     }
 
     @Test
@@ -233,7 +232,7 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { cleanup.await() } }
@@ -248,14 +247,14 @@ class DeviceControlContractTest {
         cleanup.complete(Unit)
         command.join()
         fixture.execute(owner).assertSuccess()
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
     }
 
     @Test
     fun reconnectReturnsAConnectionErrorAndRetainsConversationOwnership() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             awaitCancellation()
         }
@@ -263,20 +262,20 @@ class DeviceControlContractTest {
         val command = async { fixture.execute(owner, "type", """{"value":"hello"}""") }
         entered.await()
 
-        fixture.connectionState.value = AdbConnectionState(connected = false, generation = 1)
-        fixture.connectionState.value = AdbConnectionState(connected = true, generation = 2)
+        fixture.connectionState.value = AdbConnectionState.Disconnected(generation = 1)
+        fixture.connectionState.value = AdbConnectionState.Connected(generation = 2)
         runCurrent()
 
         assertEquals("adb_disconnected", command.await().assertFailure().code)
-        val status = fixture.execute(owner, "status").assertSuccess().jsonObject
-        assertTrue(status.getValue("active").jsonPrimitive.boolean)
-        assertTrue(status.getValue("owned").jsonPrimitive.boolean)
+        val status = fixture.execute(owner, "status").assertSuccess() as DeviceResult.Status
+        assertTrue(status.active)
+        assertTrue(status.owned)
         val next = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         assertEquals("busy", fixture.execute(next).assertFailure().code)
         fixture.execute(owner).assertSuccess()
-        fixture.control.finish(owner).join()
+        fixture.control.finish(owner)
         fixture.execute(next).assertSuccess()
-        fixture.control.unregister(next).join()
+        fixture.control.unregister(next)
     }
 
     @Test
@@ -284,7 +283,7 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Unit>()
         val cleanup = CompletableDeferred<Unit>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Type, any()) } coAnswers {
+        coEvery { fixture.backend.type(any(), any(), any(), any()) } coAnswers {
             entered.complete(Unit)
             try { awaitCancellation() }
             finally { withContext(NonCancellable) { cleanup.await() } }
@@ -294,10 +293,10 @@ class DeviceControlContractTest {
         val command = async { fixture.execute(owner, "type", """{"value":"hello"}""") }
         entered.await()
 
-        fixture.connectionState.value = AdbConnectionState(connected = true, generation = 1)
+        fixture.connectionState.value = AdbConnectionState.Connected(generation = 1)
         runCurrent()
         assertEquals("busy", fixture.execute(owner).assertFailure().code)
-        val release = fixture.control.finish(owner)
+        val release = launch { fixture.control.finish(owner) }
         runCurrent()
         assertFalse(release.isCompleted)
         assertEquals("busy", fixture.execute(next).assertFailure().code)
@@ -306,7 +305,7 @@ class DeviceControlContractTest {
         command.join()
 
         fixture.execute(next).assertSuccess()
-        fixture.control.unregister(next).join()
+        fixture.control.unregister(next)
     }
 
     @Test
@@ -315,7 +314,7 @@ class DeviceControlContractTest {
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         val next = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         fixture.execute(owner).assertSuccess()
-        fixture.connectionState.value = AdbConnectionState(connected = true, generation = 1)
+        fixture.connectionState.value = AdbConnectionState.Connected(generation = 1)
         runCurrent()
 
         fixture.control.stop()
@@ -323,10 +322,10 @@ class DeviceControlContractTest {
 
         assertEquals("cancelled", fixture.execute(owner).assertFailure().code)
         fixture.execute(next).assertSuccess()
-        fixture.control.finish(next).join()
+        fixture.control.finish(next)
         fixture.control.resume(owner)
         fixture.execute(owner).assertSuccess()
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
     }
 
     @Test
@@ -336,14 +335,14 @@ class DeviceControlContractTest {
         val virtual = fixture.control.register(DisplayPolicy.VirtualOnly)
         fixture.execute(physical).assertSuccess()
 
-        val status = fixture.execute(virtual, "status").assertSuccess().jsonObject
+        val status = fixture.execute(virtual, "status").assertSuccess() as DeviceResult.Status
 
-        assertTrue(status.getValue("active").jsonPrimitive.boolean)
-        assertFalse(status.getValue("owned").jsonPrimitive.boolean)
-        assertFalse(status.toString().contains(physical))
-        assertTrue(fixture.execute(physical, "status").assertSuccess().jsonObject.getValue("owned").jsonPrimitive.boolean)
-        fixture.control.unregister(physical).join()
-        fixture.control.unregister(virtual).join()
+        assertTrue(status.active)
+        assertFalse(status.owned)
+        assertFalse(encodeDeviceResponse("status", Result.Success(status)).contains(physical))
+        assertTrue((fixture.execute(physical, "status").assertSuccess() as DeviceResult.Status).owned)
+        fixture.control.unregister(physical)
+        fixture.control.unregister(virtual)
     }
 
     @Test
@@ -351,26 +350,26 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler), connected = false)
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
 
-        val status = fixture.execute(owner, "status").assertSuccess().jsonObject
-        assertFalse(status.getValue("connected").jsonPrimitive.boolean)
+        val status = fixture.execute(owner, "status").assertSuccess() as DeviceResult.Status
+        assertFalse(status.connected)
         fixture.execute(owner, "release").assertSuccess()
 
-        coVerify(exactly = 0) { fixture.backend.execute(any(), any(), any(), any(), any()) }
-        fixture.control.unregister(owner).join()
+        assertTrue(fixture.effects.isEmpty())
+        fixture.control.unregister(owner)
     }
 
     @Test
     fun aBatchStopsAtItsFirstFailedAction() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
-        coEvery { fixture.backend.execute(owner, any(), any(), DeviceAction.Type, any()) } returns Result.Failure(DeviceError("input_failed", "Input failed."))
+        coEvery { fixture.backend.type(owner, any(), any(), any()) } returns Result.Failure(DeviceError("input_failed", "Input failed."))
 
         val result = fixture.execute(owner, "batch", """{"actions":[{"command":"press","args":{"action":"back"}},{"command":"type","args":{"value":"hello"}},{"command":"screenshot"}]}""")
 
         assertEquals("input_failed", result.assertFailure().code)
         assertEquals(listOf("$owner:press"), fixture.effects)
-        coVerify(exactly = 0) { fixture.backend.execute(owner, any(), any(), DeviceAction.Screenshot, any()) }
-        fixture.control.unregister(owner).join()
+        coVerify(exactly = 0) { fixture.backend.screenshot(owner, any()) }
+        fixture.control.unregister(owner)
     }
 
     @Test
@@ -378,12 +377,12 @@ class DeviceControlContractTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val owner = fixture.control.register(DisplayPolicy.PhysicalAllowed)
 
-        val result = fixture.execute(owner, "batch", """{"actions":[{"command":"press","args":{"action":"back"}},{"command":"wait","args":{"idle":true,"quietMs":300}},{"command":"screenshot"}]}""").assertSuccess().jsonObject
+        val result = fixture.execute(owner, "batch", """{"actions":[{"command":"press","args":{"action":"back"}},{"command":"wait","args":{"idle":true,"quietMs":300}},{"command":"screenshot"}]}""").assertSuccess() as DeviceResult.BatchResults
 
         assertEquals(listOf("$owner:press", "$owner:wait", "$owner:screenshot"), fixture.effects)
-        assertEquals(listOf("press", "wait", "screenshot"), result.getValue("results").jsonArray.map { it.jsonObject.getValue("command").jsonPrimitive.content })
-        assertEquals("screenshot", result.getValue("results").jsonArray.last().jsonObject.getValue("result").jsonObject.getValue("performed").jsonPrimitive.content)
-        fixture.control.unregister(owner).join()
+        assertEquals(listOf("press", "wait", "screenshot"), result.entries.map { it.command })
+        assertTrue(result.entries.last().result is DeviceResult.Captured)
+        fixture.control.unregister(owner)
     }
 
     @Test
@@ -397,19 +396,19 @@ class DeviceControlContractTest {
             assertTrue(fixture.effects.isEmpty())
         }
         fixture.execute(owner).assertSuccess()
-        fixture.control.unregister(owner).join()
+        fixture.control.unregister(owner)
     }
 
     @Test
     fun cancellingAScheduledIntentReleasesItsTemporaryConversation() = runTest {
         val fixture = Fixture(StandardTestDispatcher(testScheduler))
         val entered = CompletableDeferred<Pair<String, DisplayPolicy>>()
-        coEvery { fixture.backend.execute(any(), any(), any(), DeviceAction.Intent, any()) } coAnswers {
+        coEvery { fixture.backend.launchIntent(any(), any(), any(), any()) } coAnswers {
             entered.complete(firstArg<String>() to secondArg<DisplayPolicy>())
             awaitCancellation()
         }
         val scheduled = async {
-            fixture.control.scheduledIntent(buildJsonObject { put("package", "example.app") })
+            fixture.control.scheduledIntent(IntentLaunchSpec(packageName = "example.app"))
         }
         val (scheduledOwner, scheduledPolicy) = entered.await()
         assertEquals(DisplayPolicy.VirtualOnly, scheduledPolicy)
@@ -421,11 +420,13 @@ class DeviceControlContractTest {
         assertEquals("invalid_owner", fixture.control.displayPolicy(scheduledOwner).assertFailure().code)
         val next = fixture.control.register(DisplayPolicy.PhysicalAllowed)
         fixture.execute(next).assertSuccess()
-        fixture.control.unregister(next).join()
+        fixture.control.unregister(next)
     }
 
     private class Fixture(dispatcher: CoroutineDispatcher, connected: Boolean = true, autoConnect: Boolean = false) {
-        val connectionState = MutableStateFlow(AdbConnectionState(connected = connected))
+        val connectionState = MutableStateFlow<AdbConnectionState>(
+            if (connected) AdbConnectionState.Connected(generation = 0) else AdbConnectionState.Disconnected(generation = 0),
+        )
         val effects = mutableListOf<String>()
         val hiddenApps = mockk<HiddenApps>(relaxUnitFun = true) {
             every { resolveDisplay(any(), any()) } returns Result.Success(ActionDisplay.Physical)
@@ -433,11 +434,25 @@ class DeviceControlContractTest {
         }
         val backend = mockk<DeviceAdbBackend> {
             every { forget(any()) } returns Unit
-            coEvery { execute(any(), any(), any(), any(), any()) } coAnswers {
-                val owner = firstArg<String>()
-                val action = arg<DeviceAction>(3)
-                effects += "$owner:${action.command}"
-                Result.Success(buildJsonObject { put("performed", action.command) })
+            coEvery { launchIntent(any(), any(), any(), any()) } coAnswers {
+                effects += "${firstArg<String>()}:intent"
+                Result.Success(LaunchResult(true))
+            }
+            coEvery { screenshot(any(), any()) } coAnswers {
+                effects += "${firstArg<String>()}:screenshot"
+                Result.Success(ScreenshotResult("shot", 0, 0, "/p.png", 10, 10, 10, 10, 1.0, 1.0))
+            }
+            coEvery { type(any(), any(), any(), any()) } coAnswers {
+                effects += "${firstArg<String>()}:type"
+                Result.Success(Unit)
+            }
+            coEvery { press(any(), any(), any()) } coAnswers {
+                effects += "${firstArg<String>()}:press"
+                Result.Success(Unit)
+            }
+            coEvery { waitForIdle(any(), any(), any()) } coAnswers {
+                effects += "${firstArg<String>()}:wait"
+                Result.Success(Unit)
             }
         }
         private val connection = mockk<AdbConnection> {
@@ -448,15 +463,18 @@ class DeviceControlContractTest {
             every { state } returns setupState.asStateFlow()
         }
         private val credentials = mockk<ScreenCredentials> {
-            coEvery { requireReady() } returns Result.Success(Unit)
+            coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
         }
-        private val screen = mockk<ScreenStatus> {
-            every { unlocked() } returns true
+        private val inputLeases = mockk<AdbInputLeases>(relaxUnitFun = true) {
+            every { begin(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, credentials, screen, dispatcher)
-        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, dispatcher)
+        private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =
-            router.execute(DeviceRequest("request", owner, command, Json.parseToJsonElement(args).jsonObject, timeoutMs = 120_000))
+            when (val decoded = decodeDeviceRequest("""{"id":"request","owner":"$owner","command":"$command","args":$args,"timeoutMs":120000}""")) {
+                is Result.Failure -> Result.Failure(decoded.error.error)
+                is Result.Success -> router.execute(decoded.value)
+            }
     }
 }

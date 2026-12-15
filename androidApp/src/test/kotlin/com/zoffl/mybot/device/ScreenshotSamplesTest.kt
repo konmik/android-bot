@@ -18,19 +18,21 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import com.zoffl.mybot.gateway.device.sampleScreenshot
 import com.zoffl.mybot.gateway.device.screenshotSamplesDiffer
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScreenshotSamplesTest {
     @Test
-    fun anAlreadySixtyFourPixelImagePreservesEveryOpaquePixel() {
+    fun anAlreadySixtyFourPixelImagePreservesEveryOpaquePixel() = runTest {
         val pixels = IntArray(4096) { Color.rgb(it % 64 * 4, it / 64 * 4, it % 3 * 80) }
-        assertArrayEquals(pixels, sampleScreenshot(png(64, 64, pixels)).assertSuccess())
+        assertArrayEquals(pixels, sampleScreenshot(png(64, 64, pixels), StandardTestDispatcher(testScheduler)).assertSuccess())
     }
 
     @Test
-    fun aLargerImageIsReducedToASixtyFourBySixtyFourSample() {
+    fun aLargerImageIsReducedToASixtyFourBySixtyFourSample() = runTest {
         val pixels = IntArray(128 * 96) { index ->
             when {
                 index / 128 < 48 && index % 128 < 64 -> Color.RED
@@ -47,25 +49,25 @@ class ScreenshotSamplesTest {
                 else -> Color.YELLOW
             }
         }
-        assertArrayEquals(expected, sampleScreenshot(png(128, 96, pixels)).assertSuccess())
+        assertArrayEquals(expected, sampleScreenshot(png(128, 96, pixels), StandardTestDispatcher(testScheduler)).assertSuccess())
     }
 
     @Test
-    fun aSmallerImageIsExpandedToTheSameSampleSize() {
-        assertArrayEquals(IntArray(4096) { Color.RED }, sampleScreenshot(png(1, 1, intArrayOf(Color.RED))).assertSuccess())
+    fun aSmallerImageIsExpandedToTheSameSampleSize() = runTest {
+        assertArrayEquals(IntArray(4096) { Color.RED }, sampleScreenshot(png(1, 1, intArrayOf(Color.RED)), StandardTestDispatcher(testScheduler)).assertSuccess())
     }
 
     @Test
-    fun undecodableImageBytesReturnTheExistingScreenshotFailure() {
+    fun undecodableImageBytesReturnTheExistingScreenshotFailure() = runTest {
         val encoded = Base64.encodeToString("Not an image".toByteArray(), Base64.NO_WRAP)
-        val error = sampleScreenshot(encoded).assertFailure()
+        val error = sampleScreenshot(encoded, StandardTestDispatcher(testScheduler)).assertFailure()
         assertEquals("screenshot_failed", error.code)
         assertEquals("Unreadable screenshot", error.message)
     }
 
     @Test
-    fun malformedBase64PreservesItsNativeFailureMessage() {
-        val error = sampleScreenshot("a").assertFailure()
+    fun malformedBase64PreservesItsNativeFailureMessage() = runTest {
+        val error = sampleScreenshot("a", StandardTestDispatcher(testScheduler)).assertFailure()
         assertEquals("screenshot_failed", error.code)
         assertEquals("bad base-64", error.message)
     }

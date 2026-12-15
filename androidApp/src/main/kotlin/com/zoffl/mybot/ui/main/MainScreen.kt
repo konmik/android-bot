@@ -1,6 +1,12 @@
 package com.zoffl.mybot.ui.main
 
-import org.koin.compose.viewmodel.koinViewModel
+import android.content.Intent
+import android.provider.Settings
+import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.ManagedActivityResultLauncher
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,22 +30,26 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import com.zoffl.mybot.ui.Destination
-import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import com.zoffl.mybot.R
-import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.readiness.SetupReady
-import com.zoffl.mybot.stateful.readiness.SetupPartial
-import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
+import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.PermissionRequest
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.components.LoadingLayer
+import kotlinx.coroutines.launch
+import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -55,36 +65,62 @@ fun MainScreen(
     model: MainViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val loading = state.loading
-    var grant by remember { mutableStateOf<PermissionGrant>(PermissionGrant.Idle) }
-    PermissionRequests(
-        grant = grant,
-        permissions = state.permissions,
-        onLaunched = { current ->
-            grant = PermissionGrant.AwaitingResult(current.permission, current.remaining)
-            model.markPermissionRequested(current.permission)
-        },
-        onFinished = { remaining ->
-            grant = nextPermissionGrant(remaining, model.refreshPermissions())
-        },
-    )
+    val activity = LocalActivity.current
+    val scope = rememberCoroutineScope()
+    var remainingPermissions by remember { mutableStateOf<List<AppPermission>?>(null) }
+
+    var runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>? = null
+    var settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>? = null
+
+    fun launchNext(candidates: List<AppPermission>) {
+        val currentActivity = activity
+        val currentState = model.state.value.permissions
+        val next = candidates.firstOrNull { it in currentState.missing }
+        if (currentActivity == null || next == null) {
+            remainingPermissions = null
+            return
+        }
+        remainingPermissions = candidates.dropWhile { it != next }.drop(1)
+        model.markPermissionRequested(next)
+        val rationale = (next.request as? PermissionRequest.Runtime)?.let { currentActivity.shouldShowRequestPermissionRationale(it.name) } ?: false
+        when (val decision = model.decidePermissionLaunch(next, currentState, rationale)) {
+            is PermissionLaunchDecision.Runtime -> runtimeLauncher?.launch(decision.name)
+            is PermissionLaunchDecision.Settings -> settingsLauncher?.launch(
+                Intent(decision.action, "package:${currentActivity.packageName}".toUri())
+            )
+            is PermissionLaunchDecision.AppDetails -> settingsLauncher?.launch(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${currentActivity.packageName}".toUri())
+            )
+        }
+    }
+
+    fun onPermissionResult() {
+        val rest = remainingPermissions ?: return
+        scope.launch {
+            model.refreshPermissions()
+            launchNext(rest)
+        }
+    }
+
+    runtimeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onPermissionResult() }
+    settingsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { onPermissionResult() }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background,
+                ),
                 title = { Text(BuildConfig.APP_NAME) },
                 navigationIcon = {
-                    IconButton(onClick = onOpenSettings) {
-                        Icon(Icons.Default.Settings, contentDescription = "Settings")
-                    }
+                    IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                 },
             )
         },
         floatingActionButton = {
-            if (state.setup is SetupReady) {
-                FloatingActionButton(onClick = onNewProject) {
-                    Icon(Icons.Default.Add, contentDescription = "New project")
-                }
+            if (state is MainUiState.Ready) {
+                FloatingActionButton(onClick = onNewProject) { Icon(Icons.Default.Add, contentDescription = "New project") }
             }
         },
     ) { insets ->
@@ -94,18 +130,20 @@ fun MainScreen(
                     item {
                         GrantPermissionsCard(
                             onGrant = {
-                                if (grant == PermissionGrant.Idle) {
-                                    val missing = model.refreshPermissions()
-                                    grant = nextPermissionGrant(missing, missing)
+                                if (remainingPermissions == null) {
+                                    scope.launch {
+                                        model.refreshPermissions()
+                                        launchNext(model.state.value.permissions.missing)
+                                    }
                                 }
                             },
-                            enabled = grant == PermissionGrant.Idle,
+                            enabled = remainingPermissions == null,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                 }
-                when (val current = state.setup) {
-                    is SetupReady -> {
+                when (val current = state) {
+                    is MainUiState.Ready -> {
                         item {
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
@@ -114,7 +152,7 @@ fun MainScreen(
                                 modifier = Modifier.clickable(onClick = onOpenChat),
                             )
                         }
-                        items(state.projects.projects, key = { it.folder }) { project ->
+                        items(current.projects, key = { it.folder }) { project ->
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
@@ -123,36 +161,29 @@ fun MainScreen(
                             )
                         }
                     }
-                    is SetupPartial -> {
-                        val setup = current
-                        state.modelSetupError?.let { error ->
+                    is MainUiState.Setup -> {
+                        current.modelSetupError?.let { error ->
                             item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
                         }
-                        when (val search = setup.search) {
-                            is Readiness.Partial -> search.state.error?.let { error ->
-                                item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
-                            }
-                            is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> Unit
+                        current.searchSetupError?.let { error ->
+                            item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
                         }
-                        if (state.showModelSetup) {
+                        if (current.showModelSetup) {
                             item { ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true) }
                         }
-                        when (setup.device) {
-                            is Readiness.Ready, Readiness.Loading -> Unit
-                            is Readiness.Partial, Readiness.NotSetUp -> item { DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        if (current.showDeviceControlSetup) {
+                            item { DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                         }
-                        when (setup.credential) {
-                            is Readiness.Ready, Readiness.Loading -> Unit
-                            is Readiness.Partial, Readiness.NotSetUp -> item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        if (current.showScreenCredentialSetup) {
+                            item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                         }
-                        when (setup.search) {
-                            is Readiness.Ready, Readiness.Loading -> Unit
-                            is Readiness.Partial, Readiness.NotSetUp -> item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                        if (current.showSearchSetup) {
+                            item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
                         }
                     }
                 }
             }
-            LoadingLayer(loading, Modifier.matchParentSize())
+            LoadingLayer(state.loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

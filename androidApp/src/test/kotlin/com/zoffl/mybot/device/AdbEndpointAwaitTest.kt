@@ -15,14 +15,14 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.gateway.device.AdbEndpoint
 import com.zoffl.mybot.gateway.device.awaitAdbEndpoint
 
 class AdbEndpointAwaitTest {
     @Test
     fun selectingTheFirstEndpointStopsDiscoveryAndReleasesItsResources() = runTest {
-        val first = AdbDiscovery.Endpoint("first", 1234)
-        val second = AdbDiscovery.Endpoint("second", 5678)
+        val first = AdbEndpoint("first", 1234)
+        val second = AdbEndpoint("second", 5678)
         var stopped = false
         val source = flow {
             try {
@@ -37,20 +37,20 @@ class AdbEndpointAwaitTest {
 
     @Test
     fun discoveryFailuresAreReturnedWithoutWaitingForAnEndpoint() = runTest {
-        val source = flowOf(Result.Success(emptyList<AdbDiscovery.Endpoint>()), Result.Failure("Discovery failed"))
+        val source = flowOf(Result.Success(emptyList<AdbEndpoint>()), Result.Failure("Discovery failed"))
         assertEquals("Discovery failed", source.awaitAdbEndpoint().assertFailure())
     }
 
     @Test
     fun aCompletedDiscoveryWithoutEndpointsReturnsAFailure() = runTest {
-        for (source in listOf(emptyFlow(), flowOf(Result.Success(emptyList<AdbDiscovery.Endpoint>())))) {
+        for (source in listOf(emptyFlow(), flowOf(Result.Success(emptyList<AdbEndpoint>())))) {
             assertEquals("Wireless debugging discovery stopped before finding this phone.", source.awaitAdbEndpoint().assertFailure())
         }
     }
 
     @Test
     fun aDiscoveryIoFailureBecomesAResultAtTheStreamBoundary() = runTest {
-        val source = flow<Result<List<AdbDiscovery.Endpoint>, String>> { throw IOException("Discovery transport closed") }
+        val source = flow<Result<List<AdbEndpoint>, String>> { throw IOException("Discovery transport closed") }
         assertEquals("Wireless debugging discovery failed.", source.awaitAdbEndpoint().assertFailure())
     }
 
@@ -58,8 +58,8 @@ class AdbEndpointAwaitTest {
     fun cancellingTheOwnerClosesDiscoveryWithoutPublishingAFailure() = runTest {
         val entered = CompletableDeferred<Unit>()
         var stopped = false
-        val published = mutableListOf<Result<AdbDiscovery.Endpoint, String>>()
-        val source = flow<Result<List<AdbDiscovery.Endpoint>, String>> {
+        val published = mutableListOf<Result<AdbEndpoint, String>>()
+        val source = flow<Result<List<AdbEndpoint>, String>> {
             try { entered.complete(Unit); awaitCancellation() } finally { stopped = true }
         }
         val attempt = launch { published.add(source.awaitAdbEndpoint()) }

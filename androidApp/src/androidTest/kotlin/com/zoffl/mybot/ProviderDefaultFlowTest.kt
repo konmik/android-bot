@@ -15,7 +15,7 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -67,13 +67,13 @@ class ProviderDefaultFlowTest {
         }
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("New model").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(added.ref), saved) }
+        compose.runOnIdle { assertEquals(listOf(modelRefOf(added)), saved) }
     }
 
     @Test fun laterProviderStartsUncheckedAndOptInIsAppliedAfterAuthentication() {
         val provider = ModelProvider("native", "Native", false, listOf(account), null)
         val initial = ProviderCatalog(providers = listOf(
-            ModelProvider("old", "Old", true, emptyList(), null), provider), models = listOf(old), defaultModel = old.ref)
+            ModelProvider("old", "Old", true, emptyList(), null), provider), models = listOf(old), defaultModel = modelRefOf(old))
         val authenticated = initial.copy(providers = initial.providers.map { it.copy(configured = true) },
             models = listOf(old, added), displayModels = listOf(old, added))
         val saved = mutableListOf<ModelRef>()
@@ -94,14 +94,14 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Select as default provider").assertIsOff().performClick().assertIsOn()
         compose.onNodeWithText("Save").performClick()
         compose.onNodeWithText("New model").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(added.ref), saved) }
+        compose.runOnIdle { assertEquals(listOf(modelRefOf(added)), saved) }
     }
 
     @Test fun noninteractiveProviderRequiresSaveAndCanRetrySelectionFailure() {
         val provider = ModelProvider("native", "Native", true,
             listOf(ProviderMethod("api_key", "Environment", "Use the environment", false, configured = true)), null)
         val initial = ProviderCatalog(providers = listOf(ModelProvider("old", "Old", true, emptyList(), null), provider),
-            models = listOf(old, added), defaultModel = old.ref)
+            models = listOf(old, added), defaultModel = modelRefOf(old))
         val saved = mutableListOf<ModelRef>()
         val persisted = CompletableDeferred<Unit>()
         compose.setContent {
@@ -142,7 +142,7 @@ class ProviderDefaultFlowTest {
         compose.onNodeWithText("Use the environment").assertIsDisplayed()
         compose.runOnIdle { persisted.complete(Unit) }
         compose.onNodeWithText("New model").assertIsDisplayed()
-        compose.runOnIdle { assertEquals(listOf(added.ref, added.ref), saved) }
+        compose.runOnIdle { assertEquals(listOf(modelRefOf(added), modelRefOf(added)), saved) }
     }
 
     @Test fun firstProviderCannotLeaveWhileItsDefaultIsSaving() {
@@ -172,7 +172,7 @@ class ProviderDefaultFlowTest {
     @Test fun editorCancelDiscardsTheConnectionAndDefaultChoice() {
         val provider = ModelProvider("native", "Native", false, listOf(account), null)
         val initial = ProviderCatalog(providers = listOf(ModelProvider("old", "Old", true, emptyList(), null), provider),
-            models = listOf(old), defaultModel = old.ref)
+            models = listOf(old), defaultModel = modelRefOf(old))
         val authenticated = initial.copy(providers = listOf(initial.providers.first(), provider.copy(configured = true)),
             models = listOf(old, added), displayModels = listOf(old, added))
         var logins = 0

@@ -1,8 +1,8 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderContext
-import com.zoffl.mybot.gateway.settings.ProviderGateway
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.AppVisibility
@@ -11,6 +11,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -21,13 +22,13 @@ class ProviderTestClient(
     context: suspend () -> Result<ProviderContext, String>,
     deviceControl: AndroidDeviceControl,
     ioDispatcher: CoroutineDispatcher,
-    host: ProviderHostGateway,
+    host: AgentHostGateway,
 ) : Closeable {
     val visibility = AppVisibility()
-    val gateway = ProviderGateway(
+    val gateway = ProviderSessionCoordinator(
         deviceControl,
         ioDispatcher,
-        host,
+        ProviderHostGateway(host, ioDispatcher),
         mockk<ProjectChats> { coEvery { providerContext() } coAnswers { context() } },
         ProjectLock(),
         visibility,
@@ -40,7 +41,7 @@ class ProviderTestClient(
     suspend fun refresh() = client.refresh()
     suspend fun setDefault(model: ModelRef) = client.setDefault(model)
     suspend fun signIn(provider: String, method: String) = authentication.signIn(provider, method)
-    fun respond(promptId: String, value: String) = authentication.respond(promptId, value)
+    fun respond(value: String) = authentication.respond(value)
     fun setUiVisible(visible: Boolean) = visibility.setVisible(visible)
     override fun close() = client.close()
 }

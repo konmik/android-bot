@@ -26,6 +26,7 @@ import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
@@ -56,8 +57,10 @@ class AdbSetupValidationTest {
         override fun before() {
             app.stopService(Intent(app, AdbPairingService::class.java))
             app.getSharedPreferences("adb", Context.MODE_PRIVATE).edit().putBoolean("enabled", false).commit()
-            testAdbSetup().start(helperCoverage.context)
-            runBlocking { helperCoverage.disconnect().assertSuccess() }
+            runBlocking {
+                testAdbSetup().start()
+                helperCoverage.disconnect().assertSuccess()
+            }
             instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.POST_NOTIFICATIONS")
             if (Build.VERSION.SDK_INT >= 37)
                 instrumentation.uiAutomation.grantRuntimePermission(app.packageName, "android.permission.ACCESS_LOCAL_NETWORK")
@@ -99,7 +102,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         compose.activityRule.scenario.recreate()
         compose.onNodeWithText("Start pairing").assertIsEnabled()
-        assertFalse(testAdbConnection().state.value.connected)
+        assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
     }
 
     @Test
@@ -133,7 +136,7 @@ class AdbSetupValidationTest {
         assertEquals(message, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(listOf("Enter pairing code", "Cancel"), notification.actions.map { it.title.toString() })
         compose.onNodeWithText(message).performScrollTo().assertIsDisplayed()
-        assertFalse(testAdbConnection().state.value.connected)
+        assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
         val retry = checkNotNull(notification.pairingCodeAction())
         reply(retry, "12345")
         compose.waitUntil(5_000) { testAdbPairing().state.value.message == "Enter the six-digit pairing code." }
@@ -168,7 +171,7 @@ class AdbSetupValidationTest {
         awaitPairingNotification()
         runBlocking { helperCoverage.connect(port, instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)) }
         compose.waitUntil(5_000) { pairingNotification() == null }
-        assertTrue(testAdbConnection().state.value.connected)
+        assertTrue(testAdbConnection().state.value is AdbConnectionState.Connected)
         assertEquals("Connected. Device control is ready.", testAdbPairing().state.value.message)
     }
 
@@ -187,7 +190,7 @@ class AdbSetupValidationTest {
         compose.waitUntil(5_000) {
             pairingNotification()?.actions?.map { it.title.toString() } == listOf("Open Developer options", "Cancel")
         }
-        assertTrue(testAdbConnection().state.value.connected)
+        assertTrue(testAdbConnection().state.value is AdbConnectionState.Connected)
         timeout.set("0")
         compose.waitUntil(5_000) { pairingNotification() == null }
         compose.onNodeWithText("Connected").assertIsDisplayed()
@@ -196,7 +199,7 @@ class AdbSetupValidationTest {
         timeout.set("604800000")
         compose.waitUntil(5_000) { !testAdbAuthorizationTimeout().state.value.disabled }
         compose.onNodeWithText("Authorization timeout enabled").assertIsDisplayed()
-        assertTrue(testAdbConnection().state.value.connected)
+        assertTrue(testAdbConnection().state.value is AdbConnectionState.Connected)
     }
 
     @Test
@@ -218,26 +221,26 @@ class AdbSetupValidationTest {
             instrumentation.waitForIdleSync()
             assertEquals("Enter the six-digit pairing code.", testAdbPairing().state.value.message)
             assertTrue(pairingNotification() != null)
-            assertFalse(testAdbConnection().state.value.connected)
+            assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
         }
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
         compose.waitUntil(5_000) { pairingNotification() == null }
         assertFalse(testAdbSetup().state.value.enabled)
-        assertFalse(testAdbConnection().state.value.connected)
+        assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
     }
 
     @Test
     fun cancellingPairingPreservesPreviouslyEnabledDeviceControl() {
         compose.onNodeWithText("Start pairing").performClick()
         val oldPair = checkNotNull(awaitPairingNotification().pairingCodeAction())
-        testAdbSetup().enableAutoConnect().assertSuccess()
+        runBlocking { testAdbSetup().enableAutoConnect().assertSuccess() }
         compose.onNodeWithText("Disconnect").assertDoesNotExist()
         checkNotNull(pairingNotification()).actions.first { it.title.toString() == "Cancel" }.actionIntent.send()
         compose.waitUntil(5_000) { pairingNotification() == null }
         reply(oldPair, "123456")
         instrumentation.waitForIdleSync()
         compose.waitUntil(5_000) { pairingNotification() == null }
-        assertFalse(testAdbConnection().state.value.connected)
+        assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
         assertTrue(testAdbSetup().state.value.enabled)
         assertTrue(app.getSharedPreferences("adb", Context.MODE_PRIVATE).getBoolean("enabled", false))
     }
@@ -249,7 +252,7 @@ class AdbSetupValidationTest {
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Set up device control").assertIsDisplayed()
         compose.onNodeWithText("Start pairing").assertDoesNotExist()
-        assertFalse(testAdbConnection().state.value.connected)
+        assertFalse(testAdbConnection().state.value is AdbConnectionState.Connected)
     }
 
     private fun awaitPairingNotification(): Notification {

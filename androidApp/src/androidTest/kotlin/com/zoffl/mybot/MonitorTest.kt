@@ -47,7 +47,7 @@ class MonitorTest {
         val diskCalls = AtomicInteger()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), appVersion = "2.3.4", device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.NotStarted(), appVersion = "2.3.4", device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadDiskUsage = {
                 diskCalls.incrementAndGet()
@@ -99,7 +99,7 @@ class MonitorTest {
         val calls = AtomicInteger()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState())),
+                components = rememberComponents(TestComponentState(chat = ChatState.NotStarted())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 awaitMonitorTick = { ticks.first() },
@@ -126,7 +126,7 @@ class MonitorTest {
         val diskCancelled = AtomicBoolean()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.NotStarted(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadDiskUsage = {
                 diskStarted.set(true)
@@ -166,7 +166,7 @@ class MonitorTest {
         compose.setContent {
             CompositionLocalProvider(LocalLifecycleOwner provides owner) {
                 App(
-                    components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                    components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.NotStarted(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                     onSend = {},
                     loadDiskUsage = {
                     diskCalls.incrementAndGet()

@@ -50,7 +50,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.projects.NewProjectDialog
@@ -59,6 +59,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -70,18 +71,18 @@ class LoadingLayerTest {
     @Test
     fun chatOpeningUsesTheAppThemeBackground() {
         val service = TestComponents()
-        val projectState = MutableStateFlow(ProjectChatsState(ProjectsState(), ChatState()))
+        val projectState = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted()))
         val sessions = mockk<ProjectChats> {
             every { state } returns projectState
+            every { rejectedPrompts } returns emptyFlow()
             coEvery { select(any()) } coAnswers { awaitCancellation() }
-            every { context(any()) } returns Result.Failure("Not open")
         }
         val background = Color.Magenta
         compose.setContent {
             val model = viewModel<ChatViewModel> {
                 fixtureChat(SavedStateHandle(), "/workspace", service.sessions, mockChatActions({}, null, {}),
                     Result.Failure("Not open"), mockk<Dictation>(relaxed = true) {
-                        every { state } returns MutableStateFlow(DictationState())
+                        every { state } returns MutableStateFlow(DictationState.Idle())
                     }, { Result.Failure("Unavailable") }, openingProjects = sessions)
             }
             MaterialTheme(colorScheme = lightColorScheme(background = background)) {

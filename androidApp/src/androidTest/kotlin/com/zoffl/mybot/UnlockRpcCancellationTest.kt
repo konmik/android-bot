@@ -9,7 +9,7 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
@@ -51,7 +51,7 @@ class UnlockRpcCancellationTest {
                 testDeviceSocketServer().status().assertSuccess()
                 connectTestAdb(port, automation).assertSuccess()
                 coverage?.connected(connection.state.value.generation)
-                testHiddenApps().command(owner, DisplayPolicy.PhysicalAllowed, "ping").assertSuccess()
+                testHiddenApps().displayGeometry(owner, DisplayPolicy.PhysicalAllowed).assertSuccess()
                 coverage?.capture()
                 val generation = connection.state.value.generation
                 val sleepOutput = ParcelFileDescriptor.AutoCloseInputStream(
@@ -61,8 +61,7 @@ class UnlockRpcCancellationTest {
                 withTimeout(5_000) { while (power.isInteractive || !keyguard.isDeviceLocked) delay(10) }
                 UiAutomation::class.java.getMethod("destroy").invoke(automation)
                 coroutineScope {
-                    val secret = "unused".toCharArray()
-                    val request = async(Dispatchers.IO) { testHiddenApps().unlockScreen(owner, DisplayPolicy.PhysicalAllowed, CredentialKind.Password, secret) }
+                    val request = async(Dispatchers.IO) { testHiddenApps().unlockScreen(owner, DisplayPolicy.PhysicalAllowed, CredentialKind.Password, "unused") }
                     try {
                         withTimeout(5_000) {
                             while (!power.isInteractive) {
@@ -74,7 +73,7 @@ class UnlockRpcCancellationTest {
                         assertTrue("The unlock must still be running when cancelled", request.isActive)
                         withTimeout(3_000) {
                             request.cancelAndJoin()
-                            testHiddenApps().command(owner, DisplayPolicy.PhysicalAllowed, "ping").assertSuccess()
+                            testHiddenApps().displayGeometry(owner, DisplayPolicy.PhysicalAllowed).assertSuccess()
                         }
                         assertTrue(request.isCancelled)
                         assertEquals(generation, connection.state.value.generation)
@@ -83,7 +82,6 @@ class UnlockRpcCancellationTest {
                     } finally {
                         withContext(NonCancellable) {
                             cleanup { withTimeout(3_000) { request.cancelAndJoin() } }
-                            secret.fill('\u0000')
                         }
                     }
                 }
@@ -92,8 +90,8 @@ class UnlockRpcCancellationTest {
             } finally {
                 withContext(NonCancellable) {
                     cleanup { setup.disconnect().assertSuccess() }
-                    cleanup { testDeviceControl().unregister(owner).join() }
-                    cleanup { setup.start(app) }
+                    cleanup { testDeviceControl().unregister(owner) }
+                    cleanup { setup.start() }
                 }
             }
         }

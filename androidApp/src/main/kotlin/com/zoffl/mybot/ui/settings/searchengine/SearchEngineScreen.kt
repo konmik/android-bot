@@ -93,19 +93,23 @@ fun SearchEngineScreen(
     var dialog by remember { mutableStateOf<SearchEngineDialog>(SearchEngineDialog.None) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(state.loading, state.savedKey, state.savedDefault) {
-        if (!state.loading && !initialized) {
-            apiKey = state.savedKey
-            useAsDefault = state.savedDefault
+    val loaded = state as? SearchEngineUiState.Loaded
+    val loading = state is SearchEngineUiState.Loading
+    val engine = loaded?.engine
+    val savedKey = loaded?.savedKey.orEmpty()
+    val savedDefault = loaded?.savedDefault == true
+
+    LaunchedEffect(loading, savedKey, savedDefault) {
+        if (!loading && !initialized) {
+            apiKey = savedKey
+            useAsDefault = savedDefault
             initialized = true
         }
     }
 
-    val engine = state.engine
-    val loading = state.loading
     val busy = loading || saving
-    val hasChanges = !loading && initialized && (apiKey != state.savedKey || useAsDefault != state.savedDefault)
-    val message = actionError ?: state.loadError
+    val hasChanges = !loading && initialized && (apiKey != savedKey || useAsDefault != savedDefault)
+    val message = actionError ?: (state as? SearchEngineUiState.Failed)?.error
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
 
     fun handleBack() {
@@ -228,8 +232,8 @@ fun SearchEngineScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (engine != null) {
-                    val selectable = !busy && state.defaultEngine != state.engineId && state.engineIds.isNotEmpty()
+                if (loaded != null) {
+                    val selectable = !busy && loaded.defaultEngine != loaded.engineId && loaded.engineIds.isNotEmpty()
                     Surface(
                         modifier = Modifier.toggleable(
                             value = useAsDefault,
@@ -255,8 +259,8 @@ fun SearchEngineScreen(
                     }
                     Text(
                         when {
-                            state.defaultEngine == state.engineId -> "This is your default engine. Select another engine to replace it."
-                            state.engineIds.isEmpty() -> "Your first engine will be selected as the default."
+                            loaded.defaultEngine == loaded.engineId -> "This is your default engine. Select another engine to replace it."
+                            loaded.engineIds.isEmpty() -> "Your first engine will be selected as the default."
                             else -> "When selected, this engine will be used for web searches."
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -266,7 +270,7 @@ fun SearchEngineScreen(
                 message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
             ContentReloadProgress(loading, Modifier.padding(horizontal = 24.dp))
-            LoadingLayer(saving && dialog !is SearchEngineDialog.Delete, Modifier.matchParentSize())
+            LoadingLayer(saving && dialog !is SearchEngineDialog.Delete, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
     when (val activeDialog = dialog) {
@@ -293,10 +297,10 @@ fun SearchEngineScreen(
             text = {
                 Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(state.deleteDescription)
+                        Text(loaded?.deleteDescription.orEmpty())
                         message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     }
-                    LoadingLayer(saving, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                    LoadingLayer(saving, Modifier.fillMaxWidth().align(Alignment.TopCenter))
                 }
             },
             dismissButton = {

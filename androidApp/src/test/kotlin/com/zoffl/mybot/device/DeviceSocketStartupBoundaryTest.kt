@@ -20,6 +20,7 @@ import com.zoffl.mybot.result.assertFailure
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -110,13 +111,13 @@ class DeviceSocketStartupBoundaryTest {
         assertEquals(1, app.closed)
     }
 
-    private fun withServer(block: (DeviceSocketServer, Context) -> Unit) {
+    private fun withServer(block: suspend (DeviceSocketServer, Context) -> Unit) = runTest {
         val root = File(app.cacheDir, "socket-startup").apply { mkdirs() }
         val context = spyk(ContextWrapper(app)) {
             every { filesDir } returns root
         }
-        val dispatcher = StandardTestDispatcher()
-        try { block(DeviceSocketServer(AgentStorage(context), mockk(), dispatcher), context) }
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        try { block(DeviceSocketServer(AgentStorage(context, dispatcher), mockk(), dispatcher), context) }
         finally { check(root.deleteRecursively()) }
     }
 

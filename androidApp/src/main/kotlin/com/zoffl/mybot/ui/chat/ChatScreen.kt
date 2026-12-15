@@ -65,10 +65,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.ChatRole
-import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
@@ -111,30 +110,26 @@ fun ChatScreen(
     model: ChatViewModel = koinViewModel(key = "chat-${destination.projectFolder}", extras = viewModelArguments { putString("project-folder", destination.projectFolder) }),
 ) {
     val state by model.state.collectAsState()
-    val context = state.context
     Box(Modifier.fillMaxSize()) {
-        if (context.error != null) {
-            Column { Text(context.error); TextButton(onClick = onBack) { Text("Back") } }
-        } else if (!context.isOpeningProject) {
-            ChatContent(onBack = onBack, chatModel = model)
+        when (val current = state) {
+            is ChatUiState.Failed -> Column { Text(current.error); TextButton(onClick = onBack) { Text("Back") } }
+            is ChatUiState.Conversation -> {
+                ChatContent(state = current, onBack = onBack, chatModel = model)
+                LoadingLayer(current.opening, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            }
         }
-        LoadingLayer(context.isOpeningProject, Modifier.matchParentSize())
     }
 }
 
 @Composable
 fun ChatContent(
+    state: ChatUiState.Conversation,
     onBack: () -> Unit = {},
     chatModel: ChatViewModel,
 ) {
-    val screenState by chatModel.state.collectAsState()
-    val context = screenState.context
-    val contextError = context.error
-    if (contextError != null) {
-        Column { Text(contextError); TextButton(onClick = onBack) { Text("Back") } }
-        return
-    }
-    val history = screenState.history
+    val history = state.history
+    val topBar = state.topBar
+    val composer = state.composer
     val cwd = history.cwd
     var draftText by rememberSaveable(cwd) { mutableStateOf("") }
     var savedAttachments by rememberSaveable(cwd) { mutableStateOf(emptyList<String>()) }
@@ -148,7 +143,6 @@ fun ChatContent(
     var draftRevision by remember(cwd) { mutableStateOf(0L) }
     var submittedPrompt by remember(cwd) { mutableStateOf<ChatPrompt?>(null) }
     var editedAfterSubmit by remember(cwd) { mutableStateOf(false) }
-    var previousRejected by remember(cwd) { mutableStateOf<ChatPrompt?>(null) }
     var sending by remember(cwd) { mutableStateOf(false) }
     var steering by remember(cwd) { mutableStateOf(false) }
     var stopping by remember(cwd) { mutableStateOf(false) }
@@ -167,12 +161,11 @@ fun ChatContent(
             }
         }
     }
-    LaunchedEffect(screenState.rejectedPrompt) {
-        val rejected = screenState.rejectedPrompt
-        if (rejected != previousRejected) {
-            previousRejected = rejected
+    LaunchedEffect(chatModel, cwd) {
+        chatModel.rejectedPrompts.collect { rejected ->
+            awaitingSubmittedTurn = false
             val accepts = submittedPrompt == null || (!editedAfterSubmit && submittedPrompt == rejected)
-            if (rejected != null && accepts && draftText.isEmpty() && attachments.isEmpty()) {
+            if (accepts && draftText.isEmpty() && attachments.isEmpty()) {
                 draftText = rejected.text
                 setAttachments(rejected.images)
                 selectionStart = rejected.text.length
@@ -185,12 +178,12 @@ fun ChatContent(
     }
     val actionScope = rememberCoroutineScope()
     val hasDraftContent = draftText.isNotBlank() || attachments.isNotEmpty()
-    val sendEnabled = screenState.canSend() && !sending && !clearing && !isImporting && hasDraftContent
-    val steerEnabled = screenState.canSteer() && !steering && !clearing && !isImporting && hasDraftContent
-    val stopEnabled = screenState.canStop() && !stopping
-    val clearEnabled = screenState.canClear() && !clearing && !sending && !steering && !isImporting
-    val attachEnabled = screenState.canAttach() && !sending && !steering && !clearing && !stopping && !isImporting
-    val dictationEnabled = screenState.canToggleDictation() && !clearing
+    val sendEnabled = composer.sendEnabled && !sending && !clearing && !isImporting && hasDraftContent
+    val steerEnabled = composer.steerEnabled && !steering && !clearing && !isImporting && hasDraftContent
+    val stopEnabled = topBar.stopEnabled && !stopping
+    val clearEnabled = topBar.clearEnabled && !clearing && !sending && !steering && !isImporting
+    val attachEnabled = composer.attachEnabled && !sending && !steering && !clearing && !stopping && !isImporting
+    val dictationEnabled = composer.dictationEnabled && !clearing
 
     fun clearDraft() {
         draftText = ""
@@ -205,7 +198,6 @@ fun ChatContent(
         if (if (isSteer) !steerEnabled else !sendEnabled) return
         val prompt = ChatPrompt(draftText, attachments)
         val revision = draftRevision
-        val previousRejection = chatModel.state.value.rejectedPrompt
         if (isSteer) steering = true else sending = true
         requestError = null
         submittedPrompt = prompt
@@ -214,8 +206,7 @@ fun ChatContent(
             try {
                 when (val result = if (isSteer) chatModel.steer(prompt) else chatModel.send(prompt)) {
                     is Result.Success -> {
-                        val rejected = chatModel.state.value.rejectedPrompt
-                        if (draftRevision == revision && (rejected === previousRejection || rejected != prompt)) clearDraft()
+                        if (draftRevision == revision) clearDraft()
                         awaitingSubmittedTurn = true
                     }
                     is Result.Failure -> requestError = result.error
@@ -254,12 +245,15 @@ fun ChatContent(
         }
     }
 
-    screenState.ChatConversationLayout(
+    ChatConversationLayout(
+        history = history,
         awaitingSubmittedTurn = awaitingSubmittedTurn,
+        hasError = composer.chatError != null || requestError != null,
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
         onRequestOlderMessages = { actionScope.launch { chatModel.loadOlder() } },
         topBar = {
-            screenState.ChatTopBar(
+            ChatTopBar(
+                state = topBar,
                 stopEnabled = stopEnabled,
                 clearEnabled = clearEnabled,
                 requestError = requestError,
@@ -309,7 +303,7 @@ fun ChatContent(
                 selectionEnd = selection.end
                 composition = editorValue.composition
             }
-            val transcript = screenState.dictation.transcript
+            val transcript = (composer.dictation as? DictationState.Idle)?.transcript
             LaunchedEffect(transcript?.id, draftText) {
                 if (transcript != null) {
                     val currentSelection = TextRange(selectionStart, selectionEnd).coerceIn(0, draftText.length)
@@ -324,7 +318,8 @@ fun ChatContent(
                     }
                 }
             }
-            screenState.ChatPromptComposer(
+            ChatPromptComposer(
+                state = composer,
                 attachments = attachments,
                 isImporting = isImporting,
                 sendEnabled = sendEnabled,
@@ -349,7 +344,7 @@ fun ChatContent(
                 onSend = { submitDraft(isSteer = false) },
                 onSteer = { submitDraft(isSteer = true) },
                 onToggleDictation = chatModel::toggleDictation,
-                onDictationResumedChanged = chatModel::setDictationResumed,
+                onCancelDictation = chatModel::cancelDictation,
             ) {
                 ImageAttachmentMenu(
                     cwd = cwd,
@@ -359,7 +354,7 @@ fun ChatContent(
                     onCreateCameraCapture = chatModel::createCameraCapture,
                     onDiscardCameraCapture = chatModel::discardCameraCapture,
                     onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
-                    onImportCameraCapture = { path -> startImport { chatModel.importCameraCapture(path) } },
+                    onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },
                     onError = { attachmentError = it },
                 )
             }
@@ -368,8 +363,10 @@ fun ChatContent(
 }
 
 @Composable
-private fun ChatUiState.ChatConversationLayout(
+private fun ChatConversationLayout(
+    history: ChatHistoryState,
     awaitingSubmittedTurn: Boolean,
+    hasError: Boolean,
     onSubmittedTurnShown: () -> Unit,
     onRequestOlderMessages: () -> Unit,
     topBar: @Composable () -> Unit,
@@ -423,13 +420,13 @@ private fun ChatUiState.ChatConversationLayout(
     val completedMessageId = completion?.messageId
     val completionId = completion?.durableId
     val newestIsCompletedReply = completedMessageId != null &&
-        chronologicalRows.lastOrNull()?.messageKey == "message:$completedMessageId"
+        chronologicalRows.lastOrNull()?.let(::chatMessageKey) == "message:$completedMessageId"
     var observedCompletionId by remember(cwd) { mutableStateOf(completionId) }
     val latestTurn = chronologicalTurns.lastOrNull()
     val completedReply = remember(completedMessageId, latestTurn) {
         if (completedMessageId == null || latestTurn == null) return@remember null
         val rows = latestTurn.rows.filter { item ->
-            item.messageKey == "message:$completedMessageId" && when (val row = item.row) {
+            chatMessageKey(item) == "message:$completedMessageId" && when (val row = item.row) {
                 is ChatTimelineRow.Message -> row.role == ChatRole.Assistant
                 is ChatTimelineRow.Image -> row.role == ChatRole.Assistant
                 is ChatTimelineRow.Tools -> false
@@ -500,11 +497,12 @@ private fun ChatUiState.ChatConversationLayout(
     val switchFromInitialLayout = initialLayoutSettled && initialTurnMeasurementsReady
     SideEffect {
         if (historyBoundaryRowKey == null) historyBoundaryRowKey = chronologicalRows.firstOrNull()?.key
-        if (switchFromInitialLayout && initialReverseLayout != null) {
-            val topItem = initialReverseLayout.visibleItemsInfo.last()
-            val offset = topItem.offset + topItem.size - initialReverseLayout.viewportEndOffset + initialReverseLayout.afterContentPadding
+        if (switchFromInitialLayout) {
+            val layout = initialReverseLayout
+            val topItem = layout.visibleItemsInfo.last()
+            val offset = topItem.offset + topItem.size - layout.viewportEndOffset + layout.afterContentPadding
             extraTopPaddingPx = (-offset).coerceAtLeast(0)
-            activeHistoryListState = LazyListState(initialReverseLayout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
+            activeHistoryListState = LazyListState(layout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
             positioningInitialHistory = false
         }
         val anchor = historyAnchor
@@ -530,7 +528,7 @@ private fun ChatUiState.ChatConversationLayout(
             }
         }
         if (replyToReveal == null && !newestIsCompletedReply && !useReverseHistoryLayout && reservedTurnKey == null &&
-            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottom && history.phase == ChatPhase.Ready
+            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottom && !history.isStarting
         ) {
             rowKeyAwaitingScroll = newestRowKey
         }
@@ -644,8 +642,7 @@ private fun ChatUiState.ChatConversationLayout(
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val topClearance = barPadding.calculateTopPadding() + 16.dp
             val measuredBottomClearance = barPadding.calculateBottomPadding() + 16.dp
-            val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && history.phase != ChatPhase.Failed &&
-                rejectedPrompt == null && chatError == null
+            val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && !hasError
             val bottomClearance = if (preserveComposerClearance) previousBottomClearance else measuredBottomClearance
             SideEffect { previousBottomClearance = bottomClearance }
             LaunchedEffect(historyListState, pendingReply, topClearance, measuredBottomClearance, lastTurnListIndex, history.loadingHistory) {
@@ -689,7 +686,7 @@ private fun ChatUiState.ChatConversationLayout(
             SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
             if (displayedTurns.isEmpty()) {
                 EmptyChatContent(
-                    isGeneralChat = cwd == OPEN_CHAT_CWD,
+                    isGeneralChat = history.isGeneralChat,
                     botDetails = history.botDetails,
                     modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
                 )
@@ -804,10 +801,10 @@ private fun ChatUiState.ChatConversationLayout(
 
                 }
             }
-            val starting = history.phase == ChatPhase.Starting
+            val starting = history.isStarting
             val startingWithoutMessages = starting && !history.timeline.hasMessages
             LoadingLayer(startingWithoutMessages,
-                Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance))
+                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
             ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
                 Modifier.align(Alignment.TopCenter).padding(top = topClearance))
         }

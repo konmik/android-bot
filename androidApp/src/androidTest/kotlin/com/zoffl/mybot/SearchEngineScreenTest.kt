@@ -9,9 +9,10 @@ import android.app.Application
 
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.search.engines
+import com.zoffl.mybot.stateful.search.searchEngineIds
 import kotlinx.coroutines.Dispatchers
 
 import com.zoffl.mybot.result.assertSuccess
@@ -38,10 +39,10 @@ import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
-import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.runBlocking
@@ -79,7 +80,7 @@ class SearchEngineScreenTest {
                     model = model)
             }
         }
-        compose.waitUntil { !model.state.value.loading }
+        compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         return model
     }
 
@@ -95,7 +96,7 @@ class SearchEngineScreenTest {
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
         }
-        compose.waitUntil { !model.state.value.loading }
+        compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         compose.onNodeWithText("Optional").assertIsDisplayed()
         compose.onNodeWithText("Your first engine will be selected as the default.").assertIsDisplayed()
         compose.onNodeWithText("Save").performClick()
@@ -118,7 +119,7 @@ class SearchEngineScreenTest {
         compose.setContent {
             MaterialTheme { SearchEngineScreen(launch, {}, { saved.incrementAndGet() }, model = model) }
         }
-        compose.waitUntil { !model.state.value.loading }
+        compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("This removes the engine and its saved API key. You will need to add an engine before searching again.").assertIsDisplayed()
         pressBack()
@@ -128,7 +129,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
         when (val source = settings.state.value) {
-            is Readiness.Partial -> assertTrue(source.state.settings?.engines.isNullOrEmpty())
+            is Readiness.Partial -> assertTrue(source.state.settings?.let(::searchEngineIds).isNullOrEmpty())
             is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> fail("Deleting the only engine must require search setup.")
         }
     }
@@ -189,7 +190,7 @@ class SearchEngineScreenTest {
         compose.waitUntil { saved.get() == 1 }
         assertEquals("", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
         when (val source = search.state.value) {
-            is Readiness.Ready -> assertTrue("keyed engine" !in source.state.settings.engines)
+            is Readiness.Ready -> assertTrue("keyed engine" !in searchEngineIds(source.state.settings))
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The remaining default must keep search ready.")
         }
     }
@@ -211,7 +212,7 @@ class SearchEngineScreenTest {
                 SearchEngineScreen(destination, {}, { saved.incrementAndGet() }, model = model)
             }
         }
-        compose.waitUntil { !model.state.value.loading }
+        compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         compose.onNodeWithText("API key").performTextReplacement("retained-key")
         closeSoftKeyboard()
         compose.onNodeWithText("Save").performClick()

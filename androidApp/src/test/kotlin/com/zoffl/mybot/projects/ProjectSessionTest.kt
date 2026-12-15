@@ -2,28 +2,20 @@ package com.zoffl.mybot.projects
 
 import android.app.Application
 import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
-import com.zoffl.mybot.util.appJson
-import kotlinx.serialization.json.decodeFromJsonElement
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
-import com.zoffl.mybot.gateway.runtime.SessionContent
-import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionMessage
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.service.schedule.ScheduledPromptRunner
-import com.zoffl.mybot.stateful.chat.ChatControl
-import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
-import com.zoffl.mybot.stateful.chat.text
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
@@ -33,13 +25,14 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
@@ -47,6 +40,16 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -70,15 +73,15 @@ class ProjectSessionTest {
             runCurrent()
             assertFalse(session.state.value.hasConfirmedEmptyHistory)
 
-            fixture.ready(fixture.idle.copy(historyCursor = "older", hasOlderMessages = true))
+            fixture.ready(fixture.snapshot(historyCursor = "older", hasOlderMessages = true))
             runCurrent()
             assertFalse(session.state.value.hasConfirmedEmptyHistory)
-            val recent = SessionMessage("assistant", listOf(SessionContent("text", text = "Recent")), id = "recent")
-            fixture.ready(fixture.idle.copy(messages = listOf(recent)))
+            val recent = fixture.textMessage("assistant", "Recent", "recent")
+            fixture.ready(fixture.snapshot(messages = listOf(recent)))
             runCurrent()
             assertFalse(session.state.value.hasConfirmedEmptyHistory)
 
-            session.control(ChatControl.Clear).assertSuccess()
+            session.clear().assertSuccess()
             assertTrue(session.state.value.hasConfirmedEmptyHistory)
             session.unload().assertSuccess()
             runCurrent()
@@ -100,8 +103,8 @@ class ProjectSessionTest {
                 session.send(question).assertFailure()
                 session.steer(question).assertFailure()
                 session.loadOlder().assertFailure()
-                session.control(ChatControl.Clear).assertFailure()
-                fixture.runner.run(session, "queued", question.text).assertFailure()
+                session.clear().assertFailure()
+                session.runScheduledTurn(question.text).assertFailure()
                 assertTrue(fixture.commands.isEmpty())
             } finally {
                 session.releaseBackup()
@@ -114,9 +117,9 @@ class ProjectSessionTest {
             session.send(question).assertSuccess()
             runCurrent()
             assertFalse(session.reserveBackup())
-            val sent = SessionMessage("user", listOf(SessionContent("text", text = question.text)), id = "sent")
-            val answer = SessionMessage("assistant", listOf(SessionContent("text", text = "Answer")), id = "answer")
-            fixture.ready(fixture.idle.copy(messages = listOf(sent, answer)))
+            val sent = fixture.textMessage("user", question.text, "sent")
+            val answer = fixture.textMessage("assistant", "Answer", "answer")
+            fixture.ready(fixture.snapshot(messages = listOf(sent, answer)))
             runCurrent()
             assertTrue(session.reserveBackup())
             session.releaseBackup()
@@ -129,14 +132,14 @@ class ProjectSessionTest {
     fun aPendingClearBlocksCompetingWorkAndReleasesAdmissionAfterItsReply() = runTest {
         val fixture = Fixture(testScheduler).apply { holdClearReply = true }
         val session = fixture.session
-        val clearing = backgroundScope.async { session.control(ChatControl.Clear) }
+        val clearing = backgroundScope.async { session.clear() }
         try {
             runCurrent()
             val prompt = ChatPrompt("After clear", emptyList())
             session.send(prompt).assertFailure()
             session.steer(prompt).assertFailure()
             session.loadOlder().assertFailure()
-            session.control(ChatControl.Stop).assertFailure()
+            session.stop().assertFailure()
             assertFalse(session.reserveBackup())
             assertFalse(clearing.isCompleted)
             fixture.ready()
@@ -160,12 +163,12 @@ class ProjectSessionTest {
         try {
             runCurrent()
             assertFalse(session.reserveBackup())
-            val recent = SessionMessage("assistant", listOf(SessionContent("text", text = "Recent")), id = "recent")
+            val recent = fixture.textMessage("assistant", "Recent", "recent")
             fixture.failedCommand = "load_history"
-            fixture.ready(fixture.idle.copy(messages = listOf(recent), historyCursor = recent.id, hasOlderMessages = true))
+            fixture.ready(fixture.snapshot(messages = listOf(recent), historyCursor = "recent", hasOlderMessages = true))
             loading.await().assertFailure()
             runCurrent()
-            assertFalse(session.state.value.chat.loadingHistory)
+            assertFalse(session.state.value.chat.data.loadingHistory)
             assertTrue(session.reserveBackup())
             session.releaseBackup()
             fixture.failedCommand = null
@@ -183,15 +186,14 @@ class ProjectSessionTest {
     fun suspendingAdmissionCancelsScheduledWorkAndAllowsAConversationAfterResume() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val scheduled = backgroundScope.async { fixture.runner.run(session, "scheduled", "Question") }
+        val scheduled = backgroundScope.async { session.runScheduledTurn("Question") }
         try {
             runCurrent()
             assertFalse(session.reserveBackup())
             assertFalse(scheduled.isCompleted)
             session.suspendAdmission()
-            scheduled.join()
+            scheduled.await().assertFailure()
             runCurrent()
-            assertTrue(scheduled.isCancelled)
             assertEquals(SessionAvailability.Suspended, session.state.value.availability)
             session.open().assertFailure()
             session.resumeAdmission()
@@ -208,15 +210,16 @@ class ProjectSessionTest {
     fun aScheduledTurnReportsWorkerFailureAndNeverSendsTheSameTurnAgain() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val run = backgroundScope.async { fixture.runner.run(session, "scheduled", "Question") }
+        val run = backgroundScope.async { session.runScheduledTurn("Question") }
         try {
             runCurrent()
             assertFalse(run.isCompleted)
             val failure = "The worker stopped during the turn"
             fixture.fail(failure)
             assertEquals(failure, run.await().assertFailure())
-            assertEquals(failure, fixture.runner.run(session, "scheduled", "Must not replay").assertFailure())
             assertEquals(1, fixture.commands.count { it == "prompt" })
+            assertEquals(0, session.state.value.scheduled)
+            assertFalse(session.state.value.loaded)
         } finally {
             run.cancelAndJoin()
             session.retire().assertSuccess()
@@ -227,24 +230,24 @@ class ProjectSessionTest {
     fun scheduledWorkAllowsSteerAndStopButRejectsConcurrentSendAndClear() = runTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
-        val scheduled = backgroundScope.async { fixture.runner.run(session, "job", "Scheduled question") }
+        val scheduled = backgroundScope.async { session.runScheduledTurn("Scheduled question") }
         try {
             runCurrent()
             assertEquals(1, session.state.value.scheduled)
             assertEquals("The conversation has queued work.", session.send(ChatPrompt("Another question", emptyList())).assertFailure())
-            assertEquals("The conversation has queued work.", session.control(ChatControl.Clear).assertFailure())
+            assertEquals("The conversation has queued work.", session.clear().assertFailure())
             session.steer(ChatPrompt("Change direction", emptyList())).assertSuccess()
             assertEquals(1, fixture.commands.count { it == "steer" })
 
-            val stopping = backgroundScope.async { session.control(ChatControl.Stop) }
+            val stopping = backgroundScope.async { session.stop() }
             runCurrent()
-            assertEquals(ChatControl.Stop, session.state.value.chat.pendingControl)
+            assertTrue((session.state.value.chat as? ChatState.Responding)?.stopping == true)
             assertEquals(1, fixture.commands.count { it == "abort" })
             stopping.cancelAndJoin()
         } finally {
             scheduled.cancelAndJoin()
             runCurrent()
-            assertNull(session.state.value.chat.pendingControl)
+            assertFalse((session.state.value.chat as? ChatState.Responding)?.stopping == true)
             assertEquals(0, session.state.value.scheduled)
             session.retire().assertSuccess()
         }
@@ -258,7 +261,7 @@ class ProjectSessionTest {
         session.open().assertFailure()
         session.steer(ChatPrompt("Cannot steer", emptyList())).assertFailure()
         session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
-        fixture.runner.run(session, "deleting", "Cannot schedule").assertFailure()
+        session.runScheduledTurn("Cannot schedule").assertFailure()
 
         session.restore()
         session.open().assertSuccess()
@@ -269,7 +272,7 @@ class ProjectSessionTest {
         session.open().assertFailure()
         session.send(ChatPrompt("Cannot send", emptyList())).assertFailure()
         session.loadOlder().assertFailure()
-        fixture.runner.run(session, "retired", "Cannot schedule").assertFailure()
+        session.runScheduledTurn("Cannot schedule").assertFailure()
     }
 
     @Test
@@ -291,7 +294,7 @@ class ProjectSessionTest {
             assertEquals("Enter a message or attach an image.", session.send(ChatPrompt("", emptyList())).assertFailure())
             session.send(ChatPrompt("", listOf(image))).assertSuccess()
             assertTrue(session.state.value.pending)
-            assertEquals(listOf(ChatContent.Image(image)), session.state.value.chat.messages.single().content)
+            assertEquals(listOf(ChatContent.Image(image)), session.state.value.chat.data.messages.single().content)
             assertEquals("The conversation has queued work.", session.send(ChatPrompt("Another prompt", emptyList())).assertFailure())
             assertFalse("prompt" in fixture.commands)
 
@@ -299,8 +302,8 @@ class ProjectSessionTest {
             fixture.ready()
             runCurrent()
             assertFalse(session.state.value.pending)
-            assertEquals(listOf(image.path), fixture.requests.single { it.type == "prompt" }.images.map { it.path })
-            assertEquals(listOf(ChatContent.Image(image)), session.state.value.chat.messages.single().content)
+            assertEquals(listOf(image.path), fixture.requests.single { it.getValue("type").jsonPrimitive.content == "prompt" }["images"]!!.jsonArray.map { it.jsonObject.getValue("path").jsonPrimitive.content })
+            assertEquals(listOf(ChatContent.Image(image)), session.state.value.chat.data.messages.single().content)
         } finally {
             session.retire().assertSuccess()
         }
@@ -311,17 +314,20 @@ class ProjectSessionTest {
         val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
         val session = fixture.session
         val draft = ChatPrompt("Unsent after startup", emptyList())
+        val rejected = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { session.rejectedPrompts.collect(rejected::add) }
         try {
             session.send(draft).assertSuccess()
             runCurrent()
             fixture.fail("Startup failed")
             runCurrent()
-            assertEquals(ChatPhase.Failed, session.state.value.chat.phase)
-            assertEquals("Startup failed", session.state.value.chat.error)
-            assertEquals(draft, session.state.value.chat.rejectedPrompt)
-            assertTrue(session.state.value.chat.messages.isEmpty())
+            assertEquals(ChatPhase.Failed, chatPhaseOf(session.state.value.chat))
+            assertEquals("Startup failed", session.state.value.chat.data.error)
+            assertEquals(draft, rejected.lastOrNull())
+            assertTrue(session.state.value.chat.data.messages.isEmpty())
             assertFalse(session.state.value.pending)
         } finally {
+            collector.cancel()
             session.retire().assertSuccess()
         }
     }
@@ -332,15 +338,18 @@ class ProjectSessionTest {
         fixture.failedCommand = "prompt"
         val session = fixture.session
         val draft = ChatPrompt("Unsent after write error", emptyList())
+        val rejected = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { session.rejectedPrompts.collect(rejected::add) }
         try {
             session.send(draft).assertSuccess()
             runCurrent()
             fixture.ready()
             runCurrent()
-            assertEquals("Could not send prompt", session.state.value.chat.error)
-            assertEquals(draft, session.state.value.chat.rejectedPrompt)
+            assertEquals("Could not send prompt", session.state.value.chat.data.error)
+            assertEquals(draft, rejected.lastOrNull())
             assertFalse(session.state.value.pending)
         } finally {
+            collector.cancel()
             session.retire().assertSuccess()
         }
     }
@@ -350,15 +359,18 @@ class ProjectSessionTest {
         val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
         val session = fixture.session
         val draft = ChatPrompt("Keep this draft", emptyList())
+        val rejected = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { session.rejectedPrompts.collect(rejected::add) }
         try {
             session.send(draft).assertSuccess()
             session.unload().assertSuccess()
             runCurrent()
-            assertEquals(draft, session.state.value.chat.rejectedPrompt)
-            assertTrue(session.state.value.chat.messages.isEmpty())
+            assertEquals(draft, rejected.lastOrNull())
+            assertTrue(session.state.value.chat.data.messages.isEmpty())
             assertFalse(session.state.value.loaded)
             assertFalse(session.state.value.pending)
         } finally {
+            collector.cancel()
             session.retire().assertSuccess()
         }
     }
@@ -369,25 +381,25 @@ class ProjectSessionTest {
         val session = fixture.session
         try {
             session.steer(ChatPrompt("Not running", emptyList())).assertFailure()
-            session.control(ChatControl.Stop).assertFailure()
+            session.stop().assertFailure()
             val loading = backgroundScope.async { session.loadOlder() }
             runCurrent()
-            assertTrue(session.state.value.chat.loadingHistory)
+            assertTrue(session.state.value.chat.data.loadingHistory)
             assertFalse("load_history" in fixture.commands)
 
-            val recent = SessionMessage("assistant", listOf(SessionContent("text", text = "Recent")), id = "recent")
-            val older = SessionMessage("assistant", listOf(SessionContent("text", text = "Older")), id = "older")
-            fixture.ready(fixture.idle.copy(messages = listOf(recent), historyCursor = recent.id, hasOlderMessages = true))
+            val recent = fixture.textMessage("assistant", "Recent", "recent")
+            val older = fixture.textMessage("assistant", "Older", "older")
+            fixture.ready(fixture.snapshot(messages = listOf(recent), historyCursor = "recent", hasOlderMessages = true))
             loading.await().assertSuccess()
-            assertEquals("recent", fixture.requests.single { it.type == "load_history" }.before)
-            fixture.ready(fixture.idle.copy(messages = listOf(older, recent)))
+            assertEquals("recent", fixture.requests.single { it.getValue("type").jsonPrimitive.content == "load_history" }.getValue("before").jsonPrimitive.content)
+            fixture.ready(fixture.snapshot(messages = listOf(older, recent)))
             fixture.reply("load_history")
             runCurrent()
-            assertEquals(listOf("Older", "Recent"), session.state.value.chat.messages.map { it.text })
-            assertFalse(session.state.value.chat.loadingHistory)
+            assertEquals(listOf("Older", "Recent"), session.state.value.chat.data.messages.map(::chatMessageText))
+            assertFalse(session.state.value.chat.data.loadingHistory)
 
-            session.control(ChatControl.Clear).assertSuccess()
-            assertTrue(session.state.value.chat.messages.isEmpty())
+            session.clear().assertSuccess()
+            assertTrue(session.state.value.chat.data.messages.isEmpty())
         } finally {
             session.retire().assertSuccess()
         }
@@ -398,7 +410,7 @@ class ProjectSessionTest {
         val fixture = Fixture(testScheduler)
         val session = fixture.session
         fixture.holdClearReply = true
-        val clearing = backgroundScope.async { session.control(ChatControl.Clear) }
+        val clearing = backgroundScope.async { session.clear() }
         try {
             runCurrent()
             assertTrue("clear" in fixture.commands)
@@ -426,17 +438,15 @@ class ProjectSessionTest {
         try {
             session.open().assertSuccess()
             runCurrent()
-            val scheduled = backgroundScope.async { fixture.runner.run(session, "job", "Scheduled") }
+            val scheduled = backgroundScope.async { session.runScheduledTurn("Scheduled") }
             runCurrent()
             assertEquals(listOf(DisplayPolicy.PhysicalAllowed, DisplayPolicy.VirtualOnly), fixture.policies)
-            assertEquals("The scheduled turn is already running.", fixture.runner.run(session, "job", "Duplicate").assertFailure())
             assertEquals("A scheduled turn is running.", session.loadOlder().assertFailure())
 
-            val question = SessionMessage("user", listOf(SessionContent("text", text = "Scheduled")), id = "prompt")
-            val answer = SessionMessage("assistant", listOf(SessionContent("text", text = "Result")), id = "answer")
-            fixture.event(SessionEvent(type = "snapshot", data = fixture.idle.copy(messages = listOf(question, answer))))
+            val question = fixture.textMessage("user", "Scheduled", "prompt")
+            val answer = fixture.textMessage("assistant", "Result", "answer")
+            fixture.event(fixture.snapshot(messages = listOf(question, answer)))
             assertEquals("Result", scheduled.await().assertSuccess())
-            assertEquals("Result", fixture.runner.run(session, "job", "Never replay").assertSuccess())
             assertEquals(1, fixture.commands.count { it == "prompt" })
             assertFalse(session.state.value.loaded)
         } finally {
@@ -457,7 +467,7 @@ class ProjectSessionTest {
             session.send(ChatPrompt("Open again", emptyList())).assertSuccess()
             runCurrent()
             assertEquals(2, fixture.policies.size)
-            assertEquals("Open again", fixture.requests.single { it.type == "prompt" }.message)
+            assertEquals("Open again", fixture.requests.single { it.getValue("type").jsonPrimitive.content == "prompt" }.getValue("message").jsonPrimitive.content)
         } finally {
             session.retire().assertSuccess()
         }
@@ -480,16 +490,16 @@ class ProjectSessionTest {
             assertEquals("# Bot instructions", fixture.session.state.value.botInstructions)
             coVerify(exactly = 1) { store.readInstructions(any()) }
 
-            fixture.ready(fixture.idle.copy(modelName = "Changed model"))
+            fixture.ready(fixture.snapshot(modelName = "Changed model"))
             runCurrent()
             assertEquals("# Bot instructions", fixture.session.state.value.botInstructions)
             coVerify(exactly = 1) { store.readInstructions(any()) }
 
-            fixture.ready(fixture.idle.copy(messages = listOf(SessionMessage("assistant", listOf(SessionContent("text", "Reply"))))))
+            fixture.ready(fixture.snapshot(messages = listOf(fixture.textMessage("assistant", "Reply"))))
             runCurrent()
             assertNull(fixture.session.state.value.botInstructions)
 
-            fixture.ready(fixture.idle.copy(historyCursor = "rev-1"))
+            fixture.ready(fixture.snapshot(historyCursor = "rev-1"))
             runCurrent()
             assertNull(fixture.session.state.value.botInstructions)
             coVerify(exactly = 2) { store.readInstructions(any()) }
@@ -517,7 +527,7 @@ class ProjectSessionTest {
             fixture.ready()
             runCurrent()
 
-            fixture.ready(fixture.idle.copy(historyCursor = "rev-2"))
+            fixture.ready(fixture.snapshot(historyCursor = "rev-2"))
             runCurrent()
             firstRead.complete(Result.Success("Old instructions"))
             runCurrent()
@@ -543,66 +553,98 @@ class ProjectSessionTest {
         cwd: String = "/workspace",
         store: ProjectStore = mockk { coEvery { readInstructions(any()) } returns Result.Success(null) },
     ) {
-        val requests = mutableListOf<SessionCommand>()
-        val commands get() = requests.map { it.type }
+        val requests = mutableListOf<JsonObject>()
+        val commands get() = requests.map { it.getValue("type").jsonPrimitive.content }
         val policies = mutableListOf<DisplayPolicy>()
-        val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
         var failedCommand: String? = null
         var holdClearReply = false
         var onCommandDispatched: (String) -> Unit = {}
         private val dispatcher = StandardTestDispatcher(scheduler)
-        private val workers = linkedMapOf<AgentSessionId, Channel<Result<SessionEvent, String>>>()
-        private val owners = mutableMapOf<AgentSessionId, String>()
+        private val workers = linkedMapOf<HostSessionKey, Channel<Result<JsonObject, String>>>()
+        private val owners = mutableMapOf<HostSessionKey, String>()
         private val device = DeviceTestOwners(dispatcher).deviceControl
+        private var nextKey = 0L
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                 policies.add(arg(3))
-                val worker = AgentSessionId("worker-${workers.size}")
+                val worker = HostSessionKey(++nextKey)
                 workers[worker] = Channel(Channel.UNLIMITED)
                 owners[worker] = thirdArg()
-                if (finishStartupAutomatically) event(SessionEvent(type = "snapshot", data = idle), worker)
+                if (finishStartupAutomatically) event(snapshot(), worker)
                 Result.Success(worker)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().encodeSessionFrames() }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
             every { send(any(), any()) } answers {
-                val command = appJson.decodeFromJsonElement<SessionCommand>(secondArg())
+                val command = secondArg<JsonObject>()
+                val type = command.getValue("type").jsonPrimitive.content
                 requests.add(command)
-                if (command.type == failedCommand) return@answers Result.Failure("Could not send ${command.type}")
-                val worker = firstArg<AgentSessionId>()
-                when (command.type) {
+                if (type == failedCommand) return@answers Result.Failure("Could not send $type")
+                val worker = firstArg<HostSessionKey>()
+                when (type) {
                     "clear" -> if (!holdClearReply) {
-                        event(SessionEvent(type = "snapshot", data = idle), worker)
+                        event(snapshot(), worker)
                         respond(worker, command)
                     }
-                    "prompt", "steer" -> respond(worker, command, SessionResponseData(disposition = "accepted"))
+                    "prompt", "steer" -> respond(worker, command)
                 }
-                if (command.type == "prompt") {
-                    event(SessionEvent(type = "snapshot", data = idle.copy(isBusy = true, activity = "working")), worker)
+                if (type == "prompt") {
+                    event(snapshot(isBusy = true, activity = "working"), worker)
                 }
-                onCommandDispatched(command.type)
+                onCommandDispatched(type)
                 Result.Success(Unit)
             }
-            every { close(any()) } answers { workers.getValue(firstArg()).close(); Unit }
+            every { closeSession(any()) } answers { workers.getValue(firstArg()).close(); Unit }
             coEvery { awaitClosed(any()) } coAnswers {
-                owners.remove(firstArg<AgentSessionId>())
+                owners.remove(firstArg<HostSessionKey>())
                 closeResult
             }
         }
         val session = ProjectSession(host, device, store, dispatcher, SessionLocation("session", cwd, origin))
-        val runner = ScheduledPromptRunner(mockk(), mockk(), mockk())
 
-        fun ready(data: SessionResponseData = idle) = event(SessionEvent(type = "snapshot", data = data))
+        fun textMessage(role: String, text: String, id: String? = null) = buildJsonObject {
+            put("role", role)
+            if (id != null) put("id", id)
+            putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+        }
 
-        fun reply(type: String) = respond(workers.keys.last(), requests.last { it.type == type })
+        fun snapshot(
+            messages: List<JsonObject> = emptyList(),
+            historyCursor: String? = null,
+            hasOlderMessages: Boolean = false,
+            isBusy: Boolean = false,
+            activity: String = "idle",
+            modelName: String? = null,
+        ) = buildJsonObject {
+            put("type", "snapshot")
+            putJsonObject("data") {
+                put("messages", JsonArray(messages))
+                if (historyCursor == null) put("historyCursor", JsonNull) else put("historyCursor", historyCursor)
+                put("hasOlderMessages", hasOlderMessages)
+                put("isStreaming", false)
+                put("isBusy", isBusy)
+                put("thinkingLevel", "off")
+                put("activity", activity)
+                put("activityMessage", "")
+                if (modelName != null) put("modelName", modelName)
+            }
+        }
 
-        private fun respond(worker: AgentSessionId, command: SessionCommand, data: SessionResponseData? = null) =
-            event(SessionEvent(id = command.id, type = "response", command = command.type, success = true, data = data), worker)
+        fun ready(frame: JsonObject = snapshot()) = event(frame)
+
+        fun reply(type: String) = respond(workers.keys.last(), requests.last { it.getValue("type").jsonPrimitive.content == type })
+
+        private fun respond(worker: HostSessionKey, command: JsonObject) = event(buildJsonObject {
+            put("id", command.getValue("id").jsonPrimitive.content)
+            put("type", "response")
+            put("command", command.getValue("type").jsonPrimitive.content)
+            put("success", true)
+        }, worker)
 
         fun fail(message: String) {
             check(workers.values.last().trySend(Result.Failure(message)).isSuccess)
         }
 
-        fun event(frame: SessionEvent, worker: AgentSessionId = workers.keys.last()) {
+        fun event(frame: JsonObject, worker: HostSessionKey = workers.keys.last()) {
             check(workers.getValue(worker).trySend(Result.Success(frame)).isSuccess)
         }
     }

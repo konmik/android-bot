@@ -10,6 +10,8 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.spyk
@@ -17,6 +19,7 @@ import io.mockk.verify
 import java.io.File
 import java.util.SimpleTimeZone
 import java.util.TimeZone
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -46,7 +49,7 @@ class AgentTimezoneTest {
     @Before
     fun selectTimezone() {
         every { app.filesDir } returns temporary.root
-        installer = AgentInstaller(app, AgentStorage(app))
+        installer = AgentInstaller(app, AgentStorage(app, Dispatchers.Unconfined), Dispatchers.Unconfined)
         TimeZone.setDefault(TimeZone.getTimeZone("Europe/Amsterdam"))
     }
 
@@ -54,7 +57,7 @@ class AgentTimezoneTest {
     fun restoreTimezone() { TimeZone.setDefault(originalTimezone) }
 
     @Test
-    fun timezoneChangesUpdateEveryReadyEnvironmentWithoutInstallingAnother() {
+    fun timezoneChangesUpdateEveryReadyEnvironmentWithoutInstallingAnother() = runTest {
         val first = environment("first")
         val second = environment("second")
         val incomplete = environment("unfinished.installing", ready = false)
@@ -78,7 +81,7 @@ class AgentTimezoneTest {
     }
 
     @Test
-    fun missingTimezoneDataLeavesExistingConfigurationIntact() {
+    fun missingTimezoneDataLeavesExistingConfigurationIntact() = runTest {
         val root = environment("first")
         File(root, "usr/share/zoneinfo/Europe/Amsterdam").delete()
 
@@ -89,7 +92,7 @@ class AgentTimezoneTest {
     }
 
     @Test
-    fun aTimezonePathCannotEscapeTheBundledTimezoneDirectory() {
+    fun aTimezonePathCannotEscapeTheBundledTimezoneDirectory() = runTest {
         val root = environment("first")
         File(root, "usr/share/outside").writeText("outside data")
         TimeZone.setDefault(SimpleTimeZone(0, "../outside"))
@@ -102,7 +105,7 @@ class AgentTimezoneTest {
     @Test
     fun timezoneBroadcastUsesCurrentPhoneTimezoneAndRestoresSchedules() = runTest {
         val root = environment("first")
-        val schedules = mockk<ScheduleTasks> { every { restore() } returns Result.Success(Unit) }
+        val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val receiver = ScheduleReceiver(schedules, installer, StandardTestDispatcher(testScheduler))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
@@ -113,18 +116,19 @@ class AgentTimezoneTest {
 
         assertEquals("Europe/Amsterdam\n", File(root, "etc/timezone").readText())
         verify(exactly = 1) { pending.finish() }
-        verify(exactly = 1) { schedules.restore() }
+        coVerify(exactly = 1) { schedules.restore() }
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kathmandu"))
         receiver.onReceive(app, Intent(Intent.ACTION_TIME_CHANGED))
+        advanceUntilIdle()
         assertEquals("Europe/Amsterdam\n", File(root, "etc/timezone").readText())
-        verify(exactly = 2) { schedules.restore() }
+        coVerify(exactly = 2) { schedules.restore() }
     }
 
     @Test
     fun aTimezoneUpdateFailureStillRestoresSchedulesAndFinishesTheBroadcast() = runTest {
         val root = environment("first")
         File(root, "usr/share/zoneinfo/Europe/Amsterdam").delete()
-        val schedules = mockk<ScheduleTasks> { every { restore() } returns Result.Success(Unit) }
+        val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
         val receiver = ScheduleReceiver(schedules, installer, StandardTestDispatcher(testScheduler))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
@@ -133,7 +137,8 @@ class AgentTimezoneTest {
         advanceUntilIdle()
 
         assertEquals("Etc/UTC\n", File(root, "etc/timezone").readText())
-        verify(exactly = 1) { schedules.restore(); pending.finish() }
+        coVerify(exactly = 1) { schedules.restore() }
+        verify(exactly = 1) { pending.finish() }
     }
 
     private fun environment(name: String, ready: Boolean = true): File {

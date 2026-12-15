@@ -12,25 +12,24 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class DefaultModelUiState(
-    val catalog: ProviderCatalog? = null,
-    val loading: Boolean = true,
-    val error: String? = null,
-)
+sealed interface DefaultModelUiState {
+    data object Loading : DefaultModelUiState
+    data class Loaded(val catalog: ProviderCatalog, val error: String? = null) : DefaultModelUiState
+    data class Failed(val error: String) : DefaultModelUiState
+}
 
 private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (source) {
     is Readiness.Ready -> source.state.catalog
@@ -50,41 +49,58 @@ private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): Provider
     selectionError = canonical.selectionError,
 )
 
-private fun defaultModelState(local: DefaultModelUiState, provider: ProviderState) = DefaultModelUiState(
-    catalog = local.catalog?.withCanonical(providerCatalog(provider)),
-    loading = local.loading,
-    error = local.error,
-)
-
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val local = MutableStateFlow(DefaultModelUiState())
-    val state: StateFlow<DefaultModelUiState> = combine(local, session.state, ::defaultModelState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly, defaultModelState(local.value, session.state.value))
+    private val mutableState = MutableStateFlow<DefaultModelUiState>(DefaultModelUiState.Loading)
+    val state: StateFlow<DefaultModelUiState> = mutableState.asStateFlow()
+    private val generation = AtomicLong(0L)
+    @Volatile private var activeSearch: String = ""
+    @Volatile private var activeScope: String? = null
 
     init {
         viewModelScope.launch {
-            session.refresh().handleFailure { error -> local.update { it.copy(error = error) } }
+            session.refresh().handleFailure { error ->
+                mutableState.update { current ->
+                    when (current) {
+                        is DefaultModelUiState.Loaded -> current.copy(error = error)
+                        DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            session.state.collect { provider ->
+                val canonical = providerCatalog(provider) ?: return@collect
+                mutableState.update { current ->
+                    if (current is DefaultModelUiState.Loaded) current.copy(catalog = current.catalog.withCanonical(canonical))
+                    else current
+                }
+            }
+        }
+        viewModelScope.launch {
+            var activeQuery: Job? = null
+            session.state.map(::canonicalCatalog).distinctUntilChanged().collect {
+                activeQuery?.cancel()
+                activeQuery = launch { query(activeSearch, activeScope) }
+            }
         }
     }
 
-    suspend fun observeModels(search: String = "", scope: String? = null) = coroutineScope {
-        var generation = 0L
-        var active: Job? = null
-        session.state.map(::canonicalCatalog).distinctUntilChanged().collect { snapshot ->
-            val current = ++generation
-            active?.cancel()
-            local.update { it.copy(loading = true, error = null) }
-            active = launch {
-                val result = captureResult({ it.message ?: "Could not load model settings." }) {
-                    session.query(ProviderQuery(modelSearch = search, scope = scope))
-                }.flatMap { it }
-                currentCoroutineContext().ensureActive()
-                if (current != generation || canonicalCatalog(session.state.value) != snapshot) return@launch
-                local.update { state ->
-                    when (result) {
-                        is Result.Success -> state.copy(catalog = result.value, loading = false, error = null)
-                        is Result.Failure -> state.copy(loading = false, error = result.error)
-                    }
+    suspend fun query(search: String = "", scope: String? = null) {
+        activeSearch = search
+        activeScope = scope
+        val stamp = generation.incrementAndGet()
+        val result = captureResult({ it.message ?: "Could not load model settings." }) {
+            session.query(ProviderQuery(modelSearch = search, scope = scope))
+        }.flatMap { it }
+        currentCoroutineContext().ensureActive()
+        if (generation.get() != stamp) return
+        val canonical = providerCatalog(session.state.value)
+        mutableState.update { current ->
+            when (result) {
+                is Result.Success -> DefaultModelUiState.Loaded(result.value.withCanonical(canonical))
+                is Result.Failure -> when (current) {
+                    is DefaultModelUiState.Loaded -> current.copy(error = result.error)
+                    DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(result.error)
                 }
             }
         }

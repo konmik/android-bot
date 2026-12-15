@@ -1,26 +1,39 @@
 package com.zoffl.mybot.runtime
 
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.chat.CompactionReason
-import com.zoffl.mybot.stateful.chat.CompletedAssistantMessage
-import com.zoffl.mybot.stateful.chat.PiActivity
-import com.zoffl.mybot.stateful.chat.text
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.CompactionReason
+import com.zoffl.mybot.gateway.runtime.CompletedAssistantMessage
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
+import com.zoffl.mybot.gateway.runtime.chatMessageText
+import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
+import com.zoffl.mybot.stateful.chat.receive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
-import com.zoffl.mybot.stateful.chat.receive
 
 class SessionProtocolBoundariesTest {
+    private fun event(json: String): PiSessionEvent = when (val decoded = decodeSessionEvent(json).assertSuccess()) {
+        is DecodedWireEvent.Snapshot -> PiSessionEvent.Snapshot(decoded.snapshot, decoded.error)
+        is DecodedWireEvent.Response -> when (decoded.command) {
+            "prompt" -> PiSessionEvent.PromptReply(decoded.success, decoded.error)
+            "load_history" -> PiSessionEvent.HistoryReply(decoded.success, decoded.error)
+            else -> error("Unexpected command ${decoded.command}")
+        }
+        is DecodedWireEvent.Fatal -> PiSessionEvent.Fatal(decoded.error)
+        DecodedWireEvent.Ignored -> error("Ignored event")
+    }
+
     @Test
     fun omittedOptionalToolFieldsDoNotInventAnErrorOrToolAssociation() {
-        val event = decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"text"},{"type":"toolCall","id":"tool-1"}],"errorMessage":" ","toolCallId":" "}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess()
-        val message = ChatState().receive(event).messages.single()
+        val message = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"text"},{"type":"toolCall","id":"tool-1"}],"errorMessage":" ","toolCallId":" "}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""")).data.messages.single()
         assertEquals(listOf(ChatContent.Text(""), ChatContent.ToolCall("tool-1", "", "")), message.content)
         assertEquals(null, message.toolCallId)
         assertFalse(message.isError)
@@ -42,12 +55,11 @@ class SessionProtocolBoundariesTest {
     @Test
     fun automaticCompactionReasonsRestoreTheirNativeStatus() {
         for ((reason, expected) in listOf("overflow" to CompactionReason.Overflow, "threshold" to CompactionReason.Threshold)) {
-            val event = decodeSessionEvent(snapshot("compacting", "\"reason\":\"$reason\",")).assertSuccess()
-            val state = ChatState().receive(event)
-            assertEquals(PiActivity.Compacting(expected), state.activity)
-            assertEquals(ChatPhase.Responding, state.phase)
-            assertTrue(state.agentBusy)
-            assertEquals("Native progress", state.activityMessage)
+            val state = ChatState.NotStarted().receive(event(snapshot("compacting", "\"reason\":\"$reason\",")))
+            assertEquals(PiActivity.Compacting(expected), state.data.activity)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(state))
+            assertTrue(state.data.agentBusy)
+            assertEquals("Native progress", state.data.activityMessage)
         }
     }
 
@@ -62,39 +74,38 @@ class SessionProtocolBoundariesTest {
         )) {
             assertTrue(decodeSessionEvent(snapshot("retrying", metadata)).assertFailure().contains("retry state"))
         }
-        val accepted = decodeSessionEvent(snapshot("retrying", "\"attempt\":3,\"delayMs\":0,\"maxAttempts\":3,")).assertSuccess()
-        val state = ChatState().receive(accepted)
-        assertEquals(PiActivity.Retrying(3, 3, 0), state.activity)
-        assertEquals(ChatPhase.Responding, state.phase)
+        val state = ChatState.NotStarted().receive(event(snapshot("retrying", "\"attempt\":3,\"delayMs\":0,\"maxAttempts\":3,")))
+        assertEquals(PiActivity.Retrying(3, 3, 0), state.data.activity)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(state))
     }
 
     @Test
     fun deferredResponsesAndRunningToolsRetainTheirNativeDetails() {
-        val waiting = ChatState().receive(decodeSessionEvent(snapshot("waiting", "\"pollAt\":2500,")).assertSuccess())
-        assertEquals(PiActivity.Waiting(2500), waiting.activity)
-        assertEquals("Native progress", waiting.activityMessage)
-        val running = waiting.receive(decodeSessionEvent(snapshot("running_tool", "\"toolName\":\"bash\",")).assertSuccess())
-        assertEquals(PiActivity.RunningTool("bash"), running.activity)
-        assertEquals(ChatPhase.Responding, running.phase)
-        assertTrue(running.agentBusy)
-        val idle = running.receive(decodeSessionEvent(snapshot("idle", "").replace("Native progress", "")).assertSuccess())
-        assertEquals(PiActivity.Idle, idle.activity)
-        assertEquals("", idle.activityMessage)
+        val waiting = ChatState.NotStarted().receive(event(snapshot("waiting", "\"pollAt\":2500,")))
+        assertEquals(PiActivity.Waiting(2500), waiting.data.activity)
+        assertEquals("Native progress", waiting.data.activityMessage)
+        val running = waiting.receive(event(snapshot("running_tool", "\"toolName\":\"bash\",")))
+        assertEquals(PiActivity.RunningTool("bash"), running.data.activity)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(running))
+        assertTrue(running.data.agentBusy)
+        val idle = running.receive(event(snapshot("idle", "").replace("Native progress", "")))
+        assertEquals(PiActivity.Idle, idle.data.activity)
+        assertEquals("", idle.data.activityMessage)
     }
 
     @Test
     fun assistantCompletionIsPublishedWithMessagesWhileTheRunIsBusy() {
         val source = snapshot("idle", "").replace("\"messages\":[]",
             """"messages":[{"id":"generation:task:0:100","role":"assistant","content":"Completed reply"}],"completedAssistantMessage":{"durableId":"entry:reply:0","messageId":"generation:task:0:100"}""")
-        val completed = ChatState().receive(decodeSessionEvent(source).assertSuccess())
-        assertEquals("generation:task:0:100", completed.messages.single().id)
-        assertEquals(CompletedAssistantMessage("entry:reply:0", "generation:task:0:100"), completed.completedAssistantMessage)
-        assertEquals(ChatPhase.Responding, completed.phase)
+        val completed = ChatState.NotStarted().receive(event(source))
+        assertEquals("generation:task:0:100", completed.data.messages.single().id)
+        assertEquals(CompletedAssistantMessage("entry:reply:0", "generation:task:0:100"), completed.data.completedAssistantMessage)
+        assertEquals(ChatPhase.Responding, chatPhaseOf(completed))
 
         val reply = """{"type":"response","id":"history","command":"load_history","success":true}"""
-        val acknowledged = completed.receive(decodeSessionEvent(reply).assertSuccess())
-        assertEquals(completed.messages, acknowledged.messages)
-        assertEquals(completed.completedAssistantMessage, acknowledged.completedAssistantMessage)
+        val acknowledged = completed.receive(event(reply))
+        assertEquals(completed.data.messages, acknowledged.data.messages)
+        assertEquals(completed.data.completedAssistantMessage, acknowledged.data.completedAssistantMessage)
     }
 
     @Test
@@ -109,9 +120,9 @@ class SessionProtocolBoundariesTest {
 
     @Test
     fun compactionRetriesRetainTheirReasonAndRejectUnknownReasons() {
-        val state = ChatState().receive(decodeSessionEvent(snapshot("retrying",
-            "\"reason\":\"threshold\",\"attempt\":2,\"delayMs\":400,")).assertSuccess())
-        assertEquals(PiActivity.Retrying(2, null, 400, CompactionReason.Threshold), state.activity)
+        val state = ChatState.NotStarted().receive(event(snapshot("retrying",
+            "\"reason\":\"threshold\",\"attempt\":2,\"delayMs\":400,")))
+        assertEquals(PiActivity.Retrying(2, null, 400, CompactionReason.Threshold), state.data.activity)
         assertTrue(decodeSessionEvent(snapshot("retrying",
             "\"reason\":\"unknown\",\"attempt\":2,\"delayMs\":400,")).assertFailure().contains("compaction reason"))
     }
@@ -131,12 +142,11 @@ class SessionProtocolBoundariesTest {
 
     @Test
     fun incompleteImageBlocksDoNotInventAttachmentsOrDiscardReadableText() {
-        val event = decodeSessionEvent("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"image","mimeType":"image/png"},{"type":"image","path":"/photo.png"},{"type":"text","text":"Readable answer"}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}""").assertSuccess()
-        val state = ChatState().receive(event)
-        assertEquals("Readable answer", state.messages.single().text)
-        assertEquals(1, state.messages.single().content.size)
-        assertFalse(state.agentBusy)
-        assertEquals(ChatPhase.Ready, state.phase)
+        val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"messages":[{"role":"assistant","content":[{"type":"image","mimeType":"image/png"},{"type":"image","path":"/photo.png"},{"type":"text","text":"Readable answer"}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}"""))
+        assertEquals("Readable answer", chatMessageText(state.data.messages.single()))
+        assertEquals(1, state.data.messages.single().content.size)
+        assertFalse(state.data.agentBusy)
+        assertEquals(ChatPhase.Ready, chatPhaseOf(state))
     }
 
     @Test
@@ -158,8 +168,8 @@ class SessionProtocolBoundariesTest {
     @Test
     fun aResponseMustExplicitlyReportWhetherItsCommandSucceeded() {
         assertTrue(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt"}""").assertFailure().contains("result"))
-        assertFalse(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":false}""").assertSuccess().success)
-        assertTrue(decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":true}""").assertSuccess().success)
+        assertFalse((decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":false}""").assertSuccess() as DecodedWireEvent.Response).success)
+        assertTrue((decodeSessionEvent("""{"type":"response","id":"request","command":"prompt","success":true}""").assertSuccess() as DecodedWireEvent.Response).success)
     }
 
     private fun snapshot(activity: String, metadata: String) =

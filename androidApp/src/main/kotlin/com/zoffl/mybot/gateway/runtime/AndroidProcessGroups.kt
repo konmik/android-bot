@@ -10,11 +10,9 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +25,7 @@ data class CommandOutput(val exitCode: Int, val output: String, val errors: Stri
 data class LinuxProcessId(val value: UUID)
 
 interface LinuxProcessIO {
-    fun start(id: LinuxProcessId, closeInput: Boolean): Result<Unit, String>
+    suspend fun start(id: LinuxProcessId, closeInput: Boolean): Result<Unit, String>
     suspend fun send(id: LinuxProcessId, text: String, closeInput: Boolean = false): Result<Unit, String>
     suspend fun nextLine(id: LinuxProcessId): Result<String?, String>
     suspend fun nextDiagnostic(id: LinuxProcessId): Result<String?, String>
@@ -41,7 +39,7 @@ class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : Linu
 
     private fun child(id: LinuxProcessId): Child? = synchronized(children) { children[id]?.takeUnless { it.stopping } }
 
-    override fun start(id: LinuxProcessId, closeInput: Boolean): Result<Unit, String> =
+    override suspend fun start(id: LinuxProcessId, closeInput: Boolean): Result<Unit, String> =
         child(id)?.start(closeInput) ?: Result.Failure("The Linux process is closed.")
 
     override suspend fun send(id: LinuxProcessId, text: String, closeInput: Boolean): Result<Unit, String> =
@@ -100,8 +98,7 @@ class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : Linu
     private class Child(private val process: Process, private val dispatcher: CoroutineDispatcher) {
         var stopping = false
         private var started = false
-        private val job = SupervisorJob()
-        private val io = CoroutineScope(job + dispatcher)
+        private val writeLock = Mutex()
         private val output = process.inputStream.bufferedReader()
         private val errors = process.errorStream.reader()
         private val releaseLock = Mutex()
@@ -115,15 +112,17 @@ class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : Linu
             return Result.Success(Unit)
         }
 
-        @Synchronized
-        fun start(closeInput: Boolean): Result<Unit, String> {
-            if (started) return Result.Failure("The Linux process has already started.")
-            started = true
-            return write("run\n", closeInput)
+        suspend fun start(closeInput: Boolean): Result<Unit, String> = withContext(dispatcher) {
+            writeLock.withLock {
+                if (started) return@withLock Result.Failure("The Linux process has already started.")
+                started = true
+                write("run\n", closeInput)
+            }
         }
 
-        suspend fun send(text: String, closeInput: Boolean): Result<Unit, String> =
-            io.async { write(text, closeInput) }.await()
+        suspend fun send(text: String, closeInput: Boolean): Result<Unit, String> = withContext(dispatcher) {
+            writeLock.withLock { write(text, closeInput) }
+        }
 
         private fun write(text: String, closeInput: Boolean): Result<Unit, String> =
             captureResult({ it.message ?: "Could not write to the Linux process." }) {
@@ -132,56 +131,69 @@ class AndroidProcessGroups(private val ioDispatcher: CoroutineDispatcher) : Linu
                 if (closeInput) process.outputStream.close()
             }
 
-        suspend fun nextLine(): Result<String?, String> =
-            io.async { captureResult({ it.message ?: "Could not read Linux output." }) { output.readLine() } }.await()
+        suspend fun nextLine(): Result<String?, String> = withContext(dispatcher) {
+            captureResult({ it.message ?: "Could not read Linux output." }) { output.readLine() }
+        }
 
-        suspend fun nextDiagnostic(): Result<String?, String> =
-            io.async { captureResult({ it.message ?: "Could not read Linux diagnostics." }) {
+        suspend fun nextDiagnostic(): Result<String?, String> = withContext(dispatcher) {
+            captureResult({ it.message ?: "Could not read Linux diagnostics." }) {
                 val buffer = CharArray(2048)
                 val count = errors.read(buffer)
                 if (count == -1) null else String(buffer, 0, count)
-            } }.await()
+            }
+        }
 
-        suspend fun awaitExit(): Result<Int, String> =
-            io.async { captureResult({ it.message ?: "Could not await the Linux process." }) { process.waitFor() } }.await()
+        suspend fun awaitExit(): Result<Int, String> = withContext(dispatcher) {
+            captureResult({ it.message ?: "Could not await the Linux process." }) { process.waitFor() }
+        }
 
-        suspend fun collect(outputLimit: Int): Result<CommandOutput, String> {
-            val stdout = io.async { readCommandTail(output, outputLimit) }
-            val stderr = io.async { readCommandTail(errors, 16384) }
-            select {
-                stdout.onAwait { it }
-                stderr.onAwait { it }
-            }.getOrElse { return Result.Failure(it) }
-            val out = stdout.await().getOrElse { return Result.Failure(it) }
-            val err = stderr.await().getOrElse { return Result.Failure(it) }
-            val exit = awaitExit().getOrElse { return Result.Failure(it) }
-            return Result.Success(CommandOutput(exit, out, err))
+        suspend fun collect(outputLimit: Int): Result<CommandOutput, String> = coroutineScope {
+            val stdout = async(dispatcher) { readCommandTail(output, outputLimit, dispatcher) }
+            val stderr = async(dispatcher) { readCommandTail(errors, 16384, dispatcher) }
+            try {
+                select {
+                    stdout.onAwait { it }
+                    stderr.onAwait { it }
+                }.getOrElse { stdout.cancel(); stderr.cancel(); return@coroutineScope Result.Failure(it) }
+                val out = stdout.await().getOrElse { stderr.cancel(); return@coroutineScope Result.Failure(it) }
+                val err = stderr.await().getOrElse { return@coroutineScope Result.Failure(it) }
+                val exit = awaitExit().getOrElse { return@coroutineScope Result.Failure(it) }
+                Result.Success(CommandOutput(exit, out, err))
+            } finally {
+                stdout.cancel(); stderr.cancel()
+            }
         }
 
         suspend fun release(): Result<Unit, String> = withContext(NonCancellable + dispatcher) {
             releaseLock.withLock {
                 if (released) return@withLock Result.Success(Unit)
+                var firstFailure: String? = null
+                fun record(message: String) { if (firstFailure == null) firstFailure = message }
                 captureResult({ it.message ?: "Could not release the Linux process." }) {
                     val id = group
-                    if (id != null) signal(id, OsConstants.SIGTERM).getOrElse { return@withLock Result.Failure(it) }
-                    else if (process.isAlive) process.destroy()
-                    if (!awaitStopped(id, 500).getOrElse { return@withLock Result.Failure(it) }) {
-                        if (id != null) signal(id, OsConstants.SIGKILL).getOrElse { return@withLock Result.Failure(it) }
-                        if (process.isAlive) process.destroyForcibly()
-                        if (!awaitStopped(id, 5_000).getOrElse { return@withLock Result.Failure(it) }) {
-                            return@withLock Result.Failure("The Linux process group did not stop.")
+                    if (id != null) {
+                        val term = signal(id, OsConstants.SIGTERM)
+                        if (term is Result.Failure) record(term.error)
+                    } else if (process.isAlive) process.destroy()
+                    val stopped = awaitStopped(id, 500)
+                    if (stopped is Result.Failure) record(stopped.error)
+                    if (stopped !is Result.Success || !stopped.value) {
+                        if (id != null) {
+                            val kill = signal(id, OsConstants.SIGKILL)
+                            if (kill is Result.Failure) record(kill.error)
                         }
+                        if (process.isAlive) process.destroyForcibly()
+                        val killed = awaitStopped(id, 5_000)
+                        if (killed is Result.Failure) record(killed.error)
+                        else if (killed is Result.Success && !killed.value) record("The Linux process group did not stop.")
                     }
-                    group = null
-                    val streams = listOf(process.outputStream, process.inputStream, process.errorStream)
-                    var failure: IOException? = null
-                    for (stream in streams) {
-                        try { stream.close() } catch (error: IOException) { failure = error }
-                    }
-                    job.cancelAndJoin()
-                    failure?.let { return@withLock Result.Failure(it.message ?: "Could not close the Linux process streams.") }
-                    released = true
+                    if (firstFailure == null) group = null
+                }.let { if (it is Result.Failure) record(it.error) }
+                for (stream in listOf(process.outputStream, process.inputStream, process.errorStream)) {
+                    try { stream.close() } catch (error: IOException) { record(error.message ?: "Could not close the Linux process streams.") }
                 }
+                if (firstFailure == null) released = true
+                firstFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
             }
         }
 

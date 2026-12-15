@@ -3,6 +3,7 @@ package com.zoffl.mybot
 import android.app.UiAutomation
 import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import kotlinx.coroutines.runBlocking
@@ -28,15 +29,17 @@ class HiddenHelperCoverageRule(private val methodName: String? = null) : TestRul
                 }
                 app = original
                 try {
-                    testAdbSetup().start(original)
-                    runBlocking { testAdbSetup().disconnect().assertSuccess() }
+                    runBlocking {
+                        testAdbSetup().start()
+                        testAdbSetup().disconnect().assertSuccess()
+                    }
                     coverage = HiddenServerCoverage.create(original)
                     base.evaluate()
                 } catch (error: Throwable) {
                     failures.add(error)
                 } finally {
                     cleanup { captureBeforeExit() }
-                    cleanup { testAdbSetup().start(original) }
+                    cleanup { runBlocking { testAdbSetup().start() } }
                     cleanup { runBlocking { testAdbSetup().disconnect().assertSuccess() } }
                     cleanup { coverage?.close() }
                     coverage = null
@@ -49,13 +52,13 @@ class HiddenHelperCoverageRule(private val methodName: String? = null) : TestRul
 
     suspend fun connect(port: Int, automation: UiAutomation): Result<Unit, String> {
         captureBeforeExit()
-        testAdbSetup().start(context)
+        testAdbSetup().start()
         return connectTestAdb(port, automation).also { if (it is Result.Success) attachAfterReconnect() }
     }
 
     suspend fun reconnect(port: Int): Result<Unit, String> {
         captureBeforeExit()
-        testAdbSetup().start(context)
+        testAdbSetup().start()
         return testAdbSetup().connect(port).also { if (it is Result.Success) attachAfterReconnect() }
     }
 
@@ -65,14 +68,14 @@ class HiddenHelperCoverageRule(private val methodName: String? = null) : TestRul
     }
 
     fun captureBeforeExit() {
-        if (testAdbConnection().state.value.connected) {
+        if (testAdbConnection().state.value is AdbConnectionState.Connected) {
             coverage?.connected(testAdbConnection().state.value.generation)
             coverage?.capture()
         }
     }
 
     fun attachAfterReconnect() {
-        check(testAdbConnection().state.value.connected) { "Hidden helper is not connected." }
+        check(testAdbConnection().state.value is AdbConnectionState.Connected) { "Hidden helper is not connected." }
         coverage?.connected(testAdbConnection().state.value.generation)
     }
 }

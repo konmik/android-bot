@@ -12,7 +12,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import org.junit.Assert.assertEquals
@@ -27,7 +26,7 @@ class ChatDictationTest {
 
     @Test
     fun microphoneIsBesideSendAndFollowsDraftAvailability() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         compose.setContent { ChatScreen(state.value, {}) }
         val microphone = compose.onNodeWithContentDescription("Dictate")
         val micBounds = microphone.fetchSemanticsNode().boundsInRoot
@@ -37,11 +36,11 @@ class ChatDictationTest {
         assertTrue(micBounds.right <= sendBounds.left)
         assertEquals(sendBounds.center.y, micBounds.center.y)
         microphone.assertIsEnabled()
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Responding) }
+        compose.runOnIdle { state.value = ChatState.Responding() }
         microphone.assertIsEnabled()
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Failed) }
+        compose.runOnIdle { state.value = ChatState.Failed(message = "") }
         microphone.assertIsNotEnabled()
-        compose.runOnIdle { state.value = ChatState(phase = ChatPhase.Ready) }
+        compose.runOnIdle { state.value = ChatState.Ready() }
         microphone.assertIsEnabled()
     }
 
@@ -51,7 +50,7 @@ class ChatDictationTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.uiAutomation.grantRuntimePermission(instrumentation.targetContext.packageName, Manifest.permission.RECORD_AUDIO)
         val sent = mutableListOf<String>()
-        compose.setContent { ChatScreen(ChatState(phase = ChatPhase.Ready), sent::add) }
+        compose.setContent { ChatScreen(ChatState.Ready(), sent::add) }
         val editor = compose.onNode(hasSetTextAction())
         editor.performTextInput("Keep this draft")
         val microphone = compose.onNodeWithContentDescription("Dictate")

@@ -1,54 +1,66 @@
 package com.zoffl.mybot.gateway.runtime
 
 import android.content.Context
-
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
-import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import java.io.RandomAccessFile
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
-class AgentStorage(context: Context) {
+class AgentStorage(context: Context, private val ioDispatcher: CoroutineDispatcher) {
     private val files = context.filesDir
+    private val root = File(files, "linux/data")
+    private val sessions = File(root, "sessions")
+    private val projects = File(root, "projects")
+    private val workspace = File(root, "workspace")
+    private val home = File(root, "home")
+    private val temporary = File(root, "tmp")
+    private val deviceControl = File(files, "device-control")
+    private val deviceControlSocket = File(deviceControl, "control.sock")
+    private val gate = Mutex()
 
-    val root = File(files, "linux/data")
-    val sessions = File(root, "sessions")
-    val projects = File(root, "projects")
-    val workspace = File(root, "workspace")
-    val home = File(root, "home")
-    val temporary = File(root, "tmp")
-    val deviceControl = File(files, "device-control")
-    val deviceControlSocket = File(deviceControl, "control.sock")
+    fun dataDirectory(): File = root
+    fun sessionsDirectory(): File = sessions
+    fun projectsDirectory(): File = projects
+    fun workspaceDirectory(): File = workspace
+    fun homeDirectory(): File = home
+    fun temporaryDirectory(): File = temporary
+    fun deviceControlDirectory(): File = deviceControl
+    fun deviceControlSocketFile(): File = deviceControlSocket
 
-    fun prepareSession(sessionId: String, directory: File?): Result<Unit, String> {
+    suspend fun prepare(): Result<Unit, String> = withContext(ioDispatcher) {
+        gate.withLock { ensureDirectoriesLocked() }
+    }
+
+    suspend fun prepareSession(sessionId: String, directory: File? = null): Result<Unit, String> = withContext(ioDispatcher) {
         if (!sessionId.matches(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}"))) {
-            return Result.Failure("Invalid conversation ID.")
+            return@withContext Result.Failure("Invalid conversation ID.")
         }
-        return prepare {
-            val workingDirectory = directory?.let { projects.resolve(it) }
-            if (workingDirectory != null && !workingDirectory.isDirectory && !workingDirectory.mkdirs()) {
-                return@prepare Result.Failure("Could not create the workspace.")
+        gate.withLock {
+            val prepared = ensureDirectoriesLocked()
+            if (prepared is Result.Failure) return@withLock prepared
+            captureResult({ it.message ?: "Could not prepare agent storage." }) {
+                if (directory != null && !directory.isDirectory && !directory.mkdirs()) {
+                    return@withLock Result.Failure("Could not create the workspace.")
+                }
+                val session = File(sessions, sessionId)
+                if (!session.isDirectory && !session.mkdirs()) return@withLock Result.Failure("Could not create the session.")
             }
-            val session = File(sessions, sessionId)
-            if (!session.isDirectory && !session.mkdirs()) Result.Failure("Could not create the session.")
-            else Result.Success(Unit)
         }
     }
 
-    fun <T> prepare(action: () -> Result<T, String>): Result<T, String> = synchronized(storageLock) {
-        captureResult({ it.message ?: "Could not prepare agent storage." }) {
-            val linux = File(files, "linux")
-            if (!linux.isDirectory && !linux.mkdirs()) return@synchronized Result.Failure("Could not create agent storage.")
-            RandomAccessFile(File(linux, "installation.lock"), "rw").channel.use { channel ->
-                channel.lock().use {
-                    for (directory in listOf(sessions, projects, workspace, home, temporary)) {
-                        if (!directory.isDirectory && !directory.mkdirs()) return@synchronized Result.Failure("Could not create agent storage.")
-                    }
-                    action()
+    private fun ensureDirectoriesLocked(): Result<Unit, String> = captureResult({ it.message ?: "Could not prepare agent storage." }) {
+        val linux = File(files, "linux")
+        if (!linux.isDirectory && !linux.mkdirs()) return Result.Failure("Could not create agent storage.")
+        RandomAccessFile(File(linux, "installation.lock"), "rw").channel.use { channel ->
+            channel.lock().use {
+                for (directory in listOf(sessions, projects, workspace, home, temporary)) {
+                    if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not create agent storage.")
                 }
             }
-        }.getOrElse { return@synchronized Result.Failure(it) }
+        }
     }
-
-    private val storageLock = Any()
 }

@@ -24,9 +24,9 @@ import androidx.test.platform.app.InstrumentationRegistry
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import java.io.File
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import java.time.Instant
 import java.util.UUID
@@ -102,16 +102,16 @@ class ScreenUnlockIntegrationTest {
                 setAutoPinConfirm(automation, true)
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
-            credentials.save(ScreenCredentialDraft(kind, (if (wrong) "138592" else secret).toCharArray())).assertSuccess()
+            credentials.save(kind, if (wrong) "138592" else secret).assertSuccess()
             testDeviceSocketServer().status().assertSuccess()
-            if (!testAdbConnection().state.value.connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
+            if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
             withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
             val warmOwner = testDeviceControl().register(DisplayPolicy.VirtualOnly)
             try {
                 val warm = request(warmOwner, "intent", JSONObject()
                     .put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"))
                 assertTrue(warm.toString(), warm.getBoolean("ok"))
-                testDeviceControl().finish(warmOwner).join()
+                testDeviceControl().finish(warmOwner)
             } finally {
                 testDeviceControl().unregister(warmOwner)
             }
@@ -145,11 +145,10 @@ class ScreenUnlockIntegrationTest {
                 assertEquals(Readiness.Ready(ScreenCredentialState(kind)), credentials.state.value)
             }
         } finally {
-            val released = testDeviceControl().unregister(owner)
+            testDeviceControl().unregister(owner)
             app.unregisterReceiver(receiver)
             automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
             try {
-                released.join()
                 previousAutoConfirm?.let { enabled ->
                     openScreenLockSettings(automation, secret)
                     setAutoPinConfirm(automation, enabled)

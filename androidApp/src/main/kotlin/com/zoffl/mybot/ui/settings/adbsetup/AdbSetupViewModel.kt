@@ -1,62 +1,107 @@
 package com.zoffl.mybot.ui.settings.adbsetup
 
-import com.zoffl.mybot.gateway.device.AdbPairingLauncher
-import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
-import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.stateful.device.AdbPairing
-import com.zoffl.mybot.stateful.device.AdbSetupState
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissions
-import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.gateway.device.AdbPairingLauncher
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
+import com.zoffl.mybot.stateful.device.AdbPairing
+import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.PairingStatus
-import kotlinx.coroutines.flow.StateFlow
+import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.stateIn
 
 enum class AdbPairingPermission(val message: String) {
     Notifications("Allow notifications to enter the pairing code while Settings is open."),
     LocalNetwork("Allow local network access in Android Settings to pair this phone."),
 }
 
-data class AdbSetupUiState(
-    val connection: AdbSetupConnection = AdbSetupConnection.Disconnected,
-    val status: String = "",
-    val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
-    val missingPermission: AdbPairingPermission? = null,
-    val timeoutDisabled: Boolean = false,
-)
+sealed interface AdbSetupUiState {
+    val status: String
+    val kind: AdbSetupStatusKind
+    val timeoutDisabled: Boolean
+
+    data class Connected(
+        override val status: String,
+        override val kind: AdbSetupStatusKind,
+        override val timeoutDisabled: Boolean = true,
+    ) : AdbSetupUiState
+
+    data class TimeoutRequired(
+        override val status: String,
+        override val kind: AdbSetupStatusKind,
+        override val timeoutDisabled: Boolean = false,
+    ) : AdbSetupUiState
+
+    data class Waiting(
+        override val status: String,
+        override val kind: AdbSetupStatusKind,
+        override val timeoutDisabled: Boolean,
+        val missingPermission: AdbPairingPermission?,
+    ) : AdbSetupUiState
+
+    data class Disconnected(
+        override val status: String,
+        override val kind: AdbSetupStatusKind,
+        override val timeoutDisabled: Boolean,
+        val missingPermission: AdbPairingPermission?,
+    ) : AdbSetupUiState
+}
+
+private fun adbSetupPresentation(
+    device: DeviceState,
+    setup: AdbSetupState,
+    pairing: PairingStatus,
+    timeout: AdbAuthorizationTimeoutState,
+    permissions: AppPermissionState,
+): AdbSetupUiState {
+    val connected = device is Readiness.Ready && device.state.connected
+    val status = if (pairing.showOnScreen) pairing.message else ""
+    val blocker = when {
+        AppPermission.Notifications in permissions.missing -> AdbPairingPermission.Notifications
+        AppPermission.LocalNetwork in permissions.missing -> AdbPairingPermission.LocalNetwork
+        else -> null
+    }
+    return when {
+        connected && timeout.disabled -> AdbSetupUiState.Connected(status, pairing.kind)
+        connected -> AdbSetupUiState.TimeoutRequired(status, pairing.kind)
+        device is Readiness.Ready || setup.enabled -> AdbSetupUiState.Waiting(status, pairing.kind, timeout.disabled, blocker)
+        else -> AdbSetupUiState.Disconnected(status, pairing.kind, timeout.disabled, blocker)
+    }
+}
 
 class AdbSetupViewModel(
-    private val savedState: SavedStateHandle,
-    private val device: AndroidDeviceControl,
-    private val setup: AndroidAdbSetup,
-    private val pairing: AdbPairing,
-    private val timeout: AdbAuthorizationTimeout,
+    device: AndroidDeviceControl,
+    setup: AndroidAdbSetup,
+    pairing: AdbPairing,
+    timeout: AdbAuthorizationTimeout,
     private val permissions: AppPermissions,
     private val pairingLauncher: AdbPairingLauncher,
 ) : ViewModel() {
-    private val missingPermission = savedState.getStateFlow<AdbPairingPermission?>("missing-pairing-permission", null)
-    val state: StateFlow<AdbSetupUiState> = combine(device.state, setup.state, pairing.state, timeout.state, missingPermission, ::presentation)
-        .stateIn(
-            viewModelScope,
-            SharingStarted.Eagerly,
-            presentation(device.state.value, setup.state.value, pairing.state.value, timeout.state.value, missingPermission.value),
-        )
+    val state: StateFlow<AdbSetupUiState> = combine(
+        device.state, setup.state, pairing.state, timeout.state, permissions.state, ::adbSetupPresentation
+    ).stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        adbSetupPresentation(device.state.value, setup.state.value, pairing.state.value, timeout.state.value, permissions.state.value),
+    )
 
     init {
-        viewModelScope.launch { timeout.observe() }
+        timeout.startObserving()
     }
 
-    fun requestPairing() {
+    suspend fun requestPairing(): Result<Unit, AdbPairingPermission> {
         permissions.refresh()
         val missing = permissions.state.value.missing
         val blocker = when {
@@ -64,33 +109,8 @@ class AdbSetupViewModel(
             AppPermission.LocalNetwork in missing -> AdbPairingPermission.LocalNetwork
             else -> null
         }
-        savedState["missing-pairing-permission"] = blocker
-        if (blocker == null) pairingLauncher.start()
-    }
-
-    private fun presentation(
-        device: DeviceState,
-        setup: AdbSetupState,
-        pairing: PairingStatus,
-        timeout: AdbAuthorizationTimeoutState,
-        missingPermission: AdbPairingPermission?,
-    ): AdbSetupUiState {
-        val connected = device is Readiness.Ready && device.state.connected
-        val connection = when {
-            connected && timeout.disabled -> AdbSetupConnection.Connected
-            connected -> AdbSetupConnection.TimeoutRequired
-            device is Readiness.Ready || setup.enabled -> AdbSetupConnection.Waiting
-            else -> AdbSetupConnection.Disconnected
-        }
-        val effectivePermission = missingPermission.takeIf {
-            connection == AdbSetupConnection.Disconnected || connection == AdbSetupConnection.Waiting
-        }
-        return AdbSetupUiState(
-            connection = connection,
-            status = effectivePermission?.message ?: if (pairing.showOnScreen) pairing.message else "",
-            kind = if (effectivePermission != null) AdbSetupStatusKind.Error else pairing.kind,
-            missingPermission = effectivePermission,
-            timeoutDisabled = timeout.disabled,
-        )
+        if (blocker != null) return Result.Failure(blocker)
+        pairingLauncher.start()
+        return Result.Success(Unit)
     }
 }

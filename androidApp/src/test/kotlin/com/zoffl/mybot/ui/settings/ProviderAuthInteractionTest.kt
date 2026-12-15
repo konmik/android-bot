@@ -3,21 +3,23 @@ package com.zoffl.mybot.ui.settings
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
-import com.zoffl.mybot.gateway.settings.AndroidProviderInteraction
+import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
+import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelProvider
-import com.zoffl.mybot.gateway.settings.ProviderAuthState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.assertIs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,8 +29,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,11 +37,13 @@ class ProviderAuthInteractionTest {
     private class InteractionScenario {
         val opened = mutableListOf<String>()
         val copied = mutableListOf<String>()
-        val mock = mockk<AndroidProviderInteraction> {
-            every { openBrowser(any()) } answers {
+        val browser = mockk<AndroidBrowserLauncher> {
+            coEvery { openBrowser(any()) } coAnswers {
                 opened.add(firstArg())
                 Result.Success(Unit)
             }
+        }
+        val clipboard = mockk<AndroidClipboard> {
             coEvery { copy(any()) } coAnswers {
                 copied.add(firstArg())
                 Result.Success(Unit)
@@ -62,13 +64,12 @@ class ProviderAuthInteractionTest {
         val session = ProviderScenario().apply {
             loadAction = { loads++; Result.Success(ProviderCatalog()) }
         }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth", savedState = saved)
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "oauth", savedState = saved)
         store.put("auth", model)
-        model.signIn()
         runCurrent()
         assertEquals(0, loads)
-        assertTrue(model.state.value.finished)
-        assertNull(model.state.value.error)
+        assertIs<ProviderAuthUiState.Finished>(model.state.value)
     }
 
     @Test
@@ -80,7 +81,7 @@ class ProviderAuthInteractionTest {
                 ModelProvider("provider", "Friendly provider", true, emptyList(), null),
             ),
             models = listOf(available),
-            defaultModel = available.ref,
+            defaultModel = modelRefOf(available),
         )
         val calls = mutableListOf<Pair<String, String>>()
         val session = ProviderScenario().apply {
@@ -90,86 +91,81 @@ class ProviderAuthInteractionTest {
                 Result.Success(catalog)
             }
         }
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "oauth")
         store.put("auth", model)
-        model.signIn()
-        model.signIn()
         runCurrent()
         assertEquals(listOf("provider" to "oauth"), calls)
-        assertEquals("Friendly provider", model.state.value.providerName)
-        assertTrue(model.state.value.finished)
-        assertNull(model.state.value.error)
+        val finished = assertIs<ProviderAuthUiState.Finished>(model.state.value)
+        assertEquals("Friendly provider", finished.providerName)
     }
 
     @Test
     fun aDoubleSubmissionCannotAnswerTheFollowingPrompt() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "oauth")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        session.auth.value = ProviderAuthState(running = true, prompt = AuthPrompt("first", "secret", "First key"))
+        session.auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "First key"))
         runCurrent()
-        model.respond("first", "first answer").assertSuccess()
-        model.respond("first", "first answer").assertSuccess()
+        model.respond("first answer").assertSuccess()
+        model.respond("first answer").assertSuccess()
         runCurrent()
-        assertEquals(listOf("first" to "first answer"), session.responses)
-        session.auth.value = ProviderAuthState(running = true, prompt = AuthPrompt("second", "input", "Next code"))
+        assertEquals(listOf("first answer"), session.responses)
+        session.auth.value = ProviderAuthState.Active(prompt = AuthPrompt("input", "Next code"))
         runCurrent()
-        model.respond("first", "stale answer").assertSuccess()
-        assertEquals(listOf("first" to "first answer"), session.responses)
-        model.respond("second", "second answer").assertSuccess()
+        model.respond("second answer").assertSuccess()
         runCurrent()
-        assertEquals(listOf("first" to "first answer", "second" to "second answer"), session.responses)
+        assertEquals(listOf("first answer", "second answer"), session.responses)
     }
 
     @Test
     fun onlyAnAvailableChoiceOnTheCurrentUnsubmittedPromptCanBeSelected() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "oauth")
         store.put("auth", model)
-        model.respond("absent", "answer")
-        model.choose("absent", "option")
-        model.signIn()
+        model.respond("answer")
+        model.choose("option")
         runCurrent()
-        session.auth.value = ProviderAuthState(running = true, prompt = AuthPrompt("text", "input", "Type a response"))
+        session.auth.value = ProviderAuthState.Active(prompt = AuthPrompt("input", "Type a response"))
         runCurrent()
-        model.choose("text", "option")
-        val prompt = AuthPrompt("selection", "select", "Choose a method", options = listOf(AuthOption("first", "First"), AuthOption("second", "Second")))
-        session.auth.value = ProviderAuthState(running = true, prompt = prompt, submission = "being-sent")
+        model.choose("option")
+        val prompt = AuthPrompt("select", "Choose a method", options = listOf(AuthOption("first", "First"), AuthOption("second", "Second")))
+        session.auth.value = ProviderAuthState.Active(prompt = prompt, submitting = true)
         runCurrent()
-        model.respond("selection", "second")
-        model.choose("selection", "second")
-        session.auth.value = ProviderAuthState(running = true, prompt = prompt)
+        model.respond("second")
+        model.choose("second")
+        session.auth.value = ProviderAuthState.Active(prompt = prompt)
         runCurrent()
-        model.choose("text", "second")
-        model.choose("selection", "missing")
+        model.choose("missing")
         runCurrent()
         assertTrue(session.responses.isEmpty())
-        model.choose("selection", "second")
+        model.choose("second")
         runCurrent()
-        assertEquals(listOf("selection" to "second"), session.responses)
+        assertEquals(listOf("second"), session.responses)
     }
 
     @Test
     fun aReplyCanBeRetriedAfterItsDeliveryFails() = test { store ->
         val session = ProviderScenario()
-        val model = fixtureProviderAuth(session.mock, session.authentication, InteractionScenario().mock, "provider", "oauth")
+        val interaction = InteractionScenario()
+        val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "provider", "oauth")
         store.put("auth", model)
-        model.signIn()
         runCurrent()
-        val prompt = AuthPrompt("key", "secret", "Enter the key")
-        session.auth.value = ProviderAuthState(running = true, prompt = prompt)
+        val prompt = AuthPrompt("secret", "Enter the key")
+        session.auth.value = ProviderAuthState.Active(prompt = prompt)
         runCurrent()
-        model.respond("key", "first reply")
+        model.respond("first reply")
         runCurrent()
-        session.auth.value = ProviderAuthState(running = true, prompt = prompt, error = "Could not deliver the reply")
+        session.auth.value = ProviderAuthState.Active(prompt = prompt, error = "Could not deliver the reply")
         runCurrent()
-        assertEquals("Could not deliver the reply", model.state.value.error)
-        assertFalse(model.state.value.finished)
-        model.respond("key", "retry reply")
+        val active = assertIs<ProviderAuthUiState.Active>(model.state.value)
+        assertEquals("Could not deliver the reply", active.error)
+        model.respond("retry reply")
         runCurrent()
-        assertEquals(listOf("key" to "first reply", "key" to "retry reply"), session.responses)
+        assertEquals(listOf("first reply", "retry reply"), session.responses)
     }
 
     @Test
@@ -179,16 +175,17 @@ class ProviderAuthInteractionTest {
             Result.Failure("Discard failed"),
             Result.Success(Unit),
         )
+        val interaction = InteractionScenario()
         val model = fixtureProviderAuth(
             session.mock,
             session.authentication,
-            InteractionScenario().mock,
+            interaction.browser,
+            interaction.clipboard,
             "provider",
             "oauth",
             savedState = SavedStateHandle(mapOf("draft-id" to "draft")),
         )
         store.put("auth", model)
-        model.signIn()
         runCurrent()
 
         assertEquals("Discard failed", model.cancel().assertFailure())

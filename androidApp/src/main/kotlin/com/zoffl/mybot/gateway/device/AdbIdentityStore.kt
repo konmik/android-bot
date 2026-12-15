@@ -24,35 +24,42 @@ import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.cert.Certificate
 import java.util.Date
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
-class AdbIdentityStore(private val context: Context) {
-    @Synchronized
-    fun load(): Result<Pair<PrivateKey, Certificate>, String> {
-        return captureResult({ it.message ?: "Could not read Android debugging identity." }) {
-            val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))
-            val store = KeyStore.getInstance("PKCS12")
-            if (file.baseFile.exists()) file.openRead().use { store.load(it, CharArray(0)) }
-            else {
-                store.load(null, CharArray(0))
-                val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
-                val name = X500Name("CN=MyBot")
-                val info = X509CertInfo().apply {
-                    set("version", CertificateVersion(2))
-                    set("serialNumber", CertificateSerialNumber(SecureRandom().nextInt().and(Int.MAX_VALUE)))
-                    set("algorithmID", CertificateAlgorithmId(AlgorithmId.get("SHA256withRSA")))
-                    set("subject", CertificateSubjectName(name))
-                    set("issuer", CertificateIssuerName(name))
-                    set("key", CertificateX509Key(key.public))
-                    set("validity", CertificateValidity(Date(System.currentTimeMillis() - 86_400_000),
-                        Date(System.currentTimeMillis() + 315_360_000_000)))
+class AdbIdentityStore(private val context: Context, private val ioDispatcher: CoroutineDispatcher) {
+    private val gate = Mutex()
+
+    suspend fun load(): Result<Pair<PrivateKey, Certificate>, String> = withContext(ioDispatcher) {
+        gate.withLock {
+            captureResult({ it.message ?: "Could not read Android debugging identity." }) {
+                val file = AtomicFile(File(context.noBackupFilesDir, "adb-identity.p12"))
+                val store = KeyStore.getInstance("PKCS12")
+                if (file.baseFile.exists()) file.openRead().use { store.load(it, CharArray(0)) }
+                else {
+                    store.load(null, CharArray(0))
+                    val key = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+                    val name = X500Name("CN=MyBot")
+                    val info = X509CertInfo().apply {
+                        set("version", CertificateVersion(2))
+                        set("serialNumber", CertificateSerialNumber(SecureRandom().nextInt().and(Int.MAX_VALUE)))
+                        set("algorithmID", CertificateAlgorithmId(AlgorithmId.get("SHA256withRSA")))
+                        set("subject", CertificateSubjectName(name))
+                        set("issuer", CertificateIssuerName(name))
+                        set("key", CertificateX509Key(key.public))
+                        set("validity", CertificateValidity(Date(System.currentTimeMillis() - 86_400_000),
+                            Date(System.currentTimeMillis() + 315_360_000_000)))
+                    }
+                    val certificate = X509CertImpl(info).apply { sign(key.private, "SHA256withRSA") }
+                    store.setKeyEntry("adb", key.private, CharArray(0), arrayOf(certificate))
+                    file.writeAtomically({ it.message ?: "Could not read Android debugging identity." }) { output ->
+                        store.store(output, CharArray(0))
+                    }.handleFailure { return@withLock Result.Failure(it) }
                 }
-                val certificate = X509CertImpl(info).apply { sign(key.private, "SHA256withRSA") }
-                store.setKeyEntry("adb", key.private, CharArray(0), arrayOf(certificate))
-                file.writeAtomically({ it.message ?: "Could not read Android debugging identity." }) { output ->
-                    store.store(output, CharArray(0))
-                }.handleFailure { return Result.Failure(it) }
+                (store.getKey("adb", CharArray(0)) as PrivateKey) to store.getCertificate("adb")
             }
-            (store.getKey("adb", CharArray(0)) as PrivateKey) to store.getCertificate("adb")
         }
     }
 }

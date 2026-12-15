@@ -3,12 +3,9 @@ package com.zoffl.mybot.runtime
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.gateway.settings.ProviderCommand
-import com.zoffl.mybot.gateway.settings.ProviderEvent
-import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.util.Result
@@ -45,17 +42,16 @@ class AgentHostGatewayTest {
     @Test
     fun routesTransportAndProviderFramesToTheirOwnWorkers() = runTest {
         val host = Host(StandardTestDispatcher(testScheduler))
-        val providerGateway = ProviderHostGateway(host.gateway)
         val retained = host.gateway.retain().assertSuccess()
         val chat = host.open("chat")
-        val provider = providerGateway.open("provider", "/workspace", "provider", DisplayPolicy.VirtualOnly).assertSuccess()
+        val provider = host.open("provider", settings = true)
         runCurrent()
-        host.gateway.open("chat", "/workspace", "duplicate", DisplayPolicy.VirtualOnly).assertFailure()
+        host.gateway.openSession("chat", "/workspace", "duplicate", DisplayPolicy.VirtualOnly).assertFailure()
         val command = buildJsonObject { put("id", "history"); put("type", "get_state") }
-        val cancel = ProviderCommand.CancelAuthentication("login")
+        val cancel = buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") }
         host.gateway.send(chat, command).assertSuccess()
-        providerGateway.send(provider, cancel).assertSuccess()
-        providerGateway.events(AgentSessionId("unknown")).first().assertFailure()
+        host.gateway.send(provider, cancel).assertSuccess()
+        host.gateway.events(HostSessionKey(999L)).first().assertFailure()
         runCurrent()
         assertEquals(listOf("chat", "provider", "chat", "provider"), host.commands.map { it.getValue("sessionId").jsonPrimitive.content })
         assertEquals("VirtualOnly", host.commands.first().getValue("displayPolicy").jsonPrimitive.content)
@@ -67,21 +63,18 @@ class AgentHostGatewayTest {
             put("command", "get_state")
             put("success", true)
         }
-        host.event("provider", "ignored")
-        host.event("provider", "catalog")
         host.event("provider", "response") { put("id", "query"); put("success", false) }
         assertEquals("history", host.gateway.events(chat).first().assertSuccess().getValue("id").jsonPrimitive.content)
-        providerGateway.events(provider).first().assertFailure()
-        assertTrue(providerGateway.events(provider).first().assertSuccess() is ProviderEvent.Reply)
+        assertEquals("query", host.gateway.events(provider).first().assertSuccess().getValue("id").jsonPrimitive.content)
 
-        host.gateway.close(chat)
-        host.gateway.close(chat)
+        host.gateway.closeSession(chat)
+        host.gateway.closeSession(chat)
         host.gateway.send(chat, command).assertFailure()
         host.event("chat", "closed")
         host.event("provider", "closed")
         runCurrent()
         host.gateway.awaitClosed(chat).assertSuccess()
-        providerGateway.awaitClosed(provider).assertSuccess()
+        host.gateway.awaitClosed(provider).assertSuccess()
         coVerify(exactly = 0) { host.processes.release(any()) }
         host.gateway.release(retained)
         host.gateway.release(retained)
@@ -94,8 +87,8 @@ class AgentHostGatewayTest {
         val host = Host(StandardTestDispatcher(testScheduler))
         val retained = host.gateway.retain().assertSuccess()
         val first = host.open("chat")
-        host.gateway.close(first)
-        val replacement = async { host.gateway.open("chat", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
+        host.gateway.closeSession(first)
+        val replacement = async { host.gateway.openSession("chat", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
         runCurrent()
         assertFalse(replacement.isCompleted)
         host.event("chat", "closed")
@@ -123,8 +116,8 @@ class AgentHostGatewayTest {
         val command = buildJsonObject { put("id", "request"); put("type", "get_state") }
         repeat(64) { host.gateway.send(chat, command).assertSuccess() }
         host.gateway.send(chat, command).assertFailure()
-        host.gateway.open("second", "/workspace", "second", DisplayPolicy.VirtualOnly).assertFailure()
-        host.gateway.close(chat)
+        host.gateway.openSession("second", "/workspace", "second", DisplayPolicy.VirtualOnly).assertFailure()
+        host.gateway.closeSession(chat)
         writer.complete(Unit)
         runCurrent()
         assertEquals("close", host.commands.last().getValue("type").jsonPrimitive.content)
@@ -143,7 +136,7 @@ class AgentHostGatewayTest {
         val provider = host.open("provider", settings = true)
         host.diagnostics.send(Result.Success("worker exit timed out"))
         runCurrent()
-        host.gateway.close(chat)
+        host.gateway.closeSession(chat)
         advanceTimeBy(10_000)
         runCurrent()
         val failure = host.gateway.awaitClosed(chat).assertFailure()
@@ -187,7 +180,7 @@ class AgentHostGatewayTest {
         assertEquals("release failed", host.gateway.awaitClosed(chat).assertFailure())
 
         coEvery { host.processes.release(host.process) } returns Result.Success(Unit)
-        val replacement = async { host.gateway.open("replacement", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
+        val replacement = async { host.gateway.openSession("replacement", "/workspace", "replacement", DisplayPolicy.VirtualOnly) }
         runCurrent()
         val worker = replacement.await().assertSuccess()
         host.event("replacement", "closed")
@@ -203,14 +196,14 @@ class AgentHostGatewayTest {
             startup.await()
             throw IllegalStateException()
         }
-        val first = async { host.gateway.open("chat", "/workspace", "chat", DisplayPolicy.VirtualOnly) }
-        val second = async { host.gateway.open("provider", "/workspace", "provider", DisplayPolicy.VirtualOnly, settings = true) }
+        val first = async { host.gateway.openSession("chat", "/workspace", "chat", DisplayPolicy.VirtualOnly) }
+        val second = async { host.gateway.openSession("provider", "/workspace", "provider", DisplayPolicy.VirtualOnly, settings = true) }
         runCurrent()
         startup.complete(Unit)
         runCurrent()
         assertEquals(first.await().assertFailure(), second.await().assertFailure())
         coVerify(exactly = 1) { host.processes.openHost() }
-        host.gateway.awaitClosed(AgentSessionId("unknown")).assertFailure()
+        host.gateway.awaitClosed(HostSessionKey(999L)).assertFailure()
 
         coEvery { host.processes.openHost() } returns Result.Success(host.process)
         val worker = host.open("chat")
@@ -278,12 +271,12 @@ class AgentHostGatewayTest {
             coEvery { release(process) } returns Result.Success(Unit)
         }
         private val storage = mockk<AgentStorage> {
-            every { prepareSession(any(), any()) } returns Result.Success(Unit)
+            coEvery { prepareSession(any(), any()) } returns Result.Success(Unit)
         }
         val gateway = AgentHostGateway(processes, storage, dispatcher)
 
         suspend fun open(id: String, settings: Boolean = false) =
-            gateway.open(id, "/workspace", id, DisplayPolicy.VirtualOnly, settings).assertSuccess()
+            gateway.openSession(id, "/workspace", id, DisplayPolicy.VirtualOnly, settings).assertSuccess()
 
         fun recordCommand(line: String): Result<Unit, String> {
             commands.add(appJson.parseToJsonElement(line).jsonObject)

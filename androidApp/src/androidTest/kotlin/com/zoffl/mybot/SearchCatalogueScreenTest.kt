@@ -24,13 +24,14 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueScreen
+import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueUiState
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
@@ -65,7 +66,7 @@ class SearchCatalogueScreenTest {
         store.put("catalogue", model)
         val selected = mutableListOf<SettingsDestination.SearchEditor>()
         compose.setContent { MaterialTheme { SearchCatalogueScreen({ selected.add(it) }, model) } }
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { model.state.value !is SearchCatalogueUiState.Loading }
         compose.onNodeWithText("Saved engine").assertDoesNotExist()
         compose.onNodeWithText("Private catalogue").assertIsDisplayed()
         compose.onNodeWithText("API key required").assertIsDisplayed()
@@ -98,7 +99,7 @@ class SearchCatalogueScreenTest {
         val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { model.state.value !is SearchCatalogueUiState.Loading }
         compose.onNodeWithText("Could not load search engines.").assertIsDisplayed()
         compose.onNodeWithText("Retry").assertDoesNotExist()
         compose.onNodeWithText("No matching engines").assertDoesNotExist()
@@ -125,7 +126,7 @@ class SearchCatalogueScreenTest {
         store.put("catalogue", model)
         compose.setContent { MaterialTheme { SearchCatalogueScreen({}, model) } }
 
-        compose.waitUntil { model.state.value.busy && loadingSettings.isCompleted }
+        compose.waitUntil { model.state.value is SearchCatalogueUiState.Loading && loadingSettings.isCompleted }
         val field = compose.onNodeWithContentDescription("Search engines").assertIsDisplayed()
         val progress = compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
         assertTrue(field.fetchSemanticsNode().boundsInRoot.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)
@@ -140,7 +141,7 @@ class SearchCatalogueScreenTest {
         compose.onNodeWithText("Free engine").assertDoesNotExist()
 
         finish.complete(Unit)
-        compose.waitUntil { !model.state.value.busy }
+        compose.waitUntil { model.state.value !is SearchCatalogueUiState.Loading }
         compose.onNodeWithTag("content-reload-progress").assertDoesNotExist()
         compose.onNodeWithText("Optional engine").assertIsDisplayed()
     }

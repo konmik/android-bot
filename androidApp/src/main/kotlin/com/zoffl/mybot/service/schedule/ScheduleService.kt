@@ -10,30 +10,31 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.os.PowerManager
 import android.util.Log
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.di.MainDispatcher
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
+import com.zoffl.mybot.gateway.schedule.ScheduleWakeLock
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.schedule.ScheduleState
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import com.zoffl.mybot.stateful.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.TaskAction
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.map
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -44,49 +45,82 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonObject
 
-class ScheduleReceiver(private val schedules: ScheduleTasks, private val installer: AgentInstaller, private val ioDispatcher: CoroutineDispatcher) : BroadcastReceiver() {
+class ScheduleReceiver(
+    private val schedules: ScheduleTasks,
+    private val installer: AgentInstaller,
+    private val ioDispatcher: CoroutineDispatcher,
+) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
-            val pending = goAsync()
-            CoroutineScope(ioDispatcher).launch {
-                try {
+        if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
+            context.startForegroundService(
+                Intent().setClassName(context, "com.zoffl.mybot.service.schedule.ScheduleService").putExtras(intent)
+            )
+            return
+        }
+        val pending = goAsync()
+        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        scope.launch {
+            try {
+                if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
                     installer.refreshTimezones().handleFailure { Log.w("ScheduleReceiver", it) }
-                    schedules.restore().getOrElse { return@launch }
-                } finally { pending.finish() }
+                }
+                schedules.restore().handleFailure { Log.w("ScheduleReceiver", it) }
+            } finally {
+                pending?.finish()
+                scope.cancel()
             }
-        } else if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
-            context.startForegroundService(Intent(context, ScheduleService::class.java).putExtras(intent))
-        } else {
-            schedules.restore().getOrElse { return }
         }
     }
 }
 
+private data class ActiveRunKey(val taskId: String, val generation: String, val runId: String)
+
 class ScheduleService(
     private val schedules: ScheduleTasks,
     private val setup: AndroidAdbSetup,
-    private val promptRunner: ScheduledPromptRunner,
+    private val projects: ProjectChats,
     private val launcher: LinuxProcesses,
     private val deviceControl: AndroidDeviceControl,
     private val projectLock: ProjectLock,
+    private val wakeLock: ScheduleWakeLock,
+    private val mainDispatcher: MainDispatcher,
     private val ioDispatcher: CoroutineDispatcher,
 ) : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
     private var latestStartId = 0
-    private val running = mutableSetOf<Job>()
+    private val running = mutableMapOf<Job, ActiveRunKey?>()
 
     override fun onCreate() {
         super.onCreate()
-        val manager = getSystemService(NotificationManager::class.java)
-        manager.createNotificationChannel(NotificationChannel("schedule", "Scheduled tasks", NotificationManager.IMPORTANCE_LOW))
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel("schedule", "Scheduled tasks", NotificationManager.IMPORTANCE_LOW)
+        )
+        scope.launch {
+            schedules.state.collect { state ->
+                val activeKeys = activeRunKeys(state)
+                running.entries.toList().forEach { (job, key) ->
+                    if (key != null && key !in activeKeys) job.cancel()
+                }
+            }
+        }
+    }
+
+    private fun activeRunKeys(state: ScheduleState): Set<ActiveRunKey> = when (state) {
+        is ScheduleState.Ready -> state.tasks.values.mapNotNull { task ->
+            task.lastRun?.takeIf { it.status == "running" }?.let { ActiveRunKey(task.id, task.generation, it.id) }
+        }.toSet()
+        else -> emptySet()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(2, Notification.Builder(this, "schedule").setSmallIcon(ic_lock_idle_alarm)
-            .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(
+            2,
+            Notification.Builder(this, "schedule").setSmallIcon(ic_lock_idle_alarm)
+                .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
+                .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+        )
         latestStartId = startId
         val id = intent?.getStringExtra("id")
         val generation = intent?.getStringExtra("generation")
@@ -95,44 +129,60 @@ class ScheduleService(
             stopIfIdle()
             return START_NOT_STICKY
         }
-        val work = scope.launch(ioDispatcher, start = CoroutineStart.LAZY) {
-            val task = schedules.claim(id, generation, due, coroutineContext[Job]!!).getOrElse {
-                Log.w("ScheduleService", it)
-                return@launch
-            }
-            if (task != null) {
-                val wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
+        lateinit var work: Job
+        work = scope.launch(ioDispatcher) {
+            try {
+                val task = schedules.claim(id, generation, due).getOrElse {
+                    Log.w("ScheduleService", it)
+                    return@launch
+                } ?: return@launch
+                val runKey = task.lastRun?.let { ActiveRunKey(task.id, task.generation, it.id) }
+                withContext(mainDispatcher) { if (work in running) running[work] = runKey }
+                val ticket = wakeLock.acquire((task.timeoutSeconds + 15) * 1000)
                 try {
-                    wake.acquire((task.timeoutSeconds + 15) * 1000)
                     val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
                     when (result) {
                         is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
                         is Result.Failure -> schedules.finish(task, "failed", error = result.error)
                     }.handleFailure { Log.w("ScheduleService", it) }
                 } catch (_: TimeoutCancellationException) {
-                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.").handleFailure { Log.w("ScheduleService", it) }
-                } catch (_: CancellationException) {
-                    schedules.finish(task, "interrupted", error = "The task was stopped.").handleFailure { Log.w("ScheduleService", it) }
+                    currentCoroutineContext().ensureActive()
+                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")
+                        .handleFailure { Log.w("ScheduleService", it) }
+                } catch (cancelled: CancellationException) {
+                    withContext(NonCancellable) {
+                        schedules.finish(task, "interrupted", error = "The task was stopped.")
+                            .handleFailure { Log.w("ScheduleService", it) }
+                    }
+                    throw cancelled
                 } catch (error: Exception) {
-                    schedules.finish(task, "failed", error = error.message ?: "The task failed.").handleFailure { Log.w("ScheduleService", it) }
-                } finally { if (wake.isHeld) wake.release() }
+                    schedules.finish(task, "failed", error = error.message ?: "The task failed.")
+                        .handleFailure { Log.w("ScheduleService", it) }
+                } finally {
+                    wakeLock.release(ticket)
+                }
+            } finally {
+                withContext(NonCancellable + mainDispatcher) {
+                    running.remove(work)
+                    stopIfIdle()
+                }
             }
         }
-        running.add(work)
-        work.invokeOnCompletion {
-            scope.launch {
-                running.remove(work)
-                stopIfIdle()
-            }
-        }
-        work.start()
+        running[work] = null
         return START_NOT_STICKY
     }
 
     suspend fun execute(task: ScheduledTask): Result<Pair<String, String?>, String> = when (val action = task.action) {
-        is TaskAction.Pi -> promptRunner.execute(task, action)
+        is TaskAction.Pi -> executePi(task, action.prompt)
         is TaskAction.Shell -> executeShell(task, action.command)
         is TaskAction.AndroidIntent -> executeIntent(task, action.intent)
+    }
+
+    private suspend fun executePi(task: ScheduledTask, prompt: String): Result<Pair<String, String?>, String> {
+        val active = schedules.requireActive(task).getOrElse { return Result.Failure(it) }
+        val session = projects.sessionForScheduled(active.cwd).getOrElse { return Result.Failure(it) }
+        val output = session.runScheduledTurn(prompt).getOrElse { return Result.Failure(it) }
+        return Result.Success("completed" to output)
     }
 
     private suspend fun executeShell(task: ScheduledTask, command: String): Result<Pair<String, String?>, String> {
@@ -141,23 +191,18 @@ class ScheduleService(
             withContext(ioDispatcher) {
                 val owner = deviceControl.register(DisplayPolicy.VirtualOnly, task.cwd)
                 try {
-                    val process = launcher.prepareShell(task.cwd, command, owner, DisplayPolicy.VirtualOnly)
+                    currentCoroutineContext().ensureActive()
+                    schedules.requireActive(task).getOrElse { return@withContext Result.Failure(it) }
+                    val output = launcher.runShell(task.cwd, command, owner, DisplayPolicy.VirtualOnly, 16384)
                         .getOrElse { return@withContext Result.Failure(it) }
-                    val cleanup: Result<Unit, String>
-                    val result = try {
-                        currentCoroutineContext().ensureActive()
-                        schedules.requireActive(task)
-                        launcher.start(process, closeInput = true).flatMap { launcher.collect(process, 16384) }.flatMap { output ->
-                            val text = output.output + output.errors
-                            if (output.exitCode == 0) Result.Success("completed" to text.takeLast(16384))
-                            else Result.Failure("Shell exited with ${output.exitCode}.\n${text.takeLast(4096)}")
-                        }
-                    } finally {
-                        cleanup = launcher.release(process)
-                    }
-                    result.flatMap { value -> cleanup.map { value } }
+                    val text = output.output + output.errors
+                    if (output.exitCode == 0) Result.Success("completed" to text.takeLast(16384))
+                    else Result.Failure("Shell exited with ${output.exitCode}.\n${text.takeLast(4096)}")
                 } finally {
-                    withContext(NonCancellable) { deviceControl.unregister(owner).join() }
+                    withContext(NonCancellable) {
+                        captureResult("Could not unregister device control.") { deviceControl.unregister(owner) }
+                            .handleFailure { Log.w("ScheduleService", it) }
+                    }
                 }
             }
         } finally {
@@ -165,11 +210,11 @@ class ScheduleService(
         }
     }
 
-    private suspend fun executeIntent(task: ScheduledTask, intent: JsonObject): Result<Pair<String, String?>, String> {
-        DeviceActions.validateScheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
+    private suspend fun executeIntent(task: ScheduledTask, intent: IntentLaunchSpec): Result<Pair<String, String?>, String> {
+        DeviceActions.validateIntent(intent).getOrElse { return Result.Failure(it.message) }
         setup.awaitConnection().getOrElse { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
-        schedules.requireActive(task)
+        schedules.requireActive(task).getOrElse { return Result.Failure(it) }
         deviceControl.scheduledIntent(intent).getOrElse { return Result.Failure(it.message) }
         return Result.Success("dispatched" to null)
     }
@@ -184,6 +229,7 @@ class ScheduleService(
 
     override fun onDestroy() {
         scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 }

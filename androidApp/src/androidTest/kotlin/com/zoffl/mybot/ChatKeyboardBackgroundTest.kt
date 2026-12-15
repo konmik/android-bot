@@ -17,7 +17,6 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.zoffl.mybot.ui.theme.systemColorScheme
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -35,7 +34,7 @@ class ChatKeyboardBackgroundTest {
             view = LocalView.current
             background = systemColorScheme().background
             Box(Modifier.fillMaxSize().background(Color.White)) {
-                ChatTestScreen(ChatState(phase = ChatPhase.Ready), {})
+                ChatTestScreen(ChatState.Ready(), {})
             }
         }
         val editor = compose.onNode(hasSetTextAction())

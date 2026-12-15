@@ -5,20 +5,20 @@ import com.zoffl.mybot.fixtures.fixtureMain
 import com.zoffl.mybot.fixtures.fixtureReadiness
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.fixtures.mockSearch
+import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
-import com.zoffl.mybot.stateful.permissions.AppPermission
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupReady
-import com.zoffl.mybot.stateful.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
-import io.mockk.every
+import io.mockk.coEvery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,9 +31,7 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PermissionGrantTest {
@@ -41,7 +39,7 @@ class PermissionGrantTest {
     private val store = ViewModelStore()
     private val access = MutableStateFlow(AppPermissionState(AppPermission.entries.toList()))
     private val permissions = mockPermissions(access).also { owner ->
-        every { owner.requested(any()) } answers {
+        coEvery { owner.requested(any()) } coAnswers {
             access.value = access.value.copy(requested = access.value.requested + firstArg<AppPermission>())
         }
     }
@@ -62,8 +60,7 @@ class PermissionGrantTest {
 
     @Test fun requestsEveryMissingPermissionOnceAndContinuesAfterDenial() = runTest(dispatcher) {
         val model = open()
-        val missing = model.refreshPermissions()
-        var grant = nextPermissionGrant(missing, missing)
+        model.refreshPermissions()
         val expectedOrder = listOf(
             AppPermission.Notifications,
             AppPermission.Microphone,
@@ -72,36 +69,37 @@ class PermissionGrantTest {
             AppPermission.AllFilesAccess,
         )
         for (permission in expectedOrder) {
-            val launch = assertIs<PermissionGrant.Launch>(grant)
-            assertEquals(permission, launch.permission)
+            val decision = model.decidePermissionLaunch(permission, model.state.value.permissions, shouldShowRationale = false)
+            assertEquals(permission, when (decision) {
+                is PermissionLaunchDecision.Runtime -> decision.permission
+                is PermissionLaunchDecision.Settings -> decision.permission
+                is PermissionLaunchDecision.AppDetails -> decision.permission
+            })
             model.markPermissionRequested(permission)
             runCurrent()
-            grant = nextPermissionGrant(launch.remaining, model.refreshPermissions())
+            model.refreshPermissions()
         }
-        assertEquals(PermissionGrant.Idle, grant)
         assertEquals(expectedOrder, model.state.value.permissions.missing)
         assertEquals(expectedOrder.toSet(), model.state.value.permissions.requested)
-        assertFalse(readiness.canProceed())
+        assertIs<SetupPartial>(readiness.state.value)
     }
 
     @Test fun actualGrantsUnblockSetupAndSkipPermissionsGrantedElsewhere() = runTest(dispatcher) {
         val model = open()
-        assertIs<SetupPartial>(model.state.value.setup)
-        val missing = model.refreshPermissions()
-        val first = assertIs<PermissionGrant.Launch>(nextPermissionGrant(missing, missing))
-        model.markPermissionRequested(first.permission)
+        assertIs<MainUiState.Setup>(model.state.value)
+        model.refreshPermissions()
+        model.markPermissionRequested(AppPermission.Notifications)
         access.value = AppPermissionState(listOf(AppPermission.ExactAlarms))
-        val second = assertIs<PermissionGrant.Launch>(nextPermissionGrant(first.remaining, model.refreshPermissions()))
-        assertEquals(AppPermission.ExactAlarms, second.permission)
-        model.markPermissionRequested(second.permission)
-        access.value = AppPermissionState(emptyList())
-        assertEquals(PermissionGrant.Idle, nextPermissionGrant(second.remaining, model.refreshPermissions()))
         runCurrent()
-        assertIs<SetupReady>(model.state.value.setup)
-        assertTrue(readiness.canProceed())
+        assertIs<PermissionLaunchDecision.Settings>(model.decidePermissionLaunch(AppPermission.ExactAlarms, model.state.value.permissions, false))
+        model.markPermissionRequested(AppPermission.ExactAlarms)
+        access.value = AppPermissionState(emptyList())
+        runCurrent()
+        assertIs<MainUiState.Ready>(model.state.value)
+        assertIs<SetupReady>(readiness.state.value)
         access.value = AppPermissionState(listOf(AppPermission.Microphone))
         runCurrent()
-        assertIs<SetupPartial>(model.state.value.setup)
-        assertFalse(readiness.canProceed())
+        assertIs<MainUiState.Setup>(model.state.value)
+        assertIs<SetupPartial>(readiness.state.value)
     }
 }

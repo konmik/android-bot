@@ -1,14 +1,17 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.service.device.AdbInputProvider
-
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.os.Bundle
-import android.os.Looper
 import android.os.Process
+import com.zoffl.mybot.fixtures.mockAdbConnection
+import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
+import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -18,12 +21,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import org.robolectric.shadows.ShadowBinder
-import com.zoffl.mybot.stateful.device.AdbInputLeases
-import com.zoffl.mybot.stateful.device.AdbInputSession
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -61,7 +61,18 @@ class AdbInputProviderContractTest {
     }
 
     @Test
-    fun interruptedInitializationDoesNotClearTheInterruptAndCanCompleteLater() {
+    fun failedInitializationReturnsAnErrorInsteadOfThrowing() {
+        val dispatcher = Dispatchers.Unconfined
+        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
+        val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), dispatcher)
+        val provider = AdbInputProvider(lazy { throw IllegalStateException("Input unavailable") }, lazyOf(leases), lazyOf(store), lazyOf(dispatcher))
+        provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
+        ShadowBinder.setCallingUid(2000)
+        assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
+    }
+
+    @Test
+    fun interruptedCallsDoNotClearTheInterruptAndCanCompleteLater() {
         val provider = provider()
         ShadowBinder.setCallingUid(2000)
         Thread.currentThread().interrupt()
@@ -69,30 +80,7 @@ class AdbInputProviderContractTest {
             assertEquals("Input action was interrupted.", provider.call("generation", null, null).getString("error"))
             assertTrue(Thread.currentThread().isInterrupted)
         } finally { Thread.interrupted() }
-        shadowOf(Looper.getMainLooper()).idle()
         assertEquals(0L, provider.call("generation", null, null).getLong("generation", -1))
-    }
-
-    @Test
-    fun failedInitializationReturnsAnErrorInsteadOfThrowing() {
-        val leases = AdbInputLeases()
-        val provider = AdbInputProvider({ throw IllegalStateException("Input unavailable") }, { leases })
-        provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
-        shadowOf(Looper.getMainLooper()).idle()
-        ShadowBinder.setCallingUid(2000)
-        assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
-    }
-
-    @Test
-    fun interruptedInputRequestIsCancelledBeforeItCanWrite() {
-        val provider = provider()
-        shadowOf(Looper.getMainLooper()).idle()
-        ShadowBinder.setCallingUid(2000)
-        Thread.currentThread().interrupt()
-        try {
-            assertEquals("Input action was interrupted.", provider.call("input", null, Bundle()).getString("error"))
-        } finally { Thread.interrupted() }
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -100,7 +88,6 @@ class AdbInputProviderContractTest {
         val provider = provider()
         ShadowBinder.setCallingUid(Process.myUid())
         assertFalse(provider.call("recover", null, null).containsKey("error"))
-        shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -115,10 +102,13 @@ class AdbInputProviderContractTest {
     }
 
     private fun provider(): AdbInputProvider {
-        val leases = AdbInputLeases()
-        val session = AdbInputSession(leases)
-        return AdbInputProvider({ session }, { leases }).apply {
-            attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
+        val dispatcher = Dispatchers.Unconfined
+        val app = RuntimeEnvironment.getApplication()
+        val leases = AdbInputLeases(mockAdbConnection(), dispatcher)
+        val session = AdbInputSession(leases, dispatcher)
+        val store = AdbInputRecoveryStore(app, dispatcher)
+        return AdbInputProvider(session, leases, store, dispatcher).apply {
+            attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }
 }

@@ -1,12 +1,14 @@
 package com.zoffl.mybot.stateful.device
 
+import android.util.Log
 import com.zoffl.mybot.gateway.device.AdbAuthorization
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportEvent
-import com.zoffl.mybot.gateway.device.AdbTransportSnapshot
+import com.zoffl.mybot.gateway.device.AdbTransportStatus
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,56 +16,65 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class AdbConnectionState(
-    val connected: Boolean = false,
-    val generation: Long = 0,
-    val connecting: Boolean = false,
-    val authorization: AdbAuthorization = AdbAuthorization.Unknown,
-)
+sealed interface AdbConnectionState {
+    val generation: Long
+    val authorization: AdbAuthorization
+    data class Disconnected(
+        override val generation: Long = 0,
+        override val authorization: AdbAuthorization = AdbAuthorization.Unknown,
+    ) : AdbConnectionState
+    data class Connecting(
+        override val generation: Long = 0,
+        override val authorization: AdbAuthorization = AdbAuthorization.Unknown,
+    ) : AdbConnectionState
+    data class Connected(
+        override val generation: Long = 0,
+        override val authorization: AdbAuthorization = AdbAuthorization.Accepted,
+    ) : AdbConnectionState
+}
 
 class AdbConnection(
     private val transport: AdbTransport,
-    private val leases: AdbInputLeases,
     ioDispatcher: CoroutineDispatcher,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val mutableState = MutableStateFlow(connectionState(transport.snapshot()))
+    private val mutableState = MutableStateFlow(toState(transport.status()))
     val state: StateFlow<AdbConnectionState> = mutableState.asStateFlow()
 
     init {
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             transport.events.collect { event ->
-                if (event == AdbTransportEvent.Disconnected) leases.clear()
-                sync()
+                if (event is AdbTransportEvent.StatusChanged) applyStatus(event.status)
             }
         }
+        applyStatus(transport.status())
     }
 
     suspend fun connect(port: Int, allowAuthorizationPrompt: Boolean = false): Result<Unit, String> = try {
         transport.connect(port, allowAuthorizationPrompt)
     } finally {
-        sync()
+        applyStatus(transport.status())
     }
 
     suspend fun restartHelper(): Result<Unit, String> = try {
         transport.restartHelper()
     } finally {
-        sync()
+        applyStatus(transport.status())
     }
 
-    fun disconnectTransport(expectedGeneration: Long? = null) {
-        if (transport.disconnect(expectedGeneration)) leases.clear()
-        sync()
+    suspend fun disconnectTransport(expectedGeneration: Long? = null) {
+        transport.disconnect(expectedGeneration)
+        applyStatus(transport.status())
     }
 
-    private fun sync() {
-        mutableState.update { connectionState(transport.snapshot()) }
+    private fun applyStatus(status: AdbTransportStatus) {
+        val next = toState(status)
+        mutableState.update { current -> if (next.generation >= current.generation) next else current }
     }
 
-    private fun connectionState(snapshot: AdbTransportSnapshot) = AdbConnectionState(
-        connected = snapshot.connected,
-        generation = snapshot.generation,
-        connecting = snapshot.connecting,
-        authorization = snapshot.authorization,
-    )
+    private fun toState(status: AdbTransportStatus): AdbConnectionState = when (status) {
+        is AdbTransportStatus.Disconnected -> AdbConnectionState.Disconnected(status.generation, status.authorization)
+        is AdbTransportStatus.Connecting -> AdbConnectionState.Connecting(status.generation, status.authorization)
+        is AdbTransportStatus.Connected -> AdbConnectionState.Connected(status.generation, status.authorization)
+    }
 }

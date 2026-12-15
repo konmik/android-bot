@@ -10,9 +10,8 @@ import android.app.KeyguardManager
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
-import com.zoffl.mybot.stateful.settings.ScreenCredentialDraft
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import kotlinx.coroutines.runBlocking
 import org.junit.Assume.assumeTrue
@@ -47,7 +46,7 @@ class DisposableScreenCredentialRule : TestRule {
             try {
                 val configured = shell(automation(), "locksettings set-pin $pin")
                 check(configured.contains("set to") && keyguard.isDeviceSecure) { "Could not configure the emulator screen credential." }
-                runBlocking { ScreenCredentialDraft(CredentialKind.Pin, pin.toCharArray()).use { credentials.save(it).assertSuccess() } }
+                runBlocking { credentials.save(CredentialKind.Pin, pin).assertSuccess() }
                 base.evaluate()
             } catch (error: Throwable) {
                 primaryFailure = error

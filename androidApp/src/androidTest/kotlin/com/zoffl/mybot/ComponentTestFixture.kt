@@ -2,7 +2,7 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 
-import com.zoffl.mybot.stateful.permissions.AppPermissionState
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.fixtures.mockPermissions
 
 import com.zoffl.mybot.fixtures.fixtureReadiness
@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
@@ -25,7 +26,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.search.SearchPreferences
 import com.zoffl.mybot.stateful.search.SearchSettings
-import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -50,7 +51,7 @@ fun fixtureSearch(defaultEngine: String? = null): SearchState =
 
 data class TestComponentState(
     val searchSettings: SearchState = Readiness.Loading,
-    val chat: ChatState = ChatState(),
+    val chat: ChatState = ChatState.NotStarted(),
     val projects: ProjectsState = ProjectsState(),
     val providers: ProviderState = Readiness.Loading,
     val device: DeviceState = Readiness.NotSetUp,
@@ -73,7 +74,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
     fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
-        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.cwd == cwd) sessions.value.chat else ChatState(cwd = cwd)))
+        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.data.cwd == cwd) sessions.value.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))))
     }
 
     fun updateSession(cwd: String, suspended: Boolean, scheduledRuns: Int) {
@@ -90,7 +91,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
         permissionState.value = current.permissions
-        chats[current.chat.cwd]?.let { it.value = it.value.copy(chat = current.chat) }
+        chats[current.chat.data.cwd]?.let { it.value = it.value.copy(chat = current.chat) }
         sessions.value = ProjectChatsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }

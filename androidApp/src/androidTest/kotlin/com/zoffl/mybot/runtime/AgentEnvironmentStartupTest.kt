@@ -4,14 +4,13 @@ import androidx.test.filters.LargeTest
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
-import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
+import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.decodeSessionWireEvent
+import com.zoffl.mybot.gateway.runtime.encodeSessionCommand
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.util.appJson
-import kotlinx.serialization.json.JsonObject
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
@@ -36,17 +35,17 @@ class AgentEnvironmentStartupTest {
         val host = dependencies.get<AgentHostGateway>()
         val device = dependencies.get<AndroidDeviceControl>()
         val conversations = List(2) { UUID.randomUUID().toString() }
-        val live = mutableListOf<Pair<AgentSessionId, String>>()
+        val live = mutableListOf<Pair<HostSessionKey, String>>()
         val retention = host.retain().assertSuccess()
-        suspend fun open(session: String): Pair<AgentSessionId, String> {
+        suspend fun open(session: String): Pair<HostSessionKey, String> {
             val owner = device.register(DisplayPolicy.VirtualOnly)
             var admitted = false
             try {
-                val worker = host.open(session, "/workspace", owner, DisplayPolicy.VirtualOnly).assertSuccess()
+                val worker = host.openSession(session, "/workspace", owner, DisplayPolicy.VirtualOnly).assertSuccess()
                 admitted = true
                 return (worker to owner).also(live::add)
             } finally {
-                if (!admitted) device.unregister(owner).join()
+                if (!admitted) device.unregister(owner)
             }
         }
         try {
@@ -56,17 +55,17 @@ class AgentEnvironmentStartupTest {
                 assertFalse(awaitWorkerSnapshot(host, first.first).isBusy)
                 assertFalse(awaitWorkerSnapshot(host, second.first).isBusy)
 
-                host.close(first.first)
+                host.closeSession(first.first)
                 val replacement = async { open(conversations[0]) }
                 host.awaitClosed(first.first).assertSuccess()
-                device.unregister(first.second).join()
+                device.unregister(first.second)
                 live.remove(first)
                 val request = UUID.randomUUID().toString()
-                val abort = appJson.encodeToJsonElement(SessionCommand.serializer(), SessionCommand(request, "abort")) as JsonObject
+                val abort = encodeSessionCommand(request, "abort")
                 host.send(second.first, abort).assertSuccess()
                 val reply = host.events(second.first)
-                    .first { decodeSessionEvent(it.assertSuccess()).assertSuccess().id == request }.assertSuccess()
-                assertTrue(decodeSessionEvent(reply).assertSuccess().success)
+                    .first { (decodeSessionWireEvent(it.assertSuccess()).assertSuccess() as? DecodedWireEvent.Response)?.id == request }.assertSuccess()
+                assertTrue((decodeSessionWireEvent(reply).assertSuccess() as DecodedWireEvent.Response).success)
 
                 val next = replacement.await()
                 assertNotEquals(first.first, next.first)
@@ -78,14 +77,14 @@ class AgentEnvironmentStartupTest {
                 try {
                     withTimeout(30_000) {
                         for ((worker, owner) in live) {
-                            host.close(worker)
+                            host.closeSession(worker)
                             host.awaitClosed(worker).assertSuccess()
-                            device.unregister(owner).join()
+                            device.unregister(owner)
                         }
                     }
                 } finally {
                     host.release(retention)
-                    for (id in conversations) File(storage.sessions, id).deleteRecursively()
+                    for (id in conversations) File(storage.sessionsDirectory(), id).deleteRecursively()
                 }
             }
         }
@@ -98,15 +97,15 @@ class AgentEnvironmentStartupTest {
         val host = dependencies.get<AgentHostGateway>()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
         val id = UUID.randomUUID().toString()
-        val project = File(storage.projects, "environment-contract-$id")
-        val session = File(storage.sessions, id)
+        val project = File(storage.projectsDirectory(), "environment-contract-$id")
+        val session = File(storage.sessionsDirectory(), id)
         val retention = host.retain().assertSuccess()
         suspend fun expectOpenFailure(message: String, directory: File? = null) {
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
             try {
-                assertEquals(message, host.open(id, "/workspace", owner, DisplayPolicy.VirtualOnly, directory = directory).assertFailure())
+                assertEquals(message, host.openSession(id, "/workspace", owner, DisplayPolicy.VirtualOnly, directory = directory).assertFailure())
             } finally {
-                deviceControl.unregister(owner).join()
+                deviceControl.unregister(owner)
             }
         }
         try {
@@ -121,23 +120,23 @@ class AgentEnvironmentStartupTest {
             assertEquals("owned session blocker", session.readText())
             assertTrue(session.delete())
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
-            val worker = host.open(id, "/workspace", owner, DisplayPolicy.VirtualOnly).assertSuccess()
+            val worker = host.openSession(id, "/workspace", owner, DisplayPolicy.VirtualOnly).assertSuccess()
             try {
                 val state = awaitWorkerSnapshot(host, worker)
                 assertFalse(state.isBusy)
                 assertTrue(state.messages.isEmpty())
                 assertTrue(session.isDirectory)
             } finally {
-                host.close(worker)
+                host.closeSession(worker)
                 withContext(NonCancellable) {
                     withTimeout(30_000) { host.awaitClosed(worker).assertSuccess() }
-                    deviceControl.unregister(owner).join()
+                    deviceControl.unregister(owner)
                 }
             }
         } finally {
             host.release(retention)
             project.delete()
-            check(session.parentFile!!.canonicalFile == storage.sessions.canonicalFile)
+            check(session.parentFile!!.canonicalFile == storage.sessionsDirectory().canonicalFile)
             session.deleteRecursively()
         }
     }

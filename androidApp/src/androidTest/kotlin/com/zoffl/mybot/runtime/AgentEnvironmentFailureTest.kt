@@ -2,7 +2,6 @@ package com.zoffl.mybot.runtime
 
 import io.mockk.every
 import io.mockk.mockk
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.app.Application
@@ -11,6 +10,7 @@ import android.content.SharedPreferences
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +28,7 @@ class AgentEnvironmentFailureTest {
         }
         try {
             for (id in listOf("invalid", "1-1-1-1-1", "A0000000-0000-0000-0000-000000000000")) {
-                runBlocking { agentEnvironment(app).open(id, "/workspace", "owner", DisplayPolicy.VirtualOnly) }.assertFailure()
+                runBlocking { agentEnvironment(app).openSession(id, "/workspace", "owner", DisplayPolicy.VirtualOnly) }.assertFailure()
             }
             assertFalse(File(directory, "linux").exists())
         } finally {
@@ -37,19 +37,17 @@ class AgentEnvironmentFailureTest {
     }
 
     @Test
-    fun storageFailurePreservesBlockingFilesAndDoesNotRunTheAction() {
+    fun storageFailurePreservesBlockingFilesAndDoesNotRunTheAction() = runBlocking {
         for (path in listOf("linux/data", "linux/data/sessions", "linux/data/projects", "linux/data/workspace", "linux/data/home", "linux/data/tmp")) {
             val directory = directory()
             try {
                 val blocker = File(directory, path)
                 blocker.parentFile!!.mkdirs()
                 blocker.writeText("keep")
-                var called = false
-                AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare { called = true; Result.Success(Unit) }.assertFailure()
-                assertFalse(called)
+                AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO).prepare().assertFailure()
                 assertEquals("keep", blocker.readText())
                 blocker.delete()
-                assertEquals("recovered", AgentStorage(mockk<Context> { every { filesDir } returns directory }).prepare { Result.Success("recovered") }.assertSuccess())
+                AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO).prepare().assertSuccess()
             } finally {
                 directory.deleteRecursively()
             }
@@ -57,7 +55,7 @@ class AgentEnvironmentFailureTest {
     }
 
     @Test
-    fun identityWriteFailuresAreReportedForNewIdentities() {
+    fun identityWriteFailuresAreReportedForNewIdentities() = runBlocking {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("failed-identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
@@ -75,7 +73,7 @@ class AgentEnvironmentFailureTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); rejected }
         }
         try {
-            ProjectStore(app, AgentStorage(app)).ensureChatSessionId().assertFailure()
+            ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO).ensureOpenChatSessionId().assertFailure()
             assertFalse(preferences.contains("session-id"))
         } finally {
             preferences.edit().clear().commit()

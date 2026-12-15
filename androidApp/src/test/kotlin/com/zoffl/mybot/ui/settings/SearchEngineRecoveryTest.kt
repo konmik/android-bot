@@ -4,13 +4,14 @@ import android.app.Application
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 import com.zoffl.mybot.fixtures.fixtureSearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -31,7 +32,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
+import kotlin.test.assertIs
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchEngineRecoveryTest {
@@ -59,8 +60,7 @@ class SearchEngineRecoveryTest {
             assertFalse(cancelled.isCompleted)
             store.clear()
             cancelled.await()
-            assertNull(model.state.value.loadError)
-            assertEquals("", model.state.value.savedKey)
+            assertIs<SearchEngineUiState.Loading>(model.state.value)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -75,11 +75,10 @@ class SearchEngineRecoveryTest {
         try {
             val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
-            model.state.first { !it.loading }
+            model.state.first { it !is SearchEngineUiState.Loading }
 
             model.delete().assertFailure()
-            assertNull(model.state.value.engine)
-            assertEquals("Could not load search settings.", model.state.value.loadError)
+            assertEquals("Could not load search settings.", assertIs<SearchEngineUiState.Failed>(model.state.value).error)
             assertEquals("invalid JSON", saved.readText())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -95,13 +94,13 @@ class SearchEngineRecoveryTest {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
             val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
-            model.state.first { !it.loading }
-            assertEquals("saved-key", model.state.value.savedKey)
+            model.state.first { it is SearchEngineUiState.Loaded }
+            assertEquals("saved-key", assertIs<SearchEngineUiState.Loaded>(model.state.value).savedKey)
 
             store.clear()
             runCurrent()
 
-            assertEquals("", model.state.value.savedKey)
+            assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.value).savedKey)
             assertEquals("saved-key", search.readApiKey("keyed").assertSuccess())
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -117,15 +116,17 @@ class SearchEngineRecoveryTest {
             search.saveEngine("keyed", "saved-key", true).assertSuccess()
             val model = fixtureSearchEngine(search, "keyed", false)
             store.put("editor", model)
-            model.state.first { !it.loading }
+            model.state.first { it is SearchEngineUiState.Loaded }
 
             File(directory.root, "search.json").writeText("invalid JSON")
             search.readDefaultEngine().assertFailure()
-            val unavailable = model.state.first { it.engineIds.isEmpty() && it.defaultEngine == null }
+            val unavailable = assertIs<SearchEngineUiState.Loaded>(
+                model.state.first { it is SearchEngineUiState.Loaded && it.engineIds.isEmpty() && it.defaultEngine == null }
+            )
 
-            assertEquals("Keyed", unavailable.engine?.displayName)
+            assertEquals("Keyed", unavailable.engine.displayName)
             assertEquals("saved-key", unavailable.savedKey)
-            assertEquals("keyed", unavailable.engine?.id)
+            assertEquals("keyed", unavailable.engine.id)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 }

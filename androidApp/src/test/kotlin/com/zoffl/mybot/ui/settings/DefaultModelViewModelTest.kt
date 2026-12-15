@@ -2,11 +2,12 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.settings.AvailableModel
-import com.zoffl.mybot.gateway.settings.ref
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.gateway.settings.modelRefOf
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CompletableDeferred
@@ -20,8 +21,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertIs
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultModelViewModelTest {
@@ -31,11 +31,11 @@ class DefaultModelViewModelTest {
         try {
             val first = AvailableModel("fixture", "first", "First")
             val second = AvailableModel("fixture", "second", "Second")
-            val effort = ModelEffort(first.ref, listOf("low", "high"), "low")
+            val effort = ModelEffort(modelRefOf(first), listOf("low", "high"), "low")
             val catalog = ProviderCatalog(
                 providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
                 models = listOf(first, second),
-                defaultModel = first.ref,
+                defaultModel = modelRefOf(first),
                 modelEffort = effort,
             )
             val found = CompletableDeferred<ProviderCatalog>()
@@ -45,21 +45,18 @@ class DefaultModelViewModelTest {
             }
             val model = DefaultModelViewModel(session.mock)
             store.put("models", model)
-            val initial = launch { model.observeModels() }
             runCurrent()
-            initial.cancel()
 
-            val search = launch { model.observeModels("Second", "all") }
+            val search = launch { model.query("Second", "all") }
             runCurrent()
-            assertTrue(model.state.value.loading)
+            assertEquals(listOf(first, second), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.models)
 
             session.state.value = providerFixtureState(catalog.copy(modelEffort = effort.copy(level = "high")))
             runCurrent()
             found.complete(catalog.copy(models = listOf(second)))
             runCurrent()
 
-            assertFalse(model.state.value.loading)
-            assertEquals(listOf(second), model.state.value.catalog?.models)
+            assertEquals(listOf(second), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.models)
             assertEquals(listOf(ProviderQuery(), ProviderQuery(modelSearch = "Second", scope = "all")), session.queries)
             search.cancel()
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }

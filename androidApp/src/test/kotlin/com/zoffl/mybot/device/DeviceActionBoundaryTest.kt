@@ -1,17 +1,26 @@
 package com.zoffl.mybot.device
 
 import android.app.Application
+import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceResult
+import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
+import com.zoffl.mybot.gateway.device.controlStepCommand
+import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.gateway.device.DeviceActions
-import com.zoffl.mybot.gateway.device.DisplayPolicy
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [34])
@@ -90,7 +99,7 @@ class DeviceActionBoundaryTest {
     fun malformedIntentAddressesAndUnknownCommandsAreRejectedBeforeDispatch() {
         rejects("intent", """{"component":"not-a-component"}""")
         rejects("intent", """{"uri":"intent:#Intent;action=example.OPEN"}""")
-        rejects("unknown-command", "{}", code = "unknown_command")
+        rejects("unknown-command", "{}", code = "invalid_request")
         accepts("intent", """{"component":"com.example/.MainActivity"}""")
         accepts("intent", """{"uri":"intent:#Intent;action=example.OPEN;end"}""")
     }
@@ -106,10 +115,27 @@ class DeviceActionBoundaryTest {
     private data class Bounds(val command: String, val prefix: String, val name: String, val minimum: Int, val maximum: Int)
 
     private fun rejects(command: String, source: String, policy: DisplayPolicy = DisplayPolicy.PhysicalAllowed, code: String = "invalid_arguments") {
-        assertEquals("$command $source", code, DeviceActions.validate(policy, command, Json.parseToJsonElement(source).jsonObject).assertFailure().code)
+        assertEquals("$command $source", code, validate(policy, command, source).assertFailure().code)
     }
 
     private fun accepts(command: String, source: String, policy: DisplayPolicy = DisplayPolicy.PhysicalAllowed) {
-        assertEquals(command, DeviceActions.validate(policy, command, Json.parseToJsonElement(source).jsonObject).assertSuccess().command)
+        assertEquals(command, validate(policy, command, source).assertSuccess())
+    }
+
+    private fun validate(policy: DisplayPolicy, command: String, source: String): Result<String, DeviceError> {
+        val decoded = decodeDeviceRequest("""{"id":"req","owner":"owner","command":"$command","args":$source}""")
+        val request = when (decoded) {
+            is Result.Failure -> return Result.Failure(decoded.error.error)
+            is Result.Success -> decoded.value
+        }
+        val control = mockk<AndroidDeviceControl> {
+            every { displayPolicy("owner") } returns Result.Success(policy)
+            coEvery { executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
+        }
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk())
+        return when (val outcome = runBlocking { router.execute(request) }) {
+            is Result.Failure -> outcome
+            is Result.Success -> Result.Success(controlStepCommand((request.operation as IncomingDeviceOperation.Control).step))
+        }
     }
 }

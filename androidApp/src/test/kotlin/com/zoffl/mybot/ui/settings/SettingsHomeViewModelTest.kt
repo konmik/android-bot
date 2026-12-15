@@ -10,19 +10,28 @@ import com.zoffl.mybot.util.Result
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.coroutines.flow.MutableStateFlow
+import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import com.zoffl.mybot.ui.settings.home.BackupRowState
 import java.io.File
+import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,19 +42,19 @@ class SettingsHomeViewModelTest {
     private val configured = BackupConnection(host = "backup.example", username = "user", password = "secret")
 
     private class ConnectionScenario(read: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) }) {
-        private val connection = MutableStateFlow(BackupSettingsState())
+        private val connection = MutableStateFlow<BackupSettingsState>(BackupSettingsState.Unloaded)
         val mock = mockk<BackupSettings> {
             every { state } returns connection
             coEvery { load() } coAnswers {
                 val result = read()
                 connection.value = when (result) {
-                    is Result.Success -> BackupSettingsState(result.value)
-                    is Result.Failure -> BackupSettingsState(error = result.error)
+                    is Result.Success -> BackupSettingsState.Loaded(result.value)
+                    is Result.Failure -> BackupSettingsState.Failed(error = result.error)
                 }
                 result
             }
             coEvery { save(any()) } coAnswers {
-                connection.value = BackupSettingsState(firstArg())
+                connection.value = BackupSettingsState.Loaded(firstArg())
                 Result.Success(Unit)
             }
         }
@@ -58,7 +67,7 @@ class SettingsHomeViewModelTest {
     }
 
     private fun archiveNamed(name: String) = mockk<BackupArchive> {
-        coEvery { create() } returns Result.Success(File(name))
+        coEvery { create() } returns Result.Success(BackupArtifact(name))
         coEvery { remove(any()) } returns Result.Success(Unit)
     }
 
@@ -68,16 +77,15 @@ class SettingsHomeViewModelTest {
         val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), store.mock)
         models.put("home", model)
         runCurrent()
-        assertEquals("first.example", model.state.value.connection?.host)
+        assertEquals("first.example", assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
         store.mock.save(BackupConnection(host = "second.example"))
         runCurrent()
-        assertFalse(model.state.value.loading)
-        assertEquals("second.example", model.state.value.connection?.host)
+        assertEquals("second.example", assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
 
         val reopened = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), store.mock)
         models.put("reopened", reopened)
         runCurrent()
-        assertEquals("second.example", reopened.state.value.connection?.host)
+        assertEquals("second.example", assertIs<BackupRowState.Ready>(reopened.state.value.backup).hostSummary)
         coVerify(exactly = 1) { store.mock.load() }
     }
 
@@ -88,13 +96,13 @@ class SettingsHomeViewModelTest {
         val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), store.mock)
         models.put("home", model)
         runCurrent()
-        assertTrue(model.state.value.loading)
+        assertIs<BackupRowState.Loading>(model.state.value.backup)
         val error = "Could not load the backup settings."
         response.complete(Result.Failure(error))
         runCurrent()
-        assertFalse(model.state.value.loading)
-        assertEquals(error, model.state.value.error)
-        assertNull(model.state.value.connection)
+        val ready = assertIs<BackupRowState.Ready>(model.state.value.backup)
+        assertEquals(error, ready.backupSummary)
+        assertEquals("", ready.hostSummary)
         coVerify(exactly = 1) { store.mock.load() }
     }
 
@@ -110,10 +118,13 @@ class SettingsHomeViewModelTest {
             sftp = mockk<BackupSftp> { coEvery { upload(any(), any()) } coAnswers { uploads++; uploaded.await(); Result.Success(Unit) } },
         )
         models.put("home", model)
-        model.runBackup(); model.runBackup(); runCurrent()
+        val first = async(start = CoroutineStart.UNDISPATCHED) { model.runBackup() }
+        val second = async(start = CoroutineStart.UNDISPATCHED) { model.runBackup() }
+        runCurrent()
         assertEquals(1, uploads); assertTrue(model.state.value.backingUp)
         uploaded.complete(Unit); runCurrent()
-        assertEquals("Backup saved as saved.zip.", model.state.value.notice)
+        first.await(); second.await()
+        assertEquals("Backup saved as saved.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
     }
 
@@ -135,9 +146,10 @@ class SettingsHomeViewModelTest {
         models.put("home", model)
         runCurrent()
         model.runBackup(); runCurrent()
-        assertNotNull(model.state.value.error); assertFalse(model.state.value.backingUp)
+        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertFalse(model.state.value.backingUp)
         model.runBackup(); runCurrent()
-        assertNull(model.state.value.error); assertEquals("Backup saved as backup.zip.", model.state.value.notice)
+        assertEquals("Backup saved as backup.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
@@ -149,11 +161,11 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertNotNull(model.state.value.error)
+        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
 
         store.mock.save(BackupConnection(host = "second.example", username = "user", password = "secret"))
         runCurrent()
-        assertNull(model.state.value.error)
+        assertEquals("Conversations and projects", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
@@ -162,12 +174,17 @@ class SettingsHomeViewModelTest {
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val model = fixtureHome(providers.mock, device, ConnectionScenario().mock)
         models.put("home", model)
-        val catalog = ProviderCatalog(scope = "all")
+        val available = AvailableModel("fixture", "model", "Model")
+        val catalog = ProviderCatalog(
+            providers = listOf(ModelProvider("fixture", "Fixture", true, emptyList(), null)),
+            models = listOf(available),
+            defaultModel = modelRefOf(available),
+        )
         providers.state.value = providerFixtureState(catalog)
         device.value = Readiness.Ready(DeviceControlState())
         runCurrent()
-        assertEquals(providers.state.value, model.state.value.providers)
-        assertEquals(device.value, model.state.value.device)
+        assertEquals("Model / Fixture", model.state.value.defaultModelSummary)
+        assertTrue(model.state.value.deviceConnected)
     }
 
     @Test
@@ -184,9 +201,8 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertEquals("Could not complete the backup. Check the saved connection and try again.", model.state.value.error)
+        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
-        assertNull(model.state.value.notice)
     }
 
     @Test
@@ -208,16 +224,15 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertNotNull(model.state.value.error)
+        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
         model.runBackup()
         runCurrent()
-        assertNull(model.state.value.error)
-        assertEquals("Backup saved as retried.zip.", model.state.value.notice)
+        assertEquals("Backup saved as retried.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
-    fun leavingTheSettingsEntryCancelsItsBackupWithoutReportingSuccess() = test { models ->
+    fun cancellingTheBackupStopsItWithoutReportingSuccess() = test { models ->
         var cancelled = false
         val model = fixtureHome(
             ProviderScenario().mock,
@@ -230,14 +245,14 @@ class SettingsHomeViewModelTest {
             },
         )
         models.put("home", model)
-        model.runBackup()
+        val running = launch(start = CoroutineStart.UNDISPATCHED) { model.runBackup() }
         runCurrent()
         assertTrue(model.state.value.backingUp)
-        models.clear()
+        running.cancel()
         runCurrent()
         assertTrue(cancelled)
-        assertNull(model.state.value.error)
-        assertNull(model.state.value.notice)
+        assertFalse(model.state.value.backingUp)
+        assertEquals("Conversations and projects", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
 }

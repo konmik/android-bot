@@ -1,37 +1,67 @@
 package com.zoffl.mybot.service.device
 
 import android.inputmethodservice.InputMethodService
-import com.zoffl.mybot.util.Result
-import android.os.Bundle
 import android.text.TextUtils
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.widget.TextView
-import com.zoffl.mybot.stateful.device.AdbInputEditor
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.stateful.device.AdbInputCommand
+import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodService(), AdbInputEditor {
-    private var session = 0L
+class AdbInputMethod(
+    private val inputSession: AdbInputSession,
+    mainDispatcher: MainDispatcher,
+) : InputMethodService() {
+    private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private var handledRequestId = 0L
+    private var handledRecoveryId = 0L
 
     override fun onCreate() {
         super.onCreate()
-        inputSession.attach(this)
+        inputSession.setAttached(true)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            inputSession.state.collect { state ->
+                state.recovery?.let { recovery ->
+                    if (recovery.id != handledRecoveryId) {
+                        handledRecoveryId = recovery.id
+                        if (display?.displayId == 0 && recovery.previous.isNotEmpty() && recovery.previous != "null") {
+                            try { switchInputMethod(recovery.previous) } catch (_: RuntimeException) { }
+                        }
+                        inputSession.clearRecovery(recovery.id)
+                    }
+                }
+                state.activeRequest?.let { req ->
+                    if (req.id != handledRequestId) {
+                        handledRequestId = req.id
+                        inputSession.completeRequest(req.id, execute(req.command, state.generation))
+                    }
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
-        inputSession.detach(this)
+        scope.cancel()
+        inputSession.setAttached(false)
         super.onDestroy()
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
-        session = inputSession.advance()
-        inputSession.attach(this)
+        inputSession.advanceGeneration()
+        inputSession.setAttached(true)
     }
 
     override fun onFinishInput() {
-        session = inputSession.advance()
+        inputSession.advanceGeneration()
         super.onFinishInput()
     }
 
@@ -42,64 +72,57 @@ class AdbInputMethod(private val inputSession: AdbInputSession) : InputMethodSer
         return true
     }
 
-    override fun displayId(): Int? = display?.displayId
-
-    override fun switchKeyboard(previous: String) { switchInputMethod(previous) }
-
-    override fun applyInput(args: Bundle): Result<Bundle, Bundle> {
-        val result = Bundle()
+    private fun execute(command: AdbInputCommand, generation: Long): AdbInputReply {
         val connection = currentInputConnection
         val info = currentInputEditorInfo
-        val display = display
-        val operation = args.getString("operation")
-        val acquiring = operation == "session"
-        fun invalid(error: String): Result<Bundle, Bundle> {
-            result.putString("error", error)
-            result.putBoolean("inputStarted", currentInputStarted)
-            result.putBoolean("hasConnection", connection != null)
-            result.putInt("inputType", info?.inputType ?: 0)
-            result.putString("package", info?.packageName)
-            result.putInt("displayId", display?.displayId ?: -1)
-            return Result.Failure(result)
+        val currentDisplay = display
+        val acquiring = command is AdbInputCommand.Session
+        fun invalid(error: String) = AdbInputReply.Failed(
+            error = error, generation = generation, inputStarted = currentInputStarted,
+            hasConnection = connection != null, inputType = info?.inputType ?: 0,
+            packageName = info?.packageName, displayId = currentDisplay?.displayId ?: -1,
+        )
+        if (!currentInputStarted || info == null || currentDisplay == null) return invalid(if (acquiring) "input_pending" else "not_found")
+        if (command is AdbInputCommand.Session && generation <= command.afterSession) return invalid("stale_input")
+        val targetPackage = when (command) {
+            is AdbInputCommand.Session -> command.packageName
+            is AdbInputCommand.Type -> command.packageName
+            is AdbInputCommand.EditorAction -> command.packageName
         }
-        if (!currentInputStarted || info == null || display == null) return invalid(if (acquiring) "input_pending" else "not_found")
-        if (acquiring && session <= args.getLong("afterSession", -1)) return invalid("stale_input")
-        if (info.packageName != args.getString("package") || display.displayId != args.getInt("displayId")) return invalid(if (acquiring) "stale_input" else "not_found")
+        val targetDisplayId = when (command) {
+            is AdbInputCommand.Session -> command.displayId
+            is AdbInputCommand.Type -> command.displayId
+            is AdbInputCommand.EditorAction -> command.displayId
+        }
+        if (info.packageName != targetPackage || currentDisplay.displayId != targetDisplayId) return invalid(if (acquiring) "stale_input" else "not_found")
         if (info.inputType == 0) return invalid("not_found")
         if (connection == null) return invalid(if (acquiring) "input_pending" else "not_found")
-        val expected = args.getLong("session", -1)
-        if (((operation == "type" || operation == "editor-action") && expected < 0) ||
-            (expected != -1L && expected != session)) {
-            result.putString("error", "stale_input")
-            return Result.Failure(result)
+        val expected = when (command) {
+            is AdbInputCommand.Session -> -1L
+            is AdbInputCommand.Type -> command.expectedSession
+            is AdbInputCommand.EditorAction -> command.expectedSession
         }
-        if (operation == "session") {
-            result.putLong("session", session)
-            return Result.Success(result)
-        }
+        if (!acquiring && (expected < 0 || expected != generation)) return AdbInputReply.Failed("stale_input", generation)
+        if (acquiring) return AdbInputReply.Session(generation, generation)
         var performed = false
-        if (operation == "type") {
-            val before = connection.getExtractedText(ExtractedTextRequest(), 0)
-            if (before == null) {
-                result.putString("error", "stale_input")
-                return Result.Failure(result)
-            }
-            if (before.text != null && before.startOffset == 0 && before.partialStartOffset < 0) {
-                val value = args.getString("value", "")
-                if (connection.replaceText(0, before.text.length, value, 1, null)) {
-                    val after = connection.getExtractedText(ExtractedTextRequest(), 0)
-                    if (after == null) {
-                        result.putString("error", "stale_input")
-                        return Result.Failure(result)
+        when (command) {
+            is AdbInputCommand.Type -> {
+                val before = connection.getExtractedText(ExtractedTextRequest(), 0)
+                    ?: return AdbInputReply.Failed("stale_input", generation)
+                if (before.text != null && before.startOffset == 0 && before.partialStartOffset < 0) {
+                    if (connection.replaceText(0, before.text.length, command.value, 1, null)) {
+                        val after = connection.getExtractedText(ExtractedTextRequest(), 0)
+                            ?: return AdbInputReply.Failed("stale_input", generation)
+                        performed = after.startOffset == 0 && after.partialStartOffset < 0 && TextUtils.equals(command.value, after.text)
                     }
-                    performed = after.startOffset == 0 && after.partialStartOffset < 0 && TextUtils.equals(value, after.text)
                 }
             }
-        } else if (operation == "editor-action") {
-            val action = if (info.actionId != 0) info.actionId else info.imeOptions and EditorInfo.IME_MASK_ACTION
-            performed = connection.performEditorAction(action)
+            is AdbInputCommand.EditorAction -> {
+                val action = if (info.actionId != 0) info.actionId else info.imeOptions and EditorInfo.IME_MASK_ACTION
+                performed = connection.performEditorAction(action)
+            }
+            is AdbInputCommand.Session -> Unit
         }
-        if (!performed) result.putString("error", "action_failed")
-        return if (performed) Result.Success(result) else Result.Failure(result)
+        return if (performed) AdbInputReply.Performed(generation) else AdbInputReply.Failed("action_failed", generation)
     }
 }

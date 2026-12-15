@@ -41,13 +41,16 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.di.MainDispatcher
+import com.zoffl.mybot.gateway.device.AdbDiscovery
+import com.zoffl.mybot.gateway.device.AdbIdentityStore
 import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -60,6 +63,12 @@ class AdbSetupDiscoveryTest {
 
     @get:Rule val temporary = TemporaryFolder()
 
+    private fun adbSetup(context: Context, dispatcher: CoroutineDispatcher, connection: AdbConnection? = null): AndroidAdbSetup {
+        val identity = AdbIdentityStore(context, dispatcher)
+        val conn = connection ?: AdbConnection(AdbTransport(context, identity, dispatcher), dispatcher)
+        return AndroidAdbSetup(conn, AdbSettingsStore(context, dispatcher), AdbPairingClient(identity, dispatcher), AdbDiscovery(context, dispatcher, MainDispatcher()), dispatcher)
+    }
+
     @Test
     fun autoConnectRestartsAfterServiceInfoRegistrationFailsWithoutAnotherFoundEvent() = runTest {
         val app = RuntimeEnvironment.getApplication() as NativeApplication
@@ -69,8 +78,8 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         try {
             runCurrent()
@@ -99,8 +108,8 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         try {
             runCurrent()
@@ -128,17 +137,17 @@ class AdbSetupDiscoveryTest {
             every { applicationContext } answers { self as Context }
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val connectionState = MutableStateFlow(AdbConnectionState())
+        val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Disconnected())
         val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
             coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
-            every { disconnectTransport(any()) } answers {
-                connectionState.value = connectionState.value.copy(connected = false, generation = connectionState.value.generation + 1)
+            coEvery { disconnectTransport(any()) } answers {
+                connectionState.value = AdbConnectionState.Disconnected(generation = connectionState.value.generation + 1)
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher, connection)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         try {
             runCurrent()
@@ -146,11 +155,11 @@ class AdbSetupDiscoveryTest {
             every { manager.mock.stopServiceDiscovery(any()) } answers {
                 manager.stopped = true
                 if (firstArg<NsdManager.DiscoveryListener>() === first) {
-                    connectionState.value = AdbConnectionState(generation = 2)
+                    connectionState.value = AdbConnectionState.Disconnected(generation = 2)
                 }
             }
 
-            connectionState.value = AdbConnectionState(connected = true, generation = 1)
+            connectionState.value = AdbConnectionState.Connected(generation = 1)
             runCurrent()
 
             assertEquals(2L, connectionState.value.generation)
@@ -169,23 +178,23 @@ class AdbSetupDiscoveryTest {
             every { applicationContext } answers { self as Context }
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
-        val connectionState = MutableStateFlow(AdbConnectionState(connecting = true))
+        val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connecting())
         val connection = mockk<AdbConnection> {
             every { state } returns connectionState.asStateFlow()
             coEvery { restartHelper() } returns Result.Failure("Android debugging disconnected.")
-            every { disconnectTransport(any()) } answers {
-                connectionState.value = connectionState.value.copy(connected = false, connecting = false, generation = connectionState.value.generation + 1)
+            coEvery { disconnectTransport(any()) } answers {
+                connectionState.value = AdbConnectionState.Disconnected(generation = connectionState.value.generation + 1)
             }
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(connection, AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher, connection)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         try {
             runCurrent()
             assertEquals(null, manager.listener)
 
-            connectionState.value = AdbConnectionState(generation = 1)
+            connectionState.value = AdbConnectionState.Disconnected(generation = 1)
             runCurrent()
 
             assertTrue(manager.listener != null)
@@ -211,8 +220,8 @@ class AdbSetupDiscoveryTest {
             every { getSystemService(Context.NSD_SERVICE) } returns manager.mock
         }
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val setup = AndroidAdbSetup(AdbConnection(AdbTransport(context, dispatcher), AdbInputLeases(), dispatcher), AdbSettingsStore(context), AdbPairingClient(context, dispatcher), dispatcher)
-        setup.start(context)
+        val setup = adbSetup(context, dispatcher)
+        setup.start()
         setup.enableAutoConnect().assertSuccess()
         try {
             runCurrent()

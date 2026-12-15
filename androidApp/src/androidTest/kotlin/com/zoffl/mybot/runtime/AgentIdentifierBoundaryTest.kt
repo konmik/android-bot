@@ -63,7 +63,7 @@ class AgentIdentifierBoundaryTest {
         var owner: String? = null
 
         try {
-            assertTrue(File(storage.projects, "$folder/child").mkdirs())
+            assertTrue(File(storage.projectsDirectory(), "$folder/child").mkdirs())
             owner = device.register(DisplayPolicy.VirtualOnly, cwd)
             val script = """
                 import assert from 'node:assert/strict';
@@ -126,9 +126,9 @@ class AgentIdentifierBoundaryTest {
             }, null)
             assertTrue("Notification launch did not finish", finished.await(5, TimeUnit.SECONDS))
             assertEquals(MainActivity::class.java.name, delivered.get().component?.className)
-            assertEquals(project.folder, UserNotifications.notificationProjectFolder(delivered.get()))
+            assertEquals(project.folder, dependencies.get<UserNotifications>().notificationProjectFolder(delivered.get()))
         } finally {
-            owner?.let { device.unregister(it).join() }
+            owner?.let { device.unregister(it) }
             instrumentation.waitForIdleSync()
             instrumentation.runOnMainSync {
                 Stage.values().flatMap { ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(it) }
@@ -142,7 +142,7 @@ class AgentIdentifierBoundaryTest {
                 val deleting = projects.beginDelete(created.folder).assertSuccess()
                 projects.completeDelete(deleting).assertSuccess()
             }
-            File(storage.sessions, session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }
+            File(storage.sessionsDirectory(), session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }
         }
     }
 }

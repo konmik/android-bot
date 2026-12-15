@@ -1,7 +1,10 @@
 package com.zoffl.mybot
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.fixtures.fixtureChat
+import com.zoffl.mybot.fixtures.mockProjects
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 
@@ -13,15 +16,24 @@ import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.gateway.chat.CameraCaptures
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.stateful.chat.ChatControl
-import com.zoffl.mybot.stateful.chat.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.cwd
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
+import com.zoffl.mybot.ui.chat.ChatUiState
+import io.mockk.coEvery
+import io.mockk.every
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.compose.koinInject
 import com.zoffl.mybot.util.Result
@@ -30,7 +42,7 @@ import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
-import com.zoffl.mybot.stateful.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.CredentialKind
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)
@@ -48,11 +60,13 @@ fun ChatTestScreen(
     onLoadOlder: () -> Unit = {},
     onSendImages: (suspend (String, List<ChatImage>) -> Boolean)? = null,
     onSteer: suspend (ChatPrompt) -> Boolean = { false },
-    onControl: suspend (ChatControl) -> Boolean = { false },
+    onStop: suspend () -> Boolean = { false },
+    onClear: suspend () -> Boolean = { false },
+    rejectedPrompts: Flow<ChatPrompt>? = null,
 ) {
-    val cwd = state.cwd ?: if (projectName == null) "/workspace" else "/projects/test"
+    val cwd = state.data.cwd ?: if (projectName == null) "/workspace" else "/projects/test"
     val projects = projectName?.let { ProjectsState(listOf(Project(it, cwd.removePrefix("/projects/")))) } ?: ProjectsState()
-    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.copy(cwd = cwd),
+    val app = TestComponentState(searchSettings = fixtureSearch("fixture"), chat = state.withData(state.data.copy(cwd = cwd)),
         projects = projects,
         providers = fixtureProvider(authenticatedModelCatalog()), device = fixtureDevice(true),
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin)))
@@ -66,16 +80,35 @@ fun ChatTestScreen(
     val currentImages by rememberUpdatedState(onSendImages)
     val currentOlder by rememberUpdatedState(onLoadOlder)
     val currentSteer by rememberUpdatedState(onSteer)
-    val currentControl by rememberUpdatedState(onControl)
+    val currentStop by rememberUpdatedState(onStop)
+    val currentClear by rememberUpdatedState(onClear)
     val dictation = koinInject<Dictation>()
     val images = koinInject<StoredChatImages>()
     val cameraCaptures = koinInject<CameraCaptures>()
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
+        val actions = mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentStop() }, { currentClear() })
+        val chatFlow = service.chat(cwd)
+        val projectsMock: ProjectChats? = rejectedPrompts?.let { rejected ->
+            val merged = combine(service.sessions, chatFlow) { s, c -> s.copy(sessions = s.sessions + (cwd to c)) }
+                .stateIn(CoroutineScope(Dispatchers.Unconfined), SharingStarted.Eagerly,
+                    service.sessions.value.copy(sessions = service.sessions.value.sessions + (cwd to chatFlow.value)))
+            val folder = cwd.takeIf { it != "/workspace" }?.removePrefix("/projects/")
+            mockProjects(merged).also { mock ->
+                every { mock.rejectedPrompts } returns rejected.map { cwd to it }
+                coEvery { mock.select(folder) } returns Result.Success(cwd)
+                coEvery { mock.send(cwd, any()) } coAnswers { actions.send(secondArg()) }
+                coEvery { mock.steer(cwd, any()) } coAnswers { actions.steer(secondArg()) }
+                coEvery { mock.stop(cwd) } coAnswers { actions.stop() }
+                coEvery { mock.clear(cwd) } coAnswers { actions.clear() }
+                coEvery { mock.loadOlder(cwd) } coAnswers { actions.loadOlder() }
+            }
+        }
         fixtureChat(createSavedStateHandle(), cwd, service.sessions,
-            mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentControl(it) }), Result.Success(service.chat(cwd)), dictation,
-            { images.import(attachmentSessionId, it) }, cameraCaptures)
+            actions, Result.Success(chatFlow), dictation,
+            { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock)
     }
+    val uiState by model.state.collectAsState()
     MaterialTheme(colorScheme = systemColorScheme()) {
-        ChatContent(onBack = onBack, chatModel = model)
+        (uiState as? ChatUiState.Conversation)?.let { ChatContent(state = it, onBack = onBack, chatModel = model) }
     }
 }

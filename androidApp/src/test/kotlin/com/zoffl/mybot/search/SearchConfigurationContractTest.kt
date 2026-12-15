@@ -5,9 +5,13 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.util.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import com.zoffl.mybot.stateful.search.SearchConfiguration
-import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchConfiguration
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.search.validate
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class SearchConfigurationContractTest {
     private val catalogue = listOf(SearchEngine("free", "Free", false, false),
@@ -54,5 +58,11 @@ class SearchConfigurationContractTest {
         }
     }
 
-    private fun read(source: String): SearchConfiguration = appJson.decodeFromString(source)
+    private fun read(source: String): SearchConfiguration = appJson.parseToJsonElement(source).jsonObject.let { json ->
+        SearchConfiguration(
+            engines = json["engines"]?.takeUnless { it is JsonNull }?.jsonArray?.map { it.jsonPrimitive.content }?.toSet(),
+            apiKeys = json["apiKeys"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+            defaultEngine = json["defaultEngine"]?.takeUnless { it is JsonNull }?.jsonPrimitive?.content,
+        )
+    }
 }

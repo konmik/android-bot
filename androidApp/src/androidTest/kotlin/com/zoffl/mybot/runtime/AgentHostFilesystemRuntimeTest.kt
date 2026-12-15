@@ -31,7 +31,7 @@ class AgentHostFilesystemRuntimeTest {
         val storage = dependencies.get<AgentStorage>()
         val device = dependencies.get<AndroidDeviceControl>()
         val launcher = dependencies.get<LinuxProcesses>()
-        val directory = File(storage.temporary, "debian-package-${UUID.randomUUID()}")
+        val directory = File(storage.temporaryDirectory(), "debian-package-${UUID.randomUUID()}")
         testDeviceSocketServer().status().assertSuccess()
         val owner = device.register(DisplayPolicy.VirtualOnly)
 
@@ -51,7 +51,7 @@ class AgentHostFilesystemRuntimeTest {
             """.trimIndent(), 30_000)
             assertEquals("install ok installed\npackage-ran", output)
         } finally {
-            device.unregister(owner).join()
+            device.unregister(owner)
             assertTrue(directory.deleteRecursively())
         }
     }
@@ -110,11 +110,11 @@ class AgentHostFilesystemRuntimeTest {
             assertFalse(file.exists())
             println("PASS app-UID Linux and Android share read/write access to Downloads through /host")
         } finally {
-            device.unregister(owner).join()
+            device.unregister(owner)
             assertEquals(downloads, file.canonicalFile.parentFile)
             if (file.exists()) assertTrue(file.delete())
-            val directory = File(storage.sessions, session)
-            assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+            val directory = File(storage.sessionsDirectory(), session)
+            assertEquals(storage.sessionsDirectory().canonicalFile, directory.canonicalFile.parentFile)
             if (directory.exists()) assertTrue(directory.deleteRecursively())
         }
     }

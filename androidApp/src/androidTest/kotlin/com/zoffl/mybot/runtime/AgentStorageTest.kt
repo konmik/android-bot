@@ -2,7 +2,6 @@ package com.zoffl.mybot.runtime
 
 import io.mockk.every
 import io.mockk.mockk
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
 import android.app.Application
@@ -10,6 +9,8 @@ import android.content.Context
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.gateway.projects.ProjectStore
@@ -22,20 +23,23 @@ class AgentStorageTest {
     ).apply { mkdirs() }
 
     @Test
-    fun storageReleasesItsLockWhenTheCallerFails() {
+    fun storageReleasesItsLockWhenTheCallerFails() = runBlocking {
         val directory = directory()
         try {
-            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory })
-            storage.prepare { Result.Failure("caller failed") }.assertFailure()
-            storage.prepare { File(storage.workspace, "notes.txt").writeText("Saved after retry"); Result.Success(Unit) }.assertSuccess()
-            assertEquals("Saved after retry", File(storage.workspace, "notes.txt").readText())
+            val storage = AgentStorage(mockk<Context> { every { filesDir } returns directory }, Dispatchers.IO)
+            val blocker = File(directory, "linux").apply { writeText("block") }
+            storage.prepare().assertFailure()
+            blocker.delete()
+            storage.prepare().assertSuccess()
+            File(storage.workspaceDirectory(), "notes.txt").writeText("Saved after retry")
+            assertEquals("Saved after retry", File(storage.workspaceDirectory(), "notes.txt").readText())
         } finally {
             directory.deleteRecursively()
         }
     }
 
     @Test
-    fun identityPersists() {
+    fun identityPersists() = runBlocking {
         val directory = directory()
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = base.getSharedPreferences("identity-${UUID.randomUUID()}", Context.MODE_PRIVATE)
@@ -45,10 +49,10 @@ class AgentStorageTest {
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
         }
         try {
-            val store = ProjectStore(app, AgentStorage(app))
-            val first = store.ensureChatSessionId().assertSuccess()
+            val store = ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO)
+            val first = store.ensureOpenChatSessionId().assertSuccess()
             assertEquals(first, UUID.fromString(first).toString())
-            assertEquals(first, ProjectStore(app, AgentStorage(app)).ensureChatSessionId().assertSuccess())
+            assertEquals(first, ProjectStore(app, AgentStorage(app, Dispatchers.IO), Dispatchers.IO).ensureOpenChatSessionId().assertSuccess())
         } finally {
             preferences.edit().clear().commit()
             directory.deleteRecursively()

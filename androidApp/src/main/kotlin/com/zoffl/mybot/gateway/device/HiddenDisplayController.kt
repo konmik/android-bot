@@ -1,159 +1,332 @@
 package com.zoffl.mybot.gateway.device
 
-import android.app.ActivityManager
-import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.map
 import android.companion.CompanionDeviceManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.net.MacAddress
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
-import android.util.DisplayMetrics
-import java.io.Closeable
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
-import org.json.JSONObject
-import java.util.concurrent.ScheduledExecutorService
-import android.os.SystemClock
-import android.os.Build
-import android.view.Surface
-import java.util.concurrent.Executor
 import android.os.Process
+import android.os.SystemClock
+import android.util.Base64
+import android.util.DisplayMetrics
+import android.view.Surface
+import androidx.core.graphics.scale
+import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.util.concurrent.Executor
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+data class HiddenDisplayGeometry(val displayId: Int, val rotation: Int, val screenWidth: Int, val screenHeight: Int)
+data class HiddenDisplayLaunch(val geometry: HiddenDisplayGeometry, val taskId: Int, val hidden: Boolean, val generation: Long)
+data class HiddenDisplayDescription(val geometry: HiddenDisplayGeometry, val taskId: Int?)
+data class HiddenCaptureResult(val geometry: HiddenDisplayGeometry, val width: Int, val height: Int, val pngBase64: String)
+data class HiddenTakeoverEvent(val owner: String, val generation: Long)
+data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val geometry: HiddenDisplayGeometry)
 
 class HiddenDisplayController(
     private val context: Context,
     private val tasks: HiddenTasks,
     private val handler: Handler,
-    private val commands: ScheduledExecutorService,
     private val inputMethod: String,
-    private val send: (JSONObject) -> Unit,
-    private val runShell: (Array<out String>) -> Result<String, DeviceError> = HiddenShell::command,
+    private val shell: HiddenShell,
+    private val ioDispatcher: CoroutineDispatcher,
 ) : Closeable {
-    private val pool = HiddenDisplayPool<HiddenTarget>()
-    private var idleRelease: ScheduledFuture<*>? = null
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val poolLock = Mutex()
+    private val mutableTakeovers = MutableSharedFlow<HiddenTakeoverEvent>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val takeovers: Flow<HiddenTakeoverEvent> = mutableTakeovers.asSharedFlow()
+
+    private var target: Target? = null
+    private var owner: String? = null
+    private var generation: Long = 0L
+    private var idleJob: Job? = null
     private var virtualDevice: Any? = null
     private val associationAddress = "02:00:00:00:4d:42"
 
-    fun owned(owner: String): HiddenTarget? = pool.owned(owner)
-
-    fun owned(owner: String, generation: Long): HiddenTarget? =
-        pool.owned(owner)?.takeIf { pool.generation() == generation }
-
-    fun launchChecked(owner: String, args: JSONObject): Result<JSONObject, DeviceError> {
-        pool.target()?.let { target ->
-            val current = tasks.tasks().getOrElse { return Result.Failure(it) }
-            if (moved(target, current).getOrElse { return Result.Failure(it) }) takeover(target)
+    suspend fun launchChecked(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> = withContext(ioDispatcher) {
+        poolLock.withLock {
+            target?.let { active ->
+                val current = tasks.tasks().getOrElse { return@withLock Result.Failure(it) }
+                if (moved(active, current)) takeoverLocked(active)
+            }
+            launchLocked(requestedOwner, spec)
         }
-        return launch(owner, args)
     }
 
-    fun monitor() {
-        pool.target()?.let { target ->
-            try {
-                val current = tasks.tasks().getOrElse { takeover(target); return }
-                if (moved(target, current).getOrElse { takeover(target); return }) takeover(target)
-                else for (task in current) {
-                    if (tasks.displayId(task).getOrElse { takeover(target); return } == target.displayId) target.recordTask(task.taskId)
-                }
-            } catch (error: Exception) {
-                takeover(target)
+    suspend fun monitor() = withContext(ioDispatcher) {
+        poolLock.withLock {
+            val active = target ?: return@withLock
+            val current = tasks.tasks().getOrElse { takeoverLocked(active); return@withLock }
+            if (moved(active, current)) takeoverLocked(active)
+            else current.filter { it.displayId == active.displayId }.forEach { active.recordTask(it.taskId) }
+        }
+    }
+
+    suspend fun releaseOwner(requestedOwner: String) = withContext(ioDispatcher) {
+        poolLock.withLock {
+            if (owner != requestedOwner || target == null) return@withLock
+            releaseToIdleLocked()
+        }
+    }
+
+    suspend fun destroyPool() = withContext(ioDispatcher) {
+        poolLock.withLock { destroyPoolLocked() }
+    }
+
+    suspend fun describeOwner(requestedOwner: String, expectedGeneration: Long?, strictVirtual: Boolean): Result<HiddenDisplayDescription, DeviceError> =
+        withContext(ioDispatcher) {
+            poolLock.withLock {
+                val active = requireOwnedLocked(requestedOwner, expectedGeneration, strictVirtual).getOrElse { return@withLock Result.Failure(it) }
+                val displayId = active?.displayId ?: 0
+                val geom = geometry(displayId).getOrElse { return@withLock Result.Failure(it) }
+                Result.Success(HiddenDisplayDescription(geom, active?.taskId()))
             }
         }
+
+    suspend fun resolveDisplayForInput(
+        requestedOwner: String,
+        expectedGeneration: Long?,
+        strictVirtual: Boolean,
+        expectedGeometry: HiddenDisplayGeometry? = null,
+        isTextInput: Boolean = false,
+    ): Result<HiddenOwnerDisplay, DeviceError> = withContext(ioDispatcher) {
+        poolLock.withLock {
+            val active = requireOwnedLocked(requestedOwner, expectedGeneration, strictVirtual).getOrElse { return@withLock Result.Failure(it) }
+            val displayId = active?.displayId ?: 0
+            val geom = geometry(displayId).getOrElse { error ->
+                if (error.code == "display_unavailable" && active != null && isTextInput) {
+                    guardLocked(active).handleFailure { return@withLock Result.Failure(it) }
+                }
+                return@withLock Result.Failure(error)
+            }
+            if (expectedGeometry != null && expectedGeometry != geom) {
+                return@withLock Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
+            }
+            Result.Success(HiddenOwnerDisplay(displayId, active != null, geom))
+        }
     }
 
+    suspend fun guardOwner(requestedOwner: String): Result<Unit, DeviceError> = withContext(ioDispatcher) {
+        poolLock.withLock {
+            val active = if (owner == requestedOwner) target else null
+            if (active != null) guardLocked(active) else Result.Success(Unit)
+        }
+    }
+
+    suspend fun capture(requestedOwner: String, expectedGeneration: Long?, strictVirtual: Boolean): Result<HiddenCaptureResult, DeviceError> =
+        withContext(ioDispatcher) {
+            val active = poolLock.withLock {
+                requireOwnedLocked(requestedOwner, expectedGeneration, strictVirtual).getOrElse { return@withContext Result.Failure(it) }
+            }
+            val displayId = active?.displayId ?: 0
+            val geom = geometry(displayId).getOrElse { return@withContext Result.Failure(it) }
+            val bitmap = if (active == null) capturePhysical().getOrElse { return@withContext Result.Failure(it) }
+            else captureVirtual(active).getOrElse { return@withContext Result.Failure(it) }
+            try {
+                if (bitmap.width != geom.screenWidth || bitmap.height != geom.screenHeight) {
+                    return@withContext Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
+                }
+                val scale = minOf(1.0, 720.0 / minOf(bitmap.width, bitmap.height))
+                val scaled = bitmap.scale((bitmap.width * scale).roundToInt(), (bitmap.height * scale).roundToInt())
+                val pngBase64: String
+                val outW: Int
+                val outH: Int
+                try {
+                    val png = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.PNG, 100, png)
+                    outW = scaled.width; outH = scaled.height
+                    pngBase64 = Base64.encodeToString(png.toByteArray(), Base64.NO_WRAP)
+                } finally {
+                    if (scaled !== bitmap) scaled.recycle()
+                }
+                val after = geometry(displayId).getOrElse { return@withContext Result.Failure(it) }
+                if (after != geom) return@withContext Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
+                if (active != null) poolLock.withLock { guardLocked(active) }.handleFailure { return@withContext Result.Failure(it) }
+                Result.Success(HiddenCaptureResult(geom, outW, outH, pngBase64))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
     override fun close() {
-        destroyPool()
+        idleJob?.cancel()
+        idleJob = null
+        scope.cancel()
+        val old = target
+        target = null
+        owner = null
+        old?.let { captureResult({}) { it.close() }.handleFailure { } }
         virtualDevice?.let { device ->
-            try { device.javaClass.getMethod("close").invoke(device) } catch (ignored: Exception) { }
+            captureResult({}) { device.javaClass.getMethod("close").invoke(device) }.handleFailure { }
             virtualDevice = null
         }
     }
 
-    private fun launch(owner: String, args: JSONObject): Result<JSONObject, DeviceError> {
+    private suspend fun launchLocked(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> {
+        val intent = HiddenIntents.build(context, spec).getOrElse { return Result.Failure(it) }
+        val resolved = intent.resolveActivity(context.packageManager)
+            ?: return Result.Failure(DeviceError("hidden_launch_failed", "No app can open the hidden intent."))
+        if (owner != null && owner != requestedOwner) return Result.Failure(DeviceError("busy", "busy"))
+        val continuing = owner == requestedOwner && target != null
+        val acquired = target ?: createDisplayLocked().getOrElse { return Result.Failure(it) }.also { target = it }
+        owner = requestedOwner
+        generation += 1L
+        idleJob?.cancel(); idleJob = null
         var launched = false
         try {
-            val intent = HiddenIntents.parse(context, args).getOrElse { return Result.Failure(it) }
-            val resolved = intent.resolveActivity(context.packageManager) ?: return Result.Failure(DeviceError("hidden_launch_failed", "No app can open the hidden intent."))
-            val continuing = pool.owned(owner) != null
-            val target = pool.acquire(owner, ::createDisplay).getOrElse { return Result.Failure(it) }
-            cancelIdleRelease()
             val replacesTask = intent.flags and (Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP) != 0
             val sameActivity = continuing && !replacesTask && tasks.tasks().getOrElse { return Result.Failure(it) }.any { task ->
-                task.taskId == target.taskId() && task.topActivity == resolved &&
-                    tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.displayId
+                task.taskId == acquired.taskId() && task.topPackageName == resolved.packageName &&
+                    task.topClassName == resolved.className && task.displayId == acquired.displayId
             }
-            if (!sameActivity) target.clearFrame()
+            if (!sameActivity) acquired.clearFrame()
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
-            runShell(arrayOf("am", "start", "-W", "--display", target.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))).handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+            shell.command("am", "start", "-W", "--display", acquired.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))
+                .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
             val deadline = SystemClock.uptimeMillis() + 5000
             while (SystemClock.uptimeMillis() < deadline) {
+                currentCoroutineContext().ensureActive()
                 for (task in tasks.tasks().getOrElse { return Result.Failure(it) }) {
-                    if (tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.displayId) continue
-                    target.recordTask(task.taskId)
-                    if (task.topActivity != null && task.topActivity!!.packageName == resolved.packageName) {
-                        target.recordTask(task.taskId, selected = true)
-                        val result = describe(target).getOrElse { return Result.Failure(it) }
+                    if (task.displayId != acquired.displayId) continue
+                    acquired.recordTask(task.taskId)
+                    if (task.topPackageName == resolved.packageName) {
+                        acquired.recordTask(task.taskId, selected = true)
+                        val geom = geometry(acquired.displayId).getOrElse { return Result.Failure(it) }
                         launched = true
-                        return Result.Success(result.put("hidden", true).put("generation", pool.generation()))
+                        return Result.Success(HiddenDisplayLaunch(geom, acquired.taskId(), true, generation))
                     }
                 }
-                Thread.sleep(50)
+                delay(50.milliseconds)
             }
             return Result.Failure(DeviceError("hidden_launch_failed", "Android did not start the app on the hidden display."))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             return Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden app launch failed."))
-        } finally { if (!launched) releaseOwner(owner) }
-    }
-
-    private fun cancelIdleRelease() {
-        idleRelease?.cancel(false)
-        idleRelease = null
-    }
-
-    fun releaseOwner(owner: String) {
-        if (!pool.release(owner, SystemClock.elapsedRealtime())) return
-        pool.target()?.clearFrame()
-        cancelIdleRelease()
-        scheduleIdleRelease(pool.generation())
-    }
-
-    private fun scheduleIdleRelease(generation: Long) {
-        val delay = maxOf(0L, pool.idleDeadline() - SystemClock.elapsedRealtime())
-        idleRelease = commands.schedule({
-            val expired = pool.expire(generation, SystemClock.elapsedRealtime())
-            if (expired != null) {
-                idleRelease = null
-                expired.close()
-            } else if (pool.generation() == generation && pool.owner() == null && pool.target() != null) scheduleIdleRelease(generation)
-        }, delay, TimeUnit.MILLISECONDS)
-    }
-
-    fun destroyPool() {
-        cancelIdleRelease()
-        pool.destroy()?.close()
-    }
-
-    fun takeover(target: HiddenTarget) {
-        target.takeOver()
-        val owner = pool.owner()
-        if (owner != null) {
-            try { send(JSONObject().put("event", "takeover").put("owner", owner).put("generation", pool.generation())) } catch (ignored: Exception) { }
+        } finally {
+            if (!launched && !continuing) releaseToIdleLocked()
         }
-        destroyPool()
     }
 
-    private fun createDisplay(): Result<HiddenTarget, DeviceError> {
-        try {
+    private suspend fun requireOwnedLocked(requestedOwner: String, expectedGeneration: Long?, strictVirtual: Boolean): Result<Target?, DeviceError> {
+        val active = if (owner == requestedOwner) target else null
+        if (expectedGeneration != null && (active == null || generation != expectedGeneration)) {
+            return Result.Failure(DeviceError("hidden_target_required", "The hidden target changed. Launch the app again."))
+        }
+        if (strictVirtual && (active == null || active.displayId <= 0)) {
+            return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display first."))
+        }
+        if (active != null) guardLocked(active).handleFailure { return Result.Failure(it) }
+        return Result.Success(active)
+    }
+
+    private suspend fun guardLocked(active: Target): Result<Unit, DeviceError> {
+        val current = tasks.tasks().getOrElse { return Result.Failure(it) }
+        if (active.isTakenOver() || moved(active, current)) {
+            takeoverLocked(active)
+            return Result.Failure(DeviceError("user_takeover", "user_takeover"))
+        }
+        if (current.any { it.displayId == active.displayId }) return Result.Success(Unit)
+        return Result.Failure(DeviceError("hidden_target_required", "hidden_target_required"))
+    }
+
+    private fun takeoverLocked(active: Target) {
+        active.takeOver()
+        owner?.let { mutableTakeovers.tryEmit(HiddenTakeoverEvent(it, generation)) }
+        destroyPoolLocked()
+    }
+
+    private fun destroyPoolLocked() {
+        idleJob?.cancel(); idleJob = null
+        val old = target
+        target = null; owner = null; generation += 1L
+        old?.let { captureResult({}) { it.close() }.handleFailure { } }
+    }
+
+    private fun releaseToIdleLocked() {
+        owner = null
+        generation += 1L
+        target?.clearFrame()
+        val expectedGen = generation
+        idleJob?.cancel()
+        idleJob = scope.launch {
+            delay(60_000.milliseconds)
+            poolLock.withLock {
+                if (owner == null && generation == expectedGen) destroyPoolLocked()
+            }
+        }
+    }
+
+    private suspend fun capturePhysical(): Result<Bitmap, DeviceError> {
+        val process = try { ProcessBuilder("screencap", "-p").start() }
+        catch (_: Exception) { return Result.Failure(DeviceError("screenshot_failed", "screenshot_failed")) }
+        var decoded: Bitmap? = null
+        var succeeded = false
+        return try {
+            currentCoroutineContext().ensureActive()
+            decoded = BitmapFactory.decodeStream(process.inputStream)
+            if (!process.waitFor(5, TimeUnit.SECONDS) || process.exitValue() != 0 || decoded == null) {
+                Result.Failure(DeviceError("screenshot_failed", "screenshot_failed"))
+            } else {
+                succeeded = true
+                Result.Success(decoded)
+            }
+        } finally {
+            if (!succeeded) decoded?.recycle()
+            if (process.isAlive) process.destroyForcibly()
+            captureResult({}) { process.inputStream.close() }.handleFailure { }
+            captureResult({}) { process.outputStream.close() }.handleFailure { }
+            captureResult({}) { process.errorStream.close() }.handleFailure { }
+        }
+    }
+
+    private suspend fun captureVirtual(active: Target): Result<Bitmap, DeviceError> {
+        val deadline = SystemClock.uptimeMillis() + 3000
+        while (!active.hasFreshFrame() && SystemClock.uptimeMillis() < deadline) {
+            currentCoroutineContext().ensureActive()
+            poolLock.withLock { guardLocked(active) }.handleFailure { return Result.Failure(it) }
+            delay(50.milliseconds)
+        }
+        return active.copyFrame()
+    }
+
+    private suspend fun createDisplayLocked(): Result<Target, DeviceError> {
+        return try {
             if (virtualDevice == null) {
-                val association = association().getOrElse { return Result.Failure(it) }
+                val association = associationLocked().getOrElse { return Result.Failure(it) }
                 val managerClass = Class.forName("android.companion.virtual.VirtualDeviceManager")
                 val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
                 val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "virtualdevice") as IBinder?
@@ -174,6 +347,7 @@ class HiddenDisplayController(
             val height = maxOf(480, metrics.heightPixels)
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
             var display: VirtualDisplay? = null
+            var created: Target? = null
             try {
                 val flags = 1 or 8 or 1024 or 16384 or 256
                 val device = virtualDevice!!
@@ -185,63 +359,125 @@ class HiddenDisplayController(
                 val windows = Class.forName($$"android.view.IWindowManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
                 Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
                     .invoke(windows, display.display.displayId, 0)
-                val target = HiddenTarget(display, reader)
-                target.observeFrames(handler)
-                return Result.Success(target)
-            } catch (error: Exception) {
-                reader.use { display?.release() }
-                return Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden display creation failed."))
+                created = Target(display, reader).also { it.observeFrames(handler) }
+                Result.Success(created)
+            } finally {
+                if (created == null) {
+                    display?.let { captureResult({}) { it.release() }.handleFailure { } }
+                    captureResult({}) { reader.close() }.handleFailure { }
+                }
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
-            return Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden display creation failed."))
+            Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden display creation failed."))
         }
     }
 
-    private fun association(): Result<Int, DeviceError> {
+    private suspend fun associationLocked(): Result<Int, DeviceError> {
         val user = Process.myUid() / 100000
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
         val existing = ownAssociation(manager)
         if (existing >= 0) return Result.Success(existing)
-        runShell(arrayOf("cmd", "companiondevice", "associate", user.toString(), "com.android.shell", associationAddress,
-            "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true")).handleFailure { return Result.Failure(it) }
+        shell.command("cmd", "companiondevice", "associate", user.toString(), "com.android.shell", associationAddress,
+            "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true").handleFailure { return Result.Failure(it) }
         val created = ownAssociation(manager)
-        if (created < 0) return Result.Failure(DeviceError("hidden_launch_failed", "Android could not authorize the hidden virtual device."))
-        return Result.Success(created)
+        return if (created < 0) Result.Failure(DeviceError("hidden_launch_failed", "Android could not authorize the hidden virtual device."))
+        else Result.Success(created)
     }
 
     private fun ownAssociation(manager: CompanionDeviceManager): Int {
         val address = MacAddress.fromString(associationAddress)
-        for (association in manager.myAssociations) {
-            if (address == association.deviceMacAddress) return association.id
-        }
-        return -1
+        return manager.myAssociations.firstOrNull { address == it.deviceMacAddress }?.id ?: -1
     }
 
-    private fun moved(target: HiddenTarget, currentTasks: List<ActivityManager.RunningTaskInfo>): Result<Boolean, DeviceError> {
-        for (task in currentTasks) {
-            if (task.taskId in target.taskIds() && tasks.displayId(task).getOrElse { return Result.Failure(it) } != target.displayId) return Result.Success(true)
-        }
-        return Result.Success(false)
-    }
+    private fun moved(active: Target, currentTasks: List<RunningTaskSummary>): Boolean =
+        currentTasks.any { it.taskId in active.taskIds() && it.displayId != active.displayId }
 
-    fun guard(target: HiddenTarget): Result<Unit, DeviceError> {
-        val current = tasks.tasks().getOrElse { return Result.Failure(it) }
-        if (target.isTakenOver() || moved(target, current).getOrElse { return Result.Failure(it) }) {
-            takeover(target)
-            return Result.Failure(DeviceError("user_takeover", "user_takeover"))
-        }
-        for (task in current) if (tasks.displayId(task).getOrElse { return Result.Failure(it) } == target.displayId) return Result.Success(Unit)
-        return Result.Failure(DeviceError("hidden_target_required", "hidden_target_required"))
-    }
-
-    fun describe(target: HiddenTarget): Result<JSONObject, DeviceError> = geometry(target.displayId).map { it.put("taskId", target.taskId()) }
-
-    private fun geometry(displayId: Int): Result<JSONObject, DeviceError> {
+    private fun geometry(displayId: Int): Result<HiddenDisplayGeometry, DeviceError> {
         val display = context.getSystemService(DisplayManager::class.java).getDisplay(displayId)
             ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
         val metrics = DisplayMetrics()
         display.getRealMetrics(metrics)
-        return Result.Success(JSONObject().put("displayId", displayId).put("rotation", display.rotation).put("screenWidth", metrics.widthPixels).put("screenHeight", metrics.heightPixels))
+        return Result.Success(HiddenDisplayGeometry(displayId, display.rotation, metrics.widthPixels, metrics.heightPixels))
     }
 
+    private class Target(private val display: VirtualDisplay, private val reader: ImageReader) : Closeable {
+        val displayId: Int = display.display.displayId
+        private val frameLock = Any()
+        private val captureLock = Any()
+        private var selectedTaskId = -1
+        private val trackedTaskIds = mutableSetOf<Int>()
+        private var released = false
+        private var takenOver = false
+        private var hasFrame = false
+        private var frameAt = 0L
+        private var captureAfter = 0L
+        private var frame: Image? = null
+        private var capturing: Image? = null
+
+        fun taskId(): Int = synchronized(frameLock) { selectedTaskId }
+        fun taskIds(): Set<Int> = synchronized(frameLock) { trackedTaskIds.toSet() }
+        fun isTakenOver(): Boolean = synchronized(frameLock) { takenOver }
+        fun hasFreshFrame(): Boolean = synchronized(frameLock) { hasFrame && frameAt >= captureAfter }
+        fun takeOver() = synchronized(frameLock) { takenOver = true }
+        fun recordTask(id: Int, selected: Boolean = false) = synchronized(frameLock) {
+            if (selected) selectedTaskId = id
+            trackedTaskIds.add(id)
+            Unit
+        }
+        fun clearFrame() = synchronized(frameLock) {
+            captureAfter = System.nanoTime()
+            replaceFrame(null)
+            hasFrame = false
+        }
+
+        fun copyFrame(): Result<Bitmap, DeviceError> = synchronized(captureLock) {
+            val image = synchronized(frameLock) { frame?.also { capturing = it } }
+                ?: return@synchronized Result.Failure(DeviceError("screenshot_failed", "screenshot_failed"))
+            try { Result.Success(toBitmap(image)) } finally {
+                synchronized(frameLock) { capturing = null; if (frame !== image) image.close() }
+            }
+        }
+
+        fun observeFrames(handler: Handler) {
+            reader.setOnImageAvailableListener({ source ->
+                synchronized(frameLock) {
+                    if (released) return@setOnImageAvailableListener
+                    val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
+                    if (image.timestamp < captureAfter) { image.close(); return@setOnImageAvailableListener }
+                    replaceFrame(image); hasFrame = true; frameAt = image.timestamp
+                }
+            }, handler)
+        }
+
+        private fun replaceFrame(image: Image?) {
+            val old = frame; frame = image
+            if (old !== capturing) old?.close()
+        }
+
+        private fun toBitmap(image: Image): Bitmap {
+            val plane = image.planes[0]
+            val buffer = plane.buffer
+            val w = image.width; val h = image.height
+            val pixels = IntArray(w * h)
+            for (y in 0 until h) for (x in 0 until w) {
+                val at = y * plane.rowStride + x * plane.pixelStride
+                pixels[y * w + x] = ((buffer.get(at + 3).toInt() and 255) shl 24) or
+                    ((buffer.get(at).toInt() and 255) shl 16) or
+                    ((buffer.get(at + 1).toInt() and 255) shl 8) or (buffer.get(at + 2).toInt() and 255)
+            }
+            return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+        }
+
+        override fun close() = synchronized(captureLock) {
+            val alreadyReleased = synchronized(frameLock) {
+                if (released) true else { replaceFrame(null); released = true; hasFrame = false; false }
+            }
+            if (alreadyReleased) return@synchronized
+            captureResult({}) { reader.setOnImageAvailableListener(null, null) }.handleFailure { }
+            captureResult({}) { display.release() }.handleFailure { }
+            captureResult({}) { reader.close() }.handleFailure { }
+        }
+    }
 }

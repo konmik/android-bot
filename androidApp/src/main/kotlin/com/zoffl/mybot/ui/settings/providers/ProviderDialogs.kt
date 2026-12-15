@@ -1,103 +1,157 @@
 package com.zoffl.mybot.ui.settings.providers
 
-import androidx.compose.runtime.getValue
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
-import com.zoffl.mybot.ui.components.LoadingLayer
-
-
-import org.koin.compose.viewmodel.koinViewModel
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
+import com.zoffl.mybot.ui.settings.components.ProviderChoice
+import com.zoffl.mybot.ui.viewModelArguments
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import org.koin.compose.viewmodel.koinViewModel
 
-class ProviderDialogViewModel(session: ProviderModelsClient) : ViewModel() {
-    val state = session.state
+sealed interface ProviderDialogUiState {
+    val title: String
+    val closeLabel: String
+
+    data class Loading(override val title: String, override val closeLabel: String) : ProviderDialogUiState
+    data class ChooseMethod(
+        override val title: String,
+        val providerId: String,
+        val methods: List<ProviderMethod>,
+        override val closeLabel: String = "Cancel",
+    ) : ProviderDialogUiState
+    data class SetupInfo(
+        override val title: String,
+        val methodName: String,
+        val methodStatus: String,
+        override val closeLabel: String = "Close",
+    ) : ProviderDialogUiState
+    data class Unavailable(
+        override val title: String,
+        val message: String,
+        override val closeLabel: String,
+    ) : ProviderDialogUiState
 }
 
-@Composable
-fun ProviderDialogs(destination: ProviderRoute, onNavigate: (ProviderRoute) -> Unit,
-    model: ProviderDialogViewModel = koinViewModel()) {
-    val state by model.state.collectAsState()
-    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-    val catalog = when (val source = state) {
+private fun buildDialogState(providerId: String?, methodId: String?, isSetup: Boolean, source: ProviderState): ProviderDialogUiState {
+    val closeLabel = if (isSetup) "Close" else "Cancel"
+    if (source == Readiness.Loading) return ProviderDialogUiState.Loading("Provider settings", closeLabel)
+    val catalog = when (source) {
         is Readiness.Ready -> source.state.catalog
         is Readiness.Partial -> source.state.catalog
         Readiness.Loading, Readiness.NotSetUp -> null
     }
-    val error = when (val source = state) {
-        is Readiness.Partial -> source.state.error
-        is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> null
+    if (catalog == null) {
+        val error = (source as? Readiness.Partial)?.state?.error.orEmpty()
+        return ProviderDialogUiState.Unavailable("Provider settings", error, closeLabel)
     }
-    val provider = when (destination) {
-        is ProviderRoute.ProviderMethods -> catalog?.providers?.firstOrNull { it.id == destination.provider }
-        is ProviderRoute.Setup -> catalog?.providers?.firstOrNull { it.id == destination.provider }
-        else -> null
+    val provider = providerId?.let { id -> catalog.providers.firstOrNull { it.id == id } }
+    if (!isSetup) {
+        return if (provider == null) ProviderDialogUiState.Unavailable("Provider settings", "This provider is no longer available.", closeLabel)
+        else ProviderDialogUiState.ChooseMethod("Select authentication method for ${provider.name}:", provider.id, provider.methods)
     }
-    val method = (destination as? ProviderRoute.Setup)?.let { route -> provider?.methods?.firstOrNull { it.id == route.method } }
-    ProviderDialog(
-        loading = state == Readiness.Loading,
-        title = { Text(when (destination) {
-            is ProviderRoute.ProviderMethods -> provider?.let { "Select authentication method for ${it.name}:" } ?: "Provider settings"
-            is ProviderRoute.Setup -> provider?.let { "${it.name} setup" } ?: "Provider settings"
-            else -> "Provider settings"
-        }) },
-        text = {
-            if (catalog == null) error?.let { Text(it) }
-            else when (destination) {
+    val method = methodId?.let { id -> provider?.methods?.firstOrNull { it.id == id } }
+    return if (provider == null || method == null) {
+        ProviderDialogUiState.Unavailable(provider?.let { "${it.name} setup" } ?: "Provider settings", "This provider setup is no longer available.", closeLabel)
+    } else {
+        ProviderDialogUiState.SetupInfo("${provider.name} setup", method.name, method.status)
+    }
+}
+
+class ProviderDialogViewModel(session: ProviderModelsClient, savedState: SavedStateHandle) : ViewModel() {
+    private val providerId = savedState.get<String>("provider")
+    private val methodId = savedState.get<String>("method")
+    private val isSetup = savedState.get<Boolean>("is-setup") == true
+
+    val state: StateFlow<ProviderDialogUiState> = session.state
+        .map { buildDialogState(providerId, methodId, isSetup, it) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, buildDialogState(providerId, methodId, isSetup, session.state.value))
+}
+
+@Composable
+fun ProviderDialogs(
+    destination: ProviderRoute,
+    onNavigate: (ProviderRoute) -> Unit,
+    model: ProviderDialogViewModel = koinViewModel(
+        key = "provider-dialog:$destination",
+        extras = viewModelArguments {
+            when (destination) {
                 is ProviderRoute.ProviderMethods -> {
-                    if (provider == null) Text("This provider is no longer available.")
-                    else Column {
-                        provider.methods.forEach { option ->
-                            ProviderChoice(option.name, option.status) {
-                                onNavigate(if (option.interactive) ProviderRoute.Authentication(provider.id, option.id)
-                                    else ProviderRoute.Setup(provider.id, option.id))
-                            }
-                        }
-                    }
+                    putString("provider", destination.provider)
+                    putBoolean("is-setup", false)
                 }
                 is ProviderRoute.Setup -> {
-                    if (provider == null || method == null) Text("This provider setup is no longer available.")
-                    else Column { Text(method.name); Text(method.status) }
+                    putString("provider", destination.provider)
+                    putString("method", destination.method)
+                    putBoolean("is-setup", true)
                 }
                 else -> Unit
             }
         },
-        confirmButton = { TextButton(onClick = { dispatcher.onBackPressed() }) {
-            Text(if (destination is ProviderRoute.Setup) "Close" else "Cancel")
-        } },
-    )
-}
-
-@Composable
-private fun ProviderDialog(loading: Boolean, title: @Composable () -> Unit, text: @Composable () -> Unit,
-    confirmButton: @Composable () -> Unit) {
-    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 6.dp) {
+    ),
+) {
+    val state by model.state.collectAsState()
+    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+    ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+            ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title) }
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
-                LoadingLayer(loading, Modifier.matchParentSize(), backgroundColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
+                    when (val current = state) {
+                        is ProviderDialogUiState.Loading -> Unit
+                        is ProviderDialogUiState.Unavailable -> if (current.message.isNotEmpty()) Text(current.message)
+                        is ProviderDialogUiState.ChooseMethod -> Column {
+                            current.methods.forEach { option ->
+                                ProviderChoice(option.name, option.status) {
+                                    onNavigate(
+                                        if (option.interactive) ProviderRoute.Authentication(current.providerId, option.id)
+                                        else ProviderRoute.Setup(current.providerId, option.id)
+                                    )
+                                }
+                            }
+                        }
+                        is ProviderDialogUiState.SetupInfo -> Column {
+                            Text(current.methodName)
+                            Text(current.methodStatus)
+                        }
+                    }
+                }
+                LoadingLayer(state is ProviderDialogUiState.Loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { confirmButton() }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { dispatcher.onBackPressed() }) { Text(state.closeLabel) }
+            }
         }
     }
 }

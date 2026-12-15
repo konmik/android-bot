@@ -2,7 +2,7 @@ package com.zoffl.mybot.ui.settings.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.backup.ProjectBackupState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -12,6 +12,8 @@ import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.backupConnectionOf
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -19,10 +21,16 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+sealed interface BackupRowState {
+    data object Loading : BackupRowState
+    data class Ready(val hostSummary: String, val backupSummary: String, val canRun: Boolean) : BackupRowState
+}
+
 data class SettingsHomeUiState(
-    val providers: ProviderState = Readiness.Loading, val device: DeviceState = Readiness.Loading,
-    val connection: BackupConnection? = null, val backingUp: Boolean = false,
-    val notice: String? = null, val error: String? = null, val loading: Boolean = true,
+    val defaultModelSummary: String = "",
+    val deviceConnected: Boolean = false,
+    val backingUp: Boolean = false,
+    val backup: BackupRowState = BackupRowState.Loading,
 )
 
 private fun settingsHomeState(
@@ -30,22 +38,43 @@ private fun settingsHomeState(
     device: DeviceState,
     settings: BackupSettingsState,
     backup: ProjectBackupState,
-) = SettingsHomeUiState(
-    providers = provider,
-    device = device,
-    connection = settings.connection,
-    backingUp = backup is ProjectBackupState.Running,
-    notice = (backup as? ProjectBackupState.Saved)?.let { "Backup saved as ${it.fileName}." },
-    error = when {
-        settings.error != null -> "Could not load the backup settings."
-        backup is ProjectBackupState.Failed && backup.connection == settings.connection -> {
-            if (settings.connection?.host?.isBlank() == true) "Open Connection to set up backups."
+): SettingsHomeUiState {
+    val catalog = when (provider) {
+        is Readiness.Ready -> provider.state.catalog
+        is Readiness.Partial -> provider.state.catalog
+        Readiness.Loading, Readiness.NotSetUp -> null
+    }
+    val defaultModelSummary = catalog?.defaultModel?.let { ref ->
+        "${catalog.displayModels.firstOrNull { modelRefOf(it) == ref }?.name ?: ref.modelId} / " +
+            (catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider)
+    }.orEmpty()
+    val connected = device is Readiness.Ready && device.state.connected
+    val connection = backupConnectionOf(settings)
+    val notice = (backup as? ProjectBackupState.Saved)?.let { "Backup saved as ${it.fileName}." }
+    val error = when {
+        settings is BackupSettingsState.Failed -> "Could not load the backup settings."
+        backup is ProjectBackupState.Failed && backup.connection == connection -> {
+            if (connection?.host?.isBlank() == true) "Open Connection to set up backups."
             else "Could not complete the backup. Check the saved connection and try again."
         }
         else -> null
-    },
-    loading = settings.connection == null && settings.error == null,
-)
+    }
+    val backupRow = if (settings is BackupSettingsState.Unloaded) {
+        BackupRowState.Loading
+    } else {
+        BackupRowState.Ready(
+            hostSummary = connection?.host?.ifBlank { "Not configured" }.orEmpty(),
+            backupSummary = error ?: notice ?: "Conversations and projects",
+            canRun = connection != null || settings is BackupSettingsState.Failed,
+        )
+    }
+    return SettingsHomeUiState(
+        defaultModelSummary = defaultModelSummary,
+        deviceConnected = connected,
+        backingUp = backup is ProjectBackupState.Running,
+        backup = backupRow,
+    )
+}
 
 class SettingsHomeViewModel(
     providers: ProviderModelsClient,
@@ -54,16 +83,17 @@ class SettingsHomeViewModel(
     private val backup: ProjectBackup,
 ) : ViewModel() {
     val state: StateFlow<SettingsHomeUiState> = combine(providers.state, device.state, settings.state, backup.state, ::settingsHomeState)
-        .stateIn(viewModelScope, SharingStarted.Eagerly,
-            settingsHomeState(providers.state.value, device.state.value, settings.state.value, backup.state.value))
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            settingsHomeState(providers.state.value, device.state.value, settings.state.value, backup.state.value),
+        )
 
     init {
-        if (settings.state.value.connection == null) {
+        if (settings.state.value is BackupSettingsState.Unloaded) {
             viewModelScope.launch { settings.load().handleFailure { } }
         }
     }
 
-    fun runBackup() {
-        viewModelScope.launch { backup.run().handleFailure { } }
-    }
+    suspend fun runBackup(): Result<String, String> = backup.run()
 }

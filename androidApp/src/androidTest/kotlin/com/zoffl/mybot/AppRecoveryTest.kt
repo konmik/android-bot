@@ -24,7 +24,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -45,7 +45,7 @@ class AppRecoveryTest {
         var creates = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 onCreateProject = onCreateProject@{ _, _ ->
                     creates++
@@ -80,14 +80,14 @@ class AppRecoveryTest {
         val submissions = mutableListOf<Pair<String, String>>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects.value)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects.value)),
                 onSend = {},
                 onCreateProject = onCreateProject@{ name, folder ->
                     Result.Success(run {
                         submissions.add(name to folder)
                         if (submissions.size == 1) return@onCreateProject Result.Failure("Could not create the project.")
                         val createdFolder = created.await()
-                        projects.value = ProjectsState(listOf(Project(name, folder, "created-session")), createdFolder)
+                        projects.value = ProjectsState(listOf(Project(name, folder)), createdFolder)
                         createdFolder
                     })
                 },
@@ -120,7 +120,7 @@ class AppRecoveryTest {
         var selections = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(Project("Existing project", "existing", "session"))))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(Project("Existing project", "existing"))))),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     selections++
@@ -156,7 +156,7 @@ class AppRecoveryTest {
         var loads = 0
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadProviders = {
                     loads++
@@ -183,7 +183,7 @@ class AppRecoveryTest {
         val saves = mutableListOf<BackupConnection>()
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(chat = ChatState(phase = ChatPhase.Ready))),
+                components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(connection) },
                 saveBackup = saveBackup@{
@@ -222,17 +222,17 @@ class AppRecoveryTest {
 
     @Test
     fun failedChatDisablesSendingAndPreservesDraftUntilRecovery() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready))
+        val state = mutableStateOf<ChatState>(ChatState.Ready())
         val sent = mutableListOf<String>()
         compose.setContent { ChatScreen(state.value, sent::add) }
         compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
-        compose.runOnIdle { state.value = state.value.copy(phase = ChatPhase.Failed, error = "Session stopped.") }
+        compose.runOnIdle { state.value = ChatState.Failed(state.value.data.copy(error = "Session stopped."), "Session stopped.") }
         compose.onNodeWithText("Session stopped.").assertIsDisplayed()
         compose.onNodeWithText("Keep this draft").assertIsNotEnabled().assertTextEquals("Keep this draft")
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
         compose.runOnIdle {
             assertEquals(emptyList<String>(), sent)
-            state.value = state.value.copy(phase = ChatPhase.Ready, error = null)
+            state.value = ChatState.Ready(state.value.data.copy(error = null))
         }
         compose.onNodeWithText("Session stopped.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Send").assertIsEnabled().performClick()

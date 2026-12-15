@@ -4,13 +4,32 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
-class DeviceControlRecoveryReceiver(private val setup: AndroidAdbSetup) : BroadcastReceiver() {
+class DeviceControlRecoveryReceiver(
+    private val setup: AndroidAdbSetup,
+    private val ioDispatcher: CoroutineDispatcher,
+) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-        setup.start(context)
-        if (setup.state.value.enabled) context.startForegroundService(
-            Intent(context, SessionService::class.java).setAction(SessionService.RECOVER_DEVICE_CONTROL)
-        )
+        val pending = goAsync()
+        val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+        scope.launch {
+            try {
+                if (setup.start()) {
+                    context.startForegroundService(
+                        Intent().setClassName(context, "com.zoffl.mybot.service.SessionService")
+                            .setAction("com.zoffl.mybot.RECOVER_DEVICE_CONTROL")
+                    )
+                }
+            } finally {
+                pending?.finish()
+                scope.cancel()
+            }
+        }
     }
 }

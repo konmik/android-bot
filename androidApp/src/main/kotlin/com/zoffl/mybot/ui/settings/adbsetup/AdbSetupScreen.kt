@@ -41,6 +41,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -54,8 +58,9 @@ import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.launch
 
-enum class AdbSetupConnection { Connected, TimeoutRequired, Waiting, Disconnected }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AdbSetupScreen(
@@ -63,13 +68,25 @@ fun AdbSetupScreen(
     model: AdbSetupViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val connection = state.connection
-    val status = state.status
-    val statusKind = state.kind
-    val missingPermission = state.missingPermission
+    var permissionBlocker by remember { mutableStateOf<AdbPairingPermission?>(null) }
+    val activeBlocker = when (val current = state) {
+        is AdbSetupUiState.Waiting -> permissionBlocker?.takeIf { it == current.missingPermission }
+        is AdbSetupUiState.Disconnected -> permissionBlocker?.takeIf { it == current.missingPermission }
+        is AdbSetupUiState.Connected, is AdbSetupUiState.TimeoutRequired -> null
+    }
+    val status = activeBlocker?.message ?: state.status
+    val statusKind = if (activeBlocker != null) AdbSetupStatusKind.Error else state.kind
     val packageName = LocalContext.current.packageName
     val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
-    val onStartPairing = model::requestPairing
+    val scope = rememberCoroutineScope()
+    val onStartPairing: () -> Unit = {
+        scope.launch {
+            permissionBlocker = when (val result = model.requestPairing()) {
+                is Result.Success -> null
+                is Result.Failure -> result.error
+            }
+        }
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
@@ -84,9 +101,9 @@ fun AdbSetupScreen(
             )
         },
         bottomBar = {
-            when (connection) {
-                AdbSetupConnection.Connected -> Unit
-                AdbSetupConnection.TimeoutRequired -> {
+            when (state) {
+                is AdbSetupUiState.Connected -> Unit
+                is AdbSetupUiState.TimeoutRequired -> {
                     Column(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.End,
@@ -99,17 +116,17 @@ fun AdbSetupScreen(
                         }) { Text("Open Developer options") }
                     }
                 }
-                AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> {
+                is AdbSetupUiState.Waiting, is AdbSetupUiState.Disconnected -> {
                     Column(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.End,
                     ) {
-                        if (missingPermission != null) {
+                        if (activeBlocker != null) {
                             Text(status, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                                 .semantics { liveRegion = LiveRegionMode.Polite },
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         }
-                        if (missingPermission == AdbPairingPermission.Notifications) {
+                        if (activeBlocker == AdbPairingPermission.Notifications) {
                             TextButton(onClick = {
                                 settings.launch(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName))
@@ -129,29 +146,29 @@ fun AdbSetupScreen(
             ) {
                 SettingsGroup {
                     SettingsRow(
-                        title = when (connection) {
-                            AdbSetupConnection.Connected -> "Connected"
-                            AdbSetupConnection.TimeoutRequired -> "Authorization timeout enabled"
-                            AdbSetupConnection.Waiting -> "Waiting for Wireless debugging"
-                            AdbSetupConnection.Disconnected -> "Disconnected"
+                        title = when (state) {
+                            is AdbSetupUiState.Connected -> "Connected"
+                            is AdbSetupUiState.TimeoutRequired -> "Authorization timeout enabled"
+                            is AdbSetupUiState.Waiting -> "Waiting for Wireless debugging"
+                            is AdbSetupUiState.Disconnected -> "Disconnected"
                         },
-                        summary = if (connection == AdbSetupConnection.TimeoutRequired) {
+                        summary = if (state is AdbSetupUiState.TimeoutRequired) {
                             "Connected. Turn on Disable adb authorization timeout in Developer options."
                         } else "",
-                        icon = when (connection) {
-                            AdbSetupConnection.Connected -> Icons.Outlined.Check
-                            AdbSetupConnection.TimeoutRequired -> Icons.Outlined.Warning
-                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> Icons.Outlined.Settings
+                        icon = when (state) {
+                            is AdbSetupUiState.Connected -> Icons.Outlined.Check
+                            is AdbSetupUiState.TimeoutRequired -> Icons.Outlined.Warning
+                            is AdbSetupUiState.Waiting, is AdbSetupUiState.Disconnected -> Icons.Outlined.Settings
                         },
-                        iconContainerColor = when (connection) {
-                            AdbSetupConnection.Connected -> MaterialTheme.colorScheme.primaryContainer
-                            AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
-                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> MaterialTheme.colorScheme.surfaceContainerHigh
+                        iconContainerColor = when (state) {
+                            is AdbSetupUiState.Connected -> MaterialTheme.colorScheme.primaryContainer
+                            is AdbSetupUiState.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
+                            is AdbSetupUiState.Waiting, is AdbSetupUiState.Disconnected -> MaterialTheme.colorScheme.surfaceContainerHigh
                         },
-                        iconColor = when (connection) {
-                            AdbSetupConnection.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
-                            AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
-                            AdbSetupConnection.Waiting, AdbSetupConnection.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
+                        iconColor = when (state) {
+                            is AdbSetupUiState.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
+                            is AdbSetupUiState.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
+                            is AdbSetupUiState.Waiting, is AdbSetupUiState.Disconnected -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
                     )
                 }
@@ -187,7 +204,7 @@ fun AdbSetupScreen(
                                 "Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.",
                         )
                     }
-                    if (missingPermission == null && status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
+                    if (activeBlocker == null && status.isNotEmpty() && statusKind != AdbSetupStatusKind.Progress) {
                         Surface(
                             modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
                             shape = RoundedCornerShape(20.dp),
@@ -213,7 +230,7 @@ fun AdbSetupScreen(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.matchParentSize())
+            LoadingLayer(statusKind == AdbSetupStatusKind.Progress, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

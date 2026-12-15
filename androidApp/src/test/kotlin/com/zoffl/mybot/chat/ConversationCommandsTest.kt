@@ -5,23 +5,17 @@ import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.AgentSessionId
-import com.zoffl.mybot.gateway.runtime.SessionCommand
-import com.zoffl.mybot.gateway.runtime.SessionContent
-import com.zoffl.mybot.gateway.runtime.SessionEvent
-import com.zoffl.mybot.gateway.runtime.SessionMessage
-import com.zoffl.mybot.gateway.runtime.SessionResponseData
-import com.zoffl.mybot.gateway.runtime.encodeSessionFrames
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.chat.ChatContent
-import com.zoffl.mybot.stateful.chat.ChatControl
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.text
+import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -34,12 +28,22 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -63,26 +67,26 @@ class ConversationCommandsTest {
             transport.ready()
             runCurrent()
             transport.session.sendText("Original instruction").assertSuccess()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
-            assertEquals(ChatControl.Stop, transport.session.state.value.chat.pendingControl)
+            assertTrue((transport.session.state.value.chat as? ChatState.Responding)?.stopping == true)
             transport.session.sendText("A conflicting prompt").assertFailure()
             transport.session.steerText("A conflicting steer").assertFailure()
-            transport.session.control(ChatControl.Stop).assertFailure()
+            transport.session.stop().assertFailure()
             runCurrent()
-            assertEquals(listOf("prompt", "abort"), transport.commands().takeLast(2).map { it.type })
+            assertEquals(listOf("prompt", "abort"), transport.commands().takeLast(2).map { it.string("type") })
             val stop = transport.commands().last()
-            transport.publish(transport.idle.copy(messages = listOf(
-                SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "native-user"),
+            transport.publish(transport.snapshot(messages = listOf(
+                transport.textMessage("user", "Original instruction", "native-user"),
             )))
             runCurrent()
             assertFalse(stopping.isCompleted)
             transport.acknowledge(stop)
             runCurrent()
             stopping.await().assertSuccess()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            assertEquals(null, transport.session.state.value.chat.pendingControl)
-            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.messages.map { it.text })
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+            assertTrue(transport.session.state.value.chat is ChatState.Ready)
+            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
             transport.session.sendText("Continue in the same conversation").assertSuccess()
         } finally { transport.session.retire() }
     }
@@ -96,34 +100,34 @@ class ConversationCommandsTest {
             runCurrent()
             transport.busy()
             runCurrent()
-            transport.session.control(ChatControl.Clear).assertFailure()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            transport.session.clear().assertFailure()
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
             val stop = transport.commands().last()
-            val saved = SessionMessage("user", listOf(SessionContent("text", text = "Saved message")), id = "saved")
-            transport.publish(transport.idle.copy(messages = listOf(saved)))
+            val saved = transport.textMessage("user", "Saved message", "saved")
+            transport.publish(transport.snapshot(messages = listOf(saved)))
             transport.acknowledge(stop)
             runCurrent()
             stopping.await().assertSuccess()
-            val clearing = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Clear) }
-            assertEquals(listOf("Saved message"), transport.session.state.value.chat.messages.map { it.text })
+            val clearing = async(start = CoroutineStart.UNDISPATCHED) { transport.session.clear() }
+            assertEquals(listOf("Saved message"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
             transport.session.sendText("A conflicting prompt").assertFailure()
             runCurrent()
             val clear = transport.commands().last()
-            transport.acknowledge(clear.copy(id = "another-request"))
+            transport.acknowledge("another-request", clear.string("type"))
             runCurrent()
             assertFalse(clearing.isCompleted)
-            assertEquals(listOf("Saved message"), transport.session.state.value.chat.messages.map { it.text })
-            transport.publish(transport.idle)
+            assertEquals(listOf("Saved message"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
+            transport.publish(transport.snapshot())
             runCurrent()
             assertFalse(clearing.isCompleted)
-            assertTrue(transport.session.state.value.chat.messages.isEmpty())
+            assertTrue(transport.session.state.value.chat.data.messages.isEmpty())
             transport.acknowledge(clear)
             runCurrent()
             clearing.await().assertSuccess()
-            assertTrue(transport.session.state.value.chat.messages.isEmpty())
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            assertFalse(transport.session.state.value.chat.hasOlderMessages)
+            assertTrue(transport.session.state.value.chat.data.messages.isEmpty())
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+            assertFalse(transport.session.state.value.chat.data.hasOlderMessages)
             transport.session.sendText("A fresh context in the same session").assertSuccess()
         } finally { transport.session.retire() }
     }
@@ -136,39 +140,41 @@ class ConversationCommandsTest {
             transport.ready()
             transport.busy()
             runCurrent()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
             val command = transport.commands().last()
-            transport.events.send(Result.Success(SessionEvent(id = command.id, type = "response", command = "abort", success = false, error = "Stop rejected")))
+            transport.events.send(Result.Success(transport.response(command.string("id"), "abort", false, "Stop rejected")))
             runCurrent()
             stopping.await().assertFailure()
-            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
-            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.messages.map { it.text })
-            assertEquals(null, transport.session.state.value.chat.pendingControl)
-            assertEquals("Stop rejected", transport.session.state.value.chat.error)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(transport.session.state.value.chat))
+            assertEquals(listOf("Original instruction"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
+            assertFalse((transport.session.state.value.chat as ChatState.Responding).stopping)
+            assertEquals("Stop rejected", transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
     @Test fun stoppingPreservesAPromptRejectedBeforeTheAbortReply() = runTest {
         val transport = Commands(testScheduler)
+        val rejected = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { transport.session.rejectedPrompts.collect(rejected::add) }
         try {
             transport.session.open().assertSuccess()
             runCurrent()
             transport.ready()
             runCurrent()
             transport.session.sendText("Recover this prompt").assertSuccess()
-            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
-            val prompt = transport.commands().single { it.type == "prompt" }
-            val stop = transport.commands().single { it.type == "abort" }
-            transport.events.send(Result.Success(SessionEvent(id = prompt.id, type = "response", command = "prompt", success = false, error = "Prompt rejected")))
-            transport.publish(transport.idle)
+            val prompt = transport.commands().single { it.string("type") == "prompt" }
+            val stop = transport.commands().single { it.string("type") == "abort" }
+            transport.events.send(Result.Success(transport.response(prompt.string("id"), "prompt", false, "Prompt rejected")))
+            transport.publish(transport.snapshot())
             transport.acknowledge(stop)
             runCurrent()
             stopping.await().assertSuccess()
-            assertEquals("Recover this prompt", transport.session.state.value.chat.rejectedPrompt?.text)
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-        } finally { transport.session.retire() }
+            assertEquals("Recover this prompt", rejected.lastOrNull()?.text)
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+        } finally { collector.cancel(); transport.session.retire() }
     }
 
     @Test fun cancellingAControlWaiterDoesNotCancelItsSessionOwnedTimeout() = runTest {
@@ -179,14 +185,14 @@ class ConversationCommandsTest {
             transport.ready()
             transport.busy()
             runCurrent()
-            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { transport.session.control(ChatControl.Stop) }
+            val stopping = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { transport.session.stop() }
             runCurrent()
             stopping.cancelAndJoin()
             advanceTimeBy(60_001)
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
-            assertEquals(null, transport.session.state.value.chat.pendingControl)
-            assertEquals("The chat control request timed out.", transport.session.state.value.chat.error)
+            assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
+            assertTrue(transport.session.state.value.chat is ChatState.Failed)
+            assertEquals("The chat control request timed out.", transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
@@ -202,33 +208,35 @@ class ConversationCommandsTest {
             transport.session.sendText("Original instruction").assertSuccess()
             transport.session.steerText("Wait for the native run").assertFailure()
             runCurrent()
-            val original = transport.commands().single { it.type == "prompt" }
-            transport.events.send(Result.Success(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            val original = transport.commands().single { it.string("type") == "prompt" }
+            transport.events.send(Result.Success(transport.response(original.string("id"), "prompt", true)))
             transport.busy()
             runCurrent()
             transport.session.steerText(" ").assertFailure()
             val image = ChatImage("/workspace/photo.png", "image/png")
-            val before = transport.session.state.value.chat.messages
+            val before = transport.session.state.value.chat.data.messages
             transport.session.steerText("  Follow this instead  ", listOf(image)).assertSuccess()
             transport.session.steerText("Do not overwrite pending steering").assertFailure()
             runCurrent()
-            val steering = transport.commands().single { it.type == "steer" }
-            assertEquals("  Follow this instead  ", steering.message)
-            assertEquals(image.path, steering.images.single().path)
-            assertEquals(image.mimeType, steering.images.single().mimeType)
-            assertEquals(before, transport.session.state.value.chat.messages)
-            transport.events.send(Result.Success(SessionEvent(id = "unrelated", type = "response", command = "steer", success = true)))
+            val steering = transport.commands().single { it.string("type") == "steer" }
+            assertEquals("  Follow this instead  ", steering.string("message"))
+            assertEquals(image.path, steering["images"]!!.jsonArray.single().jsonObject.string("path"))
+            assertEquals(image.mimeType, steering["images"]!!.jsonArray.single().jsonObject.string("mimeType"))
+            assertEquals(before, transport.session.state.value.chat.data.messages)
+            transport.events.send(Result.Success(transport.response("unrelated", "steer", true)))
             runCurrent()
             transport.session.steerText("Still awaiting acknowledgement").assertFailure()
-            transport.events.send(Result.Success(SessionEvent(id = steering.id, type = "response", command = "steer", success = true)))
+            transport.events.send(Result.Success(transport.response(steering.string("id"), "steer", true)))
             runCurrent()
-            assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(transport.session.state.value.chat))
             transport.session.steerText("Another instruction").assertSuccess()
         } finally { transport.session.retire() }
     }
 
     @Test fun rejectedSteeringRecoversItsDraftWithoutReplacingTheActiveTurn() = runTest {
         val transport = Commands(testScheduler)
+        val rejectedPrompts = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { transport.session.rejectedPrompts.collect(rejectedPrompts::add) }
         try {
             transport.session.open().assertSuccess()
             runCurrent()
@@ -236,35 +244,37 @@ class ConversationCommandsTest {
             runCurrent()
             transport.session.sendText("Original instruction").assertSuccess()
             runCurrent()
-            val original = transport.commands().single { it.type == "prompt" }
-            transport.events.send(Result.Success(SessionEvent(id = original.id, type = "response", command = "prompt", success = true)))
+            val original = transport.commands().single { it.string("type") == "prompt" }
+            transport.events.send(Result.Success(transport.response(original.string("id"), "prompt", true)))
             transport.busy()
             runCurrent()
             transport.session.steerText("Recover this instruction").assertSuccess()
             runCurrent()
-            val steering = transport.commands().single { it.type == "steer" }
-            transport.events.send(Result.Success(SessionEvent(id = steering.id, type = "response", command = "steer", success = false, error = "Steering rejected")))
+            val steering = transport.commands().single { it.string("type") == "steer" }
+            transport.events.send(Result.Success(transport.response(steering.string("id"), "steer", false, "Steering rejected")))
             runCurrent()
             val rejected = transport.session.state.value.chat
-            assertEquals("Recover this instruction", rejected.rejectedPrompt?.text)
-            assertEquals("Steering rejected", rejected.error)
-            assertEquals(ChatPhase.Responding, rejected.phase)
-            assertTrue(rejected.agentBusy)
-            assertEquals(listOf("Original instruction"), rejected.messages.map { it.text })
-            transport.events.send(Result.Success(SessionEvent(type = "snapshot", data = SessionResponseData(
-                thinkingLevel = "off", activity = "idle", activityMessage = "", messages = listOf(
-                    SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"),
-                    SessionMessage("assistant", listOf(SessionContent("text", text = "Original answer")), id = "original-answer"))))))
+            assertEquals("Recover this instruction", rejectedPrompts.lastOrNull()?.text)
+            assertEquals("Steering rejected", rejected.data.error)
+            assertEquals(ChatPhase.Responding, chatPhaseOf(rejected))
+            assertTrue(rejected.data.agentBusy)
+            assertEquals(listOf("Original instruction"), rejected.data.messages.map(::chatMessageText))
+            transport.publish(transport.snapshot(messages = listOf(
+                transport.textMessage("user", "Original instruction", "original-user"),
+                transport.textMessage("assistant", "Original answer", "original-answer"),
+            )))
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            assertEquals(listOf("Original instruction", "Original answer"), transport.session.state.value.chat.messages.map { it.text })
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+            assertEquals(listOf("Original instruction", "Original answer"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
             transport.session.sendText("The next turn").assertSuccess()
-        } finally { transport.session.retire() }
+        } finally { collector.cancel(); transport.session.retire() }
     }
 
     @Test fun pendingSteeringSurvivesWriteFailureSessionFailureAndClose() = runTest {
         for (failure in listOf("write", "fatal", "close")) {
             val transport = Commands(testScheduler)
+            val rejected = mutableListOf<ChatPrompt>()
+            val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { transport.session.rejectedPrompts.collect(rejected::add) }
             try {
                 transport.session.open().assertSuccess()
                 runCurrent()
@@ -278,29 +288,31 @@ class ConversationCommandsTest {
                     "close" -> transport.session.unload().assertSuccess()
                 }
                 runCurrent()
-                assertEquals("Keep this steering draft", transport.session.state.value.chat.rejectedPrompt?.text)
+                assertEquals("Keep this steering draft", rejected.lastOrNull()?.text)
                 transport.session.steerText("After failure").assertFailure()
-                if (failure != "close") assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
-            } finally { transport.session.retire() }
+                if (failure != "close") assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
+            } finally { collector.cancel(); transport.session.retire() }
         }
     }
 
     @Test fun aFailedPromptWriteRestoresThePromptForRetry() = runTest {
         val transport = Commands(testScheduler)
+        val rejected = mutableListOf<ChatPrompt>()
+        val collector = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { transport.session.rejectedPrompts.collect(rejected::add) }
         try {
             transport.session.open().assertSuccess()
             runCurrent()
             transport.ready()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
             transport.failDelivery = true
             transport.session.sendText("Please retry me").assertSuccess()
             runCurrent()
             val failed = transport.session.state.value.chat
-            assertEquals(ChatPhase.Failed, failed.phase)
-            assertEquals("Please retry me", failed.rejectedPrompt?.text)
-            assertTrue(failed.messages.isEmpty())
-        } finally { transport.session.retire() }
+            assertEquals(ChatPhase.Failed, chatPhaseOf(failed))
+            assertEquals("Please retry me", rejected.lastOrNull()?.text)
+            assertTrue(failed.data.messages.isEmpty())
+        } finally { collector.cancel(); transport.session.retire() }
     }
 
     @Test fun aRejectedHistoryRequestKeepsTheSessionReadyForRetry() = runTest {
@@ -313,14 +325,14 @@ class ConversationCommandsTest {
             transport.rejectCommands = true
             transport.session.loadOlder().assertFailure()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            assertFalse(transport.session.state.value.chat.loadingHistory)
-            assertEquals("Pipe is closed", transport.session.state.value.chat.historyError)
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+            assertFalse(transport.session.state.value.chat.data.loadingHistory)
+            assertEquals("Pipe is closed", transport.session.state.value.chat.data.historyError)
             transport.rejectCommands = false
             transport.session.loadOlder().assertSuccess()
             runCurrent()
-            assertTrue(transport.session.state.value.chat.loadingHistory)
-            assertEquals("older-page", transport.commands().last().before)
+            assertTrue(transport.session.state.value.chat.data.loadingHistory)
+            assertEquals("older-page", transport.commands().last().string("before"))
         } finally { transport.session.retire() }
     }
 
@@ -331,8 +343,8 @@ class ConversationCommandsTest {
             runCurrent()
             advanceTimeBy(60_001)
             runCurrent()
-            assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
-            assertEquals("Could not start the session.", transport.session.state.value.chat.error)
+            assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
+            assertEquals("Could not start the session.", transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
@@ -346,8 +358,8 @@ class ConversationCommandsTest {
                 runCurrent()
                 transport.events.send(Result.Failure(message ?: "The agent session stopped."))
                 runCurrent()
-                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.error)
-                assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
+                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.data.error)
+                assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
             } finally { transport.session.retire() }
         }
     }
@@ -363,43 +375,41 @@ class ConversationCommandsTest {
             val image = ChatImage("/workspace/photo.png", "image/png")
             transport.session.sendText("", listOf(image)).assertSuccess()
             runCurrent()
-            val command = transport.commands().single { it.type == "prompt" }
-            assertEquals("", command.message)
-            assertEquals(image.path, command.images.single().path)
-            assertEquals(image.mimeType, command.images.single().mimeType)
-            assertEquals(listOf(ChatContent.Image(image)), transport.session.state.value.chat.messages.single().content)
+            val command = transport.commands().single { it.string("type") == "prompt" }
+            assertEquals("", command.string("message"))
+            assertEquals(image.path, command["images"]!!.jsonArray.single().jsonObject.string("path"))
+            assertEquals(image.mimeType, command["images"]!!.jsonArray.single().jsonObject.string("mimeType"))
+            assertEquals(listOf(ChatContent.Image(image)), transport.session.state.value.chat.data.messages.single().content)
         } finally { transport.session.retire() }
     }
 
     @Test fun historyLoadsWaitForStartupAndDoNotDuplicateAnActiveOrExhaustedPage() = runTest {
         val transport = Commands(testScheduler)
-        val history = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "",
-            messages = listOf(SessionMessage("user", listOf(SessionContent("text", text = "Saved turn")), id = "saved-user")),
-            historyCursor = "older-page", hasOlderMessages = true)
+        val savedTurn = listOf(transport.textMessage("user", "Saved turn", "saved-user"))
         try {
             transport.session.open().assertSuccess()
             runCurrent()
-            assertEquals(ChatPhase.Starting, transport.session.state.value.chat.phase)
+            assertEquals(ChatPhase.Starting, chatPhaseOf(transport.session.state.value.chat))
             val loadingWhileStarting = async(start = CoroutineStart.UNDISPATCHED) { transport.session.loadOlder() }
             runCurrent()
-            assertTrue(transport.commands().none { it.type == "load_history" })
-            transport.publish(history)
+            assertTrue(transport.commands().none { it.string("type") == "load_history" })
+            transport.publish(transport.snapshot(messages = savedTurn, historyCursor = "older-page", hasOlderMessages = true))
             loadingWhileStarting.await().assertSuccess()
             transport.session.loadOlder().assertFailure()
             runCurrent()
-            val loading = transport.commands().single { it.type == "load_history" }
-            assertEquals("older-page", loading.before)
-            assertTrue(transport.session.state.value.chat.loadingHistory)
-            transport.publish(history.copy(historyCursor = null, hasOlderMessages = false))
+            val loading = transport.commands().single { it.string("type") == "load_history" }
+            assertEquals("older-page", loading.string("before"))
+            assertTrue(transport.session.state.value.chat.data.loadingHistory)
+            transport.publish(transport.snapshot(messages = savedTurn, historyCursor = null, hasOlderMessages = false))
             runCurrent()
-            assertTrue(transport.session.state.value.chat.loadingHistory)
+            assertTrue(transport.session.state.value.chat.data.loadingHistory)
             transport.acknowledge(loading)
             runCurrent()
             transport.session.loadOlder().assertSuccess()
             runCurrent()
-            assertEquals(1, transport.commands().count { it.type == "load_history" })
-            assertFalse(transport.session.state.value.chat.loadingHistory)
-            assertFalse(transport.session.state.value.chat.hasOlderMessages)
+            assertEquals(1, transport.commands().count { it.string("type") == "load_history" })
+            assertFalse(transport.session.state.value.chat.data.loadingHistory)
+            assertFalse(transport.session.state.value.chat.data.hasOlderMessages)
         } finally { transport.session.retire() }
     }
 
@@ -409,25 +419,28 @@ class ConversationCommandsTest {
             try {
                 transport.session.open().assertSuccess()
                 runCurrent()
-                transport.events.send(Result.Success(SessionEvent(type = "fatal", error = message)))
+                transport.events.send(Result.Success(buildJsonObject {
+                    put("type", "fatal")
+                    if (message != null) put("error", message)
+                }))
                 runCurrent()
-                assertEquals(ChatPhase.Failed, transport.session.state.value.chat.phase)
-                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.error)
+                assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
+                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.data.error)
             } finally { transport.session.retire() }
         }
     }
 
     @Test fun anAlreadyActiveConversationCannotAcceptAnotherPromptDuringStartup() = runTest {
-        for (data in listOf(SessionResponseData(isStreaming = true), SessionResponseData(isBusy = true))) {
+        for ((streaming, busy) in listOf(true to false, false to true)) {
             val transport = Commands(testScheduler)
             try {
                 transport.session.open().assertSuccess()
                 runCurrent()
-                transport.publish(data.copy(thinkingLevel = "off", activity = "working", activityMessage = ""))
+                transport.publish(transport.snapshot(isStreaming = streaming, isBusy = busy, activity = "working"))
                 runCurrent()
-                assertEquals(ChatPhase.Responding, transport.session.state.value.chat.phase)
+                assertEquals(ChatPhase.Responding, chatPhaseOf(transport.session.state.value.chat))
                 transport.session.sendText("Wait for the active conversation").assertFailure()
-                assertTrue(transport.commands().none { it.type == "prompt" })
+                assertTrue(transport.commands().none { it.string("type") == "prompt" })
             } finally { transport.session.retire() }
         }
     }
@@ -437,60 +450,102 @@ class ConversationCommandsTest {
         try {
             transport.session.open().assertSuccess()
             runCurrent()
-            transport.publish(transport.idle.copy(hasOlderMessages = true))
+            transport.publish(transport.snapshot(hasOlderMessages = true))
             runCurrent()
             transport.session.loadOlder().assertSuccess()
             runCurrent()
-            assertEquals(ChatPhase.Ready, transport.session.state.value.chat.phase)
-            assertFalse(transport.session.state.value.chat.loadingHistory)
-            assertTrue(transport.commands().none { it.type == "load_history" })
+            assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
+            assertFalse(transport.session.state.value.chat.data.loadingHistory)
+            assertTrue(transport.commands().none { it.string("type") == "load_history" })
         } finally { transport.session.retire() }
     }
 
+    private fun JsonObject.string(key: String): String = getValue(key).jsonPrimitive.content
+
     private class Commands(scheduler: TestCoroutineScheduler) {
-        val events = Channel<Result<SessionEvent, String>>(Channel.UNLIMITED)
-        val idle = SessionResponseData(thinkingLevel = "off", activity = "idle", activityMessage = "")
-        private val sent = mutableListOf<SessionCommand>()
+        val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+        private val sent = mutableListOf<JsonObject>()
         var failDelivery = false
         var rejectCommands = false
         private val dispatcher = StandardTestDispatcher(scheduler)
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private var owner = ""
-        private val worker = AgentSessionId("worker")
+        private val worker = HostSessionKey(1L)
         private val host = mockk<AgentHostGateway> {
-            coEvery { open(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 Result.Success(worker)
             }
-            every { events(worker) } returns events.receiveAsFlow().encodeSessionFrames()
+            every { events(worker) } returns events.receiveAsFlow()
             every { send(worker, any()) } answers {
                 if (rejectCommands) Result.Failure("Pipe is closed")
                 else {
-                    sent.add(appJson.decodeFromJsonElement(secondArg()))
+                    sent.add(secondArg())
                     if (failDelivery) {
                         events.trySend(Result.Failure("Pipe is closed"))
                     }
                     Result.Success(Unit)
                 }
             }
-            every { close(worker) } answers { events.close(); Unit }
+            every { closeSession(worker) } answers { events.close(); Unit }
             coEvery { awaitClosed(worker) } returns Result.Success(Unit)
         }
         val session: ProjectSession = conversationSession(deviceControl = device, ioDispatcher = dispatcher, host = host)
 
         fun commands() = sent.toList()
 
-        suspend fun publish(data: SessionResponseData) = events.send(Result.Success(SessionEvent(type = "snapshot", data = data)))
-
-        suspend fun acknowledge(command: SessionCommand) =
-            events.send(Result.Success(SessionEvent(id = command.id, type = "response", command = command.type, success = true)))
-
-        suspend fun ready() = publish(idle.copy(historyCursor = "older-page", hasOlderMessages = true))
-
-        suspend fun busy() {
-            events.send(Result.Success(SessionEvent(type = "snapshot", data = SessionResponseData(
-                thinkingLevel = "off", activity = "working", activityMessage = "Working", isStreaming = true, isBusy = true,
-                messages = listOf(SessionMessage("user", listOf(SessionContent("text", text = "Original instruction")), id = "original-user"))))))
+        fun textMessage(role: String, text: String, id: String) = buildJsonObject {
+            put("role", role)
+            put("id", id)
+            putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
         }
+
+        fun snapshot(
+            messages: List<JsonObject> = emptyList(),
+            historyCursor: String? = null,
+            hasOlderMessages: Boolean = false,
+            isStreaming: Boolean = false,
+            isBusy: Boolean = false,
+            activity: String = "idle",
+            activityMessage: String = "",
+        ) = buildJsonObject {
+            put("type", "snapshot")
+            putJsonObject("data") {
+                put("messages", JsonArray(messages))
+                if (historyCursor == null) put("historyCursor", JsonNull) else put("historyCursor", historyCursor)
+                put("hasOlderMessages", hasOlderMessages)
+                put("isStreaming", isStreaming)
+                put("isBusy", isBusy)
+                put("thinkingLevel", "off")
+                put("activity", activity)
+                put("activityMessage", activityMessage)
+            }
+        }
+
+        fun response(id: String, command: String, success: Boolean, error: String? = null) = buildJsonObject {
+            put("id", id)
+            put("type", "response")
+            put("command", command)
+            put("success", success)
+            if (error != null) put("error", error)
+        }
+
+        suspend fun publish(event: JsonObject) = events.send(Result.Success(event))
+
+        suspend fun acknowledge(command: JsonObject) =
+            acknowledge(command.getValue("id").jsonPrimitive.content, command.getValue("type").jsonPrimitive.content)
+
+        suspend fun acknowledge(id: String, command: String) =
+            events.send(Result.Success(response(id, command, true)))
+
+        suspend fun ready() = publish(snapshot(historyCursor = "older-page", hasOlderMessages = true))
+
+        suspend fun busy() = publish(snapshot(
+            messages = listOf(textMessage("user", "Original instruction", "original-user")),
+            isStreaming = true,
+            isBusy = true,
+            activity = "working",
+            activityMessage = "Working",
+        ))
     }
 }

@@ -25,7 +25,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.closeSoftKeyboard
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -42,12 +41,12 @@ class MainScreenTest {
 
     @Test
     fun startsWithOpenChatAndProjectsEvenWhenAProjectIsSelected() {
-        val project = Project("First project", "first", "session-one")
-        val second = Project("Second project", "second", "session-two")
+        val project = Project("First project", "first")
+        val second = Project("Second project", "second")
         var projects by mutableStateOf(ProjectsState(listOf(project, second), project.folder))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedFolder = it)
@@ -77,7 +76,7 @@ class MainScreenTest {
     fun reopeningTheSameChatKeepsItsUnsentDraft() {
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
             )
@@ -99,11 +98,11 @@ class MainScreenTest {
 
     @Test
     fun projectOpensFromMainAndProjectsAreAbsentFromSettings() {
-        val project = Project("First project", "first", "session-one")
+        val project = Project("First project", "first")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedFolder = it)
@@ -131,7 +130,7 @@ class MainScreenTest {
     fun settingsReturnsToMainWithToolbarAndSystemBack() {
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -158,7 +157,7 @@ class MainScreenTest {
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()))),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
@@ -176,13 +175,13 @@ class MainScreenTest {
 
     @Test
     fun projectEntriesAreIndependentAndTheCurrentDraftSurvivesRestoration() {
-        val first = Project("First project", "first", "session-one")
-        val second = Project("Second project", "second", "session-two")
+        val first = Project("First project", "first")
+        val second = Project("Second project", "second")
         var projects by mutableStateOf(ProjectsState(listOf(first, second)))
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedFolder = it)
@@ -225,12 +224,12 @@ class MainScreenTest {
 
     @Test
     fun failedProjectSelectionShowsItsOwnErrorAndCanBeRetried() {
-        val project = Project("First project", "first", "session-one")
+        val project = Project("First project", "first")
         var projects by mutableStateOf(ProjectsState(listOf(project)))
         var fail = true
         compose.setContent {
             App(
-                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState(phase = ChatPhase.Ready), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
                 onSend = {},
                 onSelectProject = onSelectProject@{
                     if (fail) return@onSelectProject Result.Failure("Could not open the project.")

@@ -7,8 +7,10 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
@@ -34,8 +36,17 @@ class LinuxProcesses(
 
     suspend fun openHost(): Result<LinuxProcessId, String> = open(Program.Host)
 
-    suspend fun prepareShell(cwd: String, command: String, owner: String, displayPolicy: DisplayPolicy): Result<LinuxProcessId, String> =
-        open(Program.Shell(cwd, command, owner, displayPolicy))
+    suspend fun runShell(
+        cwd: String, command: String, owner: String, displayPolicy: DisplayPolicy, outputLimit: Int = 65_536,
+    ): Result<CommandOutput, String> {
+        val process = open(Program.Shell(cwd, command, owner, displayPolicy)).getOrElse { return Result.Failure(it) }
+        return try {
+            groups.start(process, closeInput = true).handleFailure { return Result.Failure(it) }
+            groups.collect(process, outputLimit)
+        } finally {
+            withContext(NonCancellable) { groups.release(process) }
+        }
+    }
 
     private suspend fun open(program: Program): Result<LinuxProcessId, String> {
         val invocation = withContext(ioDispatcher) {
@@ -56,10 +67,11 @@ class LinuxProcesses(
                 if (File(native, "libproot_loader32.so").isFile) environment["PROOT_LOADER_32"] = "$native/libproot_loader32.so"
                 val args = mutableListOf("$native/libproot_exec.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.absolutePath,
                     "-b", "/dev", "-b", "/proc", "-b", "/sys")
-                args += listOf("-b", "/:/$HOST_MOUNT_DIRECTORY", "-b", "${storage.workspace}:/workspace", "-b", "${storage.projects}:/projects",
-                    "-b", "${storage.home}:/root", "-b", "${storage.temporary}:/tmp", "-b", "${storage.sessions}:/sessions")
-                val bridge = storage.deviceControl
-                if (!bridge.isDirectory || !storage.deviceControlSocket.exists() || storage.deviceControlSocket.isDirectory) {
+                args += listOf("-b", "/:/$HOST_MOUNT_DIRECTORY", "-b", "${storage.workspaceDirectory()}:/workspace", "-b", "${storage.projectsDirectory()}:/projects",
+                    "-b", "${storage.homeDirectory()}:/root", "-b", "${storage.temporaryDirectory()}:/tmp", "-b", "${storage.sessionsDirectory()}:/sessions")
+                val bridge = storage.deviceControlDirectory()
+                val socketFile = storage.deviceControlSocketFile()
+                if (!bridge.isDirectory || !socketFile.exists() || socketFile.isDirectory) {
                     return@withContext Result.Failure("Device control has not started.")
                 }
                 args += listOf("-b", "${bridge.absolutePath}:/device-control")

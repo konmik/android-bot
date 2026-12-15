@@ -17,14 +17,15 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.PiSessionEvent
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
-import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.chat.ChatPrompt
-import com.zoffl.mybot.stateful.chat.ChatRole
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.conversationSubmission
 import com.zoffl.mybot.stateful.chat.ConversationSubmission
-import com.zoffl.mybot.gateway.runtime.SessionEvent
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -34,8 +35,9 @@ class ChatPromptRecoveryTest {
 
     @Test
     fun rejectedPromptReturnsToTheComposerAndCanBeSubmittedAgain() {
-        val state = mutableStateOf(ChatState(phase = ChatPhase.Ready,
-            messages = listOf(ChatMessage(ChatRole.Assistant, "Earlier answer."))))
+        val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(
+            messages = listOf(ChatMessage(ChatRole.Assistant, "Earlier answer.")))))
+        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 1)
         val sent = mutableListOf<String>()
         lateinit var turn: ConversationSubmission
         compose.setContent {
@@ -43,7 +45,7 @@ class ChatPromptRecoveryTest {
                 sent.add(prompt)
                 turn = conversationSubmission("request-${sent.size}", state.value, ChatPrompt(prompt, emptyList()))
                 state.value = turn.showIn(state.value)
-            })
+            }, rejectedPrompts = rejected)
         }
         val editor = compose.onNode(hasSetTextAction())
         editor.performTextInput("Try this question")
@@ -51,8 +53,10 @@ class ChatPromptRecoveryTest {
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("")))
         compose.onNodeWithText("Try this question").assertIsDisplayed()
         compose.runOnIdle {
-            state.value = turn.observe(state.value, SessionEvent(id = "request-1", type = "response",
-                command = "prompt", success = false, error = "The model rejected this request.")).also { turn = it.submission }.chat
+            val observed = turn.observe(state.value, PiSessionEvent.PromptReply(accepted = false, error = "The model rejected this request."))
+            turn = observed.submission
+            state.value = observed.chat
+            if (observed.rejected) rejected.tryEmit(turn.prompt)
         }
         editor.assertTextEquals("Try this question")
         editor.assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange("Try this question".length)))

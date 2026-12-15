@@ -20,7 +20,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.stateful.search.SearchEngine
+import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.search.SearchScreen
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
