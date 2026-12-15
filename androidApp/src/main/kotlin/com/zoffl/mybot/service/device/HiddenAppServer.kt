@@ -89,7 +89,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
 
     private fun run(args: Array<String>) {
         val started = try {
-            runBlocking(ioDispatcher) {
+            runBlocking {
                 if (args.getOrNull(1) == "--callback") {
                     connectCallback(args).handleFailure { exitProcess(1) }
                 }
@@ -143,7 +143,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         tasks = HiddenTasks.create(ioDispatcher).getOrElse { return Result.Failure(it) }
         installedApps = InstalledApps(context, ioDispatcher)
         val inputMethod = ComponentName(args[0], imeClassName).flattenToShortString()
-        val inputProviderUri = Uri.parse("content://${args[0]}.adbinput")
+        val inputProviderUri = Uri.parse("content://${args[0]}.adb-input")
         displays = HiddenDisplayController(context, tasks, mainHandler, inputMethod, shell, ioDispatcher)
         input = HiddenInputController(context, tasks, displays, shell, HiddenInputProviderGateway(ioDispatcher), inputMethod, inputProviderUri, ioDispatcher)
         input.recoverInput().handleFailure { return Result.Failure(it) }
