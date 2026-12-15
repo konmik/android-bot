@@ -32,8 +32,10 @@ import java.io.Closeable
 import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -41,6 +43,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -58,6 +61,20 @@ data class HiddenDisplayDescription(val geometry: HiddenDisplayGeometry, val tas
 data class HiddenCaptureResult(val geometry: HiddenDisplayGeometry, val width: Int, val height: Int, val pngBase64: String)
 data class HiddenTakeoverEvent(val owner: String, val generation: Long)
 data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val geometry: HiddenDisplayGeometry)
+
+const val VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION = 1.0 / 8.0
+val VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE: Double = sqrt(VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION)
+
+fun virtualScreenPreviewSize(width: Int, height: Int): Pair<Int, Int> {
+    val targetWidth = (width * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt().coerceAtLeast(1)
+    val targetHeight = (height * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt().coerceAtLeast(1)
+    return targetWidth to targetHeight
+}
+
+sealed interface HiddenPreviewEvent {
+    data object Inactive : HiddenPreviewEvent
+    data class Frame(val width: Int, val height: Int, val jpegBase64: String) : HiddenPreviewEvent
+}
 
 // 720 pixels on the short side is optimal for AI image and text recognition.
 private const val MAX_SCREENSHOT_SHORT_SIDE = 720
@@ -82,6 +99,12 @@ class HiddenDisplayController(
     private val poolLock = Mutex()
     private val mutableTakeovers = MutableSharedFlow<HiddenTakeoverEvent>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val takeovers: Flow<HiddenTakeoverEvent> = mutableTakeovers.asSharedFlow()
+    private val mutablePreviewEvents = MutableSharedFlow<HiddenPreviewEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val previewEvents: Flow<HiddenPreviewEvent> = mutablePreviewEvents.asSharedFlow()
+    private val previewSignals = Channel<Unit>(Channel.CONFLATED)
+    @Volatile private var previewEnabled = false
+    @Volatile private var previewTarget: Target? = null
+    private val previewEpoch = AtomicLong(0L)
 
     private var target: Target? = null
     private var owner: String? = null
@@ -89,6 +112,51 @@ class HiddenDisplayController(
     private var idleJob: Job? = null
     private var virtualDevice: Any? = null
     private val associationAddress = "02:00:00:00:4d:42"
+
+    init {
+        scope.launch {
+            var lastEpoch = -1L
+            var lastSentInactive = false
+            for (signal in previewSignals) {
+                if (!previewEnabled) {
+                    lastSentInactive = false
+                    continue
+                }
+                val epoch = previewEpoch.get()
+                if (epoch != lastEpoch) {
+                    lastEpoch = epoch
+                    lastSentInactive = false
+                }
+                val current = previewTarget
+                if (current == null) {
+                    if (!lastSentInactive) {
+                        mutablePreviewEvents.tryEmit(HiddenPreviewEvent.Inactive)
+                        lastSentInactive = true
+                    }
+                    continue
+                }
+                val frame = encodePreviewFrame(current)
+                if (frame != null) {
+                    lastSentInactive = false
+                    if (previewEnabled) {
+                        mutablePreviewEvents.tryEmit(frame)
+                        delay(100.milliseconds)
+                    }
+                } else if (!lastSentInactive) {
+                    mutablePreviewEvents.tryEmit(HiddenPreviewEvent.Inactive)
+                    lastSentInactive = true
+                }
+            }
+        }
+    }
+
+    fun setPreviewEnabled(enabled: Boolean) {
+        previewEnabled = enabled
+        if (enabled) {
+            previewEpoch.incrementAndGet()
+            previewSignals.trySend(Unit)
+        }
+    }
 
     suspend fun launchChecked(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> = withContext(ioDispatcher) {
         poolLock.withLock {
@@ -203,6 +271,9 @@ class HiddenDisplayController(
         }
 
     override fun close() {
+        previewEnabled = false
+        previewTarget = null
+        previewSignals.close()
         idleJob?.cancel()
         idleJob = null
         scope.cancel()
@@ -219,7 +290,10 @@ class HiddenDisplayController(
             ?: return Result.Failure(DeviceError("hidden_launch_failed", "No app can open the hidden intent."))
         if (owner != null && owner != requestedOwner) return Result.Failure(DeviceError("busy", "busy"))
         val continuing = owner == requestedOwner && target != null
-        val acquired = target ?: createDisplayLocked().getOrElse { return Result.Failure(it) }.also { target = it }
+        val acquired = target ?: createDisplayLocked().getOrElse { return Result.Failure(it) }.also {
+            target = it
+            previewTarget = it
+        }
         owner = requestedOwner
         generation += 1L
         idleJob?.cancel(); idleJob = null
@@ -290,14 +364,16 @@ class HiddenDisplayController(
     private fun destroyPoolLocked() {
         idleJob?.cancel(); idleJob = null
         val old = target
-        target = null; owner = null; generation += 1L
+        target = null; previewTarget = null; owner = null; generation += 1L
         old?.let { captureResult({}) { it.close() }.handleFailure { } }
+        if (previewEnabled) previewSignals.trySend(Unit)
     }
 
     private fun releaseToIdleLocked() {
         owner = null
         generation += 1L
         target?.clearFrame()
+        if (previewEnabled) previewSignals.trySend(Unit)
         val expectedGen = generation
         idleJob?.cancel()
         idleJob = scope.launch {
@@ -305,6 +381,23 @@ class HiddenDisplayController(
             poolLock.withLock {
                 if (owner == null && generation == expectedGen) destroyPoolLocked()
             }
+        }
+    }
+
+    private fun encodePreviewFrame(current: Target): HiddenPreviewEvent.Frame? {
+        val bitmap = current.copyFrame().getOrElse { return null }
+        var scaled: Bitmap? = null
+        return try {
+            val (targetWidth, targetHeight) = virtualScreenPreviewSize(bitmap.width, bitmap.height)
+            scaled = if (targetWidth == bitmap.width && targetHeight == bitmap.height) bitmap
+            else bitmap.scale(targetWidth, targetHeight)
+            val jpeg = ByteArrayOutputStream()
+            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 75, jpeg)) return null
+            val jpegBase64 = Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
+            HiddenPreviewEvent.Frame(scaled.width, scaled.height, jpegBase64)
+        } finally {
+            if (scaled != null && scaled !== bitmap) scaled.recycle()
+            bitmap.recycle()
         }
     }
 
@@ -439,7 +532,11 @@ class HiddenDisplayController(
                         }
                     }
                 }
-                created = Target(display, reader).also { it.observeFrames(handler) }
+                created = Target(display, reader).also {
+                    it.observeFrames(handler) {
+                        if (previewEnabled) previewSignals.trySend(Unit)
+                    }
+                }
                 Result.Success(created)
             } finally {
                 if (created == null) {
@@ -527,14 +624,16 @@ class HiddenDisplayController(
             }
         }
 
-        fun observeFrames(handler: Handler) {
+        fun observeFrames(handler: Handler, onFrame: () -> Unit) {
             reader.setOnImageAvailableListener({ source ->
-                synchronized(frameLock) {
+                val accepted = synchronized(frameLock) {
                     if (released) return@setOnImageAvailableListener
                     val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
                     if (image.timestamp < captureAfter) { image.close(); return@setOnImageAvailableListener }
                     replaceFrame(image); hasFrame = true; frameAt = image.timestamp
+                    true
                 }
+                if (accepted) onFrame()
             }, handler)
         }
 

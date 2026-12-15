@@ -18,6 +18,8 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
+import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -36,6 +38,7 @@ import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlin.test.assertIs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -303,5 +306,55 @@ class ChatViewModelTest {
         assertFalse(model.conversation().routeReady)
         assertFalse(model.conversation().composer.sendEnabled)
         assertEquals("/projects/first", model.conversation().history.cwd)
+    }
+
+    @Test
+    fun virtualScreenPreviewStateMirrorsComponentAndHidesOnClear() = runTest {
+        val service = TestComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/first"))))
+        val previewState = MutableStateFlow<VirtualScreenPreviewState>(VirtualScreenPreviewState.Hidden)
+        val preview = mockk<VirtualScreenPreview> {
+            every { state } returns previewState
+            every { toggle() } answers {
+                previewState.value = if (previewState.value is VirtualScreenPreviewState.Hidden) {
+                    VirtualScreenPreviewState.Inactive
+                } else {
+                    VirtualScreenPreviewState.Hidden
+                }
+            }
+            every { hide() } answers {
+                previewState.value = VirtualScreenPreviewState.Hidden
+            }
+        }
+        val model = createChatViewModel(
+            SavedStateHandle(),
+            "/projects/first",
+            service,
+            actions = mockChatActions({}, null, {}),
+            virtualScreenPreview = preview,
+        )
+        val store = ViewModelStore().apply { put("chat", model) }
+
+        assertFalse(model.conversation().topBar.previewVisible)
+        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().virtualScreenPreview)
+
+        model.toggleVirtualScreenPreview()
+        assertTrue(model.conversation().topBar.previewVisible)
+        assertEquals(VirtualScreenPreviewState.Inactive, model.conversation().virtualScreenPreview)
+
+        val frame = VirtualScreenPreviewState.Frame(254, 571, "frame-data", 1L, 3L)
+        previewState.value = frame
+        assertTrue(model.conversation().topBar.previewVisible)
+        assertEquals(frame, model.conversation().virtualScreenPreview)
+
+        model.hideVirtualScreenPreview()
+        assertFalse(model.conversation().topBar.previewVisible)
+        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().virtualScreenPreview)
+
+        model.toggleVirtualScreenPreview()
+        assertTrue(model.conversation().topBar.previewVisible)
+
+        store.clear()
+        verify(atLeast = 2) { preview.hide() }
+        assertEquals(VirtualScreenPreviewState.Hidden, previewState.value)
     }
 }

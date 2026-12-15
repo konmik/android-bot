@@ -102,3 +102,10 @@ The keyboard Send action and Enter submit a message with nonblank text or attach
 ### The interface uses one configured app name.
 
 App naming follows [Branding](branding.md). Chat components use `BuildConfig.APP_NAME` directly.
+
+### Chat offers a real-time virtual screen preview at 1/8 scale.
+
+- Provide a toggle button in the chat top bar to show or hide a floating preview of the virtual screen.
+- Size the preview panel to 1/8 of the screen area while preserving aspect ratio and fitting within the chat viewport.
+- Stream scaled virtual display frames in real time while the preview is open and stop streaming when hidden or leaving chat.
+- Show an inactive or disconnected placeholder when no virtual screen frame is active or device control is disconnected.

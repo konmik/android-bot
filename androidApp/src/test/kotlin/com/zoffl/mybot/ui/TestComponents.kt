@@ -14,6 +14,7 @@ import io.mockk.every
 import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.fixtures.mockVirtualScreenPreview
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import android.net.Uri
@@ -23,6 +24,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
@@ -109,8 +111,9 @@ fun createChatViewModel(saved: SavedStateHandle, cwd: String?, components: TestC
     }, components.permissions, AppDispatchers()),
     chat: Result<StateFlow<ProjectSessionState>, String> = Result.Success(components.chat(cwd)),
     importAttachment: suspend (Uri) -> Result<ChatImage, String> = { Result.Failure("No image import in this fixture") },
-    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers(Dispatchers.Unconfined))) =
-    fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures)
+    cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers(Dispatchers.Unconfined)),
+    virtualScreenPreview: VirtualScreenPreview = mockVirtualScreenPreview()) =
+    fixtureChat(saved, cwd, components.sessions, actions, chat, dictation, importAttachment, cameraCaptures, virtualScreenPreview = virtualScreenPreview)
 
 fun createNewProjectViewModel(components: TestComponents, projects: ProjectChats) =
     NewProjectViewModel(components.readiness, projects)

@@ -12,6 +12,8 @@ import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import com.zoffl.mybot.stateful.chat.ChatAttachmentStore
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
+import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
@@ -43,6 +45,7 @@ data class ChatTopBarState(
     val stopEnabled: Boolean = false,
     val clearEnabled: Boolean = false,
     val scheduledRuns: Int = 0,
+    val previewVisible: Boolean = false,
 )
 
 data class ChatHistoryState(
@@ -80,6 +83,7 @@ sealed interface ChatUiState {
         val topBar: ChatTopBarState,
         val history: ChatHistoryState,
         val composer: ChatComposerState,
+        val virtualScreenPreview: VirtualScreenPreviewState = VirtualScreenPreviewState.Hidden,
     ) : ChatUiState
 }
 
@@ -94,6 +98,7 @@ private fun buildChatUiState(
     phase: OpenPhase,
     projects: ProjectChatsState,
     dictation: DictationState,
+    virtualScreenPreview: VirtualScreenPreviewState,
 ): ChatUiState {
     if (phase is OpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
     val opening = phase is OpenPhase.Opening
@@ -136,6 +141,7 @@ private fun buildChatUiState(
             stopEnabled = canStop,
             clearEnabled = canClear,
             scheduledRuns = session?.scheduled ?: 0,
+            previewVisible = virtualScreenPreview !is VirtualScreenPreviewState.Hidden,
         ),
         history = ChatHistoryState(
             cwd = cwd,
@@ -162,6 +168,7 @@ private fun buildChatUiState(
             dictationEnabled = canDictate && (visibleDictation as? DictationState.Idle)?.transcript == null,
             chatError = data.error,
         ),
+        virtualScreenPreview = virtualScreenPreview,
     )
 }
 
@@ -170,20 +177,21 @@ class ChatViewModel(
     private val projectChats: ProjectChats,
     private val dictation: Dictation,
     private val attachments: ChatAttachmentStore,
+    private val virtualScreenPreview: VirtualScreenPreview,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val stateful: Stateful<ChatUiState> = stateful(
         scope = viewModelScope,
-        initial = buildChatUiState(cwd, OpenPhase.Opening, projectChats.state.value, dictation.state.value),
-        reduce = { (projects, dict) ->
+        initial = buildChatUiState(cwd, OpenPhase.Opening, projectChats.state.value, dictation.state.value, virtualScreenPreview.state.value),
+        reduce = { (projects, dict, preview) ->
             val phase = when (this) {
                 is ChatUiState.Failed -> OpenPhase.Failed(error)
                 is ChatUiState.Conversation -> if (opening) OpenPhase.Opening else OpenPhase.Ready
             }
-            buildChatUiState(cwd, phase, projects, dict)
+            buildChatUiState(cwd, phase, projects, dict, preview)
         },
-        combined = combine(projectChats.state, dictation.state, ::Pair),
+        combined = combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::Triple),
     )
     val state: StateFlow<ChatUiState> = stateful.state
 
@@ -201,7 +209,7 @@ class ChatViewModel(
                 return
             }
             currentCoroutineContext().ensureActive()
-            stateful.update { buildChatUiState(cwd, OpenPhase.Ready, projectChats.state.value, dictation.state.value) }
+            stateful.update { buildChatUiState(cwd, OpenPhase.Ready, projectChats.state.value, dictation.state.value, virtualScreenPreview.state.value) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -248,7 +256,16 @@ class ChatViewModel(
         dictation.cancel()
     }
 
+    fun toggleVirtualScreenPreview() {
+        virtualScreenPreview.toggle()
+    }
+
+    fun hideVirtualScreenPreview() {
+        virtualScreenPreview.hide()
+    }
+
     override fun onCleared() {
         dictation.cancel()
+        virtualScreenPreview.hide()
     }
 }

@@ -17,6 +17,7 @@ import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenDisplayGeometry
+import com.zoffl.mybot.gateway.device.HiddenPreviewEvent
 import com.zoffl.mybot.gateway.device.HiddenInputAction
 import com.zoffl.mybot.gateway.device.HiddenInputController
 import com.zoffl.mybot.gateway.device.HiddenInputProviderGateway
@@ -155,6 +156,20 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
             }
         }
         scope.launch {
+            displays.previewEvents.collect { event ->
+                when (event) {
+                    HiddenPreviewEvent.Inactive -> send(JSONObject().put("event", "preview-inactive"))
+                    is HiddenPreviewEvent.Frame -> send(
+                        JSONObject()
+                            .put("event", "preview-frame")
+                            .put("width", event.width)
+                            .put("height", event.height)
+                            .put("jpeg", event.jpegBase64),
+                    )
+                }
+            }
+        }
+        scope.launch {
             while (isActive) {
                 delay(200.milliseconds)
                 displays.monitor()
@@ -200,6 +215,12 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
                     val operation = request.optString("operation")
                     if (operation == "cancel") {
                         pendingCommands.remove(id)?.cancel()
+                        continue
+                    }
+                    if (operation == "preview") {
+                        val enabled = request.optJSONObject("args")?.optBoolean("enabled", false) == true
+                        displays.setPreviewEnabled(enabled)
+                        send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
                         continue
                     }
                     lateinit var job: Job

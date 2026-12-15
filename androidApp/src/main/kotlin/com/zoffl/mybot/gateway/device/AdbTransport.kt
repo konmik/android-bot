@@ -73,6 +73,17 @@ sealed interface AdbTransportEvent {
     data class TargetTakenOver(val owner: String, val connectionGeneration: Long, val targetGeneration: Long) : AdbTransportEvent
 }
 
+sealed interface AdbPreviewEvent {
+    val connectionGeneration: Long
+    data class Inactive(override val connectionGeneration: Long) : AdbPreviewEvent
+    data class Frame(
+        override val connectionGeneration: Long,
+        val width: Int,
+        val height: Int,
+        val jpegBase64: String,
+    ) : AdbPreviewEvent
+}
+
 class AdbTransport(
     private val context: Context,
     private val identityStore: AdbIdentityStore,
@@ -83,6 +94,8 @@ class AdbTransport(
     private val adbLock = Mutex()
     private val mutableEvents = MutableSharedFlow<AdbTransportEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: Flow<AdbTransportEvent> = mutableEvents.asSharedFlow()
+    private val mutablePreviewEvents = MutableSharedFlow<AdbPreviewEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val previewEvents: Flow<AdbPreviewEvent> = mutablePreviewEvents.asSharedFlow()
     @Volatile private var current: AdbTransportStatus = AdbTransportStatus.Disconnected()
     private var attempt: Attempt? = null
     private var session: Session? = null
@@ -109,6 +122,9 @@ class AdbTransport(
         rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).map {}
 
     suspend fun clearTarget(owner: String): Result<Unit, DeviceError> = rpc(owner, "clear").map {}
+
+    suspend fun setPreviewEnabled(enabled: Boolean): Result<Unit, DeviceError> =
+        rpc("", "preview", buildJsonObject { put("enabled", enabled) }).map {}
 
     suspend fun launchHidden(owner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> =
         rpc(owner, "launch", encodeIntentSpec(spec)).let { result ->
@@ -390,19 +406,31 @@ class AdbTransport(
                 val value = try { Json.parseToJsonElement(line) as? JsonObject } catch (_: SerializationException) { null } ?: continue
                 lock.withLock {
                     if (session !== active) return
-                    if ((value["event"] as? JsonPrimitive)?.contentOrNull == "takeover") {
-                        val owner = (value["owner"] as? JsonPrimitive)?.contentOrNull
-                        val generation = (value["generation"] as? JsonPrimitive)?.longOrNull
-                        if (owner != null && generation != null) mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, active.generation, generation))
-                    } else {
-                        val id = (value["id"] as? JsonPrimitive)?.contentOrNull
-                        active.pending.remove(id)?.let { pending ->
-                            val result = decodeAdbReply(value)
-                            if (result is Result.Failure && result.error.code == "user_takeover" && pending.targetGeneration != null) {
-                                mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(pending.owner, active.generation, pending.targetGeneration))
+                    when ((value["event"] as? JsonPrimitive)?.contentOrNull) {
+                        "takeover" -> {
+                            val owner = (value["owner"] as? JsonPrimitive)?.contentOrNull
+                            val generation = (value["generation"] as? JsonPrimitive)?.longOrNull
+                            if (owner != null && generation != null) mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, active.generation, generation))
+                        }
+                        "preview-inactive" -> mutablePreviewEvents.tryEmit(AdbPreviewEvent.Inactive(active.generation))
+                        "preview-frame" -> {
+                            val width = (value["width"] as? JsonPrimitive)?.intOrNull
+                            val height = (value["height"] as? JsonPrimitive)?.intOrNull
+                            val jpeg = (value["jpeg"] as? JsonPrimitive)?.contentOrNull
+                            if (width != null && height != null && width > 0 && height > 0 && !jpeg.isNullOrEmpty()) {
+                                mutablePreviewEvents.tryEmit(AdbPreviewEvent.Frame(active.generation, width, height, jpeg))
                             }
-                            pending.replies.trySend(result)
-                            pending.replies.close()
+                        }
+                        else -> {
+                            val id = (value["id"] as? JsonPrimitive)?.contentOrNull
+                            active.pending.remove(id)?.let { pending ->
+                                val result = decodeAdbReply(value)
+                                if (result is Result.Failure && result.error.code == "user_takeover" && pending.targetGeneration != null) {
+                                    mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(pending.owner, active.generation, pending.targetGeneration))
+                                }
+                                pending.replies.trySend(result)
+                                pending.replies.close()
+                            }
                         }
                     }
                 }

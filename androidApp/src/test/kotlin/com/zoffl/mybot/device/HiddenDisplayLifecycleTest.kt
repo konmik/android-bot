@@ -9,32 +9,44 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
+import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
+import android.media.Image
+import android.media.ImageReader
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Surface
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
 import com.zoffl.mybot.gateway.device.HiddenDisplayGeometry
+import com.zoffl.mybot.gateway.device.HiddenPreviewEvent
 import com.zoffl.mybot.gateway.device.HiddenShell
 import com.zoffl.mybot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
+import com.zoffl.mybot.gateway.device.virtualScreenPreviewSize
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.util.Result
+import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkClass
 import io.mockk.mockkConstructor
 import io.mockk.mockkObject
+import io.mockk.mockkStatic
 import io.mockk.unmockkConstructor
 import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
+import java.nio.ByteBuffer
 import java.time.Duration
 import java.util.concurrent.Executor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -608,6 +620,126 @@ class HiddenDisplayLifecycleTest {
                 "02:00:00:00:4d:42", "android.app.role.COMPANION_DEVICE_APP_STREAMING",
             )
         })
+    }
+
+    @Test
+    fun previewEmitsInactiveWhenNoVirtualDisplayIsActive() = withController { controller, _, _ ->
+        val previews = mutableListOf<HiddenPreviewEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.previewEvents.collect { previews += it }
+        }
+        try {
+            controller.setPreviewEnabled(true)
+            runCurrent()
+            assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive), previews)
+            controller.setPreviewEnabled(false)
+            runCurrent()
+            controller.setPreviewEnabled(true)
+            runCurrent()
+            assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive, HiddenPreviewEvent.Inactive), previews)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    @Test
+    @Config(sdk = [37])
+    fun previewStreamsScaledJpegFramesUpdatesStopsWhenDisabledAndReportsInactiveOnDestroy() = withController { controller, advanceBy, _ ->
+        shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
+            setRealWidth(160)
+            setRealHeight(320)
+            setDensityDpi(160)
+        }
+        var listener: ImageReader.OnImageAvailableListener? = null
+        var nextImage: Image? = null
+        val surfaceTexture = SurfaceTexture(0)
+        val surface = Surface(surfaceTexture)
+        val reader = mockk<ImageReader> {
+            every { this@mockk.surface } returns surface
+            every { setOnImageAvailableListener(any(), any()) } answers {
+                listener = firstArg()
+            }
+            every { acquireLatestImage() } answers { nextImage.also { nextImage = null } }
+            every { close() } just Runs
+        }
+        val previews = mutableListOf<HiddenPreviewEvent>()
+        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            controller.previewEvents.collect { previews += it }
+        }
+        mockkStatic(ImageReader::class)
+        try {
+            every { ImageReader.newInstance(any(), any(), any(), any()) } returns reader
+            val launched = controller.launchChecked("first", launchSpec()).assertSuccess()
+            val expectedSize = virtualScreenPreviewSize(launched.geometry.screenWidth, launched.geometry.screenHeight)
+            controller.setPreviewEnabled(true)
+            runCurrent()
+            assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive), previews)
+
+            nextImage = mockRgbaImage(launched.geometry.screenWidth, launched.geometry.screenHeight, 255, 0, 0)
+            listener?.onImageAvailable(reader)
+            runCurrent()
+            val firstFrame = previews.last() as HiddenPreviewEvent.Frame
+            assertEquals(expectedSize.first, firstFrame.width)
+            assertEquals(expectedSize.second, firstFrame.height)
+            val decoded = Base64.decode(firstFrame.jpegBase64, Base64.NO_WRAP)
+            val bitmap = BitmapFactory.decodeByteArray(decoded, 0, decoded.size)
+            assertNotNull(bitmap)
+            bitmap.recycle()
+
+            advanceBy(100)
+            nextImage = mockRgbaImage(launched.geometry.screenWidth, launched.geometry.screenHeight, 0, 0, 255)
+            listener?.onImageAvailable(reader)
+            runCurrent()
+            val secondFrame = previews.last() as HiddenPreviewEvent.Frame
+            assertTrue(previews.count { it is HiddenPreviewEvent.Frame } >= 2)
+            assertEquals(expectedSize.first, secondFrame.width)
+
+            val countBeforeDisable = previews.size
+            controller.setPreviewEnabled(false)
+            advanceBy(200)
+            nextImage = mockRgbaImage(launched.geometry.screenWidth, launched.geometry.screenHeight, 0, 255, 0)
+            listener?.onImageAvailable(reader)
+            runCurrent()
+            assertEquals(countBeforeDisable, previews.size)
+
+            controller.setPreviewEnabled(true)
+            runCurrent()
+            assertTrue(previews.last() is HiddenPreviewEvent.Frame)
+            advanceBy(100)
+            controller.destroyPool()
+            runCurrent()
+            assertEquals(HiddenPreviewEvent.Inactive, previews.last())
+        } finally {
+            job.cancel()
+            unmockkStatic(ImageReader::class)
+            surface.release()
+            surfaceTexture.release()
+        }
+    }
+
+    private fun mockRgbaImage(width: Int, height: Int, red: Int, green: Int, blue: Int): Image {
+        val bytes = ByteArray(width * height * 4)
+        var offset = 0
+        while (offset < bytes.size) {
+            bytes[offset] = red.toByte()
+            bytes[offset + 1] = green.toByte()
+            bytes[offset + 2] = blue.toByte()
+            bytes[offset + 3] = 255.toByte()
+            offset += 4
+        }
+        val buffer = ByteBuffer.wrap(bytes)
+        val plane = mockk<Image.Plane> {
+            every { this@mockk.buffer } returns buffer
+            every { rowStride } returns width * 4
+            every { pixelStride } returns 4
+        }
+        return mockk {
+            every { this@mockk.width } returns width
+            every { this@mockk.height } returns height
+            every { timestamp } returns System.nanoTime() + 1_000_000L
+            every { planes } returns arrayOf(plane)
+            every { close() } just Runs
+        }
     }
 
     private fun launchSpec() = IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())

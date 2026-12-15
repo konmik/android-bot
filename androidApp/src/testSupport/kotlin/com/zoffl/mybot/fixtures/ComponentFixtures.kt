@@ -31,6 +31,8 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
+import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.projects.BackupReservation
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -165,6 +167,14 @@ fun mockAdbConnection(state: StateFlow<AdbConnectionState> = MutableStateFlow(Ad
     every { this@mockk.state } returns state
 }
 
+fun mockVirtualScreenPreview(
+    state: StateFlow<VirtualScreenPreviewState> = MutableStateFlow(VirtualScreenPreviewState.Hidden),
+): VirtualScreenPreview = mockk {
+    every { this@mockk.state } returns state
+    every { toggle() } just Runs
+    every { hide() } just Runs
+}
+
 fun fixtureAdb(
     device: StateFlow<DeviceState>,
     setup: StateFlow<AdbSetupState>,
@@ -222,6 +232,7 @@ fun fixtureChat(
     importAttachment: suspend (Uri) -> Result<ChatImage, String>,
     cameraCaptures: CameraCaptures = CameraCaptures(mockk(), mockDispatchers()),
     openingProjects: ProjectChats? = null,
+    virtualScreenPreview: VirtualScreenPreview = mockVirtualScreenPreview(),
 ): ChatViewModel {
     val images = mockk<StoredChatImages> { coEvery { import(any(), any()) } coAnswers { importAttachment(secondArg()) } }
     val directory = cwd ?: "/workspace"
@@ -250,7 +261,7 @@ fun fixtureChat(
     val store = mockk<ProjectStore> { coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture") }
     val attachmentStore = ChatAttachmentStore(registry, ProjectLock(mockDispatchers()), store, images, cameraCaptures)
     saved["project-folder"] = projectFolder
-    return ChatViewModel(saved, projects, dictation, attachmentStore)
+    return ChatViewModel(saved, projects, dictation, attachmentStore, virtualScreenPreview)
 }
 
 fun mockConversation(state: StateFlow<ProjectSessionState>, actions: ProjectSession): ProjectSession {

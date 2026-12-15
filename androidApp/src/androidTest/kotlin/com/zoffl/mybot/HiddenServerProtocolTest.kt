@@ -1,22 +1,32 @@
 package com.zoffl.mybot
 
 import android.app.UiAutomation
+import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
 import android.os.Build
+import android.util.Base64
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.mybot.gateway.device.AdbPreviewEvent
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
+import com.zoffl.mybot.gateway.device.virtualScreenPreviewSize
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -192,6 +202,57 @@ class HiddenServerProtocolTest {
 
         assertEquals(before, connection.state.value)
         assertEquals(display, transport.displayGeometry(owner).assertSuccess())
+    }
+
+    @Test
+    fun previewRpcEmitsInactiveWhenNoVirtualDisplayIsActive(): Unit = runBlocking {
+        val transport = testAdbTransport()
+        val generation = testAdbConnection().state.value.generation
+        val nextEvent = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(5_000L) { transport.previewEvents.first() }
+        }
+        try {
+            transport.setPreviewEnabled(true).assertSuccess()
+            assertEquals(AdbPreviewEvent.Inactive(generation), nextEvent.await())
+        } finally {
+            nextEvent.cancel()
+            transport.setPreviewEnabled(false).assertSuccess()
+        }
+    }
+
+    @Test
+    fun previewRpcStreamsScaledJpegFrameForActiveVirtualDisplay(): Unit = runBlocking {
+        val transport = testAdbTransport()
+        val owner = bind(DisplayPolicy.VirtualOnly)
+        val launch = transport.launchHidden(
+            owner,
+            IntentLaunchSpec(component = "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"),
+        ).assertSuccess()
+        val nextFrame = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(10_000L) { transport.previewEvents.filterIsInstance<AdbPreviewEvent.Frame>().first() }
+        }
+        try {
+            transport.setPreviewEnabled(true).assertSuccess()
+            val frame = nextFrame.await()
+            val (expectedWidth, expectedHeight) = virtualScreenPreviewSize(
+                launch.geometry.screenWidth,
+                launch.geometry.screenHeight,
+            )
+            assertEquals(expectedWidth, frame.width)
+            assertEquals(expectedHeight, frame.height)
+            val bytes = Base64.decode(frame.jpegBase64, Base64.DEFAULT)
+            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            assertNotNull(decoded)
+            try {
+                assertEquals(expectedWidth, decoded.width)
+                assertEquals(expectedHeight, decoded.height)
+            } finally {
+                decoded.recycle()
+            }
+        } finally {
+            nextFrame.cancel()
+            transport.setPreviewEnabled(false).assertSuccess()
+        }
     }
 
     private suspend fun bind(policy: DisplayPolicy): String {

@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.fixtures.mockVirtualScreenPreview
 import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -64,7 +65,7 @@ class ChatOpeningTest {
         saved: SavedStateHandle = SavedStateHandle()): ChatViewModel {
         return ChatViewModel(saved.apply { set("project-folder", projectFolder) }, sessions, mockk<Dictation>(relaxed = true) {
             every { state } returns MutableStateFlow(DictationState.Idle())
-        }, mockk(relaxed = true))
+        }, mockk(relaxed = true), mockVirtualScreenPreview())
     }
 
     private fun ChatViewModel.conversation(): ChatUiState.Conversation = assertIs(state.value)

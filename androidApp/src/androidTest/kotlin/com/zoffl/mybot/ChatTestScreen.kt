@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import org.koin.compose.koinInject
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.stateful.speech.Dictation
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
@@ -63,6 +64,7 @@ fun ChatTestScreen(
     onStop: suspend () -> Boolean = { false },
     onClear: suspend () -> Boolean = { false },
     rejectedPrompts: Flow<ChatPrompt>? = null,
+    virtualScreenPreview: VirtualScreenPreview? = null,
 ) {
     val cwd = state.data.cwd ?: if (projectName == null) "/workspace" else "/projects/test"
     val projects = projectName?.let { ProjectsState(listOf(Project(it, cwd.removePrefix("/projects/")))) } ?: ProjectsState()
@@ -85,6 +87,7 @@ fun ChatTestScreen(
     val dictation = koinInject<Dictation>()
     val images = koinInject<StoredChatImages>()
     val cameraCaptures = koinInject<CameraCaptures>()
+    val preview = virtualScreenPreview ?: koinInject<VirtualScreenPreview>()
     val model = viewModel<ChatViewModel>(key = "chat-composer-$cwd") {
         val actions = mockChatActions({ currentSend(it) }, onSendImages?.let { { text, images -> currentImages?.invoke(text, images) ?: false } }, { currentOlder() }, { currentSteer(it) }, { currentStop() }, { currentClear() })
         val chatFlow = service.chat(cwd)
@@ -105,7 +108,7 @@ fun ChatTestScreen(
         }
         fixtureChat(createSavedStateHandle(), cwd, service.sessions,
             actions, Result.Success(chatFlow), dictation,
-            { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock)
+            { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock, virtualScreenPreview = preview)
     }
     val uiState by model.state.collectAsState()
     MaterialTheme(colorScheme = systemColorScheme()) {

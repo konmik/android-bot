@@ -29,6 +29,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
@@ -41,6 +43,7 @@ fun ChatTopBar(
     clearEnabled: Boolean,
     requestError: String?,
     onBack: () -> Unit,
+    onTogglePreview: () -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
 ) {
@@ -92,6 +95,13 @@ fun ChatTopBar(
                     }
                 }
             }
+            ChatTopBarButton(
+                onClick = onTogglePreview,
+                modifier = Modifier.semantics { selected = state.previewVisible },
+                containerColor = if (state.previewVisible) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = "Virtual screen preview")
+            }
             if (state.showStop) {
                 ChatTopBarButton(
                     onClick = onStop,
@@ -115,6 +125,7 @@ fun ChatTopBar(
 @Composable
 private fun ChatTopBarButton(
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable () -> Unit,
@@ -123,7 +134,7 @@ private fun ChatTopBarButton(
     CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
         OutlinedIconButton(
             onClick = onClick,
-            modifier = Modifier
+            modifier = modifier
                 .minimumInteractiveComponentSize()
                 .size(40.dp)
                 .shadow(2.dp, shape, clip = false),

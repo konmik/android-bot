@@ -29,6 +29,7 @@ import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlLeases
+import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.speech.Dictation
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
@@ -44,6 +45,7 @@ fun deviceModule() = module {
     singleOf(::AdbInputSession)
     singleOf(::AdbTransport)
     singleOf(::AdbConnection)
+    singleOf(::VirtualScreenPreview)
     singleOf(::AdbSettingsStore)
     singleOf(::AdbPairingClient)
     singleOf(::AndroidAdbSetup)
