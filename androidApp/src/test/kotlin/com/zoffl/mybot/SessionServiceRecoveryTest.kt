@@ -115,7 +115,7 @@ class SessionServiceRecoveryTest {
             assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 1))
             device.value = Readiness.Partial(DeviceControlSetupState())
             runCurrent()
-            assertEquals(service.getString(R.string.device_control_connecting, BuildConfig.APP_NAME),
+            assertEquals(service.getString(R.string.session_idle),
                 shadowOf(manager).getNotification(1).extras.getCharSequence("android.text").toString())
             manager.cancel(1)
             assertFalse(shadowOf(service).isStoppedBySelf)
@@ -344,41 +344,41 @@ class SessionServiceRecoveryTest {
         service(false, projectState = projects, providerState = providers) { controller, setup, device, _, _ ->
             val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
             fun text() = notifications.getNotification(1).extras.getCharSequence("android.text").toString()
-            assertEquals("Pi is idle. Waiting for new work.", text())
+            assertEquals("Idle", text())
             projects.value = projects.value.copy(lifecycle = ChatPhase.Starting)
             runCurrent()
-            assertEquals("Starting Pi.", text())
+            assertEquals("Working", text())
             for (phase in listOf(ChatPhase.Responding, ChatPhase.Finishing)) {
                 projects.value = projects.value.copy(lifecycle = phase)
                 runCurrent()
-                assertEquals("Pi is working. Tap to return to chat.", text())
+                assertEquals("Working", text())
             }
             projects.value = projects.value.copy(lifecycle = null)
             runCurrent()
-            assertEquals("Pi is idle. Waiting for new work.", text())
+            assertEquals("Idle", text())
             providers.value = Readiness.Loading
             runCurrent()
-            assertEquals("Loading model settings.", text())
+            assertEquals("Working", text())
             providers.value = Readiness.Partial(ProviderSetupState(working = true))
             runCurrent()
-            assertEquals("Updating model settings.", text())
+            assertEquals("Working", text())
             providers.value = Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true))
             runCurrent()
-            assertEquals("Updating model settings.", text())
+            assertEquals("Working", text())
             providers.value = Readiness.NotSetUp
             device.value = Readiness.Ready(DeviceControlState(active = true))
             runCurrent()
-            assertEquals("Controlling your device.", text())
+            assertEquals("Working", text())
             device.value = Readiness.Ready(DeviceControlState())
             setup.value = AdbSetupState(enabled = true)
             runCurrent()
-            assertEquals("Pi is idle. Device control is ready.", text())
+            assertEquals("Idle", text())
             device.value = Readiness.Partial(DeviceControlSetupState())
             runCurrent()
-            assertEquals("Pi is idle. Restoring device control.", text())
+            assertEquals("Idle", text())
             setup.value = AdbSetupState()
             runCurrent()
-            assertEquals("Pi is idle. Waiting for new work.", text())
+            assertEquals("Idle", text())
         }
     }
 

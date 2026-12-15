@@ -58,7 +58,6 @@ class SessionService(
         session,
         providerSessions,
         deviceControl,
-        adbSetup,
         visibility,
         dispatchers,
     )
@@ -71,7 +70,7 @@ class SessionService(
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
-        if (adbSetup.state.value.enabled) showForeground(R.string.device_control_connecting, false)
+        if (adbSetup.state.value.enabled) showForeground(R.string.session_idle, false)
         scope.launch(dispatchers.io) { socketServer.start().handleFailure { Log.w("SessionService", it) } }
         scope.launch(dispatchers.io) { adbSetup.start() }
         runtime = scope.launch(dispatchers.io) {

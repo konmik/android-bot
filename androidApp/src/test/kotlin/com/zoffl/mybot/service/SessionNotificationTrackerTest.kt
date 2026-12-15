@@ -7,8 +7,6 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
-import com.zoffl.mybot.stateful.device.AdbSetupState
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -42,23 +40,22 @@ class SessionNotificationTrackerTest {
         val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.Ready()))
         val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val device = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
-        val adb = MutableStateFlow(AdbSetupState(enabled = true))
         val visibility = AppVisibility(mockDispatchers())
-        val tracker = tracker(projects, providers, device, adb, visibility)
+        val tracker = tracker(projects, providers, device, visibility)
 
         backgroundScope.launch { tracker.track() }
         runCurrent()
-        assertVisible(R.string.device_control_connected, false, tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
 
         advanceTimeBy(4.minutes)
         runCurrent()
         device.value = Readiness.Partial(DeviceControlSetupState())
         runCurrent()
-        assertVisible(R.string.device_control_connecting, false, tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
 
         advanceTimeBy(59999.milliseconds)
         runCurrent()
-        assertVisible(R.string.device_control_connecting, false, tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
 
         advanceTimeBy(1.milliseconds)
         runCurrent()
@@ -70,15 +67,15 @@ class SessionNotificationTrackerTest {
 
         projects.value = projects.value.copy(lifecycle = ChatPhase.Responding)
         runCurrent()
-        assertVisible(R.string.session_running, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         advanceTimeBy(10.minutes)
         runCurrent()
-        assertVisible(R.string.session_running, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         projects.value = projects.value.copy(lifecycle = null)
         runCurrent()
-        assertVisible(R.string.device_control_connected, false, tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
 
         advanceTimeBy(5.minutes)
         runCurrent()
@@ -87,7 +84,7 @@ class SessionNotificationTrackerTest {
         visibility.setVisible(true)
         visibility.setVisible(false)
         runCurrent()
-        assertVisible(R.string.device_control_connected, false, tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
     }
 
     @Test
@@ -95,9 +92,8 @@ class SessionNotificationTrackerTest {
         val projects = MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.Ready(), lifecycle = ChatPhase.Starting))
         val providers = MutableStateFlow<ProviderState>(Readiness.Loading)
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
-        val adb = MutableStateFlow(AdbSetupState())
         val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
-        val tracker = tracker(projects, providers, device, adb, visibility)
+        val tracker = tracker(projects, providers, device, visibility)
 
         backgroundScope.launch { tracker.track() }
         runCurrent()
@@ -105,24 +101,24 @@ class SessionNotificationTrackerTest {
 
         visibility.setVisible(false)
         runCurrent()
-        assertVisible(R.string.session_starting, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         projects.value = projects.value.copy(lifecycle = ChatPhase.Finishing)
         runCurrent()
-        assertVisible(R.string.session_running, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         device.value = Readiness.Ready(DeviceControlState(active = true))
         runCurrent()
-        assertVisible(R.string.device_control_active, true, tracker.state.value)
+        assertVisible(R.string.session_working, true, tracker.state.value)
 
         device.value = Readiness.NotSetUp
         projects.value = projects.value.copy(lifecycle = null)
         runCurrent()
-        assertVisible(R.string.session_loading_providers, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         providers.value = Readiness.Partial(ProviderSetupState(working = true))
         runCurrent()
-        assertVisible(R.string.session_updating_providers, false, tracker.state.value)
+        assertVisible(R.string.session_working, false, tracker.state.value)
 
         providers.value = Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("p", "m", "M"), working = false))
         runCurrent()
@@ -140,14 +136,12 @@ class SessionNotificationTrackerTest {
         projects: MutableStateFlow<ProjectChatsState>,
         providers: MutableStateFlow<ProviderState>,
         device: MutableStateFlow<DeviceState>,
-        adb: MutableStateFlow<AdbSetupState>,
         visibility: AppVisibility,
     ) = SessionNotificationTracker(
         session = mockk<ProjectChats> { every { state } returns projects },
         providerSessions = mockk<ProviderModelsClient> { every { state } returns providers },
         deviceControl = mockk<AndroidDeviceControl> { every { state } returns device },
-        adbSetup = mockk<AndroidAdbSetup> { every { state } returns adb },
         visibility = visibility,
-    mockDispatchers(),
+        dispatchers = mockDispatchers(),
     )
 }

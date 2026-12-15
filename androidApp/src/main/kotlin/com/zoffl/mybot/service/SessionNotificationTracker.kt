@@ -4,8 +4,6 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.AppVisibilityState
 import com.zoffl.mybot.stateful.chat.ChatPhase
-import com.zoffl.mybot.stateful.device.AdbSetupState
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -56,7 +54,6 @@ class SessionNotificationTracker(
     session: ProjectChats,
     providerSessions: ProviderModelsClient,
     deviceControl: AndroidDeviceControl,
-    adbSetup: AndroidAdbSetup,
     visibility: AppVisibility,
     dispatchers: AppDispatchers,
 ) {
@@ -68,7 +65,6 @@ class SessionNotificationTracker(
                 session.state.value,
                 providerSessions.state.value,
                 deviceControl.state.value,
-                adbSetup.state.value,
                 visibility.state.value,
             ),
         ),
@@ -77,7 +73,6 @@ class SessionNotificationTracker(
             session.state,
             providerSessions.state,
             deviceControl.state,
-            adbSetup.state,
             visibility.state,
             ::sessionNotificationSnapshot,
         ),
@@ -138,7 +133,6 @@ private fun sessionNotificationSnapshot(
     projects: ProjectChatsState,
     providers: ProviderState,
     device: DeviceState,
-    adb: AdbSetupState,
     app: AppVisibilityState,
 ): SessionNotificationSnapshot {
     val deviceActive = when (device) {
@@ -155,19 +149,11 @@ private fun sessionNotificationSnapshot(
     val sessionsWorking = projects.lifecycle == ChatPhase.Starting ||
         projects.lifecycle == ChatPhase.Responding ||
         projects.lifecycle == ChatPhase.Finishing
-    val textResource = when {
-        deviceActive -> R.string.device_control_active
-        projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
-        projects.lifecycle == ChatPhase.Responding || projects.lifecycle == ChatPhase.Finishing -> R.string.session_running
-        providers is Readiness.Loading -> R.string.session_loading_providers
-        providersWorking -> R.string.session_updating_providers
-        adb.enabled && device is Readiness.Ready && device.state.connected -> R.string.device_control_connected
-        adb.enabled -> R.string.device_control_connecting
-        else -> R.string.session_idle
-    }
+    val working = deviceActive || sessionsWorking || providersWorking
+    val textResource = if (working) R.string.session_working else R.string.session_idle
     val phase = when {
         app.visible -> SessionNotificationPhase.AppVisible
-        deviceActive || sessionsWorking || providersWorking -> SessionNotificationPhase.BackgroundWorking
+        working -> SessionNotificationPhase.BackgroundWorking
         else -> SessionNotificationPhase.BackgroundIdle
     }
     return SessionNotificationSnapshot(textResource, deviceActive, phase, app.revision)
