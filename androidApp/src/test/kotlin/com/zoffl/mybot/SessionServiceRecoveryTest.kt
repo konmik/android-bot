@@ -11,8 +11,10 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.appJson
 
 import android.app.Application
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.NotificationManager
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
@@ -518,6 +520,22 @@ class SessionServiceRecoveryTest {
         }
         receiver.onReceive(app, Intent(Intent.ACTION_TIME_CHANGED))
         assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    fun bootRecoveryHandlesForegroundStartNotAllowedWithoutCrashing() = runTest {
+        val enabled = MutableStateFlow(AdbSetupState(enabled = true))
+        val setup = mockk<AndroidAdbSetup> {
+            every { state } returns enabled
+            coEvery { start() } returns true
+        }
+        val context = mockk<Context> {
+            every { packageName } returns "com.zoffl.mybot"
+            every { startForegroundService(any()) } throws ForegroundServiceStartNotAllowedException("Blocked")
+        }
+        val receiver = DeviceControlRecoveryReceiver(setup, UnconfinedTestDispatcher(testScheduler))
+        receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
+        verify(exactly = 1) { context.startForegroundService(any()) }
     }
 
     @Test

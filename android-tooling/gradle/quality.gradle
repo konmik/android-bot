@@ -3,8 +3,12 @@ import groovy.io.FileType
 import groovy.xml.XmlSlurper
 import java.io.Closeable
 import java.util.concurrent.ConcurrentHashMap
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.TaskAction
 import org.gradle.build.event.BuildEventsListenerRegistry
 import org.gradle.tooling.events.FinishEvent
 import org.gradle.tooling.events.OperationCompletionListener
@@ -64,6 +68,49 @@ abstract class RequiredCheckResults implements BuildService<RequiredCheckResults
 
 abstract class CheckEventRegistration {
     @Inject abstract BuildEventsListenerRegistry getRegistry()
+}
+
+abstract class CheckCoverageDataTask extends DefaultTask {
+    @InputFiles
+    abstract ConfigurableFileCollection getDebugAndroidTestCoverage()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getDebugUnitTestCoverage()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getSlowAndroidTestCoverage()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getSlowUnitTestCoverage()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getReleaseUnitTestCoverage()
+
+    @InputFiles
+    abstract ConfigurableFileCollection getExtraCoverage()
+
+    @Input
+    abstract Property<Boolean> getRequireExtraCoverage()
+
+    @TaskAction
+    void verify() {
+        def requiredRoots = [
+            debugAndroidTestCoverage,
+            debugUnitTestCoverage,
+            slowAndroidTestCoverage,
+            slowUnitTestCoverage,
+            releaseUnitTestCoverage,
+        ]
+        if (requireExtraCoverage.get()) requiredRoots.add(extraCoverage)
+        requiredRoots.each { root ->
+            if (!root.files.any { it.isFile() && it.length() > 0 }) {
+                throw new GradleException("Missing app module coverage data in $root. Run appCoverageReport to collect it.")
+            }
+            if (!root.files.every { data -> data.withInputStream { it.read() == 1 && it.read() == 192 && it.read() == 192 } }) {
+                throw new GradleException("Invalid Android coverage data in $root. The test process must finish before coverage can be reported.")
+            }
+        }
+    }
 }
 
 def configuration = new JsonSlurper().parse(rootProject.file('android-tooling.json'))
@@ -161,15 +208,15 @@ def checkCoverageClasses = tasks.register('checkCoverageClasses') {
     }
 }
 
-def checkAppCoverageData = tasks.register('checkAppCoverageData') {
-    def dataRoots = appCoverageDataRoots + (additionalCoverage.isEmpty() ? [] : [files(extraCoverageData)])
+def checkAppCoverageData = tasks.register('checkAppCoverageData', CheckCoverageDataTask) {
     mustRunAfter(appCoverageTests)
-    doLast {
-        dataRoots.each { root ->
-            if (!root.files.any { it.isFile() && it.length() > 0 }) throw new GradleException("Missing app module coverage data in $root. Run appCoverageReport to collect it.")
-            if (!root.files.every { data -> data.withInputStream { it.read() == 1 && it.read() == 192 && it.read() == 192 } }) throw new GradleException("Invalid Android coverage data in $root. The test process must finish before coverage can be reported.")
-        }
-    }
+    debugAndroidTestCoverage.from(appCoverageDataRoots[0])
+    debugUnitTestCoverage.from(appCoverageDataRoots[1])
+    slowAndroidTestCoverage.from(appCoverageDataRoots[2])
+    slowUnitTestCoverage.from(appCoverageDataRoots[3])
+    releaseUnitTestCoverage.from(appCoverageDataRoots[4])
+    extraCoverage.from(extraCoverageData)
+    requireExtraCoverage.set(!additionalCoverage.isEmpty())
 }
 
 def appCoverageReportFromResults = tasks.register('appCoverageReportFromResults', JacocoReport) {

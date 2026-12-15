@@ -1,6 +1,7 @@
 package com.zoffl.mybot.service
 
 import android.R as AndroidR
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,16 +19,14 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.AppVisibility
-import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -35,23 +34,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-private enum class SessionNotificationPhase { AppVisible, BackgroundWorking, BackgroundIdle }
-
-private data class SessionNotificationState(
-    val textResource: Int,
-    val deviceActive: Boolean,
-    val phase: SessionNotificationPhase,
-    val visibilityRevision: Long,
-)
 
 class SessionService(
     private val session: ProjectChats,
@@ -70,6 +57,13 @@ class SessionService(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + mainDispatcher)
+    private val notificationTracker = SessionNotificationTracker(
+        session,
+        providerSessions,
+        deviceControl,
+        adbSetup,
+        visibility,
+    )
     private val collectors = mutableListOf<Job>()
     private var foreground = false
     private var runtime: Job? = null
@@ -104,65 +98,12 @@ class SessionService(
                 startService(Intent(this@SessionService, SessionService::class.java))
             }
         }
+        collectors += scope.launch { notificationTracker.track() }
         collectors += scope.launch {
-            var previousPhase: Pair<SessionNotificationPhase, Long>? = null
-            var idleTimer: Job? = null
-            combine(session.state, providerSessions.state, deviceControl.state, adbSetup.state, visibility.state) { projects, providers, device, adb, app ->
-                val deviceActive = when (device) {
-                    is Readiness.Ready -> device.state.active
-                    is Readiness.Partial -> device.state.active
-                    Readiness.Loading, Readiness.NotSetUp -> false
-                }
-                val providersWorking = when (providers) {
-                    is Readiness.Ready -> providers.state.working
-                    is Readiness.Partial -> providers.state.working
-                    Readiness.Loading -> true
-                    Readiness.NotSetUp -> false
-                }
-                val sessionsWorking = projects.lifecycle == ChatPhase.Starting || projects.lifecycle == ChatPhase.Responding || projects.lifecycle == ChatPhase.Finishing
-                val textResource = when {
-                    deviceActive -> R.string.device_control_active
-                    projects.lifecycle == ChatPhase.Starting -> R.string.session_starting
-                    projects.lifecycle == ChatPhase.Responding || projects.lifecycle == ChatPhase.Finishing -> R.string.session_running
-                    providers is Readiness.Loading -> R.string.session_loading_providers
-                    providersWorking -> R.string.session_updating_providers
-                    adb.enabled && device is Readiness.Ready && device.state.connected -> R.string.device_control_connected
-                    adb.enabled -> R.string.device_control_connecting
-                    else -> R.string.session_idle
-                }
-                val phase = when {
-                    app.visible -> SessionNotificationPhase.AppVisible
-                    deviceActive || sessionsWorking || providersWorking -> SessionNotificationPhase.BackgroundWorking
-                    else -> SessionNotificationPhase.BackgroundIdle
-                }
-                SessionNotificationState(textResource, deviceActive, phase, app.revision)
-            }.distinctUntilChanged().collect { state ->
-                val key = state.phase to state.visibilityRevision
-                val phaseChanged = key != previousPhase
-                previousPhase = key
-                when (state.phase) {
-                    SessionNotificationPhase.AppVisible -> {
-                        idleTimer?.cancel()
-                        idleTimer = null
-                        hideForeground()
-                    }
-                    SessionNotificationPhase.BackgroundWorking -> {
-                        idleTimer?.cancel()
-                        idleTimer = null
-                        showForeground(state.textResource, state.deviceActive)
-                    }
-                    SessionNotificationPhase.BackgroundIdle -> {
-                        if (phaseChanged) {
-                            idleTimer?.cancel()
-                            showForeground(state.textResource, state.deviceActive)
-                            idleTimer = launch {
-                                delay(5.minutes)
-                                hideForeground()
-                            }
-                        } else if (foreground) {
-                            showForeground(state.textResource, state.deviceActive)
-                        }
-                    }
+            notificationTracker.state.collect { notification ->
+                when (notification) {
+                    SessionNotification.Hidden -> hideForeground()
+                    is SessionNotification.Visible -> showForeground(notification.textResource, notification.deviceActive)
                 }
             }
         }
@@ -192,16 +133,25 @@ class SessionService(
 
     private fun showForeground(textResource: Int, deviceActive: Boolean) {
         val notification = notification(getString(textResource), deviceActive)
-        if (foreground) getSystemService(NotificationManager::class.java).notify(1, notification)
-        else {
-            startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-            foreground = true
+        if (foreground) {
+            captureResult("Could not update foreground notification.") {
+                getSystemService(NotificationManager::class.java).notify(1, notification)
+            }.handleFailure { Log.w("SessionService", it) }
+        } else {
+            try {
+                startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                foreground = true
+            } catch (error: ForegroundServiceStartNotAllowedException) {
+                Log.w("SessionService", "Could not start foreground notification.", error)
+            }
         }
     }
 
     private fun hideForeground() {
         if (!foreground) return
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        captureResult("Could not stop foreground notification.") {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        }.handleFailure { Log.w("SessionService", it) }
         foreground = false
     }
 

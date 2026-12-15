@@ -1,8 +1,10 @@
 package com.zoffl.mybot.service
 
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -21,10 +23,14 @@ class DeviceControlRecoveryReceiver(
         scope.launch {
             try {
                 if (setup.start()) {
-                    context.startForegroundService(
-                        Intent().setClassName(context, "com.zoffl.mybot.service.SessionService")
-                            .setAction("com.zoffl.mybot.RECOVER_DEVICE_CONTROL")
-                    )
+                    try {
+                        context.startForegroundService(
+                            Intent().setClassName(context, "com.zoffl.mybot.service.SessionService")
+                                .setAction("com.zoffl.mybot.RECOVER_DEVICE_CONTROL")
+                        )
+                    } catch (error: ForegroundServiceStartNotAllowedException) {
+                        Log.w("DeviceControlRecovery", "Could not start session service.", error)
+                    }
                 }
             } finally {
                 pending?.finish()

@@ -8,6 +8,7 @@ import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
+import com.zoffl.mybot.di.componentModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.viewModelModule
@@ -27,7 +28,7 @@ class MyBotApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         val started = startKoin {
             androidContext(this@MyBotApplication)
-            modules(sharedModule(), deviceModule(), viewModelModule())
+            modules(sharedModule(), deviceModule(), viewModelModule(), componentModule())
         }
         chatImages = started.koin.get()
         ioDispatcher = started.koin.get()

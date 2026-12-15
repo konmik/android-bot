@@ -1,0 +1,114 @@
+package com.zoffl.mybot.ui.chat
+
+import android.app.Application
+import android.content.ComponentName
+import androidx.activity.ComponentActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.RuleChain
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
+class ChatDraftRecoveryTest {
+    private val composeRule = createComposeRule()
+
+    @get:Rule
+    val rules: RuleChain = RuleChain.outerRule(
+        object : TestWatcher() {
+            override fun starting(description: Description) {
+                val app = RuntimeEnvironment.getApplication()
+                Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(
+                    ComponentName(app, ComponentActivity::class.java),
+                )
+            }
+        },
+    ).around(composeRule)
+
+    @Test
+    fun restoresRejectedSubmittedDraftAfterStateRestoration() {
+        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 4)
+        val model = mockChatModel(rejected)
+        val restoration = StateRestorationTester(composeRule)
+
+        restoration.setContent {
+            MaterialTheme {
+                ChatContent(state = readyConversation(), chatModel = model)
+            }
+        }
+
+        composeRule.onNodeWithText("Message").performTextInput("Retry after rotate")
+        composeRule.onNodeWithContentDescription("Send").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Message").assertIsDisplayed()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        rejected.tryEmit(ChatPrompt("Retry after rotate", emptyList()))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Retry after rotate").assertIsDisplayed()
+    }
+
+    @Test
+    fun ignoresLateRejectionAfterEditAndStateRestoration() {
+        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 4)
+        val model = mockChatModel(rejected)
+        val restoration = StateRestorationTester(composeRule)
+
+        restoration.setContent {
+            MaterialTheme {
+                ChatContent(state = readyConversation(), chatModel = model)
+            }
+        }
+
+        composeRule.onNodeWithText("Message").performTextInput("Original draft")
+        composeRule.onNodeWithContentDescription("Send").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Message").performTextInput(" ")
+        composeRule.waitForIdle()
+
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.waitForIdle()
+
+        rejected.tryEmit(ChatPrompt("Original draft", emptyList()))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Original draft").assertDoesNotExist()
+    }
+
+    private fun readyConversation() = ChatUiState.Conversation(
+        opening = false,
+        routeReady = true,
+        topBar = ChatTopBarState(title = "Chat"),
+        history = ChatHistoryState(isStarting = false),
+        composer = ChatComposerState(inputEnabled = true, sendEnabled = true),
+    )
+
+    private fun mockChatModel(rejected: MutableSharedFlow<ChatPrompt>): ChatViewModel = mockk(relaxed = true) {
+        every { state } returns MutableStateFlow(readyConversation())
+        every { rejectedPrompts } returns rejected
+        coEvery { send(any()) } returns Result.Success(Unit)
+    }
+}

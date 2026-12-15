@@ -3,15 +3,13 @@ def generatedRuntime = layout.buildDirectory.dir('generated/configuration')
 def generatedEnvironment = layout.dir(providers.gradleProperty('environmentOutputDir').map { rootProject.file(it) }
     .orElse(layout.buildDirectory.dir('generated/environment').map { it.asFile }))
 def environmentManifest = rootProject.layout.buildDirectory.file('dependencies/environment.json')
-def repositoryRoot = rootProject.projectDir
-def dependencyInputs = providers.provider {
-    def manifest = environmentManifest.get().asFile
-    if (!manifest.exists()) return []
-    def environmentInputs = new groovy.json.JsonSlurper().parse(manifest)
+def repositoryRoot = rootProject.layout.projectDirectory
+def dependencyInputs = providers.fileContents(environmentManifest).asText.map { manifestText ->
+    def environmentInputs = new groovy.json.JsonSlurper().parseText(manifestText)
     def records = [environmentInputs.durableSource, environmentInputs.durableDependencies, environmentInputs.modelCatalog] + environmentInputs.licenses +
         environmentInputs.architectures.values().collectMany { it.layers + it.proot + it.guestPackages }
-    records.collect { new File(repositoryRoot, it.path) }
-}
+    records.collect { repositoryRoot.file(it.path).asFile }
+}.orElse([])
 
 def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     commandLine 'python', new File(scriptRoot, 'prepare_environment.py'), '--app-name', rootProject.name, '--output', generatedEnvironment.get().asFile.absolutePath
@@ -31,9 +29,13 @@ def prepareEnvironment = tasks.register('prepareEnvironment', Exec) {
     outputs.dir generatedEnvironment.map { it.dir('assets') }
 }
 
+def debugModelConfiguration = generatedRuntime.map { it.file('debug/assets/runtime/model.json') }
 def prepareConfiguration = tasks.register('prepareConfiguration', Exec) {
-    commandLine 'python', new File(scriptRoot, 'prepare_config.py'), 'debug'
-    outputs.upToDateWhen { false }
+    def script = new File(scriptRoot, 'prepare_config.py')
+    commandLine 'python', script, 'debug', '--output', debugModelConfiguration.get().asFile.absolutePath
+    inputs.file script
+    inputs.file(repositoryRoot.file('.env')).optional()
+    outputs.file debugModelConfiguration
 }
 
 def prepareReleaseConfiguration = tasks.register('prepareReleaseConfiguration', Exec) {

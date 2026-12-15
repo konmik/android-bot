@@ -75,4 +75,17 @@ class ProjectStorePersistenceTest {
         store.ensureFolderSessionId("/projects/notes").assertFailure()
         assertEquals("corrupt", index.readText())
     }
+
+    @Test
+    fun createCreatesFolderAtomicallyAndRejectsExistingDirectory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val context = mockk<Context> { every { filesDir } returns temporary.root }
+        val storage = AgentStorage(context, dispatcher)
+        val store = ProjectStore(context, storage, dispatcher)
+
+        val created = store.create("Alpha", "alpha", emptySet()).assertSuccess()
+        assertEquals("Alpha", created.name)
+        assertEquals("alpha", created.folder)
+        assertEquals("This folder already exists.", store.create("Alpha Copy", "alpha", emptySet()).assertFailure())
+    }
 }

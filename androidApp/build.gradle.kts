@@ -6,7 +6,6 @@ plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.composeCompiler)
-    alias(libs.plugins.koin.compiler)
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
@@ -27,11 +26,9 @@ val fixtureRuntime by configurations.creating
 
 dependencies {
     implementation(libs.koin.android)
-    implementation(libs.koin.compose)
     implementation(libs.koin.compose.viewmodel)
     fixtureRuntime(libs.kotlin.stdlib)
     androidTestImplementation(files(fixtureRuntime))
-    implementation(libs.koin.core)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.navigation3.ui)
@@ -69,6 +66,7 @@ dependencies {
     testImplementation(libs.mockk.jvm)
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
 android {

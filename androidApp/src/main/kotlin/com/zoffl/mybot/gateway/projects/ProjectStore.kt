@@ -12,6 +12,7 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.writeAtomically
 import java.io.File
 import java.io.IOException
+import java.nio.file.FileAlreadyExistsException
 import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -155,8 +156,7 @@ class ProjectStore(
                 return@withLock Result.Failure("Enter a single folder name.")
             }
             if (cleanFolder in existingFolders) return@withLock Result.Failure("This folder already belongs to a project.")
-            if (File(root, cleanFolder).exists()) return@withLock Result.Failure("This folder already exists.")
-            ensureDirectoryLocked(cleanFolder).getOrElse { return@withLock Result.Failure(it) }
+            createDirectoryLocked(cleanFolder).getOrElse { return@withLock Result.Failure(it) }
             Result.Success(StoredProject(cleanName, cleanFolder))
         }
     }
@@ -219,6 +219,19 @@ class ProjectStore(
         saveFolderSessions(next).getOrElse { return Result.Failure(it) }
         ids[cwd] = id
         return Result.Success(id)
+    }
+
+    private fun createDirectoryLocked(folder: String): Result<File, String> {
+        val directory = checkedDirectoryLocked(folder).getOrElse { return Result.Failure(it) }
+        return captureResult({ it.message ?: "Could not create the project folder." }) {
+            Files.createDirectories(root.toPath())
+            try {
+                Files.createDirectory(directory.toPath())
+            } catch (_: FileAlreadyExistsException) {
+                return Result.Failure("This folder already exists.")
+            }
+            directory
+        }
     }
 
     private fun ensureDirectoryLocked(folder: String): Result<File, String> {

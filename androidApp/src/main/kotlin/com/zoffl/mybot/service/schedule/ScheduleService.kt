@@ -1,6 +1,7 @@
 package com.zoffl.mybot.service.schedule
 
 import android.R.drawable.ic_lock_idle_alarm
+import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -53,9 +54,13 @@ class ScheduleReceiver(
 ) : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
-            context.startForegroundService(
-                Intent().setClassName(context, "com.zoffl.mybot.service.schedule.ScheduleService").putExtras(intent)
-            )
+            try {
+                context.startForegroundService(
+                    Intent().setClassName(context, "com.zoffl.mybot.service.schedule.ScheduleService").putExtras(intent)
+                )
+            } catch (error: ForegroundServiceStartNotAllowedException) {
+                Log.w("ScheduleReceiver", "Could not start schedule service.", error)
+            }
             return
         }
         val pending = goAsync()

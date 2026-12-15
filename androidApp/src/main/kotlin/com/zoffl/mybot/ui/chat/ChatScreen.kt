@@ -141,8 +141,18 @@ fun ChatContent(
     var selectionEnd by rememberSaveable(cwd) { mutableStateOf(draftText.length) }
     var composition by remember(cwd) { mutableStateOf<TextRange?>(null) }
     var draftRevision by remember(cwd) { mutableStateOf(0L) }
-    var submittedPrompt by remember(cwd) { mutableStateOf<ChatPrompt?>(null) }
-    var editedAfterSubmit by remember(cwd) { mutableStateOf(false) }
+    var submittedText by rememberSaveable(cwd) { mutableStateOf<String?>(null) }
+    var submittedAttachments by rememberSaveable(cwd) { mutableStateOf(emptyList<String>()) }
+    val submittedPrompt = remember(submittedText, submittedAttachments) {
+        submittedText?.let { text ->
+            ChatPrompt(text, submittedAttachments.chunked(2).map { ChatImage(it[0], it[1]) })
+        }
+    }
+    fun setSubmittedPrompt(prompt: ChatPrompt?) {
+        submittedText = prompt?.text
+        submittedAttachments = prompt?.images?.flatMap { listOf(it.path, it.mimeType) }.orEmpty()
+    }
+    var editedAfterSubmit by rememberSaveable(cwd) { mutableStateOf(false) }
     var sending by remember(cwd) { mutableStateOf(false) }
     var steering by remember(cwd) { mutableStateOf(false) }
     var stopping by remember(cwd) { mutableStateOf(false) }
@@ -200,7 +210,7 @@ fun ChatContent(
         val revision = draftRevision
         if (isSteer) steering = true else sending = true
         requestError = null
-        submittedPrompt = prompt
+        setSubmittedPrompt(prompt)
         editedAfterSubmit = false
         actionScope.launch {
             try {

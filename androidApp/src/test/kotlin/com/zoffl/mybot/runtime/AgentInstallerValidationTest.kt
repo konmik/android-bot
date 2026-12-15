@@ -85,6 +85,19 @@ class AgentInstallerValidationTest {
     }
 
     @Test
+    fun cachedRootReusesVerifiedInstallationWithoutReopeningManifest() = runTest {
+        publish(emptyList())
+        val root = File(app.filesDir, "linux/environments/$environmentId-$abi").apply { mkdirs() }
+        File(root, ".ready").writeText(sha256(assetsByPath.getValue("payload.zip")))
+        addTimezone(root)
+        val cachedInstaller = installer()
+
+        assertEquals(root, cachedInstaller.prepare().assertSuccess())
+        assetsByPath.remove("runtime/environment/manifest.json")
+        assertEquals(root, cachedInstaller.prepare().assertSuccess())
+    }
+
+    @Test
     fun incompleteInstallationsArePreservedInsteadOfBeingOverwritten() = runTest {
         publish(emptyList())
         val root = File(app.filesDir, "linux/environments/$environmentId-$abi").apply { mkdirs() }
