@@ -6,7 +6,7 @@
     android:viewportHeight="768">
     <group android:translateX="128" android:translateY="128">
         <clip-path android:pathData="M112,0H400A112,112 0,0 1,512 112V400A112,112 0,0 1,400 512H112A112,112 0,0 1,0 400V112A112,112 0,0 1,112 0Z" />
-        <group android:translateX="128" android:translateY="-128">
+        <group android:translateX="64">
             <path
                 android:fillColor="#3DDC84"
                 android:fillType="evenOdd"
