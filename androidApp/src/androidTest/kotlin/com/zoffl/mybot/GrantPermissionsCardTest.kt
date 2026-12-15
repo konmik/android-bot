@@ -16,8 +16,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -61,12 +59,9 @@ class GrantPermissionsCardTest {
     @Test fun notificationChatReturnsToGrantCardWithoutStartingTheBot() {
         val project = Project("Permission bot", "bot")
         val components = readyComponents().apply { update { it.copy(projects = ProjectsState(listOf(project))) } }
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigation = requests.receiveAsFlow()
-        requests.trySend(Destination.Chat(project.folder)).getOrThrow()
         var selections = 0
         compose.setContent {
-            TestApp(components = components, onSend = {}, navigationRequests = navigation,
+            TestApp(components = components, onSend = {}, initialDestination = Destination.Chat(project.folder),
                 onSelectProject = { selections++; Result.Success(Unit) })
         }
         compose.onNodeWithText("Grant Permissions").assertIsDisplayed()

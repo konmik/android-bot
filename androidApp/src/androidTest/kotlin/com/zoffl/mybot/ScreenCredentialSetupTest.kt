@@ -37,11 +37,13 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.settings.CredentialStatus
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.openChatFromNotification
+import com.zoffl.mybot.ui.rememberAppBackStack
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -209,15 +211,14 @@ class ScreenCredentialSetupTest {
     fun notificationRequiresReadySetupAndRejectedRequestsAreNotReplayed() {
         var status by mutableStateOf<CredentialStatus>(Readiness.NotSetUp)
         var connected by mutableStateOf(false)
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigationRequests = requests.receiveAsFlow()
-        requests.trySend(Destination.Chat(project.folder)).getOrThrow()
+        lateinit var backStack: NavBackStack<NavKey>
         var selections = 0
         compose.setContent {
+            backStack = rememberAppBackStack(Destination.Chat(project.folder))
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(connected), credentialStatus = status, providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)))),
                 onSend = {},
-                navigationRequests = navigationRequests,
+                backStack = backStack,
                 onSelectProject = onSelectProject@{
                     selections++
                     Result.Success(Unit)
@@ -229,7 +230,7 @@ class ScreenCredentialSetupTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(0, selections)
-            requests.trySend(Destination.Chat(project.folder)).getOrThrow()
+            backStack.openChatFromNotification(Destination.Chat(project.folder))
         }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(1, selections); status = Readiness.Partial(CredentialAttention()) }

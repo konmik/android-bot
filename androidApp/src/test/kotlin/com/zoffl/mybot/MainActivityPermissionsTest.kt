@@ -7,7 +7,14 @@ import com.zoffl.mybot.result.assertFailure
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
+import android.os.Bundle
 import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.openChatFromNotification
+import com.zoffl.mybot.ui.savedAppBackStack
 import java.io.File
 import org.koin.androidx.viewmodel.ext.android.getViewModel
 import com.zoffl.mybot.di.deviceModule
@@ -44,6 +51,7 @@ import org.koin.core.context.GlobalContext
 import org.koin.core.context.stopKoin
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -123,6 +131,45 @@ class MainActivityPermissionsTest {
             assertEquals(AdbPairingService::class.java.name, service.component?.className)
             assertNull(shadowOf(activity).lastRequestedPermission)
         }
+    }
+
+    @Test
+    fun savedAppBackStackInitializesUpdatesAndRestoresWithoutReplayingLaunchIntent() {
+        var initialCalls = 0
+        fun stack(controller: ActivityController<ComponentActivity>, initial: Destination?): NavBackStack<NavKey> {
+            val backStack by controller.get().savedAppBackStack {
+                initialCalls++
+                initial
+            }
+            return backStack
+        }
+        val first = Robolectric.buildActivity(ComponentActivity::class.java).create()
+        val firstStack = stack(first, Destination.Chat("first"))
+        assertEquals(listOf(Destination.Main(), Destination.Chat("first")), firstStack.toList())
+        assertEquals(1, initialCalls)
+
+        firstStack.openChatFromNotification(Destination.Chat("second"))
+        assertEquals(listOf(Destination.Main(), Destination.Chat("second")), firstStack.toList())
+
+        val state = Bundle()
+        first.saveInstanceState(state)
+        first.destroy()
+
+        val recreated = Robolectric.buildActivity(ComponentActivity::class.java).create(state)
+        val restoredStack = stack(recreated, Destination.Chat("first"))
+        assertEquals(listOf(Destination.Main(), Destination.Chat("second")), restoredStack.toList())
+        assertEquals(1, initialCalls)
+
+        restoredStack.removeLastOrNull()
+        val afterBack = Bundle()
+        recreated.saveInstanceState(afterBack)
+        recreated.destroy()
+
+        val third = Robolectric.buildActivity(ComponentActivity::class.java).create(afterBack)
+        val afterBackStack = stack(third, Destination.Chat("first"))
+        assertEquals(listOf(Destination.Main()), afterBackStack.toList())
+        assertEquals(1, initialCalls)
+        third.destroy()
     }
 
     @Test

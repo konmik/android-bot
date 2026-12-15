@@ -7,12 +7,14 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.openChatFromNotification
+import com.zoffl.mybot.ui.rememberAppBackStack
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,20 +49,20 @@ class ChatSetupNavigationTest {
     @Test
     fun notificationWithIncompleteSetupStaysOnHomeAndDoesNotOpenLater() {
         val service = TestComponents(readyState().copy(device = Readiness.NotSetUp))
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigation = requests.receiveAsFlow()
+        lateinit var backStack: NavBackStack<NavKey>
         val selections = mutableListOf<String?>()
         compose.setContent {
-            TestApp(components = service, onSend = {}, navigationRequests = navigation,
+            backStack = rememberAppBackStack()
+            TestApp(components = service, onSend = {}, backStack = backStack,
                 onSelectProject = { selections += it; Result.Success(Unit) })
         }
-        compose.runOnIdle { requests.trySend(Destination.Chat()).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(Destination.Chat()) }
         compose.onNodeWithText("Set up device control").assertIsDisplayed()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.runOnIdle { assertTrue(selections.isEmpty()); service.update { it.copy(device = fixtureDevice(true)) } }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { assertTrue(selections.isEmpty()) }
-        compose.runOnIdle { requests.trySend(Destination.Chat()).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(Destination.Chat()) }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf<String?>(null), selections) }
     }

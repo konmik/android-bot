@@ -47,11 +47,13 @@ import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.rememberAppBackStack
 import com.zoffl.mybot.stateful.chat.mockChatActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +162,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val chats = mockk<ProjectChats> {
         every { state } returns chatState
         every { rejectedPrompts } returns emptyFlow()
+        coEvery { initialize() } returns Result.Success(Unit)
         coEvery { create(any(), any()) } coAnswers {
             val name = firstArg<String>()
             val folder = secondArg<String>()
@@ -505,7 +508,7 @@ fun TestApp(
     onStop: suspend () -> Boolean = { false },
     onClear: suspend () -> Boolean = { false },
     initialDestination: Destination? = null,
-    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
+    backStack: NavBackStack<NavKey> = rememberAppBackStack(initialDestination),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
         loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
@@ -529,6 +532,6 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(initialDestination, navigationRequests)
+        App(initialDestination, backStack)
     }
 }

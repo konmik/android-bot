@@ -5,26 +5,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.runtime.serialization.NavBackStackSerializer
 import androidx.navigation3.scene.DialogSceneStrategy
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.ui.NavDisplay
+import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.serialization.SavedStateConfiguration
+import androidx.savedstate.serialization.saved
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.main.MainScreen
 import com.zoffl.mybot.ui.projects.NewProjectDialog
@@ -32,8 +31,8 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.SettingsScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.theme.systemColorScheme
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlin.properties.ReadWriteProperty
+import kotlinx.serialization.PolymorphicSerializer
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 import org.koin.compose.viewmodel.koinViewModel
@@ -50,38 +49,48 @@ private val navigationStateConfiguration = SavedStateConfiguration {
     }
 }
 
+fun SavedStateRegistryOwner.savedAppBackStack(
+    initialDestination: () -> Destination? = { null },
+): ReadWriteProperty<Any?, NavBackStack<NavKey>> =
+    saved(
+        serializer = NavBackStackSerializer(PolymorphicSerializer(NavKey::class)),
+        key = "app-back-stack",
+        configuration = navigationStateConfiguration,
+    ) {
+        NavBackStack(*listOfNotNull(Destination.Main(), initialDestination()).toTypedArray())
+    }
+
+@Composable
+fun rememberAppBackStack(initialDestination: Destination? = null): NavBackStack<NavKey> =
+    rememberNavBackStack(
+        navigationStateConfiguration,
+        *listOfNotNull(Destination.Main(), initialDestination).toTypedArray(),
+    )
+
+fun NavBackStack<NavKey>.openChatFromNotification(destination: Destination.Chat) {
+    clear()
+    add(Destination.Main())
+    add(destination)
+}
+
 @Composable
 fun App(
     initialDestination: Destination? = null,
-    navigationRequests: Flow<Destination.Chat> = emptyFlow(),
+    backStack: NavBackStack<NavKey> = rememberAppBackStack(initialDestination),
     model: AppViewModel = koinViewModel(),
 ) {
     val setup by model.state.collectAsState()
     val setupReady = setup is AppUiState.Ready
-    val context = LocalContext.current
-    val backStack = rememberNavBackStack(
-        navigationStateConfiguration,
-        *listOfNotNull(Destination.Main(), initialDestination).toTypedArray(),
-    )
     val chatStateHolder = rememberSaveableStateHolder()
-    val lifecycleOwner = LocalLifecycleOwner.current
+    val hasBlockedChat = !setupReady && backStack.any { it is Destination.Chat }
     SideEffect {
-        if (!setupReady && backStack.any { it is Destination.Chat }) {
+        if (hasBlockedChat) {
             backStack.clear()
             backStack.add(Destination.Main())
         }
     }
     fun openChat(destination: Destination.Chat) {
         if (setupReady && destination !in backStack) backStack.add(destination)
-    }
-    LaunchedEffect(navigationRequests, lifecycleOwner, setupReady) {
-        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            navigationRequests.collect { destination ->
-                backStack.clear()
-                backStack.add(Destination.Main())
-                openChat(destination)
-            }
-        }
     }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }

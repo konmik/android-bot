@@ -12,10 +12,9 @@ import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.openChatFromNotification
+import com.zoffl.mybot.ui.savedAppBackStack
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 
 class MainActivity(
@@ -23,23 +22,25 @@ class MainActivity(
     private val schedules: ScheduleTasks,
     private val visibility: AppVisibility,
 ) : ComponentActivity() {
-    private val pendingNavigation = Channel<Destination.Chat>(8, BufferOverflow.DROP_OLDEST)
-    private val navigationRequests = pendingNavigation.receiveAsFlow()
+
+    private val backStack by savedAppBackStack {
+        notifications.notificationProjectFolder(intent)?.let(Destination::Chat)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            notifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
-        }
-        setContent { App(navigationRequests = navigationRequests) }
+        val stack = backStack
+        setContent { App(backStack = stack) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        notifications.notificationProjectFolder(intent)?.let { pendingNavigation.trySend(Destination.Chat(it)) }
+        notifications.notificationProjectFolder(intent)?.let { folder ->
+            backStack.openChatFromNotification(Destination.Chat(folder))
+        }
     }
 
     override fun onStart() {
@@ -52,10 +53,5 @@ class MainActivity(
     override fun onStop() {
         visibility.setVisible(false)
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        pendingNavigation.close()
-        super.onDestroy()
     }
 }

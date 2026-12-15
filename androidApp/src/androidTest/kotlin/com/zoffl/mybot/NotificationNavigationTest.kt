@@ -38,15 +38,17 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
 import com.zoffl.mybot.TestApp as App
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.openChatFromNotification
+import com.zoffl.mybot.ui.rememberAppBackStack
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -136,8 +138,7 @@ class NotificationNavigationTest {
 
     @Test
     fun notificationRequestsFollowTheFolderAcrossBackAndRestoration() {
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigationRequests = requests.receiveAsFlow()
+        lateinit var backStack: NavBackStack<NavKey>
         val secondRequest = Destination.Chat(second.folder)
         val recreated = Project("Recreated bot", second.folder)
         var projects by mutableStateOf(ProjectsState(bots))
@@ -145,11 +146,12 @@ class NotificationNavigationTest {
         val selections = mutableListOf<String?>()
         val restoration = StateRestorationTester(compose)
         restoration.setContent {
+            backStack = rememberAppBackStack()
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(catalog), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
                 loadProviders = loadProviders@{ Result.Success(catalog) },
-                navigationRequests = navigationRequests,
+                backStack = backStack,
                 onSelectProject = onSelectProject@{ id ->
                     selections += id; projects = projects.copy(selectedFolder = id)
                     Result.Success(Unit)
@@ -158,11 +160,11 @@ class NotificationNavigationTest {
         }
         compose.runOnIdle { assertTrue(selections.isEmpty()); catalog = authenticatedModelCatalog() }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
-        compose.runOnIdle { requests.trySend(Destination.Chat(first.folder)).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(Destination.Chat(first.folder)) }
         compose.onNodeWithText(first.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(first.folder), selections) }
-        compose.runOnIdle { requests.trySend(secondRequest).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(secondRequest) }
         compose.onNodeWithText(second.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.runOnIdle { assertEquals(listOf(first.folder, second.folder), selections) }
@@ -170,7 +172,7 @@ class NotificationNavigationTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle {
             projects = ProjectsState(listOf(first, recreated))
-            requests.trySend(secondRequest).getOrThrow()
+            backStack.openChatFromNotification(secondRequest)
         }
         compose.onNodeWithText(recreated.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
@@ -185,24 +187,24 @@ class NotificationNavigationTest {
     fun notificationOpensProjectNamedNullFromGeneralChat() {
         val project = Project("Null project", "null")
         val request = Destination.Chat(project.folder)
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigationRequests = requests.receiveAsFlow()
+        lateinit var backStack: NavBackStack<NavKey>
         compose.setContent {
+            backStack = rememberAppBackStack()
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
                     providers = fixtureProvider(authenticatedModelCatalog()), projects = ProjectsState(listOf(project)),
                     device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
-                navigationRequests = navigationRequests,
+                backStack = backStack,
             )
         }
         compose.onNodeWithText("Open chat").performClick()
         compose.onNodeWithText("Chat").assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { requests.trySend(request).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(request) }
         compose.onNodeWithText(project.name).assertIsDisplayed()
         compose.onNodeWithText("Message").assertIsDisplayed()
-        compose.runOnIdle { requests.trySend(request).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(request) }
         compose.onNodeWithText(project.name).assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -237,12 +239,12 @@ class NotificationNavigationTest {
 
     @Test
     fun notificationLeavesSettingsWhileBackupLoadIsPendingAndBackStillWorks() {
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigationRequests = requests.receiveAsFlow()
+        lateinit var backStack: NavBackStack<NavKey>
         var projects by mutableStateOf(ProjectsState(bots))
         val backup = CompletableDeferred<BackupConnection>()
         var loading = false
         compose.setContent {
+            backStack = rememberAppBackStack()
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
@@ -250,7 +252,7 @@ class NotificationNavigationTest {
                     loading = true
                     Result.Success(backup.await())
                 },
-                navigationRequests = navigationRequests,
+                backStack = backStack,
                 onSelectProject = onSelectProject@{
                     projects = projects.copy(selectedFolder = it)
                     Result.Success(Unit)
@@ -259,7 +261,7 @@ class NotificationNavigationTest {
         }
         compose.onNodeWithContentDescription("Settings").performClick()
         compose.waitUntil(5000) { loading }
-        compose.runOnIdle { requests.trySend(Destination.Chat(first.folder)).getOrThrow() }
+        compose.runOnIdle { backStack.openChatFromNotification(Destination.Chat(first.folder)) }
         compose.onNodeWithText("Message").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Open chat").assertIsDisplayed()
@@ -267,15 +269,15 @@ class NotificationNavigationTest {
 
     @Test
     fun notificationReceivedWhileStoppedOpensAfterTheActivityStarts() {
-        val requests = Channel<Destination.Chat>(Channel.UNLIMITED)
-        val navigationRequests = requests.receiveAsFlow()
+        lateinit var backStack: NavBackStack<NavKey>
         var projects by mutableStateOf(ProjectsState(bots))
         val selections = mutableListOf<String?>()
         compose.setContent {
+            backStack = rememberAppBackStack()
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects, device = fixtureDevice(true), credentialStatus = storedScreenCredential())),
                 onSend = {},
-                navigationRequests = navigationRequests,
+                backStack = backStack,
                 onSelectProject = { id ->
                     selections += id
                     projects = projects.copy(selectedFolder = id)
@@ -286,7 +288,7 @@ class NotificationNavigationTest {
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         instrumentation.runOnMainSync {
-            requests.trySend(Destination.Chat(first.folder)).getOrThrow()
+            backStack.openChatFromNotification(Destination.Chat(first.folder))
         }
         instrumentation.waitForIdleSync()
         instrumentation.runOnMainSync { assertTrue(selections.isEmpty()) }
