@@ -19,6 +19,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.view.Display
 import android.view.Surface
 import androidx.core.graphics.scale
 import com.zoffl.mybot.util.Result
@@ -55,6 +56,14 @@ data class HiddenDisplayDescription(val geometry: HiddenDisplayGeometry, val tas
 data class HiddenCaptureResult(val geometry: HiddenDisplayGeometry, val width: Int, val height: Int, val pngBase64: String)
 data class HiddenTakeoverEvent(val owner: String, val generation: Long)
 data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val geometry: HiddenDisplayGeometry)
+
+// 720 pixels on the short side is optimal for AI image and text recognition.
+private const val MAX_SCREENSHOT_SHORT_SIDE = 720
+private const val DEFAULT_VIRTUAL_WIDTH = MAX_SCREENSHOT_SHORT_SIDE
+private const val DEFAULT_VIRTUAL_HEIGHT = 1280
+
+private fun screenshotScale(width: Int, height: Int): Double =
+    minOf(1.0, MAX_SCREENSHOT_SHORT_SIDE.toDouble() / minOf(width, height))
 
 class HiddenDisplayController(
     private val context: Context,
@@ -132,7 +141,11 @@ class HiddenDisplayController(
                 }
                 return@withLock Result.Failure(error)
             }
-            if (expectedGeometry != null && expectedGeometry != geom) {
+            if (expectedGeometry != null && (
+                expectedGeometry.rotation != geom.rotation ||
+                expectedGeometry.screenWidth != geom.screenWidth ||
+                expectedGeometry.screenHeight != geom.screenHeight
+            )) {
                 return@withLock Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
             }
             Result.Success(HiddenOwnerDisplay(displayId, active != null, geom))
@@ -159,8 +172,11 @@ class HiddenDisplayController(
                 if (bitmap.width != geom.screenWidth || bitmap.height != geom.screenHeight) {
                     return@withContext Result.Failure(DeviceError("stale_screenshot", "stale_screenshot"))
                 }
-                val scale = minOf(1.0, 720.0 / minOf(bitmap.width, bitmap.height))
-                val scaled = bitmap.scale((bitmap.width * scale).roundToInt(), (bitmap.height * scale).roundToInt())
+                val scale = screenshotScale(bitmap.width, bitmap.height)
+                val targetWidth = (bitmap.width * scale).roundToInt()
+                val targetHeight = (bitmap.height * scale).roundToInt()
+                val scaled = if (targetWidth == bitmap.width && targetHeight == bitmap.height) bitmap
+                else bitmap.scale(targetWidth, targetHeight)
                 val pngBase64: String
                 val outW: Int
                 val outH: Int
@@ -342,9 +358,16 @@ class HiddenDisplayController(
                 val params = builderClass.getMethod("build").invoke(builder)
                 virtualDevice = managerClass.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass).invoke(manager, association, params)
             }
-            val metrics = context.resources.displayMetrics
-            val width = maxOf(320, metrics.widthPixels)
-            val height = maxOf(480, metrics.heightPixels)
+            val defaultDisplay = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+                ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
+            val metrics = DisplayMetrics().also(defaultDisplay::getRealMetrics)
+            val sourceWidth = if (metrics.widthPixels > 0) metrics.widthPixels else DEFAULT_VIRTUAL_WIDTH
+            val sourceHeight = if (metrics.heightPixels > 0) metrics.heightPixels else DEFAULT_VIRTUAL_HEIGHT
+            val sourceDensity = if (metrics.densityDpi > 0) metrics.densityDpi else DisplayMetrics.DENSITY_DEFAULT
+            val scale = screenshotScale(sourceWidth, sourceHeight)
+            val width = (sourceWidth * scale).roundToInt()
+            val height = (sourceHeight * scale).roundToInt()
+            val densityDpi = (sourceDensity * scale).roundToInt().coerceAtLeast(1)
             val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
             var display: VirtualDisplay? = null
             var created: Target? = null
@@ -354,7 +377,7 @@ class HiddenDisplayController(
                 display = device.javaClass.getMethod("createVirtualDisplay",
                     Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Surface::class.java, Int::class.javaPrimitiveType,
                     Executor::class.java, VirtualDisplay.Callback::class.java).invoke(device,
-                    width, height, metrics.densityDpi, reader.surface, flags, null, null) as VirtualDisplay
+                    width, height, densityDpi, reader.surface, flags, null, null) as VirtualDisplay
                 val windowBinder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window") as IBinder?
                 val windows = Class.forName($$"android.view.IWindowManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
                 Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)

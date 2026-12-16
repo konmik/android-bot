@@ -115,7 +115,7 @@ The device lease and action lock protect the batch. Idle waits sample screenshot
 - Keep images at their original size when their shorter side is already 720 pixels or less.
 - Encode screenshots as PNG.
 
-The final encoded image dimensions determine coordinate conversion.
+The 720-pixel short-side bound is chosen because it is optimal for AI image and text recognition. The final encoded image dimensions determine coordinate conversion.
 
 ### Device control limits screenshot history sent to the model.
 

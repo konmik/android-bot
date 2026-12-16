@@ -68,3 +68,11 @@ Association lookup uses Android's structured companion-device API instead of dep
 - Clear the failed hidden target when control is released so subsequent screenshots can work.
 
 The conversation's selected target and device-control lease are cleared together on release.
+
+### Virtual display matches screenshot size
+
+- Size the virtual display to the bounded screenshot width and height so hidden screenshots require no downscaling.
+- Limit the short side to at most 720 pixels while preserving the main display aspect ratio, keeping smaller screens at their original size.
+- Scale the virtual display density proportionally to preserve app layout scale.
+
+Virtual display creation derives its width, height, and density from the default display's real metrics using the same 720-pixel short-side screenshot bound chosen as optimal for AI image and text recognition.

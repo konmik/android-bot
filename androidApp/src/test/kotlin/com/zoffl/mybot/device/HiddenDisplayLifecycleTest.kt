@@ -12,8 +12,11 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.os.Handler
 import android.os.Looper
+import android.util.DisplayMetrics
+import android.view.Display
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.HiddenDisplayController
+import com.zoffl.mybot.gateway.device.HiddenDisplayGeometry
 import com.zoffl.mybot.gateway.device.HiddenShell
 import com.zoffl.mybot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.mybot.gateway.device.HiddenTasks
@@ -405,6 +408,83 @@ class HiddenDisplayLifecycleTest {
         assertEquals("user_takeover", reply.code)
         controller.describeOwner("first", null, true).assertFailure()
         assertEquals("first", events.single().owner)
+    }
+
+    @Test
+    fun aHighResolutionMainDisplayCreatesABoundedVirtualDisplayWithScaledDensity() = withController { controller, _, _ ->
+        shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
+            setRealWidth(1080)
+            setRealHeight(2424)
+            setDensityDpi(420)
+        }
+        val defaultMetrics = DisplayMetrics().also { displayManager.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it) }
+        assertEquals(1080, defaultMetrics.widthPixels)
+        assertEquals(2424, defaultMetrics.heightPixels)
+        assertEquals(420, defaultMetrics.densityDpi)
+
+        val result = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(720, result.geometry.screenWidth)
+        assertEquals(1616, result.geometry.screenHeight)
+
+        val virtualMetrics = DisplayMetrics().also { displayManager.getDisplay(result.geometry.displayId).getRealMetrics(it) }
+        assertEquals(720, virtualMetrics.widthPixels)
+        assertEquals(1616, virtualMetrics.heightPixels)
+        assertEquals(280, virtualMetrics.densityDpi)
+    }
+
+    @Test
+    fun landscapeOddAndInvalidMainDisplayMetricsProduceExpectedVirtualDisplays() = withController { controller, _, _ ->
+        val cases = listOf(
+            Triple(2424, 1080, 420) to Triple(1616, 720, 280),
+            Triple(1081, 2401, 420) to Triple(720, 1599, 280),
+            Triple(720, 1600, 320) to Triple(720, 1600, 320),
+            Triple(0, 0, 0) to Triple(720, 1280, DisplayMetrics.DENSITY_DEFAULT),
+        )
+        for ((input, expected) in cases) {
+            shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
+                setRealWidth(input.first)
+                setRealHeight(input.second)
+                setDensityDpi(input.third)
+            }
+            val result = controller.launchChecked("first", launchSpec()).assertSuccess()
+            assertEquals(expected.first, result.geometry.screenWidth)
+            assertEquals(expected.second, result.geometry.screenHeight)
+            val virtualMetrics = DisplayMetrics().also { displayManager.getDisplay(result.geometry.displayId).getRealMetrics(it) }
+            assertEquals(expected.first, virtualMetrics.widthPixels)
+            assertEquals(expected.second, virtualMetrics.heightPixels)
+            assertEquals(expected.third, virtualMetrics.densityDpi)
+            controller.destroyPool()
+        }
+    }
+
+    @Test
+    fun aSmallMainDisplayKeepsVirtualDisplaySizeAndDensityUnchanged() = withController { controller, _, _ ->
+        val defaultMetrics = DisplayMetrics().also { displayManager.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(it) }
+        assertTrue(minOf(defaultMetrics.widthPixels, defaultMetrics.heightPixels) <= 720)
+
+        val result = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(defaultMetrics.widthPixels, result.geometry.screenWidth)
+        assertEquals(defaultMetrics.heightPixels, result.geometry.screenHeight)
+
+        val virtualMetrics = DisplayMetrics().also { displayManager.getDisplay(result.geometry.displayId).getRealMetrics(it) }
+        assertEquals(defaultMetrics.widthPixels, virtualMetrics.widthPixels)
+        assertEquals(defaultMetrics.heightPixels, virtualMetrics.heightPixels)
+        assertEquals(defaultMetrics.densityDpi, virtualMetrics.densityDpi)
+    }
+
+    @Test
+    fun virtualInputMatchesDimensionsAndRotationRegardlessOfExpectedDisplayId() = withController { controller, _, _ ->
+        val launch = controller.launchChecked("first", launchSpec()).assertSuccess()
+        val expected = HiddenDisplayGeometry(0, launch.geometry.rotation, launch.geometry.screenWidth, launch.geometry.screenHeight)
+        val resolved = controller.resolveDisplayForInput("first", launch.generation, true, expectedGeometry = expected).assertSuccess()
+        assertEquals(launch.geometry.displayId, resolved.displayId)
+        assertTrue(resolved.isVirtual)
+
+        val stale = expected.copy(screenWidth = launch.geometry.screenWidth + 1)
+        assertEquals(
+            "stale_screenshot",
+            controller.resolveDisplayForInput("first", launch.generation, true, expectedGeometry = stale).assertFailure().code,
+        )
     }
 
     private fun launchSpec() = IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())

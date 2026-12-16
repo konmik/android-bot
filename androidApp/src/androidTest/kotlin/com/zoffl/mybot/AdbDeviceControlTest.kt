@@ -31,6 +31,10 @@ import android.os.Handler
 import android.os.Looper
 import java.util.concurrent.TimeUnit
 import android.content.ComponentName
+import android.hardware.display.DisplayManager
+import android.util.DisplayMetrics
+import android.view.Display
+import kotlin.math.roundToInt
 
 @LargeTest
 class AdbDeviceControlTest {
@@ -98,11 +102,13 @@ class AdbDeviceControlTest {
             cleanupFixtures()
             shell("settings delete secure enabled_accessibility_services")
             shell("settings put secure accessibility_enabled 0")
-            testDeviceSocketServer().status().assertSuccess()
+            testDeviceSocketServer().start().assertSuccess()
             val port = InstrumentationRegistry.getArguments().getString("adbPort", "5555").toInt()
             helperCoverage.connect(port, automation).assertSuccess()
             await { testDeviceControl().state.value is Readiness.Ready }
             val previousIme = mainIme()
+            val displayManager = app.getSystemService(DisplayManager::class.java)
+            var physicalScreenshot: Pair<Int, Int>? = null
             for (hidden in listOf(false, true)) {
                 success(owner, "intent", JSONObject().put("hidden", hidden).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 val results = success(owner, "batch", JSONObject().put("actions", JSONArray()
@@ -115,6 +121,26 @@ class AdbDeviceControlTest {
                 assertEquals(hidden, frame.getInt("displayId") != 0)
                 assertTrue(frame.getInt("width") > 0)
                 val display = frame.getInt("displayId")
+                if (!hidden) {
+                    physicalScreenshot = frame.getInt("width") to frame.getInt("height")
+                } else {
+                    val (expectedWidth, expectedHeight) = physicalScreenshot!!
+                    assertEquals(expectedWidth, frame.getInt("screenWidth"))
+                    assertEquals(expectedHeight, frame.getInt("screenHeight"))
+                    assertEquals(expectedWidth, frame.getInt("width"))
+                    assertEquals(expectedHeight, frame.getInt("height"))
+                    assertEquals(1.0, frame.getDouble("scaleX"), 0.0)
+                    assertEquals(1.0, frame.getDouble("scaleY"), 0.0)
+                    val defaultDisplay = displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+                    val virtualDisplay = displayManager.getDisplay(display)
+                    assertNotNull(defaultDisplay)
+                    assertNotNull(virtualDisplay)
+                    val defaultMetrics = DisplayMetrics().also { defaultDisplay!!.getRealMetrics(it) }
+                    val virtualMetrics = DisplayMetrics().also { virtualDisplay!!.getRealMetrics(it) }
+                    val expectedScale = minOf(1.0, 720.0 / minOf(defaultMetrics.widthPixels, defaultMetrics.heightPixels))
+                    val expectedDensityDpi = (defaultMetrics.densityDpi * expectedScale).roundToInt().coerceAtLeast(1)
+                    assertEquals(expectedDensityDpi, virtualMetrics.densityDpi)
+                }
                 await { node(display) { it.contentDescription?.toString() == "ADB editor" } != null }
                 val lifecycle = node(display) { it.contentDescription?.toString() == "Activity lifecycle" }?.text?.toString()
                 assertNotNull(lifecycle)
