@@ -26,7 +26,6 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,7 +50,9 @@ import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
+import com.zoffl.mybot.ui.components.buttonFrameBorder
 
 @Composable
 fun ChatPromptComposer(
@@ -87,6 +88,7 @@ fun ChatPromptComposer(
             shape = chatShape,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            border = buttonFrameBorder(state.inputEnabled),
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
                 if (attachments.isNotEmpty() || isImporting) {
@@ -96,7 +98,7 @@ fun ChatPromptComposer(
                                 items(attachments, key = { it.path }) { image ->
                                     Column {
                                         ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                        TextButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
+                                        AppOutlinedButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
                                     }
                                 }
                             }
@@ -145,7 +147,8 @@ fun ChatPromptComposer(
                         }
                     }
                     if (state.showSteer) {
-                        TextButton(onClick = onSteer, enabled = steerEnabled) { Text("Steer") }
+                        AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text("Steer") }
+                        Spacer(Modifier.width(4.dp))
                     }
                     attachmentMenu()
                     Spacer(Modifier.width(4.dp))

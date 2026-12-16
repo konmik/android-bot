@@ -15,7 +15,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -28,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.ModelEffort
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -148,7 +148,7 @@ private fun EffortSelector(effort: ModelEffort, enabled: Boolean, onSelect: (Str
                 }
             }
         },
-        dismissButton = { TextButton(onClick = { showDialog = false }) { Text("Cancel") } },
+        dismissButton = { AppOutlinedButton(onClick = { showDialog = false }) { Text("Cancel") } },
         confirmButton = {},
     )
 }

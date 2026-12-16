@@ -12,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,6 +25,7 @@ import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
@@ -153,7 +153,7 @@ fun ProviderDialogs(
                 LoadingLayer(state is ProviderDialogUiState.Loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(onClick = { dispatcher.onBackPressed() }) { Text(state.closeLabel) }
+                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }) { Text(state.closeLabel) }
             }
         }
     }

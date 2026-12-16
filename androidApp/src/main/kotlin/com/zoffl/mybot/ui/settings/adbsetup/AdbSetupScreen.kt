@@ -4,6 +4,8 @@ import android.content.Intent
 import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import com.zoffl.mybot.ui.components.AppIconButton
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 
 import org.koin.compose.viewmodel.koinViewModel
@@ -30,12 +32,10 @@ import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -93,7 +93,7 @@ fun AdbSetupScreen(
             TopAppBar(
                 title = { Text("Android debugging", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(onClick = onDone) {
+                    AppIconButton(onClick = onDone) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -127,7 +127,7 @@ fun AdbSetupScreen(
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
                         }
                         if (activeBlocker == AdbPairingPermission.Notifications) {
-                            TextButton(onClick = {
+                            AppOutlinedButton(onClick = {
                                 settings.launch(Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
                                     .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName))
                             }) { Text("Open notification settings") }

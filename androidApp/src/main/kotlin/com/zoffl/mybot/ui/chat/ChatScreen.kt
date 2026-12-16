@@ -33,7 +33,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +80,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 
@@ -112,7 +112,7 @@ fun ChatScreen(
     val state by model.state.collectAsState()
     Box(Modifier.fillMaxSize()) {
         when (val current = state) {
-            is ChatUiState.Failed -> Column { Text(current.error); TextButton(onClick = onBack) { Text("Back") } }
+            is ChatUiState.Failed -> Column { Text(current.error); AppOutlinedButton(onClick = onBack) { Text("Back") } }
             is ChatUiState.Conversation -> {
                 ChatContent(state = current, onBack = onBack, chatModel = model)
                 LoadingLayer(current.opening, Modifier.fillMaxWidth().align(Alignment.TopCenter))

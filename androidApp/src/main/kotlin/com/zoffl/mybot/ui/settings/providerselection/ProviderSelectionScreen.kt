@@ -14,7 +14,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -35,6 +34,7 @@ import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
@@ -74,7 +74,7 @@ fun ProviderSelectionScreen(
             TopAppBar(
                 title = { Text("Add provider", fontSize = 22.sp) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    AppIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },

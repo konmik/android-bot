@@ -10,7 +10,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -28,6 +27,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -127,7 +127,7 @@ fun BackupConnectionScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
+            AppOutlinedButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
             Button(
                 onClick = {
                     if (!enabled) return@Button
@@ -170,7 +170,7 @@ fun BackupConnectionScreen(
                     LaunchedEffect(edit.field) { focusRequester.requestFocus() }
                 },
                 confirmButton = {
-                    TextButton(
+                    AppOutlinedButton(
                         onClick = {
                             draft = updateBackupField(edit.field, currentDraft, edit.value)
                             editing = null
@@ -179,7 +179,7 @@ fun BackupConnectionScreen(
                         enabled = enabled,
                     ) { Text("OK") }
                 },
-                dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancel") } },
+                dismissButton = { AppOutlinedButton(onClick = { editing = null }) { Text("Cancel") } },
             )
         }
     }

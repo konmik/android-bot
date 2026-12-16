@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.components
 
+import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -73,7 +73,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val navigationIcon: @Composable () -> Unit = {
-                IconButton(onClick = back, enabled = backEnabled) {
+                AppIconButton(onClick = back, enabled = backEnabled) {
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                 }
             }

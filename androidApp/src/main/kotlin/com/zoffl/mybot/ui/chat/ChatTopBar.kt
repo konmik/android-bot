@@ -15,10 +15,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedIconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -32,6 +32,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.buttonFrameBorder
 
 @Composable
 fun ChatTopBar(
@@ -120,7 +121,7 @@ private fun ChatTopBarButton(
 ) {
     val shape = RoundedCornerShape(8.dp)
     CompositionLocalProvider(LocalContentColor provides contentColorFor(containerColor)) {
-        IconButton(
+        OutlinedIconButton(
             onClick = onClick,
             modifier = Modifier
                 .minimumInteractiveComponentSize()
@@ -128,10 +129,11 @@ private fun ChatTopBarButton(
                 .shadow(2.dp, shape, clip = false),
             enabled = enabled,
             shape = shape,
-            colors = IconButtonDefaults.iconButtonColors(
+            colors = IconButtonDefaults.outlinedIconButtonColors(
                 containerColor = containerColor,
                 disabledContainerColor = containerColor,
             ),
+            border = buttonFrameBorder(enabled),
             content = content,
         )
     }

@@ -16,7 +16,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.modelRefOf
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -90,12 +90,12 @@ fun DefaultModelScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (catalog.hasScopes) Row {
-                TextButton(onClick = { scope = "all"; saveError = null }, enabled = enabled) {
+            if (catalog.hasScopes) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppOutlinedButton(onClick = { scope = "all"; saveError = null }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "all", onClick = null)
                     Text("All models")
                 }
-                TextButton(onClick = { scope = "scoped"; saveError = null }, enabled = enabled) {
+                AppOutlinedButton(onClick = { scope = "scoped"; saveError = null }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "scoped", onClick = null)
                     Text("Scoped models")
                 }

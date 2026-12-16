@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -114,7 +114,7 @@ fun MainScreen(
                 ),
                 title = { Text(BuildConfig.APP_NAME) },
                 navigationIcon = {
-                    IconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+                    AppIconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
                 },
             )
         },

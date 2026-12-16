@@ -25,15 +25,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -55,6 +52,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.AppIconButton
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -134,7 +133,7 @@ fun SearchEngineScreen(
                 ),
                 title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
                 navigationIcon = {
-                    IconButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) {
+                    AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
                 },
@@ -147,7 +146,7 @@ fun SearchEngineScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (!state.adding && engine != null) {
-                    OutlinedButton(
+                    AppOutlinedButton(
                         onClick = {
                             if (!busy) {
                                 actionError = null
@@ -161,7 +160,7 @@ fun SearchEngineScreen(
                     ) { Text("Delete engine") }
                 }
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(
+                AppOutlinedButton(
                     onClick = { dispatcher.onBackPressed() },
                     enabled = !saving,
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -212,7 +211,7 @@ fun SearchEngineScreen(
                         visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
                         trailingIcon = {
-                            IconButton(onClick = { if (!saving) keyVisible = !keyVisible }, enabled = !busy) {
+                            AppIconButton(onClick = { if (!saving) keyVisible = !keyVisible }, enabled = !busy) {
                                 Icon(
                                     painterResource(R.drawable.ic_search_key_visibility),
                                     if (keyVisible) "Hide API key" else "Show API key",
@@ -279,9 +278,9 @@ fun SearchEngineScreen(
             onDismissRequest = { if (!saving) dialog = SearchEngineDialog.None },
             title = { Text("Discard changes?") },
             text = { Text("Your changes have not been saved.") },
-            dismissButton = { TextButton(onClick = { dialog = SearchEngineDialog.None }) { Text("Keep editing") } },
+            dismissButton = { AppOutlinedButton(onClick = { dialog = SearchEngineDialog.None }) { Text("Keep editing") } },
             confirmButton = {
-                TextButton(
+                AppOutlinedButton(
                     onClick = {
                         apiKey = ""
                         keyVisible = false
@@ -304,12 +303,12 @@ fun SearchEngineScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { dialog = SearchEngineDialog.None }, enabled = !busy) { Text("Cancel") }
+                AppOutlinedButton(onClick = { dialog = SearchEngineDialog.None }, enabled = !busy) { Text("Cancel") }
             },
             confirmButton = {
-                TextButton(
+                AppOutlinedButton(
                     onClick = {
-                        if (busy || state.adding) return@TextButton
+                        if (busy || state.adding) return@AppOutlinedButton
                         saving = true
                         actionError = null
                         scope.launch {

@@ -26,15 +26,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -51,6 +48,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
+import com.zoffl.mybot.ui.components.AppIconButton
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
@@ -180,7 +179,7 @@ fun ProviderEditorScreen(
             TopAppBar(
                 title = { Text("Add provider", fontSize = 22.sp) },
                 navigationIcon = {
-                    IconButton(onClick = ::requestBack, enabled = !leaving) {
+                    AppIconButton(onClick = ::requestBack, enabled = !leaving) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
                 },
@@ -197,7 +196,7 @@ fun ProviderEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Spacer(Modifier.weight(1f))
-                OutlinedButton(
+                AppOutlinedButton(
                     onClick = ::requestBack,
                     enabled = !leaving,
                     modifier = Modifier.heightIn(min = 48.dp),
@@ -290,7 +289,7 @@ fun ProviderEditorScreen(
                             }
                             ContentReloadProgress(visiblePrompt == ProviderKeyPrompt.Waiting)
                             if (activeOrPreparedPrompt?.type != "select") {
-                                OutlinedButton(
+                                AppOutlinedButton(
                                     onClick = {
                                         if (currentMethod.id == "api_key") submitKey()
                                         else {
@@ -353,7 +352,7 @@ fun ProviderEditorScreen(
         onDismissRequest = { showDiscardDialog = false },
         title = { Text("Discard changes?") },
         text = { Text("Your changes have not been saved.") },
-        dismissButton = { TextButton(onClick = { showDiscardDialog = false }) { Text("Keep editing") } },
-        confirmButton = { TextButton(onClick = ::performDiscard) { Text("Discard") } },
+        dismissButton = { AppOutlinedButton(onClick = { showDiscardDialog = false }) { Text("Keep editing") } },
+        confirmButton = { AppOutlinedButton(onClick = ::performDiscard) { Text("Discard") } },
     )
 }

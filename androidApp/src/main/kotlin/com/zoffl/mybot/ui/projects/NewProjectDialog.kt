@@ -12,7 +12,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -27,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.Job
@@ -84,11 +84,11 @@ fun NewProjectDialog(
                     )
                     projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
-                    TextButton(
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
+                    AppOutlinedButton(
                         onClick = {
-                            if (saving || setupRequired || !canCreateProject) return@TextButton
+                            if (saving || setupRequired || !canCreateProject) return@AppOutlinedButton
                             saving = true
                             projectError = null
                             createJob = scope.launch {

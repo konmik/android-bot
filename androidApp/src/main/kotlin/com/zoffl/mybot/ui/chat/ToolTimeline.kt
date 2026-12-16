@@ -17,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 
 @Composable
 fun ToolTimeline(timeline: ToolTimelineState) {
@@ -102,7 +102,7 @@ fun ToolTimeline(timeline: ToolTimelineState) {
         Dialog(onDismissRequest = { selectedImage = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(20.dp)) {
                 Column(Modifier.padding(12.dp)) {
-                    TextButton(onClick = { selectedImage = null }) { Text("Close preview") }
+                    AppOutlinedButton(onClick = { selectedImage = null }) { Text("Close preview") }
                     ToolScreenshot(selection.image, selection.normalizedClickPosition, Modifier.fillMaxWidth().heightIn(max = 600.dp))
                 }
             }
@@ -193,7 +193,7 @@ private fun ToolStepRow(
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 step.preview?.let { preview ->
-                    TextButton(onClick = { onSelectImage(preview) }) {
+                    AppOutlinedButton(onClick = { onSelectImage(preview) }) {
                         Text(if (step.header.kind == ToolStepKind.Click) "View click" else "Open screenshot")
                     }
                 }

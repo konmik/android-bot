@@ -18,11 +18,9 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -38,6 +36,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.ui.components.AppIconButton
+import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
@@ -108,7 +108,7 @@ fun ProviderAuthScreen(
             TopAppBar(
                 title = { Text("Login to ${state.providerName}", fontSize = 22.sp) },
                 navigationIcon = {
-                    IconButton(onClick = cancel, enabled = !cancelling) {
+                    AppIconButton(onClick = cancel, enabled = !cancelling) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -121,9 +121,9 @@ fun ProviderAuthScreen(
         bottomBar = {
             Row(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                TextButton(onClick = cancel, enabled = !cancelling) { Text("Cancel") }
+                AppOutlinedButton(onClick = cancel, enabled = !cancelling) { Text("Cancel") }
                 Button(
                     onClick = { model.respond(response) },
                     enabled = !cancelling && active?.prompt != null && active.prompt.type != "select",
@@ -149,14 +149,14 @@ fun ProviderAuthScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
+                            AppOutlinedButton(onClick = {
                                 active.userCode?.let { copyValue(it, "Code copied to clipboard") }
                                 scope.launch {
                                     val result = model.openBrowser(url)
                                     if (result is Result.Failure) linkError = result.error
                                 }
                             }) { Text("Open browser") }
-                            TextButton(onClick = { copyValue(url, "URL copied to clipboard") }) { Text("Copy URL") }
+                            AppOutlinedButton(onClick = { copyValue(url, "URL copied to clipboard") }) { Text("Copy URL") }
                         }
                     }
                     copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }

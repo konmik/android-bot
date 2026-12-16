@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.chat
 
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,6 +15,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.speech.DictationState
+import com.zoffl.mybot.ui.components.AppIconButton
 
 @Composable
 fun DictationButton(
@@ -35,7 +35,7 @@ fun DictationButton(
             onCancel()
         }
     }
-    IconButton(
+    AppIconButton(
         onClick = onToggle,
         enabled = enabled && state !is DictationState.Finishing,
         modifier = Modifier.size(36.dp).semantics {
