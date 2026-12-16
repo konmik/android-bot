@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
 import android.companion.CompanionDeviceManager
+import android.companion.virtual.VirtualDeviceManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -9,6 +10,7 @@ import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.media.Image
 import android.media.ImageReader
 import android.net.MacAddress
@@ -20,7 +22,6 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
-import android.view.Surface
 import androidx.core.graphics.scale
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -28,6 +29,7 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
+import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
@@ -61,6 +63,9 @@ data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val ge
 private const val MAX_SCREENSHOT_SHORT_SIDE = 720
 private const val DEFAULT_VIRTUAL_WIDTH = MAX_SCREENSHOT_SHORT_SIDE
 private const val DEFAULT_VIRTUAL_HEIGHT = 1280
+private const val VIRTUAL_DISPLAY_FLAG_TRUSTED = 1 shl 10
+private const val ASSOCIATION_PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+private const val VIRTUAL_DISPLAY_NAME = "MyBotHiddenDisplay"
 
 private fun screenshotScale(width: Int, height: Int): Double =
     minOf(1.0, MAX_SCREENSHOT_SHORT_SIDE.toDouble() / minOf(width, height))
@@ -205,10 +210,7 @@ class HiddenDisplayController(
         target = null
         owner = null
         old?.let { captureResult({}) { it.close() }.handleFailure { } }
-        virtualDevice?.let { device ->
-            captureResult({}) { device.javaClass.getMethod("close").invoke(device) }.handleFailure { }
-            virtualDevice = null
-        }
+        closeVirtualDeviceLocked()
     }
 
     private suspend fun launchLocked(requestedOwner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> {
@@ -339,27 +341,72 @@ class HiddenDisplayController(
         return active.copyFrame()
     }
 
+    private suspend fun createVirtualDeviceLocked(): Result<Any, DeviceError> {
+        return try {
+            val association = associationLocked().getOrElse { return Result.Failure(it) }
+            val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
+            val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "virtualdevice") as IBinder?
+                ?: return Result.Failure(DeviceError("hidden_launch_failed", "Hidden apps require Android virtual device support."))
+            val service = Class.forName($$"android.companion.virtual.IVirtualDeviceManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
+            val manager = VirtualDeviceManager::class.java.getConstructor(serviceClass, Context::class.java).newInstance(service, context)
+            val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
+            val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
+            val builder = builderClass.getConstructor().newInstance()
+            builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, 1)
+            if (Build.VERSION.SDK_INT >= 35) {
+                builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
+                    .invoke(builder, ComponentName.unflattenFromString(inputMethod))
+            }
+            val params = builderClass.getMethod("build").invoke(builder)
+            val created = VirtualDeviceManager::class.java.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass)
+                .invoke(manager, association, params)
+                ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not create the hidden virtual device."))
+            Result.Success(created)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: InvocationTargetException) {
+            val cause = error.targetException ?: error
+            Result.Failure(DeviceError("hidden_launch_failed", cause.message ?: "Hidden display creation failed."))
+        } catch (error: Exception) {
+            Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden display creation failed."))
+        }
+    }
+
+    private fun closeVirtualDeviceLocked() {
+        val device = virtualDevice ?: return
+        virtualDevice = null
+        captureResult({}) { device.javaClass.getMethod("close").invoke(device) }.handleFailure { }
+    }
+
+    private fun createVirtualDisplayOnDevice(device: Any, config: VirtualDisplayConfig): Result<VirtualDisplay, DeviceError> {
+        return try {
+            val display = device.javaClass.getMethod(
+                "createVirtualDisplay",
+                VirtualDisplayConfig::class.java,
+                Executor::class.java,
+                VirtualDisplay.Callback::class.java,
+            ).invoke(device, config, null, null) as? VirtualDisplay
+            if (display == null) {
+                Result.Failure(DeviceError("hidden_launch_failed", "Android did not create the hidden display."))
+            } else {
+                Result.Success(display)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: InvocationTargetException) {
+            val cause = error.targetException ?: error
+            Result.Failure(DeviceError("hidden_launch_failed", cause.message ?: "Hidden display creation failed."))
+        } catch (error: Exception) {
+            Result.Failure(DeviceError("hidden_launch_failed", error.message ?: "Hidden display creation failed."))
+        }
+    }
+
     private suspend fun createDisplayLocked(): Result<Target, DeviceError> {
         return try {
-            if (virtualDevice == null) {
-                val association = associationLocked().getOrElse { return Result.Failure(it) }
-                val managerClass = Class.forName("android.companion.virtual.VirtualDeviceManager")
-                val serviceClass = Class.forName("android.companion.virtual.IVirtualDeviceManager")
-                val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "virtualdevice") as IBinder?
-                    ?: return Result.Failure(DeviceError("hidden_launch_failed", "Hidden apps require Android virtual device support."))
-                val service = Class.forName($$"android.companion.virtual.IVirtualDeviceManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, binder)
-                val manager = managerClass.getConstructor(serviceClass, Context::class.java).newInstance(service, context)
-                val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
-                val builderClass = Class.forName($$"android.companion.virtual.VirtualDeviceParams$Builder")
-                val builder = builderClass.getConstructor().newInstance()
-                builderClass.getMethod("setLockState", Int::class.javaPrimitiveType).invoke(builder, 1)
-                if (Build.VERSION.SDK_INT >= 35) builderClass.getMethod("setInputMethodComponent", ComponentName::class.java)
-                    .invoke(builder, ComponentName.unflattenFromString(inputMethod))
-                val params = builderClass.getMethod("build").invoke(builder)
-                virtualDevice = managerClass.getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsClass).invoke(manager, association, params)
-            }
             val defaultDisplay = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
                 ?: return Result.Failure(DeviceError("display_unavailable", "display_unavailable"))
+            val reused = virtualDevice != null
+            val device = virtualDevice ?: createVirtualDeviceLocked().getOrElse { return Result.Failure(it) }.also { virtualDevice = it }
             val metrics = DisplayMetrics().also(defaultDisplay::getRealMetrics)
             val sourceWidth = if (metrics.widthPixels > 0) metrics.widthPixels else DEFAULT_VIRTUAL_WIDTH
             val sourceHeight = if (metrics.heightPixels > 0) metrics.heightPixels else DEFAULT_VIRTUAL_HEIGHT
@@ -372,16 +419,26 @@ class HiddenDisplayController(
             var display: VirtualDisplay? = null
             var created: Target? = null
             try {
-                val flags = 1 or 8 or 1024 or 16384 or 256
-                val device = virtualDevice!!
-                display = device.javaClass.getMethod("createVirtualDisplay",
-                    Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Surface::class.java, Int::class.javaPrimitiveType,
-                    Executor::class.java, VirtualDisplay.Callback::class.java).invoke(device,
-                    width, height, densityDpi, reader.surface, flags, null, null) as VirtualDisplay
-                val windowBinder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window") as IBinder?
-                val windows = Class.forName($$"android.view.IWindowManager$Stub").getMethod("asInterface", IBinder::class.java).invoke(null, windowBinder)
-                Class.forName("android.view.IWindowManager").getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                    .invoke(windows, display.display.displayId, 0)
+                val config = VirtualDisplayConfig.Builder(VIRTUAL_DISPLAY_NAME, width, height, densityDpi)
+                    .setSurface(reader.surface)
+                    .setFlags(
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                            DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY or
+                            VIRTUAL_DISPLAY_FLAG_TRUSTED,
+                    )
+                    .build()
+                display = when (val attempt = createVirtualDisplayOnDevice(device, config)) {
+                    is Result.Success -> attempt.value
+                    is Result.Failure -> {
+                        closeVirtualDeviceLocked()
+                        if (!reused) return Result.Failure(attempt.error)
+                        val fresh = createVirtualDeviceLocked().getOrElse { return Result.Failure(it) }.also { virtualDevice = it }
+                        createVirtualDisplayOnDevice(fresh, config).getOrElse { retryError ->
+                            closeVirtualDeviceLocked()
+                            return Result.Failure(retryError)
+                        }
+                    }
+                }
                 created = Target(display, reader).also { it.observeFrames(handler) }
                 Result.Success(created)
             } finally {
@@ -402,8 +459,15 @@ class HiddenDisplayController(
         val manager = context.getSystemService(CompanionDeviceManager::class.java)
         val existing = ownAssociation(manager)
         if (existing >= 0) return Result.Success(existing)
-        shell.command("cmd", "companiondevice", "associate", user.toString(), "com.android.shell", associationAddress,
-            "android.app.role.COMPANION_DEVICE_APP_STREAMING", "true").handleFailure { return Result.Failure(it) }
+        shell.command(
+            "cmd",
+            "companiondevice",
+            "associate",
+            user.toString(),
+            "com.android.shell",
+            associationAddress,
+            ASSOCIATION_PROFILE,
+        ).handleFailure { return Result.Failure(it) }
         val created = ownAssociation(manager)
         return if (created < 0) Result.Failure(DeviceError("hidden_launch_failed", "Android could not authorize the hidden virtual device."))
         else Result.Success(created)
@@ -411,7 +475,7 @@ class HiddenDisplayController(
 
     private fun ownAssociation(manager: CompanionDeviceManager): Int {
         val address = MacAddress.fromString(associationAddress)
-        return manager.myAssociations.firstOrNull { address == it.deviceMacAddress }?.id ?: -1
+        return manager.myAssociations.firstOrNull { address == it.deviceMacAddress && it.deviceProfile == ASSOCIATION_PROFILE }?.id ?: -1
     }
 
     private fun moved(active: Target, currentTasks: List<RunningTaskSummary>): Boolean =

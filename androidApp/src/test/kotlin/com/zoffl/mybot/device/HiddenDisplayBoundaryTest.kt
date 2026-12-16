@@ -51,7 +51,8 @@ class HiddenDisplayBoundaryTest {
         })
         shadowOf(app.getSystemService(CompanionDeviceManager::class.java)).addAssociation(
             AssociationInfoBuilder.newBuilder().setId(9).setPackageName("com.android.shell")
-                .setDeviceMacAddress("02:00:00:00:4d:42").build(),
+                .setDeviceMacAddress("02:00:00:00:4d:42")
+                .setDeviceProfile("android.app.role.COMPANION_DEVICE_APP_STREAMING").build(),
         )
     }
 

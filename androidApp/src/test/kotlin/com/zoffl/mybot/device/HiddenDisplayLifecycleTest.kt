@@ -3,6 +3,7 @@ package com.zoffl.mybot.device
 import android.app.ActivityManager
 import android.app.Application
 import android.companion.CompanionDeviceManager
+import android.companion.virtual.VirtualDeviceManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,6 +11,7 @@ import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.os.Handler
 import android.os.Looper
 import android.util.DisplayMetrics
@@ -27,11 +29,14 @@ import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkClass
 import io.mockk.mockkConstructor
 import io.mockk.mockkObject
 import io.mockk.unmockkConstructor
+import io.mockk.unmockkObject
 import io.mockk.unmockkStatic
 import java.time.Duration
+import java.util.concurrent.Executor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -83,6 +88,7 @@ class HiddenDisplayLifecycleTest {
     @After
     fun releaseDisplayMock() {
         unmockkConstructor(VirtualDisplay::class)
+        unmockkConstructor(VirtualDeviceManager::class)
     }
 
     private val app get() = RuntimeEnvironment.getApplication() as NativeApplication
@@ -98,7 +104,8 @@ class HiddenDisplayLifecycleTest {
             activityInfo = ActivityInfo().apply { packageName = component.packageName; name = component.className }
         })
         companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(9).setPackageName("com.android.shell")
-            .setDeviceMacAddress("02:00:00:00:4d:42").build())
+            .setDeviceMacAddress("02:00:00:00:4d:42")
+            .setDeviceProfile("android.app.role.COMPANION_DEVICE_APP_STREAMING").build())
     }
 
     @Test
@@ -305,14 +312,113 @@ class HiddenDisplayLifecycleTest {
     }
 
     @Test
-    fun aDisplaySetupFailureReleasesResourcesAndAllowsRetry() = withController { controller, _, _ ->
-        ShadowServiceManager.setServiceAvailability("window", false)
-        assertEquals("hidden_launch_failed", controller.launchChecked("first", launchSpec()).assertFailure().code)
+    fun aNullVirtualDisplayFailsClearsTheVirtualDeviceAndAllowsRetry() = withController { controller, _, _ ->
+        val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
+        val createDeviceMethod = VirtualDeviceManager::class.java.getMethod(
+            "createVirtualDevice",
+            Int::class.javaPrimitiveType,
+            paramsClass,
+        )
+        val deviceClass = Class.forName($$"android.companion.virtual.VirtualDeviceManager$VirtualDevice")
+        val createDisplayMethod = deviceClass.getMethod(
+            "createVirtualDisplay",
+            VirtualDisplayConfig::class.java,
+            Executor::class.java,
+            VirtualDisplay.Callback::class.java,
+        )
+        val closeMethod = deviceClass.getMethod("close")
+        var deviceCreates = 0
+        var closedFailingDevice = false
+        val failingDevice = mockkClass(deviceClass.kotlin)
+        every {
+            createDisplayMethod.invoke(
+                failingDevice,
+                any<VirtualDisplayConfig>(),
+                matchNullable<Executor> { true },
+                matchNullable<VirtualDisplay.Callback> { true },
+            )
+        } returns null
+        every { closeMethod.invoke(failingDevice) } answers {
+            closedFailingDevice = true
+            Unit
+        }
+        mockkConstructor(VirtualDeviceManager::class)
+        every { createDeviceMethod.invoke(anyConstructed<VirtualDeviceManager>(), any<Int>(), any(paramsClass.kotlin)) } answers {
+            deviceCreates += 1
+            if (deviceCreates == 1) failingDevice else callOriginal()
+        }
+        val failure = controller.launchChecked("first", launchSpec()).assertFailure()
+        assertEquals("hidden_launch_failed", failure.code)
+        assertTrue(closedFailingDevice)
+        assertEquals(1, deviceCreates)
         controller.describeOwner("first", null, true).assertFailure()
         assertEquals(listOf(0), displayManager.displays.map { it.displayId })
-        ShadowServiceManager.setServiceAvailability("window", true)
-        controller.launchChecked("first", launchSpec()).assertSuccess()
-        controller.describeOwner("first", null, true).assertSuccess()
+        val retry = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertEquals(2, deviceCreates)
+        assertEquals(retry.geometry.displayId, controller.describeOwner("first", retry.generation, true).assertSuccess().geometry.displayId)
+        assertEquals(listOf(0, retry.geometry.displayId), displayManager.displays.map { it.displayId })
+    }
+
+    @Test
+    fun anInvalidCachedVirtualDeviceIsRecreatedOnTheSameLaunch() = withController { controller, advanceBy, _ ->
+        val paramsClass = Class.forName("android.companion.virtual.VirtualDeviceParams")
+        val createDeviceMethod = VirtualDeviceManager::class.java.getMethod(
+            "createVirtualDevice",
+            Int::class.javaPrimitiveType,
+            paramsClass,
+        )
+        val deviceClass = Class.forName($$"android.companion.virtual.VirtualDeviceManager$VirtualDevice")
+        val createDisplayMethod = deviceClass.getMethod(
+            "createVirtualDisplay",
+            VirtualDisplayConfig::class.java,
+            Executor::class.java,
+            VirtualDisplay.Callback::class.java,
+        )
+        val closeMethod = deviceClass.getMethod("close")
+        var deviceCreates = 0
+        var firstDeviceInvalid = false
+        var firstDeviceClosed = false
+        var firstDevice: Any? = null
+        mockkConstructor(VirtualDeviceManager::class)
+        every { createDeviceMethod.invoke(anyConstructed<VirtualDeviceManager>(), any<Int>(), any(paramsClass.kotlin)) } answers {
+            deviceCreates += 1
+            val realDevice = callOriginal()!!
+            if (deviceCreates == 1) {
+                mockkObject(realDevice)
+                every {
+                    createDisplayMethod.invoke(
+                        realDevice,
+                        any<VirtualDisplayConfig>(),
+                        matchNullable<Executor> { true },
+                        matchNullable<VirtualDisplay.Callback> { true },
+                    )
+                } answers {
+                    if (firstDeviceInvalid) throw SecurityException("Invalid virtual device")
+                    callOriginal()
+                }
+                every { closeMethod.invoke(realDevice) } answers {
+                    firstDeviceClosed = true
+                    callOriginal()
+                }
+                firstDevice = realDevice
+            }
+            realDevice
+        }
+        try {
+            val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+            controller.releaseOwner("first")
+            advanceBy(60_000)
+            assertNull(displayManager.getDisplay(first.geometry.displayId))
+            firstDeviceInvalid = true
+            val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+            assertTrue(firstDeviceClosed)
+            assertEquals(2, deviceCreates)
+            assertTrue(first.geometry.displayId != second.geometry.displayId)
+            assertEquals(listOf(0, second.geometry.displayId), displayManager.displays.map { it.displayId })
+            assertEquals(second.geometry.displayId, controller.describeOwner("second", second.generation, true).assertSuccess().geometry.displayId)
+        } finally {
+            firstDevice?.let { unmockkObject(it) }
+        }
     }
 
     @Test
@@ -487,6 +593,23 @@ class HiddenDisplayLifecycleTest {
         )
     }
 
+    @Test
+    fun anAssociationWithADifferentProfileIsNotReusedForVirtualDisplay() = withController { controller, _, _ ->
+        app.getSystemService(CompanionDeviceManager::class.java).disassociate(9)
+        companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(11).setPackageName("com.android.shell")
+            .setDeviceMacAddress("02:00:00:00:4d:42")
+            .setDeviceProfile("android.app.role.COMPANION_DEVICE_WATCH").build())
+        app.authorizeAssociation = true
+        controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.describeOwner("first", null, true).assertSuccess()
+        assertTrue(app.commands.any {
+            it == listOf(
+                "cmd", "companiondevice", "associate", "0", "com.android.shell",
+                "02:00:00:00:4d:42", "android.app.role.COMPANION_DEVICE_APP_STREAMING",
+            )
+        })
+    }
+
     private fun launchSpec() = IntentLaunchSpec(action = Intent.ACTION_MAIN, component = component.flattenToString())
 
     private fun withController(
@@ -500,7 +623,8 @@ class HiddenDisplayLifecycleTest {
                 app.commands.add(args.toList())
                 if (args[0] == "cmd") {
                     if (app.authorizeAssociation) companions.addAssociation(AssociationInfoBuilder.newBuilder().setId(10)
-                        .setPackageName("com.android.shell").setDeviceMacAddress("02:00:00:00:4d:42").build())
+                        .setPackageName("com.android.shell").setDeviceMacAddress("02:00:00:00:4d:42")
+                        .setDeviceProfile("android.app.role.COMPANION_DEVICE_APP_STREAMING").build())
                     app.associationError?.let { return@answers Result.Failure(it) }
                 }
                 if (args[0] == "am") {
