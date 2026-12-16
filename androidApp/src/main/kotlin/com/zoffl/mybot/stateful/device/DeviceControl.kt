@@ -23,8 +23,6 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -61,48 +59,27 @@ class AndroidDeviceControl(
     private val backend: DeviceAdbBackend,
     private val inputLeases: AdbInputLeases,
     private val credentials: ScreenCredentials,
+    private val leases: DeviceControlLeases,
     dispatchers: AppDispatchers,
 ) {
-    private sealed interface OwnerState {
-        data object Available : OwnerState
-        data class NeedsAccess(val generation: Long) : OwnerState
-        data object Stopped : OwnerState
-    }
-
-    private data class RegisteredOwner(val context: DeviceOwnerContext, val status: OwnerState = OwnerState.Available)
-
-    private sealed interface LeaseState {
-        val leaseId: Long
-        val owner: String
-        val generation: Long
-        data class Held(override val leaseId: Long, override val owner: String, override val generation: Long) : LeaseState
-        data class Invalidated(override val leaseId: Long, override val owner: String, override val generation: Long) : LeaseState
-        data class Releasing(override val leaseId: Long, override val owner: String, override val generation: Long) : LeaseState
-    }
-
-    private data class ControlSnapshot(val owners: Map<String, RegisteredOwner> = emptyMap(), val lease: LeaseState? = null)
-
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val leaseSequence = AtomicLong(0L)
-    private val control = AtomicReference(ControlSnapshot())
     private val runtimeLock = Any()
     private val actionLock = Mutex()
-    private var activeLeaseId = 0L
     private var activeOperation: Job? = null
     private var activeCleanup: Job? = null
 
     private val stateful: Stateful<DeviceState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = readiness(connection.state.value, setup.state.value, control.get()),
-        reduce = { (transport, setupState) -> readiness(transport, setupState, control.get()) },
-        combined = combine(connection.state, setup.state, ::Pair),
+        initial = readiness(connection.state.value, setup.state.value, leases.state.value),
+        reduce = { (transport, setupState, leaseState) -> readiness(transport, setupState, leaseState) },
+        combined = combine(connection.state, setup.state, leases.state, ::Triple),
     )
     val state: StateFlow<DeviceState> = stateful.state
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             connection.state.collect { transport ->
-                val held = control.get().lease as? LeaseState.Held ?: return@collect
+                val held = leases.state.value.lease as? DeviceLeaseState.Held ?: return@collect
                 if (transport !is AdbConnectionState.Connected || held.generation != transport.generation) {
                     invalidate(held)
                 }
@@ -110,17 +87,18 @@ class AndroidDeviceControl(
         }
     }
 
-    private fun updateControl(transform: (ControlSnapshot) -> ControlSnapshot): ControlSnapshot {
-        val updated = control.updateAndGet(transform)
-        stateful.update { readiness(connection.state.value, setup.state.value, control.get()) }
-        return updated
+    private fun syncState() {
+        val transport = connection.state.value
+        val setupState = setup.state.value
+        val leaseState = leases.state.value
+        stateful.update { readiness(transport, setupState, leaseState) }
     }
 
-    private fun readiness(transport: AdbConnectionState, setup: AdbSetupState, current: ControlSnapshot): DeviceState {
+    private fun readiness(transport: AdbConnectionState, setup: AdbSetupState, current: DeviceControlLeasesState): DeviceState {
         val connected = transport is AdbConnectionState.Connected
-        val active = current.lease is LeaseState.Held || current.lease is LeaseState.Invalidated
+        val active = current.lease is DeviceLeaseState.Held || current.lease is DeviceLeaseState.Invalidated
         if (connected || !requiresSetup(transport, setup)) return Readiness.Ready(DeviceControlState(active, connected))
-        val required = current.owners.filterValues { it.status is OwnerState.NeedsAccess && it.status.generation == transport.generation }.keys
+        val required = current.owners.filterValues { it.status is DeviceOwnerState.NeedsAccess && it.status.generation == transport.generation }.keys
         return if (required.isEmpty()) Readiness.NotSetUp else Readiness.Partial(DeviceControlSetupState(active, required))
     }
 
@@ -132,57 +110,35 @@ class AndroidDeviceControl(
 
     fun register(policy: DisplayPolicy, cwd: String? = null): String {
         val owner = UUID.randomUUID().toString()
-        updateControl { it.copy(owners = it.owners + (owner to RegisteredOwner(DeviceOwnerContext(policy, cwd)))) }
+        leases.register(owner, policy, cwd)
+        syncState()
         return owner
     }
 
-    fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> =
-        control.get().owners[owner]?.let { Result.Success(it.context) } ?: invalidOwner()
+    fun ownerContext(owner: String): Result<DeviceOwnerContext, DeviceError> = leases.ownerContext(owner)
 
     fun displayPolicy(owner: String): Result<DisplayPolicy, DeviceError> = ownerContext(owner).map { it.policy }
 
     fun resume(owner: String, policy: DisplayPolicy? = null) {
-        updateControl { current ->
-            val registered = current.owners[owner] ?: return@updateControl current
-            val updated = if (policy != null) registered.context.copy(policy = policy) else registered.context
-            current.copy(owners = current.owners + (owner to registered.copy(context = updated, status = OwnerState.Available)))
-        }
+        leases.resume(owner, policy)
+        syncState()
     }
 
     suspend fun finish(owner: String) {
-        release(owner) { if (it.status is OwnerState.NeedsAccess) it.copy(status = OwnerState.Available) else it }
+        release(owner, DeviceOwnerReleaseAction.ClearAccessRequired)
     }
 
     suspend fun unregister(owner: String) {
-        release(owner) { null }
+        release(owner, DeviceOwnerReleaseAction.Remove)
     }
 
     fun stop() {
-        val lease = control.get().lease
-        val owner = when (lease) {
-            is LeaseState.Held -> lease.owner
-            is LeaseState.Invalidated -> lease.owner
-            else -> return
-        }
-        scope.launch { release(owner) { it.copy(status = OwnerState.Stopped) } }
+        val owner = leases.activeLeaseOwner() ?: return
+        scope.launch { release(owner, DeviceOwnerReleaseAction.Stop) }
     }
 
-    fun ownerStatus(owner: String): Result<DeviceOwnerStatus, DeviceError> {
-        val snapshot = control.get()
-        val registered = snapshot.owners[owner] ?: return invalidOwner()
-        val lease = snapshot.lease
-        val activeOwner = when (lease) {
-            is LeaseState.Held -> lease.owner
-            is LeaseState.Invalidated -> lease.owner
-            else -> null
-        }
-        return Result.Success(DeviceOwnerStatus(
-            connected = connection.state.value is AdbConnectionState.Connected,
-            active = activeOwner != null,
-            owned = activeOwner == owner,
-            stopped = registered.status == OwnerState.Stopped,
-        ))
-    }
+    fun ownerStatus(owner: String): Result<DeviceOwnerStatus, DeviceError> =
+        leases.ownerStatus(owner, connection.state.value is AdbConnectionState.Connected)
 
     suspend fun executeStep(owner: String, step: ControlStep, display: ActionDisplay, timeoutMs: Long): Result<DeviceResult, DeviceError> =
         executeBatch(owner, listOf(BatchStep(step, display == ActionDisplay.Hidden, timeoutMs)), timeoutMs).map { it.single().result }
@@ -204,12 +160,12 @@ class AndroidDeviceControl(
             }
         }
         synchronized(runtimeLock) {
-            if (control.get().lease != held) {
+            if (leases.state.value.lease != held) {
                 operation.cancel()
                 actionLock.unlock()
                 return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
             }
-            activeLeaseId = held.leaseId
+            leases.setActiveOperationLease(held.leaseId)
             activeOperation = operation
         }
         try {
@@ -225,7 +181,7 @@ class AndroidDeviceControl(
             if (transport !is AdbConnectionState.Connected || transport.generation != held.generation) {
                 return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
             }
-            if (control.get().lease != held) {
+            if (leases.state.value.lease != held) {
                 return Result.Failure(DeviceError("cancelled", "Device control was stopped."))
             }
             throw cancelled
@@ -251,12 +207,12 @@ class AndroidDeviceControl(
 
     suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> = credentials.requireUnlocked(owner)
 
-    private fun invalidate(held: LeaseState.Held) {
-        val updated = updateControl { current ->
-            if (current.lease == held) current.copy(lease = LeaseState.Invalidated(held.leaseId, held.owner, held.generation)) else current
+    private fun invalidate(held: DeviceLeaseState.Held) {
+        if (!leases.invalidate(held)) return
+        syncState()
+        val op = synchronized(runtimeLock) {
+            if (leases.state.value.activeOperationLeaseId == held.leaseId) activeOperation else null
         }
-        if (updated.lease !is LeaseState.Invalidated || updated.lease.leaseId != held.leaseId) return
-        val op = synchronized(runtimeLock) { if (activeLeaseId == held.leaseId) activeOperation else null }
         op?.cancel()
         val cleanup = scope.launch {
             op?.join()
@@ -266,24 +222,12 @@ class AndroidDeviceControl(
         synchronized(runtimeLock) { activeCleanup = cleanup }
     }
 
-    private suspend fun release(owner: String, transform: (RegisteredOwner) -> RegisteredOwner?) {
-        var releasing: LeaseState.Releasing? = null
-        val previous = updateControl { current ->
-            releasing = null
-            val nextOwner = current.owners[owner]?.let(transform)
-            val nextOwners = if (nextOwner == null) current.owners - owner else current.owners + (owner to nextOwner)
-            val lease = current.lease
-            val nextLease = when (lease) {
-                is LeaseState.Held -> if (lease.owner == owner) LeaseState.Releasing(lease.leaseId, lease.owner, lease.generation).also { releasing = it } else lease
-                is LeaseState.Invalidated -> if (lease.owner == owner) LeaseState.Releasing(lease.leaseId, lease.owner, lease.generation).also { releasing = it } else lease
-                is LeaseState.Releasing, null -> lease
-            }
-            current.copy(owners = nextOwners, lease = nextLease)
-        }
-        val target = releasing
+    private suspend fun release(owner: String, action: DeviceOwnerReleaseAction) {
+        val (previousLease, target) = leases.beginRelease(owner, action)
+        syncState()
         if (target != null) {
             val (op, prevCleanup) = synchronized(runtimeLock) {
-                val matchedOp = if (activeLeaseId == target.leaseId) activeOperation else null
+                val matchedOp = if (leases.state.value.activeOperationLeaseId == target.leaseId) activeOperation else null
                 matchedOp to activeCleanup
             }
             op?.cancel()
@@ -295,72 +239,27 @@ class AndroidDeviceControl(
                     inputLeases.revoke(owner)
                     backend.forget(owner)
                 } finally {
-                    updateControl { if (it.lease == target) it.copy(lease = null) else it }
+                    leases.finishRelease(target)
+                    syncState()
                 }
             }
             synchronized(runtimeLock) { activeCleanup = cleanup }
             cleanup.join()
-        } else if (previous.lease is LeaseState.Releasing && previous.lease.owner == owner) {
+        } else if (previousLease is DeviceLeaseState.Releasing && previousLease.owner == owner) {
             synchronized(runtimeLock) { activeCleanup }?.join()
         }
     }
 
-    private fun acquire(owner: String): Result<Pair<LeaseState.Held, DisplayPolicy>, DeviceError> {
+    private fun acquire(owner: String): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
         val transport = connection.state.value
         val setupSnapshot = setup.state.value
-        val newId = leaseSequence.incrementAndGet()
-        var failure: DeviceError? = null
-        var acquired: Pair<LeaseState.Held, DisplayPolicy>? = null
         val cleanupDone = synchronized(runtimeLock) { activeCleanup?.isCompleted != false }
-        updateControl { current ->
-            failure = null
-            acquired = null
-            val registered = current.owners[owner]
-            if (registered == null) { failure = invalidOwner().error; return@updateControl current }
-            if (registered.status == OwnerState.Stopped) {
-                failure = DeviceError("cancelled", "Device control was stopped. Send a new message to resume it.")
-                return@updateControl current
-            }
-            if (transport !is AdbConnectionState.Connected) {
-                if (!requiresSetup(transport, setupSnapshot)) {
-                    failure = DeviceError("adb_disconnected", "Android debugging is reconnecting.")
-                    return@updateControl current
-                }
-                failure = DeviceError("disconnected", "Connect Android debugging in Settings to use device control.")
-                return@updateControl current.copy(owners = current.owners + (owner to registered.copy(status = OwnerState.NeedsAccess(transport.generation))))
-            }
-            val policy = registered.context.policy
-            when (val lease = current.lease) {
-                is LeaseState.Releasing -> { failure = busy().error; current }
-                is LeaseState.Held -> {
-                    if (lease.generation != transport.generation) {
-                        val held = LeaseState.Held(newId, owner, transport.generation)
-                        acquired = held to policy
-                        current.copy(lease = held)
-                    } else if (lease.owner == owner) {
-                        acquired = lease to policy
-                        current
-                    } else { failure = busy().error; current }
-                }
-                is LeaseState.Invalidated -> {
-                    if (lease.owner != owner || !cleanupDone) { failure = busy().error; current }
-                    else {
-                        val held = LeaseState.Held(newId, owner, transport.generation)
-                        acquired = held to policy
-                        current.copy(lease = held)
-                    }
-                }
-                null -> {
-                    val held = LeaseState.Held(newId, owner, transport.generation)
-                    acquired = held to policy
-                    current.copy(lease = held)
-                }
-            }
-        }
-        return acquired?.let { Result.Success(it) } ?: Result.Failure(failure ?: busy().error)
+        val result = leases.acquire(owner, transport, requiresSetup(transport, setupSnapshot), cleanupDone)
+        syncState()
+        return result
     }
 
-    private suspend fun dispatch(lease: LeaseState.Held, policy: DisplayPolicy, step: ControlStep, requestedDisplay: ActionDisplay): Result<DeviceResult, DeviceError> {
+    private suspend fun dispatch(lease: DeviceLeaseState.Held, policy: DisplayPolicy, step: ControlStep, requestedDisplay: ActionDisplay): Result<DeviceResult, DeviceError> {
         checkLease(lease)
         val display = if (step is ControlStep.LaunchIntent) {
             if (policy == DisplayPolicy.VirtualOnly) ActionDisplay.Hidden else requestedDisplay
@@ -393,14 +292,12 @@ class AndroidDeviceControl(
         }
     }
 
-    private suspend fun checkLease(held: LeaseState.Held) {
+    private suspend fun checkLease(held: DeviceLeaseState.Held) {
         val transport = connection.state.value
         if (transport !is AdbConnectionState.Connected || transport.generation != held.generation) invalidate(held)
-        if (control.get().lease != held) throw CancellationException("Device control lease ended.")
+        if (leases.state.value.lease != held) throw CancellationException("Device control lease ended.")
         currentCoroutineContext().ensureActive()
     }
-
-    private fun invalidOwner() = Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
 
     private fun busy() = Result.Failure(DeviceError("busy", "Another conversation or command owns device control."))
 }

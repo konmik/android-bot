@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -35,7 +34,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class AdbSetupState(val enabled: Boolean = false, val setupGeneration: Long = 0, val started: Boolean = false)
+data class AdbSetupState(
+    val enabled: Boolean = false,
+    val setupGeneration: Long = 0,
+    val started: Boolean = false,
+    val connection: AdbConnectionState = AdbConnectionState.Disconnected(),
+)
 
 class AndroidAdbSetup(
     private val connection: AdbConnection,
@@ -49,20 +53,17 @@ class AndroidAdbSetup(
     private val startLock = Mutex()
     private val stateful: Stateful<AdbSetupState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = AdbSetupState(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = AdbSetupState(connection = connection.state.value),
+        reduce = { transport -> copy(connection = transport) },
+        combined = connection.state,
     )
     val state: StateFlow<AdbSetupState> = stateful.state
     @Volatile private var activeSetup: Job? = null
 
     init {
         scope.launch {
-            combine(
-                state,
-                connection.state.map { it is AdbConnectionState.Connected }.distinctUntilChanged(),
-            ) { setup, connected ->
-                if (setup.started && setup.enabled && !connected) setup.setupGeneration else null
+            state.map { setup ->
+                if (setup.started && setup.enabled && setup.connection !is AdbConnectionState.Connected) setup.setupGeneration else null
             }.distinctUntilChanged().collectLatest { generation ->
                 if (generation != null) runAutoDiscovery(generation)
             }
@@ -88,10 +89,10 @@ class AndroidAdbSetup(
 
     suspend fun awaitConnection(): Result<Unit, String> {
         if (!state.value.started) return Result.Failure("Device control has not started.")
-        return combine(state, connection.state) { setup, transport ->
+        return state.map { setup ->
             when {
-                transport is AdbConnectionState.Connected -> Result.Success(Unit)
-                transport.authorization == AdbAuthorization.PairingRequired -> Result.Failure("Pair with Android debugging in Settings to use device control.")
+                setup.connection is AdbConnectionState.Connected -> Result.Success(Unit)
+                setup.connection.authorization == AdbAuthorization.PairingRequired -> Result.Failure("Pair with Android debugging in Settings to use device control.")
                 !setup.enabled -> Result.Failure("Connect Android debugging in Settings to use device control.")
                 else -> null
             }

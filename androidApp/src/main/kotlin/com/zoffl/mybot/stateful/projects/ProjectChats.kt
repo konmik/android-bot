@@ -36,17 +36,12 @@ data class ProjectChatsState(
     val error: String? = null,
     val closing: Boolean = false,
     val loaded: Boolean = false,
-)
-
-private data class ChatsSnapshot(
-    val projects: ProjectsState = ProjectsState(),
-    val error: String? = null,
-    val loaded: Boolean = false,
+    val operationError: String? = null,
     val loadError: String? = null,
 )
 
-private fun projectChatsState(s: ChatsSnapshot, registry: ProjectSessionRegistryState): ProjectChatsState {
-    val projects = s.projects
+private fun projectChatsState(current: ProjectChatsState, registry: ProjectSessionRegistryState): ProjectChatsState {
+    val projects = current.projects
     val cwd = if (projects.selectedFolder == null) OPEN_CHAT_CWD else selectedProject(projects)?.let(::projectCwd)
     val chat = cwd?.let { registry.sessions[it]?.chat } ?: ChatState.NotStarted(ChatConversationData(cwd = cwd))
     val activity = when {
@@ -55,7 +50,13 @@ private fun projectChatsState(s: ChatsSnapshot, registry: ProjectSessionRegistry
         registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Finishing } -> ChatPhase.Finishing
         else -> null
     }
-    return ProjectChatsState(projects, registry.sessions, chat, activity, s.error ?: s.loadError ?: projects.error, registry.closing, s.loaded)
+    return current.copy(
+        sessions = registry.sessions,
+        chat = chat,
+        lifecycle = activity,
+        error = current.operationError ?: current.loadError ?: projects.error,
+        closing = registry.closing,
+    )
 }
 
 class ProjectChats(
@@ -66,33 +67,26 @@ class ProjectChats(
 ) {
     private val gate = Mutex()
     private val selection = Mutex()
-    private val stateLock = Any()
 
-    private var snapshot = ChatsSnapshot()
     private val stateful: Stateful<ProjectChatsState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = projectChatsState(snapshot, registry.state.value),
-        reduce = { reg -> projectChatsState(synchronized(stateLock) { snapshot }, reg) },
+        initial = projectChatsState(ProjectChatsState(), registry.state.value),
+        reduce = { reg -> projectChatsState(this, reg) },
         combined = registry.state,
     )
     val state: StateFlow<ProjectChatsState> = stateful.state
     val rejectedPrompts: Flow<Pair<String, ChatPrompt>> = registry.rejectedPrompts
 
-    private fun updateSnapshot(transform: (ChatsSnapshot) -> ChatsSnapshot): ChatsSnapshot {
-        val next = synchronized(stateLock) {
-            val updated = transform(snapshot)
-            snapshot = updated
-            updated
-        }
-        stateful.update { projectChatsState(next, registry.state.value) }
-        return next
+    private fun updateState(transform: ProjectChatsState.() -> ProjectChatsState) {
+        val reg = registry.state.value
+        stateful.update { projectChatsState(transform(), reg) }
     }
 
     suspend fun initialize(): Result<Unit, String> = change { ensureLoadedLocked() }
 
     suspend fun hasProject(folder: String): Result<Boolean, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        Result.Success(synchronized(stateLock) { snapshot.projects.projects.any { it.folder == folder } })
+        Result.Success(state.value.projects.projects.any { it.folder == folder })
     }
 
     suspend fun project(folder: String): Result<Project, String> = change {
@@ -102,7 +96,7 @@ class ProjectChats(
 
     suspend fun create(name: String, folder: String): Result<Project, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val current = synchronized(stateLock) { snapshot.projects }
+        val current = state.value.projects
         val stored = store.create(name, folder, current.projects.mapTo(mutableSetOf()) { it.folder }).getOrElse { return@change Result.Failure(it) }
         val project = Project(stored.name, stored.folder)
         when (val saved = saveLocked(current.copy(projects = current.projects + project))) {
@@ -169,7 +163,7 @@ class ProjectChats(
 
     suspend fun selectedLocation(): Result<SessionLocation, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val selected = synchronized(stateLock) { snapshot.projects.selectedFolder }
+        val selected = state.value.projects.selectedFolder
             ?.let { findProjectLocked(it).getOrElse { msg -> return@change Result.Failure(msg) } }
         resolveLocationLocked(selected)
     }
@@ -181,7 +175,7 @@ class ProjectChats(
         }
         val directory = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
         if (directory == OPEN_CHAT_CWD) return@change resolveLocationLocked(null)
-        val project = synchronized(stateLock) { snapshot.projects.projects.firstOrNull { directory == projectCwd(it) } }
+        val project = state.value.projects.projects.firstOrNull { directory == projectCwd(it) }
         if (project != null) return@change resolveLocationLocked(project)
         val id = store.ensureSessionIdForCwd(directory).getOrElse { return@change Result.Failure(it) }
         Result.Success(SessionLocation(id, directory, ConversationOrigin.Bot))
@@ -196,19 +190,19 @@ class ProjectChats(
     suspend fun unload(): Result<Unit, String> = registry.unloadAll()
 
     private suspend fun ensureLoadedLocked(): Result<Unit, String> {
-        val current = synchronized(stateLock) { snapshot }
+        val current = state.value
         if (current.loaded && current.loadError == null) {
             store.ensureOpenChatSessionId().getOrElse { return Result.Failure(it) }
             return Result.Success(Unit)
         }
         return when (val loaded = store.load()) {
             is Result.Failure -> {
-                updateSnapshot { it.copy(loaded = true, loadError = loaded.error, projects = ProjectsState(error = loaded.error)) }
+                updateState { copy(loaded = true, loadError = loaded.error, projects = ProjectsState(error = loaded.error)) }
                 Result.Failure(loaded.error)
             }
             is Result.Success -> {
                 val projectsState = ProjectsState(loaded.value.projects.map { Project(it.name, it.folder) }, loaded.value.selectedFolder)
-                updateSnapshot { it.copy(loaded = true, loadError = null, projects = projectsState) }
+                updateState { copy(loaded = true, loadError = null, projects = projectsState) }
                 store.ensureOpenChatSessionId().getOrElse { return Result.Failure(it) }
                 Result.Success(Unit)
             }
@@ -216,7 +210,7 @@ class ProjectChats(
     }
 
     private fun findProjectLocked(folder: String): Result<Project, String> =
-        synchronized(stateLock) { snapshot.projects.projects.firstOrNull { it.folder == folder } }
+        state.value.projects.projects.firstOrNull { it.folder == folder }
             ?.let { Result.Success(it) } ?: Result.Failure("Unknown project.")
 
     private suspend fun <T> change(operation: suspend () -> Result<T, String>): Result<T, String> {
@@ -230,7 +224,7 @@ class ProjectChats(
 
     private suspend fun selectLocation(folder: String?): Result<SessionLocation, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val current = synchronized(stateLock) { snapshot.projects }
+        val current = state.value.projects
         val project = folder?.let { findProjectLocked(it).getOrElse { msg -> return@change Result.Failure(msg) } }
         if (project != null) store.ensureProjectDirectory(project.folder).getOrElse { return@change Result.Failure(it) }
         saveLocked(current.copy(selectedFolder = folder)).getOrElse { return@change Result.Failure(it) }
@@ -239,7 +233,7 @@ class ProjectChats(
 
     private suspend fun remove(project: Project): Result<Boolean, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val current = synchronized(stateLock) { snapshot.projects }
+        val current = state.value.projects
         if (current.projects.none { it.folder == project.folder }) return@change Result.Failure("Unknown project.")
         store.deleteDirectory(project.folder).getOrElse { return@change Result.Failure(it) }
         store.removeFolderSessionIds(projectCwd(project)).getOrElse { return@change Result.Failure(it) }
@@ -268,11 +262,11 @@ class ProjectChats(
     private suspend fun saveLocked(next: ProjectsState): Result<Unit, String> {
         val stored = StoredProjectsSnapshot(next.projects.map { StoredProject(it.name, it.folder) }, next.selectedFolder)
         store.save(stored).getOrElse { return Result.Failure(it) }
-        updateSnapshot { it.copy(projects = next) }
+        updateState { copy(projects = next) }
         return Result.Success(Unit)
     }
 
     private fun setError(message: String?) {
-        updateSnapshot { it.copy(error = message) }
+        updateState { copy(operationError = message) }
     }
 }

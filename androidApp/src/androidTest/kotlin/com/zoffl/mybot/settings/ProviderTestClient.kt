@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -35,7 +36,7 @@ class ProviderTestClient(
         visibility,
     )
     val authentication = ProviderAuthentication(gateway, mockDispatchers(ioDispatcher))
-    private val client = ProviderModelsClient(gateway, mockDispatchers(ioDispatcher))
+    private val client = ProviderModelsClient(gateway, ProviderModelsStore(gateway, mockDispatchers(ioDispatcher)), mockDispatchers(ioDispatcher))
     val state = client.state
     suspend fun load() = client.load()
     suspend fun query(query: ProviderQuery) = client.query(query)

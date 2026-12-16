@@ -32,6 +32,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -47,46 +48,46 @@ class SessionNotificationTrackerTest {
 
         backgroundScope.launch { tracker.track() }
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_connected, false), tracker.state.value)
+        assertVisible(R.string.device_control_connected, false, tracker.state.value)
 
         advanceTimeBy(4.minutes)
         runCurrent()
         device.value = Readiness.Partial(DeviceControlSetupState())
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_connecting, false), tracker.state.value)
+        assertVisible(R.string.device_control_connecting, false, tracker.state.value)
 
         advanceTimeBy(59999.milliseconds)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_connecting, false), tracker.state.value)
+        assertVisible(R.string.device_control_connecting, false, tracker.state.value)
 
         advanceTimeBy(1.milliseconds)
         runCurrent()
-        assertEquals(SessionNotification.Hidden, tracker.state.value)
+        assertTrue(tracker.state.value is SessionNotification.Hidden)
 
         device.value = Readiness.Ready(DeviceControlState())
         runCurrent()
-        assertEquals(SessionNotification.Hidden, tracker.state.value)
+        assertTrue(tracker.state.value is SessionNotification.Hidden)
 
         projects.value = projects.value.copy(lifecycle = ChatPhase.Responding)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_running, false), tracker.state.value)
+        assertVisible(R.string.session_running, false, tracker.state.value)
 
         advanceTimeBy(10.minutes)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_running, false), tracker.state.value)
+        assertVisible(R.string.session_running, false, tracker.state.value)
 
         projects.value = projects.value.copy(lifecycle = null)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_connected, false), tracker.state.value)
+        assertVisible(R.string.device_control_connected, false, tracker.state.value)
 
         advanceTimeBy(5.minutes)
         runCurrent()
-        assertEquals(SessionNotification.Hidden, tracker.state.value)
+        assertTrue(tracker.state.value is SessionNotification.Hidden)
 
         visibility.setVisible(true)
         visibility.setVisible(false)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_connected, false), tracker.state.value)
+        assertVisible(R.string.device_control_connected, false, tracker.state.value)
     }
 
     @Test
@@ -100,32 +101,39 @@ class SessionNotificationTrackerTest {
 
         backgroundScope.launch { tracker.track() }
         runCurrent()
-        assertEquals(SessionNotification.Hidden, tracker.state.value)
+        assertTrue(tracker.state.value is SessionNotification.Hidden)
 
         visibility.setVisible(false)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_starting, false), tracker.state.value)
+        assertVisible(R.string.session_starting, false, tracker.state.value)
 
         projects.value = projects.value.copy(lifecycle = ChatPhase.Finishing)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_running, false), tracker.state.value)
+        assertVisible(R.string.session_running, false, tracker.state.value)
 
         device.value = Readiness.Ready(DeviceControlState(active = true))
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.device_control_active, true), tracker.state.value)
+        assertVisible(R.string.device_control_active, true, tracker.state.value)
 
         device.value = Readiness.NotSetUp
         projects.value = projects.value.copy(lifecycle = null)
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_loading_providers, false), tracker.state.value)
+        assertVisible(R.string.session_loading_providers, false, tracker.state.value)
 
         providers.value = Readiness.Partial(ProviderSetupState(working = true))
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_updating_providers, false), tracker.state.value)
+        assertVisible(R.string.session_updating_providers, false, tracker.state.value)
 
         providers.value = Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("p", "m", "M"), working = false))
         runCurrent()
-        assertEquals(SessionNotification.Visible(R.string.session_idle, false), tracker.state.value)
+        assertVisible(R.string.session_idle, false, tracker.state.value)
+    }
+
+    private fun assertVisible(textResource: Int, deviceActive: Boolean, actual: SessionNotification) {
+        assertTrue(actual is SessionNotification.Visible)
+        val visible = actual as SessionNotification.Visible
+        assertEquals(textResource, visible.textResource)
+        assertEquals(deviceActive, visible.deviceActive)
     }
 
     private fun tracker(

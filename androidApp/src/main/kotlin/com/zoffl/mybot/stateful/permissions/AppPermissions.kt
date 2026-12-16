@@ -9,7 +9,7 @@ import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -22,7 +22,6 @@ class AppPermissions(
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val revision = AtomicLong(0L)
     private val stateful: Stateful<AppPermissionState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = AppPermissionState(missing = emptyList()),
@@ -30,11 +29,13 @@ class AppPermissions(
         combined = emptyFlow<Unit>(),
     )
     val state: StateFlow<AppPermissionState> = stateful.state
-    @Volatile private var started = false
 
     fun initialize() {
-        if (started) return
-        started = true
+        val token = UUID.randomUUID().toString()
+        stateful.update {
+            if (observerToken != null) this else copy(observerToken = token)
+        }
+        if (state.value.observerToken != token) return
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             launch { refresh() }
             gateway.changes().collect { refresh() }
@@ -42,21 +43,28 @@ class AppPermissions(
     }
 
     suspend fun refresh() {
-        val stamp = revision.incrementAndGet()
+        val stamp = UUID.randomUUID().toString()
+        stateful.update { copy(revision = stamp) }
         val snapshot = gateway.read().getOrElse {
             Log.w("AppPermissions", it)
             return
         }
-        if (revision.get() == stamp) {
-            stateful.update {
-                snapshot.copy(requested = snapshot.requested + requested)
+        stateful.update {
+            if (revision == stamp) {
+                copy(
+                    missing = snapshot.missing,
+                    requested = snapshot.requested + requested,
+                    runtimeGranted = snapshot.runtimeGranted,
+                )
+            } else {
+                this
             }
         }
     }
 
     suspend fun requested(permission: AppPermission) {
-        revision.incrementAndGet()
-        stateful.update { copy(requested = requested + permission) }
+        val stamp = UUID.randomUUID().toString()
+        stateful.update { copy(requested = requested + permission, revision = stamp) }
         gateway.markRequested(permission).handleFailure { Log.w("AppPermissions", it) }
     }
 }

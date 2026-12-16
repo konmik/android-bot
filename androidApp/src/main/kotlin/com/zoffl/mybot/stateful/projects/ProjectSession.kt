@@ -34,7 +34,6 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -59,6 +58,40 @@ import kotlinx.coroutines.withContext
 
 enum class SessionAvailability { Open, Suspended, Deleting, Retired }
 
+enum class SessionWorkerPhase { Unloaded, Starting, Active, Closing, Closed }
+
+enum class SessionControlKind { Stop, Clear }
+
+data class QueuedSessionPrompt(val id: String, val prompt: ChatPrompt)
+
+data class SessionControlResult(val id: Long, val result: Result<Unit, String>)
+
+data class ProjectSessionDetails(
+    val chat: ChatState,
+    val workerPhase: SessionWorkerPhase = SessionWorkerPhase.Unloaded,
+    val workerClosure: Result<Unit, String> = Result.Success(Unit),
+    val queuedPrompt: QueuedSessionPrompt? = null,
+    val submission: ConversationSubmission? = null,
+    val steering: ChatPrompt? = null,
+    val pendingControlId: Long? = null,
+    val pendingControlKind: SessionControlKind? = null,
+    val lastControl: SessionControlResult? = null,
+    val scheduledCount: Int = 0,
+    val activeScheduledId: Long? = null,
+    val historyRequests: Int = 0,
+    val unloading: Boolean = false,
+    val backupHeld: Boolean = false,
+    val availability: SessionAvailability = SessionAvailability.Open,
+    val requiresDeviceAccess: Boolean = false,
+    val botInstructions: String? = null,
+    val instructionsRevision: Long = -1L,
+    val idleRevision: Long = 0L,
+    val scheduledIdleRevision: Long = -1L,
+    val backupToken: String? = null,
+    val closingToken: String? = null,
+    val lastDroppedPrompt: ChatPrompt? = null,
+)
+
 data class ProjectSessionState(
     val id: String,
     val cwd: String,
@@ -72,48 +105,23 @@ data class ProjectSessionState(
     val availability: SessionAvailability = SessionAvailability.Open,
     val hasConfirmedEmptyHistory: Boolean = false,
     val botInstructions: String? = null,
+    val details: ProjectSessionDetails = ProjectSessionDetails(chat),
 )
 
-private enum class WorkerPhase { Unloaded, Starting, Active, Closing, Closed }
-private enum class PendingControlKind { Stop, Clear }
-private data class QueuedPrompt(val id: String, val prompt: ChatPrompt)
-private data class ControlResultRecord(val id: Long, val result: Result<Unit, String>)
+private fun isWorkerLoaded(phase: SessionWorkerPhase) = phase != SessionWorkerPhase.Unloaded
+private fun isWorkerTerminal(phase: SessionWorkerPhase) = phase == SessionWorkerPhase.Closing || phase == SessionWorkerPhase.Closed
 
-private data class LocalSessionData(
-    val chat: ChatState,
-    val workerPhase: WorkerPhase = WorkerPhase.Unloaded,
-    val workerClosure: Result<Unit, String> = Result.Success(Unit),
-    val queuedPrompt: QueuedPrompt? = null,
-    val submission: ConversationSubmission? = null,
-    val steering: ChatPrompt? = null,
-    val pendingControlId: Long? = null,
-    val pendingControlKind: PendingControlKind? = null,
-    val lastControl: ControlResultRecord? = null,
-    val scheduledCount: Int = 0,
-    val activeScheduledId: Long? = null,
-    val historyRequests: Int = 0,
-    val unloading: Boolean = false,
-    val backupHeld: Boolean = false,
-    val availability: SessionAvailability = SessionAvailability.Open,
-    val requiresDeviceAccess: Boolean = false,
-    val botInstructions: String? = null,
-    val instructionsRevision: Long = -1L,
-)
-
-private fun isWorkerLoaded(phase: WorkerPhase) = phase != WorkerPhase.Unloaded
-private fun isWorkerTerminal(phase: WorkerPhase) = phase == WorkerPhase.Closing || phase == WorkerPhase.Closed
-
-private fun canSubmitNow(d: LocalSessionData): Boolean =
-    d.workerPhase == WorkerPhase.Active && d.chat is ChatState.Ready && !d.chat.data.agentBusy &&
+private fun canSubmitNow(d: ProjectSessionDetails): Boolean =
+    d.workerPhase == SessionWorkerPhase.Active && d.chat is ChatState.Ready && !d.chat.data.agentBusy &&
         !d.chat.data.loadingHistory && d.pendingControlKind == null
 
-private fun permitsBackup(d: LocalSessionData): Boolean {
+private fun permitsBackup(d: ProjectSessionDetails): Boolean {
     if (d.backupHeld || d.scheduledCount > 0 || d.historyRequests > 0 || d.pendingControlId != null || d.queuedPrompt != null || d.unloading) return false
     return when (d.workerPhase) {
-        WorkerPhase.Unloaded -> true
-        WorkerPhase.Starting, WorkerPhase.Closing -> false
-        WorkerPhase.Closed -> d.workerClosure is Result.Success
-        WorkerPhase.Active -> canSubmitNow(d) && d.chat.data.activity == PiActivity.Idle && d.submission == null && d.steering == null
+        SessionWorkerPhase.Unloaded -> true
+        SessionWorkerPhase.Starting, SessionWorkerPhase.Closing -> false
+        SessionWorkerPhase.Closed -> d.workerClosure is Result.Success
+        SessionWorkerPhase.Active -> canSubmitNow(d) && d.chat.data.activity == PiActivity.Idle && d.submission == null && d.steering == null
     }
 }
 
@@ -121,7 +129,7 @@ private fun canUnloadWhenIdle(s: ProjectSessionState): Boolean =
     s.availability == SessionAvailability.Open && s.loaded && !s.closing && !s.unloading && s.scheduled == 0 && !s.pending &&
         s.activity != ChatPhase.Starting && s.activity != ChatPhase.Responding && s.activity != ChatPhase.Finishing
 
-private fun projectState(location: SessionLocation, local: LocalSessionData): ProjectSessionState {
+private fun projectState(location: SessionLocation, local: ProjectSessionDetails): ProjectSessionState {
     val requiresAccess = !isWorkerTerminal(local.workerPhase) && local.requiresDeviceAccess
     var chat = local.chat.withData(local.chat.data.copy(cwd = location.cwd, requiresDeviceControlAccess = requiresAccess))
     local.queuedPrompt?.let { queued ->
@@ -132,7 +140,7 @@ private fun projectState(location: SessionLocation, local: LocalSessionData): Pr
         chat = chat.withData(chat.data.copy(messages = chat.data.messages + msg))
     }
     if (local.historyRequests > 0) chat = chat.withData(chat.data.copy(loadingHistory = true))
-    val closing = local.workerPhase == WorkerPhase.Closing
+    val closing = local.workerPhase == SessionWorkerPhase.Closing
     val phase = chatPhaseOf(chat)
     val activity = when {
         closing || phase == ChatPhase.Finishing -> ChatPhase.Finishing
@@ -142,7 +150,7 @@ private fun projectState(location: SessionLocation, local: LocalSessionData): Pr
         isWorkerLoaded(local.workerPhase) -> phase
         else -> null
     }
-    val emptyHistory = local.workerPhase == WorkerPhase.Active && chat is ChatState.Ready &&
+    val emptyHistory = local.workerPhase == SessionWorkerPhase.Active && chat is ChatState.Ready &&
         chat.data.messages.isEmpty() && !chat.data.hasOlderMessages && !chat.data.loadingHistory
     return ProjectSessionState(
         id = location.id,
@@ -157,6 +165,7 @@ private fun projectState(location: SessionLocation, local: LocalSessionData): Pr
         availability = local.availability,
         hasConfirmedEmptyHistory = emptyHistory,
         botInstructions = if (emptyHistory) local.botInstructions else null,
+        details = local,
     )
 }
 
@@ -175,27 +184,22 @@ class ProjectSession(
     ) {
         lateinit var runner: Job
         var deviceObserver: Job? = null
-        @Volatile var closure: Result<Unit, String> = Result.Success(Unit)
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private val scheduledTurnGate = Mutex()
     private val lock = Any()
-    private val sequence = AtomicLong(0L)
     private val projectFolder = location.cwd.takeIf { it.startsWith("/projects/") }
         ?.removePrefix("/projects/")?.takeIf { it.isNotEmpty() && '/' !in it }
 
-    private var local = LocalSessionData(ChatState.NotStarted(ChatConversationData(cwd = location.cwd)))
     private var activeWorker: Worker? = null
     private var idleJob: Job? = null
     private var instructionsJob: Job? = null
-    private var idleRevision: Long = 0L
-    private var scheduledIdleRevision: Long = -1L
 
     private val stateful: Stateful<ProjectSessionState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = projectState(location, local),
+        initial = projectState(location, ProjectSessionDetails(ChatState.NotStarted(ChatConversationData(cwd = location.cwd)))),
         reduce = { this },
         combined = emptyFlow<Unit>(),
     )
@@ -203,26 +207,19 @@ class ProjectSession(
     private val mutableRejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 16, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val rejectedPrompts: Flow<ChatPrompt> = mutableRejected.asSharedFlow()
 
-    private fun updateLocal(transform: (LocalSessionData) -> LocalSessionData): Pair<LocalSessionData, ProjectSessionState> {
-        val result = synchronized(lock) {
-            val next = transform(local)
-            local = next
-            next to projectState(location, next)
-        }
-        stateful.update { result.second }
-        scheduleIdleCheck(result.second)
-        scheduleInstructionsLoad(result.first, result.second)
-        return result
+    private fun updateLocal(transform: (ProjectSessionDetails) -> ProjectSessionDetails): Pair<ProjectSessionDetails, ProjectSessionState> {
+        stateful.update { projectState(location, transform(details)) }
+        val current = state.value
+        scheduleIdleCheck(current)
+        scheduleInstructionsLoad(current.details, current)
+        return current.details to current
     }
 
-    private fun currentLocal(): LocalSessionData = synchronized(lock) { local }
+    private fun currentLocal(): ProjectSessionDetails = state.value.details
 
     private fun touch() {
-        val snapshot = synchronized(lock) {
-            idleRevision += 1L
-            projectState(location, local)
-        }
-        scheduleIdleCheck(snapshot)
+        stateful.update { projectState(location, details.copy(idleRevision = details.idleRevision + 1L)) }
+        scheduleIdleCheck(state.value)
     }
 
     private fun scheduleIdleCheck(snapshot: ProjectSessionState) {
@@ -230,17 +227,18 @@ class ProjectSession(
             if (!canUnloadWhenIdle(snapshot)) {
                 idleJob?.cancel()
                 idleJob = null
-                scheduledIdleRevision = -1L
+                stateful.update { copy(details = details.copy(scheduledIdleRevision = -1L)) }
                 return
             }
-            val rev = idleRevision
-            if (idleJob?.isActive == true && scheduledIdleRevision == rev) return
+            val rev = state.value.details.idleRevision
+            if (idleJob?.isActive == true && state.value.details.scheduledIdleRevision == rev) return
             idleJob?.cancel()
-            scheduledIdleRevision = rev
+            stateful.update { copy(details = details.copy(scheduledIdleRevision = rev)) }
             idleJob = scope.launch {
                 delay(600_000L)
                 val result = gate.withLock {
-                    val stillIdle = synchronized(lock) { idleRevision == rev && canUnloadWhenIdle(projectState(location, local)) }
+                    val current = state.value
+                    val stillIdle = current.details.idleRevision == rev && canUnloadWhenIdle(current)
                     if (stillIdle) closeLoadedLocked() else null
                 }
                 result?.getOrElse { publishFailure(it) }
@@ -248,7 +246,7 @@ class ProjectSession(
         }
     }
 
-    private fun scheduleInstructionsLoad(data: LocalSessionData, snapshot: ProjectSessionState) {
+    private fun scheduleInstructionsLoad(data: ProjectSessionDetails, snapshot: ProjectSessionState) {
         val folder = projectFolder ?: return
         if (!snapshot.hasConfirmedEmptyHistory) {
             synchronized(lock) { instructionsJob?.cancel(); instructionsJob = null }
@@ -257,8 +255,9 @@ class ProjectSession(
         val rev = snapshot.chat.data.historyPageRevision
         if (data.instructionsRevision == rev) return
         synchronized(lock) {
+            if (state.value.details.instructionsRevision == rev) return
+            stateful.update { projectState(location, details.copy(instructionsRevision = rev, botInstructions = null)) }
             instructionsJob?.cancel()
-            local = local.copy(instructionsRevision = rev, botInstructions = null)
             instructionsJob = scope.launch {
                 val text = store.readInstructions(folder).getOrElse { null }?.takeUnless { it.isBlank() }
                 currentCoroutineContext().ensureActive()
@@ -271,14 +270,17 @@ class ProjectSession(
         }
     }
 
-    fun reserveBackup(): Boolean = synchronized(lock) {
-        if (!permitsBackup(local)) return@synchronized false
-        local = local.copy(backupHeld = true)
-        true
+    fun reserveBackup(): Boolean {
+        val token = UUID.randomUUID().toString()
+        stateful.update {
+            if (!permitsBackup(details)) this
+            else copy(details = details.copy(backupHeld = true, backupToken = token))
+        }
+        return state.value.details.backupToken == token
     }
 
     fun releaseBackup() {
-        synchronized(lock) { local = local.copy(backupHeld = false) }
+        stateful.update { copy(details = details.copy(backupHeld = false, backupToken = null)) }
     }
 
     private suspend fun <T> withAdmission(block: suspend () -> Result<T, String>): Result<T, String> = withContext(dispatchers.io) {
@@ -292,8 +294,8 @@ class ProjectSession(
     private fun available(): Result<Unit, String> =
         if (currentLocal().availability == SessionAvailability.Open) Result.Success(Unit) else Result.Failure("The conversation is unavailable.")
 
-    private fun beginClosing(data: LocalSessionData, error: String? = null): Pair<LocalSessionData, ChatPrompt?> {
-        if (!isWorkerLoaded(data.workerPhase) || isWorkerTerminal(data.workerPhase)) return data to null
+    private fun beginClosing(data: ProjectSessionDetails, closeToken: String, error: String? = null): ProjectSessionDetails {
+        if (!isWorkerLoaded(data.workerPhase) || isWorkerTerminal(data.workerPhase)) return data
         val recoveredChat = data.submission?.restoreDraft(data.chat) ?: data.chat
         val dropped = data.steering ?: data.queuedPrompt?.prompt
             ?: data.submission?.takeUnless { it.accepted }?.prompt
@@ -311,7 +313,7 @@ class ProjectSession(
             else -> recoveredChat.withData(baseData)
         }
         return data.copy(
-            workerPhase = WorkerPhase.Closing,
+            workerPhase = SessionWorkerPhase.Closing,
             queuedPrompt = null,
             submission = null,
             steering = null,
@@ -319,20 +321,24 @@ class ProjectSession(
             pendingControlKind = null,
             requiresDeviceAccess = false,
             chat = nextChat,
-        ) to dropped
+            closingToken = closeToken,
+            lastDroppedPrompt = dropped,
+        )
+    }
+
+    private fun emitDroppedFor(closeToken: String) {
+        val current = state.value.details
+        if (current.closingToken == closeToken) {
+            current.lastDroppedPrompt?.let { mutableRejected.tryEmit(it) }
+        }
     }
 
     private fun failWorker(worker: Worker, message: String) {
-        var dropped: ChatPrompt? = null
+        val closeToken = UUID.randomUUID().toString()
         updateLocal { current ->
-            if (activeWorker !== worker) current
-            else {
-                val (next, prompt) = beginClosing(current, message)
-                dropped = prompt
-                next
-            }
+            if (activeWorker !== worker) current else beginClosing(current, closeToken, message)
         }
-        dropped?.let { mutableRejected.tryEmit(it) }
+        emitDroppedFor(closeToken)
         worker.gateway.close()
     }
 
@@ -345,7 +351,7 @@ class ProjectSession(
         synchronized(lock) { activeWorker = worker }
         updateLocal {
             it.copy(
-                workerPhase = WorkerPhase.Starting,
+                workerPhase = SessionWorkerPhase.Starting,
                 queuedPrompt = null,
                 submission = null,
                 steering = null,
@@ -376,22 +382,16 @@ class ProjectSession(
                 failWorker(worker, error.message ?: "Could not read the conversation.")
             } finally {
                 withContext(NonCancellable) {
-                    var dropped: ChatPrompt? = null
+                    val closeToken = UUID.randomUUID().toString()
                     updateLocal { current ->
-                        if (activeWorker !== worker) current
-                        else {
-                            val (next, prompt) = beginClosing(current, "The conversation stopped.")
-                            dropped = prompt
-                            next
-                        }
+                        if (activeWorker !== worker) current else beginClosing(current, closeToken, "The conversation stopped.")
                     }
-                    dropped?.let { mutableRejected.tryEmit(it) }
+                    emitDroppedFor(closeToken)
                     gateway.close()
                     val closure = lease.close(gateway.awaitClosed())
                     worker.deviceObserver?.cancel()
-                    worker.closure = closure
                     updateLocal { current ->
-                        if (activeWorker === worker) current.copy(workerPhase = WorkerPhase.Closed, workerClosure = closure) else current
+                        if (activeWorker === worker) current.copy(workerPhase = SessionWorkerPhase.Closed, workerClosure = closure) else current
                     }
                 }
             }
@@ -415,7 +415,7 @@ class ProjectSession(
     }
 
     private suspend fun receive(worker: Worker, event: PiSessionEvent) {
-        var settledAfterFinishing: LocalSessionData? = null
+        var settledAfterFinishing: ProjectSessionDetails? = null
         var shouldDispatchQueued = false
         var rejectedToEmit: ChatPrompt? = null
         worker.gate.withLock {
@@ -426,8 +426,8 @@ class ProjectSession(
                 return
             }
             val controlKind = when (event) {
-                is PiSessionEvent.StopReply -> PendingControlKind.Stop
-                is PiSessionEvent.ClearReply -> PendingControlKind.Clear
+                is PiSessionEvent.StopReply -> SessionControlKind.Stop
+                is PiSessionEvent.ClearReply -> SessionControlKind.Clear
                 else -> null
             }
             if (controlKind != null && current.pendingControlKind != controlKind) return
@@ -448,17 +448,17 @@ class ProjectSession(
             if (event is PiSessionEvent.SteerReply && !event.accepted && current.steering != null) {
                 rejectedToEmit = current.steering
             }
-            val controlledChat = if (controlKind == PendingControlKind.Clear && controlAccepted) {
+            val controlledChat = if (controlKind == SessionControlKind.Clear && controlAccepted) {
                 settled.withData(settled.data.copy(error = null))
             } else settled
             val controlOutcome = if (controlKind != null) {
-                ControlResultRecord(
+                SessionControlResult(
                     current.pendingControlId ?: 0L,
                     if (controlAccepted) Result.Success(Unit) else Result.Failure(controlError ?: "The chat control failed."),
                 )
             } else current.lastControl
             val next = current.copy(
-                workerPhase = if (event is PiSessionEvent.Snapshot) WorkerPhase.Active else current.workerPhase,
+                workerPhase = if (event is PiSessionEvent.Snapshot) SessionWorkerPhase.Active else current.workerPhase,
                 chat = controlledChat,
                 pendingControlId = if (controlKind != null) null else current.pendingControlId,
                 pendingControlKind = if (controlKind != null) null else current.pendingControlKind,
@@ -565,8 +565,8 @@ class ProjectSession(
                 return@withLock Result.Failure("The conversation has queued work.")
             }
             val worker = ensureLoadedLocked().getOrElse { return@withLock Result.Failure(it) }
-            if (currentLocal().workerPhase == WorkerPhase.Starting) {
-                val queued = QueuedPrompt("pending:${UUID.randomUUID()}", prompt.copy(images = prompt.images.toList()))
+            if (currentLocal().workerPhase == SessionWorkerPhase.Starting) {
+                val queued = QueuedSessionPrompt("pending:${UUID.randomUUID()}", prompt.copy(images = prompt.images.toList()))
                 updateLocal { it.copy(queuedPrompt = queued, chat = it.chat.withData(it.chat.data.copy(error = null))) }
                 touch()
                 Result.Success(Unit)
@@ -581,7 +581,7 @@ class ProjectSession(
             worker.gate.withLock {
                 val current = currentLocal()
                 if (current.pendingControlId != null) return@withLock Result.Failure("The chat control is in progress.")
-                if (current.workerPhase != WorkerPhase.Active || current.chat !is ChatState.Responding ||
+                if (current.workerPhase != SessionWorkerPhase.Active || current.chat !is ChatState.Responding ||
                     !current.chat.data.agentBusy || current.steering != null || prompt.text.isBlank() && prompt.images.isEmpty()
                 ) return@withLock Result.Failure("The conversation cannot be steered now.")
                 val submitted = ChatPrompt(prompt.text, prompt.images.toList())
@@ -607,7 +607,7 @@ class ProjectSession(
             available().getOrElse { return@withAdmission Result.Failure(it) }
             synchronized(lock) { activeWorker } ?: return@withAdmission Result.Failure("The conversation is not running.")
         }
-        executeControl(worker, PendingControlKind.Stop)
+        executeControl(worker, SessionControlKind.Stop)
     }
 
     suspend fun clear(): Result<Unit, String> = withAdmission {
@@ -617,16 +617,16 @@ class ProjectSession(
             if (cur.scheduledCount > 0 || cur.queuedPrompt != null) return@withAdmission Result.Failure("The conversation has queued work.")
             ensureLoadedLocked().getOrElse { return@withAdmission Result.Failure(it) }
         }
-        state.first { synchronized(lock) { activeWorker !== worker } || isWorkerTerminal(currentLocal().workerPhase) || currentLocal().workerPhase != WorkerPhase.Starting }
+        state.first { synchronized(lock) { activeWorker !== worker } || isWorkerTerminal(currentLocal().workerPhase) || currentLocal().workerPhase != SessionWorkerPhase.Starting }
         gate.withLock {
             available().getOrElse { return@withAdmission Result.Failure(it) }
             val cur = currentLocal()
             if (cur.scheduledCount > 0 || cur.queuedPrompt != null) return@withAdmission Result.Failure("The conversation has queued work.")
         }
-        executeControl(worker, PendingControlKind.Clear)
+        executeControl(worker, SessionControlKind.Clear)
     }
 
-    private suspend fun executeControl(worker: Worker, kind: PendingControlKind): Result<Unit, String> {
+    private suspend fun executeControl(worker: Worker, kind: SessionControlKind): Result<Unit, String> {
         val controlId = gate.withLock {
             available().getOrElse { return Result.Failure(it) }
             if (synchronized(lock) { activeWorker !== worker } || isWorkerTerminal(currentLocal().workerPhase)) {
@@ -639,20 +639,20 @@ class ProjectSession(
                 }
                 if (current.pendingControlId != null) return Result.Failure("The chat control is in progress.")
                 val allowed = when (kind) {
-                    PendingControlKind.Stop -> current.chat is ChatState.Responding
-                    PendingControlKind.Clear -> current.chat is ChatState.Ready && !current.chat.data.agentBusy && !current.chat.data.loadingHistory
+                    SessionControlKind.Stop -> current.chat is ChatState.Responding
+                    SessionControlKind.Clear -> current.chat is ChatState.Ready && !current.chat.data.agentBusy && !current.chat.data.loadingHistory
                 }
-                if (current.workerPhase != WorkerPhase.Active || !allowed) return Result.Failure("The chat control is unavailable.")
-                val sent = if (kind == PendingControlKind.Stop) worker.gateway.stop() else worker.gateway.clear()
+                if (current.workerPhase != SessionWorkerPhase.Active || !allowed) return Result.Failure("The chat control is unavailable.")
+                val sent = if (kind == SessionControlKind.Stop) worker.gateway.stop() else worker.gateway.clear()
                 sent.getOrElse { failWorker(worker, it); return Result.Failure(it) }
-                val id = sequence.incrementAndGet()
+                val id = UUID.randomUUID().mostSignificantBits
                 updateLocal {
                     if (isWorkerTerminal(it.workerPhase)) it else it.copy(
                         pendingControlId = id,
                         pendingControlKind = kind,
                         chat = when (kind) {
-                            PendingControlKind.Stop -> ChatState.Responding(it.chat.data.copy(error = null), stopping = true)
-                            PendingControlKind.Clear -> ChatState.Clearing(it.chat.data.copy(error = null))
+                            SessionControlKind.Stop -> ChatState.Responding(it.chat.data.copy(error = null), stopping = true)
+                            SessionControlKind.Clear -> ChatState.Clearing(it.chat.data.copy(error = null))
                         },
                     )
                 }
@@ -683,7 +683,7 @@ class ProjectSession(
                 reserved = true
                 ensureLoadedLocked().getOrElse { return@withAdmission Result.Failure(it) }
             }
-            state.first { synchronized(lock) { activeWorker !== worker } || isWorkerTerminal(currentLocal().workerPhase) || currentLocal().workerPhase != WorkerPhase.Starting }
+            state.first { synchronized(lock) { activeWorker !== worker } || isWorkerTerminal(currentLocal().workerPhase) || currentLocal().workerPhase != SessionWorkerPhase.Starting }
             gate.withLock {
                 available().getOrElse { return@withLock Result.Failure(it) }
                 if (synchronized(lock) { activeWorker !== worker } || currentLocal().activeScheduledId != null) {
@@ -691,7 +691,7 @@ class ProjectSession(
                 }
                 worker.gate.withLock {
                     val current = currentLocal()
-                    if (synchronized(lock) { activeWorker !== worker } || current.workerPhase != WorkerPhase.Active ||
+                    if (synchronized(lock) { activeWorker !== worker } || current.workerPhase != SessionWorkerPhase.Active ||
                         current.chat is ChatState.Finishing || current.chat.data.loadingHistory || current.pendingControlKind != null
                     ) return@withLock Result.Failure("History is unavailable now.")
                     val cursor = current.chat.data.historyCursor
@@ -713,7 +713,7 @@ class ProjectSession(
     }
 
     suspend fun runScheduledTurn(prompt: String): Result<String?, String> = scheduledTurnGate.withLock {
-        val turnId = sequence.incrementAndGet()
+        val turnId = UUID.randomUUID().mostSignificantBits
         withAdmission {
             gate.withLock {
                 available().getOrElse { return@withLock Result.Failure(it) }
@@ -749,7 +749,7 @@ class ProjectSession(
                 } ?: break
                 worker = reopened
             }
-            executeControl(worker, PendingControlKind.Clear).getOrElse { return Result.Failure(it) }
+            executeControl(worker, SessionControlKind.Clear).getOrElse { return Result.Failure(it) }
             val priorCount = currentLocal().chat.data.messages.size
             gate.withLock {
                 requireScheduledAvailable().getOrElse { return Result.Failure(it) }
@@ -793,25 +793,21 @@ class ProjectSession(
 
     private suspend fun closeLoadedLocked(): Result<Unit, String> {
         val current = synchronized(lock) { activeWorker } ?: return Result.Success(Unit)
-        var dropped: ChatPrompt? = null
-        updateLocal { data ->
-            val (next, prompt) = beginClosing(data)
-            dropped = prompt
-            next
-        }
-        dropped?.let { mutableRejected.tryEmit(it) }
+        val closeToken = UUID.randomUUID().toString()
+        updateLocal { data -> beginClosing(data, closeToken) }
+        emitDroppedFor(closeToken)
         current.gateway.close()
-        val result = withContext(NonCancellable) {
+        withContext(NonCancellable) {
             current.runner.join()
-            current.closure
         }
-        if (synchronized(lock) { activeWorker !== current }) return result
+        if (synchronized(lock) { activeWorker !== current }) return Result.Success(Unit)
+        val result = currentLocal().workerClosure
         if (result is Result.Failure) {
             updateLocal { it.copy(chat = it.chat.withData(it.chat.data.copy(error = it.chat.data.error ?: result.error))) }
             return result
         }
         synchronized(lock) { activeWorker = null }
-        updateLocal { it.copy(workerPhase = WorkerPhase.Unloaded) }
+        updateLocal { it.copy(workerPhase = SessionWorkerPhase.Unloaded) }
         return result
     }
 

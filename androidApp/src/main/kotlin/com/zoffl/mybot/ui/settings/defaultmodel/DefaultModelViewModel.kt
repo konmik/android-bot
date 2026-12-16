@@ -14,7 +14,7 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -24,9 +24,34 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 sealed interface DefaultModelUiState {
-    data object Loading : DefaultModelUiState
-    data class Loaded(val catalog: ProviderCatalog, val error: String? = null) : DefaultModelUiState
-    data class Failed(val error: String) : DefaultModelUiState
+    val queryId: String?
+    val search: String
+    val scope: String?
+    val canonical: ProviderCatalog?
+
+    data class Loading(
+        override val queryId: String? = null,
+        override val search: String = "",
+        override val scope: String? = null,
+        override val canonical: ProviderCatalog? = null,
+    ) : DefaultModelUiState
+
+    data class Loaded(
+        val catalog: ProviderCatalog,
+        val error: String? = null,
+        override val queryId: String? = null,
+        override val search: String = "",
+        override val scope: String? = null,
+        override val canonical: ProviderCatalog? = null,
+    ) : DefaultModelUiState
+
+    data class Failed(
+        val error: String,
+        override val queryId: String? = null,
+        override val search: String = "",
+        override val scope: String? = null,
+        override val canonical: ProviderCatalog? = null,
+    ) : DefaultModelUiState
 }
 
 private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (source) {
@@ -47,21 +72,27 @@ private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): Provider
     selectionError = canonical.selectionError,
 )
 
+private fun reduceDefaultModel(current: DefaultModelUiState, provider: ProviderState): DefaultModelUiState {
+    val raw = providerCatalog(provider)
+    val canonical = canonicalCatalog(provider)
+    return when (current) {
+        is DefaultModelUiState.Loading -> current.copy(canonical = canonical)
+        is DefaultModelUiState.Loaded -> current.copy(
+            catalog = if (raw != null) current.catalog.withCanonical(raw) else current.catalog,
+            canonical = canonical,
+        )
+        is DefaultModelUiState.Failed -> current.copy(canonical = canonical)
+    }
+}
+
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
     private val stateful: Stateful<DefaultModelUiState> = stateful(
         scope = viewModelScope,
-        initial = DefaultModelUiState.Loading,
-        reduce = { provider ->
-            val canonical = providerCatalog(provider)
-            if (canonical != null && this is DefaultModelUiState.Loaded) copy(catalog = catalog.withCanonical(canonical))
-            else this
-        },
+        initial = reduceDefaultModel(DefaultModelUiState.Loading(), session.state.value),
+        reduce = { provider -> reduceDefaultModel(this, provider) },
         combined = session.state,
     )
     val state: StateFlow<DefaultModelUiState> = stateful.state
-    private val generation = AtomicLong(0L)
-    @Volatile private var activeSearch: String = ""
-    @Volatile private var activeScope: String? = null
 
     init {
         viewModelScope.launch {
@@ -69,36 +100,42 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
                 stateful.update {
                     when (this) {
                         is DefaultModelUiState.Loaded -> copy(error = error)
-                        DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error)
+                        is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error, queryId, search, scope, canonical)
                     }
                 }
             }
         }
         viewModelScope.launch {
             var activeQuery: Job? = null
-            session.state.map(::canonicalCatalog).distinctUntilChanged().collect {
+            state.map { it.canonical }.distinctUntilChanged().collect {
                 activeQuery?.cancel()
-                activeQuery = launch { query(activeSearch, activeScope) }
+                val current = state.value
+                activeQuery = launch { query(current.search, current.scope) }
             }
         }
     }
 
     suspend fun query(search: String = "", scope: String? = null) {
-        activeSearch = search
-        activeScope = scope
-        val stamp = generation.incrementAndGet()
+        val stamp = UUID.randomUUID().toString()
+        stateful.update {
+            when (this) {
+                is DefaultModelUiState.Loading -> copy(queryId = stamp, search = search, scope = scope)
+                is DefaultModelUiState.Loaded -> copy(queryId = stamp, search = search, scope = scope)
+                is DefaultModelUiState.Failed -> copy(queryId = stamp, search = search, scope = scope)
+            }
+        }
         val result = captureResult({ it.message ?: "Could not load model settings." }) {
             session.query(ProviderQuery(modelSearch = search, scope = scope))
         }.flatMap { it }
         currentCoroutineContext().ensureActive()
-        if (generation.get() != stamp) return
-        val canonical = providerCatalog(session.state.value)
+        val raw = providerCatalog(session.state.value)
         stateful.update {
+            if (queryId != stamp) return@update this
             when (result) {
-                is Result.Success -> DefaultModelUiState.Loaded(result.value.withCanonical(canonical))
+                is Result.Success -> DefaultModelUiState.Loaded(result.value.withCanonical(raw), queryId = queryId, search = this.search, scope = this.scope, canonical = canonical)
                 is Result.Failure -> when (this) {
                     is DefaultModelUiState.Loaded -> copy(error = result.error)
-                    DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(result.error)
+                    is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(result.error, queryId, this.search, this.scope, canonical)
                 }
             }
         }

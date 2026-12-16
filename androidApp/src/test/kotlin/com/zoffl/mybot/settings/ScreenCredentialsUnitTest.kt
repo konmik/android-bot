@@ -18,6 +18,7 @@ import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
@@ -105,7 +106,8 @@ class ScreenCredentialsUnitTest {
         fun deviceControl(dispatcher: CoroutineDispatcher): AndroidDeviceControl {
             val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
             val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), mockk(), credentials, mockDispatchers(dispatcher))
+            val dispatchers = mockDispatchers(dispatcher)
+            return AndroidDeviceControl(connection, setup, hiddenApps, mockk(), mockk(), credentials, DeviceControlLeases(dispatchers), dispatchers)
         }
     }
 

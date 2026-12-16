@@ -34,6 +34,8 @@ Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 ## Editing Constraints
 
 - Mutable state in static context is forbidden.
+- Side effects in `update` lambdas are strictly forbidden.
+- Never represent the absence of data with empty data. Use `null` instead.
 - Keep properties free of IO and heavy computations. Use explicit functions for that work.
 - Register every rewrite timeout in `constants.gradle`.
 - Never edit instructions unless the user explicitly asks you to.

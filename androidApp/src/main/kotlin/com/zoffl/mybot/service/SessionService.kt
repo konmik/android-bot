@@ -101,7 +101,7 @@ class SessionService(
         collectors += scope.launch {
             notificationTracker.state.collect { notification ->
                 when (notification) {
-                    SessionNotification.Hidden -> hideForeground()
+                    is SessionNotification.Hidden -> hideForeground()
                     is SessionNotification.Visible -> showForeground(notification.textResource, notification.deviceActive)
                 }
             }

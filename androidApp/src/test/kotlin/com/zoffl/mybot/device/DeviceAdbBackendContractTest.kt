@@ -33,6 +33,7 @@ import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -368,7 +369,7 @@ class DeviceAdbBackendContractTest {
         }
         val backend = DeviceAdbBackend(context, frames, apps, mockDispatchers(dispatcher))
         private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, leases ?: AdbInputLeases(adbConnection, mockDispatchers(dispatcher)),
-            ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers()), mockDispatchers(dispatcher))
+            ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers()), DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val owner = control.register(policy)
 
         suspend fun open() { apps.launch(owner, policy, IntentLaunchSpec()).assertSuccess() }

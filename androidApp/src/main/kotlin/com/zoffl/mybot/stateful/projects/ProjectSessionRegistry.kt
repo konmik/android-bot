@@ -12,7 +12,7 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -37,11 +37,19 @@ data class ProjectSessionRegistryState(
     val closing: Boolean = false,
     val available: Boolean = true,
     val deleting: Set<String> = emptySet(),
+    val deletingReservations: Map<String, ProjectChangeReservation> = emptyMap(),
 )
 
 data class SessionBackupReservation(val id: Long)
 
 private fun withinDirectory(path: String, directory: String) = path == directory || path.startsWith("$directory/")
+
+private fun deriveRegistryState(state: ProjectSessionRegistryState, backupActive: Boolean): ProjectSessionRegistryState =
+    state.copy(
+        closing = state.phase == RegistryPhase.Closing,
+        available = state.phase == RegistryPhase.Available && !backupActive,
+        deleting = state.deletingReservations.keys,
+    )
 
 class ProjectSessionRegistry(
     private val host: AgentHostGateway,
@@ -53,46 +61,34 @@ class ProjectSessionRegistry(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
     private val stateLock = Any()
-    private val sequence = AtomicLong(0L)
 
     private val entries = mutableMapOf<String, ProjectSession>()
     private val entryObservers = mutableMapOf<String, List<Job>>()
-    private val sessionStates = mutableMapOf<String, ProjectSessionState>()
-    private val deletingReservations = mutableMapOf<String, ProjectChangeReservation>()
     private val backupReservations = mutableMapOf<Long, List<ProjectSession>>()
-    private var phase = RegistryPhase.Available
 
     private val stateful: Stateful<ProjectSessionRegistryState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = buildState(lock.state.value.backupActive),
-        reduce = { lockState -> buildState(lockState.backupActive) },
+        initial = deriveRegistryState(ProjectSessionRegistryState(), lock.state.value.backupActive),
+        reduce = { lockState -> deriveRegistryState(this, lockState.backupActive) },
         combined = lock.state,
     )
     val state: StateFlow<ProjectSessionRegistryState> = stateful.state
     private val mutableRejected = MutableSharedFlow<Pair<String, ChatPrompt>>(extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val rejectedPrompts: Flow<Pair<String, ChatPrompt>> = mutableRejected.asSharedFlow()
 
-    private fun buildState(backupActive: Boolean = lock.state.value.backupActive): ProjectSessionRegistryState = synchronized(stateLock) {
-        ProjectSessionRegistryState(
-            sessions = sessionStates.toMap(),
-            phase = phase,
-            closing = phase == RegistryPhase.Closing,
-            available = phase == RegistryPhase.Available && !backupActive,
-            deleting = deletingReservations.keys.toSet(),
-        )
-    }
-
-    private fun publish() {
-        val next = buildState()
-        stateful.update { next }
+    private fun updateState(transform: ProjectSessionRegistryState.() -> ProjectSessionRegistryState) {
+        val backupActive = lock.state.value.backupActive
+        stateful.update { deriveRegistryState(transform(), backupActive) }
     }
 
     fun context(cwd: String): Result<ProjectSession, String> = synchronized(stateLock) {
         entries[cwd]?.let { Result.Success(it) } ?: Result.Failure("The conversation is unavailable.")
     }
 
-    fun acceptsDirectory(cwd: String): Boolean = synchronized(stateLock) {
-        phase == RegistryPhase.Available && !lock.state.value.backupActive && deletingReservations.keys.none { withinDirectory(cwd, it) }
+    fun acceptsDirectory(cwd: String): Boolean {
+        val current = state.value
+        return current.phase == RegistryPhase.Available && !lock.state.value.backupActive &&
+            current.deletingReservations.keys.none { withinDirectory(cwd, it) }
     }
 
     fun reserveAllForBackup(): Result<SessionBackupReservation, String> {
@@ -105,7 +101,7 @@ class ProjectSessionRegistry(
             }
             reserved.add(session)
         }
-        val id = sequence.incrementAndGet()
+        val id = UUID.randomUUID().mostSignificantBits
         synchronized(stateLock) { backupReservations[id] = reserved }
         return Result.Success(SessionBackupReservation(id))
     }
@@ -121,10 +117,9 @@ class ProjectSessionRegistry(
         val change = lock.reserveProjectChange().getOrElse { return Result.Failure(it) }
         return try {
             gate.withLock {
-                if (synchronized(stateLock) { phase == RegistryPhase.Closing }) return@withLock Result.Failure("Conversations are closing.")
+                if (state.value.phase == RegistryPhase.Closing) return@withLock Result.Failure("Conversations are closing.")
                 synchronized(stateLock) { entries.values.toList() }.forEach { it.resumeAdmission() }
-                synchronized(stateLock) { phase = RegistryPhase.Available }
-                publish()
+                updateState { copy(phase = RegistryPhase.Available) }
                 Result.Success(Unit)
             }
         } finally {
@@ -136,22 +131,26 @@ class ProjectSessionRegistry(
         val change = lock.reserveProjectChange().getOrElse { return Result.Failure("The conversation is unavailable.") }
         return try {
             gate.withLock {
-                val unavailable = synchronized(stateLock) {
-                    phase != RegistryPhase.Available || deletingReservations.keys.any { withinDirectory(location.cwd, it) }
-                }
+                val current = state.value
+                val unavailable = current.phase != RegistryPhase.Available ||
+                    current.deletingReservations.keys.any { withinDirectory(location.cwd, it) }
                 if (unavailable) return@withLock Result.Failure("The conversation is unavailable.")
                 synchronized(stateLock) { entries[location.cwd] }?.let { return@withLock Result.Success(it) }
-                val idConflict = synchronized(stateLock) { sessionStates.values.any { it.id == location.id } }
-                if (idConflict) return@withLock Result.Failure("The conversation belongs to a different folder.")
+                if (current.sessions.values.any { it.id == location.id }) {
+                    return@withLock Result.Failure("The conversation belongs to a different folder.")
+                }
                 val entry = ProjectSession(host, device, store, dispatchers, location)
                 synchronized(stateLock) {
                     entries[location.cwd] = entry
-                    sessionStates[location.cwd] = entry.state.value
+                    updateState { copy(sessions = sessions + (location.cwd to entry.state.value)) }
                     entryObservers[location.cwd] = listOf(
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             entry.state.collect { s ->
-                                synchronized(stateLock) { if (entries[location.cwd] === entry) sessionStates[location.cwd] = s }
-                                publish()
+                                synchronized(stateLock) {
+                                    if (entries[location.cwd] === entry) {
+                                        updateState { copy(sessions = sessions + (location.cwd to s)) }
+                                    }
+                                }
                             }
                         },
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -159,7 +158,6 @@ class ProjectSessionRegistry(
                         },
                     )
                 }
-                publish()
                 Result.Success(entry)
             }
         } finally {
@@ -172,12 +170,11 @@ class ProjectSessionRegistry(
         var retained = false
         return try {
             gate.withLock {
-                val blocked = synchronized(stateLock) {
-                    phase != RegistryPhase.Available || deletingReservations.keys.any { withinDirectory(cwd, it) || withinDirectory(it, cwd) }
-                }
+                val current = state.value
+                val blocked = current.phase != RegistryPhase.Available ||
+                    current.deletingReservations.keys.any { withinDirectory(cwd, it) || withinDirectory(it, cwd) }
                 if (blocked) return@withLock Result.Failure("The project is unavailable.")
-                synchronized(stateLock) { deletingReservations[cwd] = change }
-                publish()
+                updateState { copy(deletingReservations = deletingReservations + (cwd to change)) }
                 retained = true
                 var complete = false
                 try {
@@ -187,8 +184,7 @@ class ProjectSessionRegistry(
                 } finally {
                     if (!complete) withContext(NonCancellable) {
                         affectedSessions(cwd).forEach { it.restore() }
-                        synchronized(stateLock) { deletingReservations.remove(cwd) }
-                        publish()
+                        updateState { copy(deletingReservations = deletingReservations - cwd) }
                         lock.releaseProjectChange(change)
                     }
                 }
@@ -206,31 +202,34 @@ class ProjectSessionRegistry(
     }
 
     suspend fun finishDeletion(cwd: String): Result<Unit, String> = gate.withLock {
-        val change = synchronized(stateLock) { deletingReservations[cwd] } ?: return@withLock Result.Failure("The project is not being deleted.")
+        val change = state.value.deletingReservations[cwd] ?: return@withLock Result.Failure("The project is not being deleted.")
         val affected = affectedEntries(cwd)
         var failure: String? = null
         for ((_, session) in affected) session.retire().getOrElse { if (failure == null) failure = it }
         withContext(NonCancellable) {
             synchronized(stateLock) {
+                val removedDirs = affected.map { it.first }
                 affected.forEach { (dir, _) ->
                     entries.remove(dir)
-                    sessionStates.remove(dir)
                     entryObservers.remove(dir)?.forEach { it.cancel() }
                 }
-                deletingReservations.remove(cwd)
+                updateState {
+                    copy(
+                        sessions = sessions - removedDirs.toSet(),
+                        deletingReservations = deletingReservations - cwd,
+                    )
+                }
             }
-            publish()
             lock.releaseProjectChange(change)
         }
         failure?.let { Result.Failure(it) } ?: Result.Success(Unit)
     }
 
     suspend fun cancelDeletion(cwd: String) = gate.withLock {
-        val change = synchronized(stateLock) { deletingReservations[cwd] } ?: return@withLock
+        val change = state.value.deletingReservations[cwd] ?: return@withLock
         withContext(NonCancellable) {
             affectedSessions(cwd).forEach { it.restore() }
-            synchronized(stateLock) { deletingReservations.remove(cwd) }
-            publish()
+            updateState { copy(deletingReservations = deletingReservations - cwd) }
             lock.releaseProjectChange(change)
         }
     }
@@ -250,8 +249,7 @@ class ProjectSessionRegistry(
     }
 
     private suspend fun unloadSessions(): Result<Unit, String> {
-        synchronized(stateLock) { phase = RegistryPhase.Closing }
-        publish()
+        updateState { copy(phase = RegistryPhase.Closing) }
         var failure: String? = null
         try {
             val all = synchronized(stateLock) { entries.values.toList() }
@@ -259,8 +257,7 @@ class ProjectSessionRegistry(
             for (session in all) session.unload().getOrElse { if (failure == null) failure = it }
         } finally {
             withContext(NonCancellable) {
-                synchronized(stateLock) { phase = RegistryPhase.Suspended }
-                publish()
+                updateState { copy(phase = RegistryPhase.Suspended) }
             }
         }
         return failure?.let { Result.Failure(it) } ?: Result.Success(Unit)

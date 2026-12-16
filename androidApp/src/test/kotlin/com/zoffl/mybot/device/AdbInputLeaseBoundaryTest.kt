@@ -21,6 +21,7 @@ import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import com.zoffl.mybot.stateful.device.isInputLeasesIdle
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
@@ -68,7 +69,7 @@ class AdbInputLeaseBoundaryTest {
         val control = AndroidDeviceControl(
             connection,
             AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockDispatchers(dispatcher)),
-            apps, backend, leases, credentials, mockDispatchers(dispatcher),
+            apps, backend, leases, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher),
         )
         val owner = control.register(DisplayPolicy.PhysicalAllowed)
         control.executeStep(owner, ControlStep.Screenshot, ActionDisplay.Physical, 1000).assertSuccess()

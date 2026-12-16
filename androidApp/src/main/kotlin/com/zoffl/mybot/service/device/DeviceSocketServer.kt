@@ -19,7 +19,7 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
-import java.util.concurrent.atomic.AtomicInteger
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +39,11 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+data class DeviceSocketServerState(
+    val status: Result<Unit, String> = Result.Failure("Device control has not started."),
+    val activeClients: Set<String> = emptySet(),
+)
+
 class DeviceSocketServer(
     private val storage: AgentStorage,
     private val router: DeviceCommandRouter,
@@ -48,21 +53,20 @@ class DeviceSocketServer(
     private val gate = Mutex()
     private var listener: LocalServerSocket? = null
     private var boundSocket: LocalSocket? = null
-    private val clients = AtomicInteger()
-    private val stateful: Stateful<Result<Unit, String>> = stateful(
+    private val stateful: Stateful<DeviceSocketServerState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = Result.Failure("Device control has not started."),
+        initial = DeviceSocketServerState(),
         reduce = { this },
         combined = emptyFlow<Unit>(),
     )
-    val state: StateFlow<Result<Unit, String>> = stateful.state
+    val state: StateFlow<DeviceSocketServerState> = stateful.state
 
-    fun status(): Result<Unit, String> = state.value
+    fun status(): Result<Unit, String> = state.value.status
 
     suspend fun start(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
             val result = bindLocked()
-            stateful.update { result }
+            stateful.update { copy(status = result) }
             result
         }
     }
@@ -77,7 +81,7 @@ class DeviceSocketServer(
             scope = CoroutineScope(SupervisorJob() + dispatchers.io)
             server?.let { captureResult("Could not close server socket.") { it.close() }.handleFailure { Log.w("DeviceSocketServer", it) } }
             socket?.let { captureResult("Could not close bound socket.") { it.close() }.handleFailure { Log.w("DeviceSocketServer", it) } }
-            stateful.update { Result.Failure("Device control stopped.") }
+            stateful.update { copy(status = Result.Failure("Device control stopped.")) }
         }
     }
 
@@ -123,17 +127,24 @@ class DeviceSocketServer(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (listener === server) stateful.update { Result.Failure(error.message ?: "Device control socket stopped.") }
+                if (listener === server) stateful.update { copy(status = Result.Failure(error.message ?: "Device control socket stopped.")) }
                 return
             }
-            if (clients.incrementAndGet() > 32) {
-                clients.decrementAndGet()
+            val clientId = UUID.randomUUID().toString()
+            stateful.update {
+                if (activeClients.size >= 32) this
+                else copy(activeClients = activeClients + clientId)
+            }
+            if (clientId !in state.value.activeClients) {
                 closeSocket(socket)
                 continue
             }
             scope.launch {
                 try { serve(socket) }
-                finally { clients.decrementAndGet(); closeSocket(socket) }
+                finally {
+                    stateful.update { copy(activeClients = activeClients - clientId) }
+                    closeSocket(socket)
+                }
             }
         }
     }

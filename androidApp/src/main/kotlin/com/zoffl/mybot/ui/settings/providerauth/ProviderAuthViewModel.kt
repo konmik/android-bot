@@ -17,7 +17,6 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -30,10 +29,22 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
+data class ProviderAuthProgress(
+    val active: Boolean = false,
+    val loaded: Boolean = false,
+    val finished: Boolean = false,
+    val error: String? = null,
+    val linkError: String? = null,
+)
+
 sealed interface ProviderAuthUiState {
     val providerName: String
+    val progress: ProviderAuthProgress
 
-    data class Starting(override val providerName: String) : ProviderAuthUiState
+    data class Starting(
+        override val providerName: String,
+        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+    ) : ProviderAuthUiState
 
     data class Active(
         override val providerName: String,
@@ -43,26 +54,26 @@ sealed interface ProviderAuthUiState {
         val prompt: AuthPrompt? = null,
         val error: String? = null,
         val linkError: String? = null,
+        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
-    data class Failed(override val providerName: String, val error: String) : ProviderAuthUiState
+    data class Failed(
+        override val providerName: String,
+        val error: String,
+        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+    ) : ProviderAuthUiState
 
-    data class Finished(override val providerName: String) : ProviderAuthUiState
+    data class Finished(
+        override val providerName: String,
+        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+    ) : ProviderAuthUiState
 }
-
-private data class FlowProgress(
-    val active: Boolean = false,
-    val loaded: Boolean = false,
-    val finished: Boolean = false,
-    val error: String? = null,
-    val linkError: String? = null,
-)
 
 private fun providerAuthUiState(
     providerId: String,
     source: ProviderState,
     auth: ProviderAuthState,
-    flow: FlowProgress,
+    flow: ProviderAuthProgress,
 ): ProviderAuthUiState {
     val catalog = when (source) {
         is Readiness.Ready -> source.state.catalog
@@ -70,14 +81,14 @@ private fun providerAuthUiState(
         Readiness.Loading, Readiness.NotSetUp -> null
     }
     val name = catalog?.providers?.firstOrNull { it.id == providerId }?.name ?: if (flow.loaded) providerId else ""
-    if (flow.finished) return ProviderAuthUiState.Finished(name)
+    if (flow.finished) return ProviderAuthUiState.Finished(name, flow)
     val activeAuth = if (flow.active) auth as? ProviderAuthState.Active else null
     val hasContent = activeAuth != null && (activeAuth.url != null || activeAuth.userCode != null || activeAuth.prompt != null)
     val error = activeAuth?.error ?: flow.error
     return when {
-        hasContent -> ProviderAuthUiState.Active(name, activeAuth.message, activeAuth.url, activeAuth.userCode, activeAuth.prompt, error, flow.linkError)
-        error != null -> ProviderAuthUiState.Failed(name, error)
-        else -> ProviderAuthUiState.Starting(name)
+        hasContent -> ProviderAuthUiState.Active(name, activeAuth.message, activeAuth.url, activeAuth.userCode, activeAuth.prompt, error, flow.linkError, flow)
+        error != null -> ProviderAuthUiState.Failed(name, error, flow)
+        else -> ProviderAuthUiState.Starting(name, flow)
     }
 }
 
@@ -91,20 +102,22 @@ class ProviderAuthViewModel(
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
     private val draftId = savedState.get<String>("draft-id")
-    private val progress = AtomicReference(
-        FlowProgress(
-            finished = savedState.get<Boolean>("finished") == true,
-            error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true) {
-                "Sign-in was interrupted. Go back and try again."
-            } else null,
-        ),
-    )
     private var signInJob: Job? = null
 
     private val stateful: Stateful<ProviderAuthUiState> = stateful(
         scope = viewModelScope,
-        initial = providerAuthUiState(providerId, session.state.value, authentication.state.value, progress.get()),
-        reduce = { (source, auth) -> providerAuthUiState(providerId, source, auth, progress.get()) },
+        initial = providerAuthUiState(
+            providerId = providerId,
+            source = session.state.value,
+            auth = authentication.state.value,
+            flow = ProviderAuthProgress(
+                finished = savedState.get<Boolean>("finished") == true,
+                error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true) {
+                    "Sign-in was interrupted. Go back and try again."
+                } else null,
+            ),
+        ),
+        reduce = { (source, auth) -> providerAuthUiState(providerId, source, auth, progress) },
         combined = combine(session.state, authentication.state, ::Pair),
     )
     val state: StateFlow<ProviderAuthUiState> = stateful.state
@@ -116,9 +129,10 @@ class ProviderAuthViewModel(
         }
     }
 
-    private fun updateProgress(transform: (FlowProgress) -> FlowProgress) {
-        progress.updateAndGet(transform)
-        stateful.update { providerAuthUiState(providerId, session.state.value, authentication.state.value, progress.get()) }
+    private fun updateProgress(transform: (ProviderAuthProgress) -> ProviderAuthProgress) {
+        val source = session.state.value
+        val auth = authentication.state.value
+        stateful.update { providerAuthUiState(providerId, source, auth, transform(progress)) }
     }
 
     private suspend fun runSignIn() {

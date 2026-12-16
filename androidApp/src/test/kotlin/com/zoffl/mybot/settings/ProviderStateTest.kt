@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderCoordinatorState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderQueryResult
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.testDeviceControl
@@ -72,7 +73,8 @@ class ProviderStateTest {
                 }
             }
         }
-        val client = ProviderModelsClient(coordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, dispatchers), dispatchers)
         runCurrent()
         assertEquals(previous, client.query(query).assertSuccess())
         assertEquals(refreshed, currentCatalog(client))
@@ -112,7 +114,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         try {
             coordinator.getCatalog().assertSuccess()
             runCurrent()
@@ -149,7 +151,8 @@ class ProviderStateTest {
                 Result.Success(ProviderQueryResult(context, catalog, coordState.value.catalogVersion, stale = false))
             }
         }
-        val client = ProviderModelsClient(coordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, dispatchers), dispatchers)
         runCurrent()
         assertEquals(catalog, client.query(query).assertSuccess())
         coordState.value = coordState.value.copy(catalog = catalog)
@@ -189,7 +192,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         try {
             hostEvents.tryEmit(ProviderHostEvent.Catalog(ProviderCatalog(models = models, refreshing = true)))
             hostEvents.tryEmit(ProviderHostEvent.Disconnected("Disconnected"))

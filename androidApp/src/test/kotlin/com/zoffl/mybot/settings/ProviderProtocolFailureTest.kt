@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
@@ -252,7 +253,7 @@ class ProviderProtocolFailureTest {
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working

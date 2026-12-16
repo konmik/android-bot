@@ -16,6 +16,7 @@ import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.result.assertFailure
@@ -181,7 +182,7 @@ class DeviceControlCancellationTest {
         private val inputLeases = mockk<AdbInputLeases>(relaxUnitFun = true) {
             every { begin(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, mockDispatchers(dispatcher))
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

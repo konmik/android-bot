@@ -19,7 +19,6 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -35,10 +34,24 @@ sealed interface ProviderKeyPrompt {
     data class Active(val prompt: AuthPrompt) : ProviderKeyPrompt
 }
 
+data class ProviderEditorLocal(
+    val loading: Boolean = true,
+    val connectingKey: Boolean = false,
+    val connectingKeyToken: String? = null,
+    val error: String? = null,
+    val initialKeyPrompt: AuthPrompt? = null,
+    val keyLoadError: String? = null,
+)
+
 sealed interface ProviderEditorUiState {
     val draftId: String
+    val local: ProviderEditorLocal
 
-    data class Loading(override val draftId: String, val provider: ModelProvider? = null) : ProviderEditorUiState
+    data class Loading(
+        override val draftId: String,
+        val provider: ModelProvider? = null,
+        override val local: ProviderEditorLocal = ProviderEditorLocal(),
+    ) : ProviderEditorUiState
 
     data class Ready(
         override val draftId: String,
@@ -49,25 +62,22 @@ sealed interface ProviderEditorUiState {
         val keyPrompt: ProviderKeyPrompt,
         val error: String? = null,
         val keyLoadError: String? = null,
+        override val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 
-    data class Unavailable(override val draftId: String, val error: String) : ProviderEditorUiState
+    data class Unavailable(
+        override val draftId: String,
+        val error: String,
+        override val local: ProviderEditorLocal = ProviderEditorLocal(),
+    ) : ProviderEditorUiState
 }
-
-private data class EditorLocal(
-    val loading: Boolean = true,
-    val connectingKey: Boolean = false,
-    val error: String? = null,
-    val initialKeyPrompt: AuthPrompt? = null,
-    val keyLoadError: String? = null,
-)
 
 private fun buildEditorState(
     providerId: String,
     draftId: String,
     source: ProviderState,
     auth: ProviderAuthState,
-    local: EditorLocal,
+    local: ProviderEditorLocal,
 ): ProviderEditorUiState {
     val catalog = when (source) {
         is Readiness.Ready -> source.state.catalog
@@ -75,9 +85,9 @@ private fun buildEditorState(
         Readiness.Loading, Readiness.NotSetUp -> null
     }
     val provider = catalog?.providers?.firstOrNull { it.id == providerId }
-    if (local.loading) return ProviderEditorUiState.Loading(draftId, provider)
+    if (local.loading) return ProviderEditorUiState.Loading(draftId, provider, local)
     if (provider == null || provider.methods.isEmpty()) {
-        return ProviderEditorUiState.Unavailable(draftId, local.error ?: "This provider setup is no longer available.")
+        return ProviderEditorUiState.Unavailable(draftId, local.error ?: "This provider setup is no longer available.", local)
     }
     val connected = catalog.connectedDraftId == draftId
     val defaultProvider = catalog.availableDefaultModel()?.provider
@@ -102,6 +112,7 @@ private fun buildEditorState(
         keyPrompt = keyPrompt,
         error = (if (local.connectingKey) activeAuth?.error else null) ?: local.error,
         keyLoadError = local.keyLoadError,
+        local = local,
     )
 }
 
@@ -112,13 +123,12 @@ class ProviderEditorViewModel(
 ) : ViewModel() {
     private val providerId = savedState.get<String>("provider")!!
     private val draftId = savedState.get<String>("draft-id") ?: UUID.randomUUID().toString().also { savedState["draft-id"] = it }
-    private val local = AtomicReference(EditorLocal())
     private val keyGate = Mutex()
 
     private val stateful: Stateful<ProviderEditorUiState> = stateful(
         scope = viewModelScope,
-        initial = buildEditorState(providerId, draftId, session.state.value, authentication.state.value, local.get()),
-        reduce = { (source, auth) -> buildEditorState(providerId, draftId, source, auth, local.get()) },
+        initial = buildEditorState(providerId, draftId, session.state.value, authentication.state.value, ProviderEditorLocal()),
+        reduce = { (source, auth) -> buildEditorState(providerId, draftId, source, auth, local) },
         combined = combine(session.state, authentication.state, ::Pair),
     )
     val state: StateFlow<ProviderEditorUiState> = stateful.state
@@ -151,18 +161,19 @@ class ProviderEditorViewModel(
         }
     }
 
-    private fun updateLocal(transform: (EditorLocal) -> EditorLocal): EditorLocal {
-        val previous = local.getAndUpdate(transform)
-        stateful.update { buildEditorState(providerId, draftId, session.state.value, authentication.state.value, local.get()) }
-        return previous
+    private fun updateLocal(transform: (ProviderEditorLocal) -> ProviderEditorLocal) {
+        val source = session.state.value
+        val auth = authentication.state.value
+        stateful.update { buildEditorState(providerId, draftId, source, auth, transform(local)) }
     }
 
     suspend fun connectApiKey(methodId: String, prepared: PreparedAuthAnswer? = null): Result<Unit, String> {
-        val previous = updateLocal { current ->
-            if (current.loading || current.connectingKey) current
-            else current.copy(connectingKey = true, error = null, keyLoadError = null)
+        val token = UUID.randomUUID().toString()
+        updateLocal { current ->
+            if (current.loading || current.connectingKeyToken != null) current
+            else current.copy(connectingKey = true, connectingKeyToken = token, error = null, keyLoadError = null)
         }
-        if (previous.loading || previous.connectingKey) return Result.Success(Unit)
+        if (state.value.local.connectingKeyToken != token) return Result.Success(Unit)
         return keyGate.withLock {
             try {
                 val result = captureResult({ it.message ?: "Sign-in failed." }) {
@@ -172,7 +183,9 @@ class ProviderEditorViewModel(
                 if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
                 result
             } finally {
-                updateLocal { it.copy(connectingKey = false) }
+                updateLocal {
+                    if (it.connectingKeyToken == token) it.copy(connectingKey = false, connectingKeyToken = null) else it
+                }
             }
         }
     }
@@ -202,7 +215,7 @@ class ProviderEditorViewModel(
     }
 
     suspend fun discard(draftConnected: Boolean): Result<Unit, String> {
-        if (!draftConnected && !local.get().connectingKey) return Result.Success(Unit)
+        if (!draftConnected && !state.value.local.connectingKey) return Result.Success(Unit)
         val result = session.discardProvider(draftId)
         if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
         return result

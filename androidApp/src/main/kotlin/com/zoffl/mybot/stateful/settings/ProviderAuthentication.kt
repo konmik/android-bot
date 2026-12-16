@@ -22,7 +22,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -41,8 +40,17 @@ sealed interface ProviderAuthState {
         val url: String? = null,
         val eventType: String? = null,
         val userCode: String? = null,
+        val preparedAnswer: PreparedAuthAnswer? = null,
+        val sessionToken: String? = null,
+        val submitToken: String? = null,
     ) : ProviderAuthState
     data object Closed : ProviderAuthState
+}
+
+private fun reduceAuthState(current: ProviderAuthState, coord: ProviderCoordinatorState): ProviderAuthState = when {
+    !coord.available -> ProviderAuthState.Closed
+    !coord.connected && current is ProviderAuthState.Active -> current.copy(prompt = null, submitting = false, preparedAnswer = null)
+    else -> current
 }
 
 @OptIn(ExperimentalUuidApi::class)
@@ -53,43 +61,29 @@ class ProviderAuthentication(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val stateful: Stateful<ProviderAuthState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = ProviderAuthState.Idle,
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = reduceAuthState(ProviderAuthState.Idle, coordinator.state.value),
+        reduce = { coord -> reduceAuthState(this, coord) },
+        combined = coordinator.state,
     )
     val state: StateFlow<ProviderAuthState> = stateful.state
 
-    @Volatile private var preparedAnswer: PreparedAuthAnswer? = null
-
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.state.collect { coord ->
-                if (!coord.available) {
-                    preparedAnswer = null
-                    stateful.update { ProviderAuthState.Closed }
-                    scope.cancel()
-                } else if (!coord.connected) {
-                    preparedAnswer = null
-                    stateful.update {
-                        if (this is ProviderAuthState.Active) copy(prompt = null, submitting = false) else this
-                    }
-                }
-            }
+            state.first { it is ProviderAuthState.Closed }
+            scope.cancel()
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.authEvents.collect { event ->
                 when (event) {
                     is ProviderAuthUpdate.Prompt -> {
-                        val prepared = preparedAnswer
+                        val current = state.value
+                        val prepared = (current as? ProviderAuthState.Active)?.preparedAnswer
                         val matched = prepared != null && prepared.prompt == event.value
-                        if (prepared != null) preparedAnswer = null
-                        var wasActive = false
                         stateful.update {
-                            wasActive = this is ProviderAuthState.Active
                             if (this !is ProviderAuthState.Active) this
-                            else copy(prompt = event.value, submitting = matched, error = null)
+                            else copy(prompt = event.value, submitting = matched, error = null, preparedAnswer = null)
                         }
-                        if (wasActive && matched) {
+                        if (current is ProviderAuthState.Active && matched) {
                             deliverAnswer(prepared.answer)
                         }
                     }
@@ -117,22 +111,20 @@ class ProviderAuthentication(
         prepared: PreparedAuthAnswer? = null,
     ): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        var previous: ProviderAuthState = ProviderAuthState.Idle
+        val token = Uuid.random().toString()
         stateful.update {
-            previous = this
-            if (this is ProviderAuthState.Idle) ProviderAuthState.Active() else this
+            if (this is ProviderAuthState.Idle) ProviderAuthState.Active(preparedAnswer = prepared, sessionToken = token) else this
         }
-        when (previous) {
-            ProviderAuthState.Closed -> return Result.Failure("Provider settings are closed.")
-            is ProviderAuthState.Active -> return Result.Failure("Authentication is already running.")
-            ProviderAuthState.Idle -> Unit
+        val current = state.value
+        when {
+            current is ProviderAuthState.Active && current.sessionToken == token -> Unit
+            current is ProviderAuthState.Closed -> return Result.Failure("Provider settings are closed.")
+            else -> return Result.Failure("Authentication is already running.")
         }
-        preparedAnswer = prepared
         return try {
             coordinator.login(provider, method, draftId).map { }
         } finally {
-            preparedAnswer = null
-            stateful.update { if (this is ProviderAuthState.Active) ProviderAuthState.Idle else this }
+            stateful.update { if (this is ProviderAuthState.Active && sessionToken == token) ProviderAuthState.Idle else this }
         }
     }
 
@@ -163,35 +155,31 @@ class ProviderAuthentication(
     }
 
     fun respond(answer: String): Result<Unit, String> {
-        var accepted = false
+        val token = Uuid.random().toString()
         stateful.update {
             if (this is ProviderAuthState.Active && prompt != null && !submitting) {
-                accepted = true
-                copy(submitting = true)
+                copy(submitting = true, submitToken = token)
             } else {
-                accepted = false
                 this
             }
         }
-        if (!accepted) return Result.Success(Unit)
+        if ((state.value as? ProviderAuthState.Active)?.submitToken != token) return Result.Success(Unit)
         return deliverAnswer(answer)
     }
 
     fun choose(optionId: String): Result<Unit, String> {
-        var accepted = false
+        val token = Uuid.random().toString()
         stateful.update {
             val currentPrompt = (this as? ProviderAuthState.Active)?.prompt
             if (this is ProviderAuthState.Active && currentPrompt != null && !submitting &&
                 currentPrompt.type == "select" && currentPrompt.options.any { it.id == optionId }
             ) {
-                accepted = true
-                copy(submitting = true)
+                copy(submitting = true, submitToken = token)
             } else {
-                accepted = false
                 this
             }
         }
-        if (!accepted) return Result.Success(Unit)
+        if ((state.value as? ProviderAuthState.Active)?.submitToken != token) return Result.Success(Unit)
         return deliverAnswer(optionId)
     }
 

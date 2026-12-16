@@ -4,6 +4,7 @@ import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -13,7 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class AdbAuthorizationTimeoutState(val disabled: Boolean = false)
+data class AdbAuthorizationTimeoutState(val disabled: Boolean = false, val observerToken: String? = null)
 
 class AdbAuthorizationTimeout(
     private val setting: AdbAuthorizationTimeoutSetting,
@@ -28,16 +29,16 @@ class AdbAuthorizationTimeout(
         combined = emptyFlow<Unit>(),
     )
     val state: StateFlow<AdbAuthorizationTimeoutState> = stateful.state
-    private var observing = false
 
     fun startObserving() {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val shouldStart = gate.withLock {
-                if (observing) false else { observing = true; true }
+            val token = UUID.randomUUID().toString()
+            stateful.update {
+                if (observerToken != null) this else copy(observerToken = token)
             }
-            if (!shouldStart) return@launch
+            if (state.value.observerToken != token) return@launch
             setting.observeDisabled().collect { disabled ->
-                gate.withLock { stateful.update { AdbAuthorizationTimeoutState(disabled) } }
+                gate.withLock { stateful.update { copy(disabled = disabled) } }
             }
         }
     }
@@ -45,7 +46,7 @@ class AdbAuthorizationTimeout(
     suspend fun refresh() {
         gate.withLock {
             val disabled = setting.isDisabled()
-            stateful.update { AdbAuthorizationTimeoutState(disabled) }
+            stateful.update { copy(disabled = disabled) }
         }
     }
 }

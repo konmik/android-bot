@@ -1,9 +1,7 @@
 package com.zoffl.mybot.stateful.settings
 
-import android.util.Log
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -17,75 +15,44 @@ import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-private data class CachedProviderQuery(val context: ProviderContext, val query: ProviderQuery, val catalog: ProviderCatalog)
-
-private data class ClientSnapshot(
-    val coord: ProviderCoordinatorState = ProviderCoordinatorState(),
-    val loadError: String? = null,
-    val closed: Boolean = false,
-    val localOperations: Int = 0,
-    val cachedVersion: Long = 0L,
-    val queries: List<CachedProviderQuery> = emptyList(),
-)
-
 class ProviderModelsClient(
     private val coordinator: ProviderSessionCoordinator,
+    private val store: ProviderModelsStore,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val lock = Any()
-    private var snapshot = ClientSnapshot(coord = coordinator.state.value)
     private var activeLoad: Deferred<Result<Unit, String>>? = null
     private val stateful: Stateful<ProviderState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = project(snapshot),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = project(store.state.value),
+        reduce = { current -> project(current) },
+        combined = store.state,
     )
     val state: StateFlow<ProviderState> = stateful.state
-    private val observerJob: Job
 
-    init {
-        observerJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.state.collect { coord ->
-                updateSnapshot { current ->
-                    val contentChanged = current.coord.catalog?.copy(refreshing = false, refreshError = null) !=
-                        coord.catalog?.copy(refreshing = false, refreshError = null)
-                    current.copy(
-                        coord = coord,
-                        loadError = if (coord.catalog != null) null else current.loadError,
-                        cachedVersion = coord.catalogVersion,
-                        queries = if (contentChanged) emptyList() else current.queries,
-                    )
-                }
-            }
-        }
+    private fun syncState() {
+        val current = store.state.value
+        stateful.update { project(current) }
     }
 
-    private fun updateSnapshot(transform: (ClientSnapshot) -> ClientSnapshot): ClientSnapshot {
-        val next = synchronized(lock) {
-            val updated = transform(snapshot)
-            snapshot = updated
-            updated
-        }
-        stateful.update { project(next) }
-        return next
+    private fun syncFromCoordinator() {
+        store.syncCoordinator(coordinator.state.value)
+        syncState()
     }
 
-    private fun project(current: ClientSnapshot): ProviderState {
+    private fun project(current: ProviderModelsStoreState): ProviderState {
         if (current.closed || !current.coord.available) return Readiness.NotSetUp
         val catalog = current.coord.catalog
-        val error = current.loadError?.takeIf { it.isNotBlank() } ?: current.loadError?.let { "Could not load provider settings." }
+        val loadError = if (catalog != null) null else current.loadError
+        val error = loadError?.takeIf { it.isNotBlank() } ?: loadError?.let { "Could not load provider settings." }
         val busy = current.coord.working || current.localOperations > 0 || catalog?.refreshing == true
         val defaultModel = catalog?.availableDefaultModel()
         return when {
@@ -97,51 +64,97 @@ class ProviderModelsClient(
 
     suspend fun load(): Result<Unit, String> {
         val deferred = synchronized(lock) {
-            if (snapshot.closed || !snapshot.coord.available) return Result.Failure("Provider settings are closed.")
-            if (snapshot.coord.catalog != null) return Result.Success(Unit)
+            store.syncCoordinator(coordinator.state.value)
+            val current = store.state.value
+            if (current.closed || !current.coord.available) return Result.Failure("Provider settings are closed.")
+            if (current.coord.catalog != null) return Result.Success(Unit)
             activeLoad?.takeIf { it.isActive }?.let { return@synchronized it }
+            store.beginLocalOperation()
+            syncState()
             scope.async {
-                val result = captureResult({ it.message ?: "Could not load provider settings." }) {
-                    coordinator.getCatalog()
-                }.flatMap { it }.map { }
-                synchronized(lock) { activeLoad = null }
-                updateSnapshot { current ->
-                    when (result) {
-                        is Result.Success -> current.copy(loadError = null)
-                        is Result.Failure -> current.copy(loadError = if (current.coord.catalog == null) result.error else null)
-                    }
+                try {
+                    val result = captureResult({ it.message ?: "Could not load provider settings." }) {
+                        coordinator.getCatalog()
+                    }.flatMap { it }.map { }
+                    store.recordLoadResult(coordinator.state.value, result)
+                    result
+                } finally {
+                    synchronized(lock) { activeLoad = null }
+                    store.syncCoordinator(coordinator.state.value)
+                    store.endLocalOperation()
+                    syncState()
                 }
-                result
             }.also { activeLoad = it }
         }
         return try {
             val res = deferred.await()
-            if (synchronized(lock) { snapshot.closed || !snapshot.coord.available }) Result.Failure("Provider settings are closed.")
+            store.syncCoordinator(coordinator.state.value)
+            syncState()
+            val after = store.state.value
+            if (after.closed || !after.coord.available) Result.Failure("Provider settings are closed.")
             else res
         } catch (cancelled: CancellationException) {
-            if (synchronized(lock) { snapshot.closed || !snapshot.coord.available }) Result.Failure("Provider settings are closed.")
+            store.syncCoordinator(coordinator.state.value)
+            syncState()
+            val after = store.state.value
+            if (after.closed || !after.coord.available) Result.Failure("Provider settings are closed.")
             else throw cancelled
         }
     }
 
-    suspend fun saveProvider(draftId: String): Result<Unit, String> = coordinator.saveProvider(draftId).map { }
-    suspend fun discardProvider(draftId: String): Result<Unit, String> = coordinator.discardProvider(draftId).map { }
-    suspend fun refresh(): Result<Unit, String> = coordinator.refreshCatalog().map { }
-    suspend fun setDefault(model: ModelRef): Result<Unit, String> = coordinator.setDefault(model).map { }
-    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = coordinator.setEffort(model, level).map { }
+    suspend fun saveProvider(draftId: String): Result<Unit, String> = try {
+        coordinator.saveProvider(draftId).map { }
+    } finally {
+        syncFromCoordinator()
+    }
+
+    suspend fun discardProvider(draftId: String): Result<Unit, String> = try {
+        coordinator.discardProvider(draftId).map { }
+    } finally {
+        syncFromCoordinator()
+    }
+
+    suspend fun refresh(): Result<Unit, String> = try {
+        coordinator.refreshCatalog().map { }
+    } finally {
+        syncFromCoordinator()
+    }
+
+    suspend fun setDefault(model: ModelRef): Result<Unit, String> = try {
+        coordinator.setDefault(model).map { }
+    } finally {
+        syncFromCoordinator()
+    }
+
+    suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = try {
+        coordinator.setEffort(model, level).map { }
+    } finally {
+        syncFromCoordinator()
+    }
 
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        val closed = synchronized(lock) { snapshot.closed || !snapshot.coord.available }
-        if (closed) return Result.Failure("Provider settings are closed.")
-        updateSnapshot { it.copy(localOperations = it.localOperations + 1) }
+        store.syncCoordinator(coordinator.state.value)
+        val current = store.state.value
+        if (current.closed || !current.coord.available) return Result.Failure("Provider settings are closed.")
+        store.beginLocalOperation()
+        syncState()
         return try {
             val context = coordinator.resolveContext().getOrElse { return Result.Failure(it) }
-            reuseCachedQuery(context, query)?.let { return Result.Success(it) }
+            store.syncCoordinator(coordinator.state.value)
+            val projected = when (val visible = state.value) {
+                is Readiness.Ready -> visible.state.catalog
+                is Readiness.Partial -> visible.state.catalog
+                else -> store.state.value.coord.catalog
+            }
+            store.reuseCachedQuery(context, query, projected)?.let { return Result.Success(it) }
             val reply = coordinator.queryCatalog(context, query).getOrElse { return Result.Failure(it) }
-            if (!reply.stale) cacheQuery(context, query, reply.catalog, reply.catalogVersion)
+            store.syncCoordinator(coordinator.state.value)
+            if (!reply.stale) store.cacheQuery(context, query, reply.catalog, reply.catalogVersion)
             Result.Success(reply.catalog)
         } finally {
-            updateSnapshot { it.copy(localOperations = (it.localOperations - 1).coerceAtLeast(0)) }
+            store.syncCoordinator(coordinator.state.value)
+            store.endLocalOperation()
+            syncState()
         }
     }
 
@@ -167,34 +180,9 @@ class ProviderModelsClient(
     }
 
     fun close() {
-        val alreadyClosed = synchronized(lock) { snapshot.closed }
-        if (alreadyClosed) return
-        updateSnapshot { it.copy(closed = true) }
+        if (!store.markClosed()) return
+        syncState()
         coordinator.beginClose()
-        observerJob.cancel()
         scope.launch { coordinator.close() }
-    }
-
-    private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? = synchronized(lock) {
-        val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return@synchronized null
-        snapshot = snapshot.copy(queries = snapshot.queries.filterNot { it == cached } + cached)
-        val projected = when (val current = state.value) {
-            is Readiness.Ready -> current.state.catalog
-            is Readiness.Partial -> current.state.catalog
-            else -> snapshot.coord.catalog
-        }
-        cached.catalog.copy(
-            refreshing = projected?.refreshing == true,
-            refreshError = projected?.refreshError,
-        )
-    }
-
-    private fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
-        synchronized(lock) {
-            if (snapshot.cachedVersion != version) return
-            val next = (snapshot.queries.filterNot { it.context == context && it.query == query } +
-                CachedProviderQuery(context, query, catalog)).takeLast(32)
-            snapshot = snapshot.copy(queries = next)
-        }
     }
 }

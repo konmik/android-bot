@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderCoordinatorState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderQueryResult
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.util.Result
@@ -61,7 +62,8 @@ class ProviderDefaultModelTest {
                 Result.Success(updated)
             }
         }
-        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockCoordinator, ProviderModelsStore(mockCoordinator, dispatchers), dispatchers)
         runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()
@@ -79,7 +81,8 @@ class ProviderDefaultModelTest {
     @Test fun existingValidModelFromProviderIsPreserved() = runTest {
         val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true, catalog = catalog.copy(defaultModel = modelRefOf(other)), catalogVersion = 1L))
         val mockCoordinator = coordinator(coordState)
-        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockCoordinator, ProviderModelsStore(mockCoordinator, dispatchers), dispatchers)
         runCurrent()
         assertEquals(Result.Success(Unit), client.selectProviderDefault("added"))
         coVerify(exactly = 0) { mockCoordinator.queryCatalog(any(), any()) }
@@ -96,7 +99,8 @@ class ProviderDefaultModelTest {
                 Result.Success(ProviderQueryResult(firstArg(), initial, coordState.value.catalogVersion, stale = false))
             }
         }
-        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockCoordinator, ProviderModelsStore(mockCoordinator, dispatchers), dispatchers)
         runCurrent()
         assertTrue(client.selectProviderDefault("added") is Result.Failure)
         coVerify(exactly = 0) { mockCoordinator.setDefault(any()) }
@@ -115,7 +119,8 @@ class ProviderDefaultModelTest {
     @Test fun workerClosureEndsWaitingForRefresh() = runTest {
         val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true, catalog = catalog.copy(refreshing = true), catalogVersion = 1L))
         val mockCoordinator = coordinator(coordState)
-        val client = ProviderModelsClient(mockCoordinator, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
+        val client = ProviderModelsClient(mockCoordinator, ProviderModelsStore(mockCoordinator, dispatchers), dispatchers)
         runCurrent()
         val selection = async { client.selectProviderDefault("added") }
         runCurrent()

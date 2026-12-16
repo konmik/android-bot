@@ -14,16 +14,21 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 data class DictationTranscript(val id: String, val text: String)
 
 sealed interface DictationState {
     val error: String?
-    data class Idle(override val error: String? = null, val transcript: DictationTranscript? = null) : DictationState
-    data class Listening(val requestId: String, override val error: String? = null) : DictationState
-    data class Finishing(val requestId: String, override val error: String? = null) : DictationState
+    val microphoneGranted: Boolean
+    data class Idle(
+        override val error: String? = null,
+        val transcript: DictationTranscript? = null,
+        override val microphoneGranted: Boolean = true,
+        val consumeToken: String? = null,
+    ) : DictationState
+    data class Listening(val requestId: String, override val error: String? = null, override val microphoneGranted: Boolean = true) : DictationState
+    data class Finishing(val requestId: String, override val error: String? = null, override val microphoneGranted: Boolean = true) : DictationState
 }
 
 class Dictation(
@@ -34,19 +39,20 @@ class Dictation(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val stateful: Stateful<DictationState> = stateful(
         scope = scope,
-        initial = DictationState.Idle(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = DictationState.Idle(microphoneGranted = AppPermission.Microphone !in permissions.state.value.missing),
+        reduce = { snapshot ->
+            val granted = AppPermission.Microphone !in snapshot.missing
+            when (this) {
+                is DictationState.Idle -> copy(microphoneGranted = granted)
+                is DictationState.Listening -> copy(microphoneGranted = granted)
+                is DictationState.Finishing -> copy(microphoneGranted = granted)
+            }
+        },
+        combined = permissions.state,
     )
     val state: StateFlow<DictationState> = stateful.state
-    @Volatile private var microphoneGranted = AppPermission.Microphone !in permissions.state.value.missing
 
     init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            permissions.state.collect { snapshot ->
-                microphoneGranted = AppPermission.Microphone !in snapshot.missing
-            }
-        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             gateway.events.collect(::receive)
         }
@@ -55,7 +61,7 @@ class Dictation(
     private fun receive(event: SpeechEvent) {
         when (event) {
             SpeechEvent.EndOfSpeech -> stateful.update {
-                if (this is DictationState.Listening) DictationState.Finishing(requestId, error) else this
+                if (this is DictationState.Listening) DictationState.Finishing(requestId, error, microphoneGranted) else this
             }
             is SpeechEvent.Transcript -> stateful.update {
                 val id = when (this) {
@@ -63,10 +69,10 @@ class Dictation(
                     is DictationState.Finishing -> requestId
                     is DictationState.Idle -> return@update this
                 }
-                DictationState.Idle(error = event.error ?: error, transcript = DictationTranscript(id, event.text))
+                DictationState.Idle(error = event.error ?: error, transcript = DictationTranscript(id, event.text), microphoneGranted = microphoneGranted)
             }
             is SpeechEvent.Error -> stateful.update {
-                if (this is DictationState.Idle) this else DictationState.Idle(error = event.message)
+                if (this is DictationState.Idle) this else DictationState.Idle(error = event.message, microphoneGranted = microphoneGranted)
             }
         }
     }
@@ -75,20 +81,18 @@ class Dictation(
         when (val current = state.value) {
             is DictationState.Idle -> startListening()
             is DictationState.Listening -> {
-                var transitioned = false
                 stateful.update {
                     if (this is DictationState.Listening && requestId == current.requestId) {
-                        transitioned = true
-                        DictationState.Finishing(requestId, error)
+                        DictationState.Finishing(requestId, error, microphoneGranted)
                     } else {
-                        transitioned = false
                         this
                     }
                 }
-                if (!transitioned) return
+                val after = state.value
+                if (after !is DictationState.Finishing || after.requestId != current.requestId) return
                 gateway.stop().handleFailure { message ->
                     stateful.update {
-                        if (this is DictationState.Finishing && requestId == current.requestId) DictationState.Idle(error = message) else this
+                        if (this is DictationState.Finishing && requestId == current.requestId) DictationState.Idle(error = message, microphoneGranted = microphoneGranted) else this
                     }
                 }
             }
@@ -105,35 +109,26 @@ class Dictation(
             stateful.update { if (this is DictationState.Idle) copy(error = "Offline dictation is not available on this device.") else this }
             return
         }
-        if (!microphoneGranted) {
+        if (!state.value.microphoneGranted) {
             stateful.update { if (this is DictationState.Idle) copy(error = "Grant microphone access on the main screen to use dictation.") else this }
             return
         }
         val id = UUID.randomUUID().toString()
-        var started = false
         stateful.update {
-            if (this is DictationState.Idle) {
-                started = true
-                DictationState.Listening(id)
-            } else {
-                started = false
-                this
-            }
+            if (this is DictationState.Idle) DictationState.Listening(id, microphoneGranted = microphoneGranted) else this
         }
-        if (!started) return
+        val after = state.value
+        if (after !is DictationState.Listening || after.requestId != id) return
         gateway.start().handleFailure { message ->
             stateful.update {
-                if (this is DictationState.Listening && requestId == id) DictationState.Idle(error = message) else this
+                if (this is DictationState.Listening && requestId == id) DictationState.Idle(error = message, microphoneGranted = microphoneGranted) else this
             }
         }
     }
 
     fun cancel() {
-        var wasActive = false
-        stateful.update {
-            wasActive = this !is DictationState.Idle
-            DictationState.Idle()
-        }
+        val wasActive = state.value !is DictationState.Idle
+        stateful.update { DictationState.Idle(microphoneGranted = microphoneGranted) }
         if (wasActive) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 gateway.cancel().handleFailure { message ->
@@ -144,16 +139,14 @@ class Dictation(
     }
 
     fun consumeTranscript(id: String): Boolean {
-        var consumed = false
+        val token = UUID.randomUUID().toString()
         stateful.update {
             if (this is DictationState.Idle && transcript?.id == id) {
-                consumed = true
-                copy(transcript = null)
+                copy(transcript = null, consumeToken = token)
             } else {
-                consumed = false
                 this
             }
         }
-        return consumed
+        return (state.value as? DictationState.Idle)?.consumeToken == token
     }
 }

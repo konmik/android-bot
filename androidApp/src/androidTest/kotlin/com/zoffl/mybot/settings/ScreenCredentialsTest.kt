@@ -43,6 +43,7 @@ import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
@@ -66,7 +67,8 @@ class ScreenCredentialsTest {
     private fun unlocker(credentials: ScreenCredentials, unlock: HiddenApps): AndroidDeviceControl {
         val connection = mockk<AdbConnection> { every { state } returns MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected()).asStateFlow() }
         val setup = mockk<AndroidAdbSetup> { every { state } returns MutableStateFlow(AdbSetupState()).asStateFlow() }
-        return AndroidDeviceControl(connection, setup, unlock, mockk(), mockk(), credentials, mockDispatchers(Dispatchers.IO))
+        val dispatchers = mockDispatchers(Dispatchers.IO)
+        return AndroidDeviceControl(connection, setup, unlock, mockk(), mockk(), credentials, DeviceControlLeases(dispatchers), dispatchers)
     }
 
     @After

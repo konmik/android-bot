@@ -113,7 +113,7 @@ class ViewModelGraphTest {
             assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
-            assertEquals(ProviderSelectionUiState.Loading, selection.state.value)
+            assertTrue(selection.state.value is ProviderSelectionUiState.Loading)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
             assertTrue(authentication.state.value is ProviderAuthUiState.Finished)

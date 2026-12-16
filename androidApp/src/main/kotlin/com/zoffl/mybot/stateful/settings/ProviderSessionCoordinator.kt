@@ -20,6 +20,7 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
+import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -35,9 +36,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +52,10 @@ data class ProviderCoordinatorState(
     val connectionEpoch: Long = 0L,
     val refreshing: Boolean = false,
     val activityRevision: Long = 0L,
+    val activeOwner: String? = null,
+    val inFlightRequests: Set<String> = emptySet(),
+    val appVisible: Boolean = false,
+    val visibilityRevision: Long = 0L,
 )
 
 data class ProviderQueryResult(val context: ProviderContext, val catalog: ProviderCatalog, val catalogVersion: Long, val stale: Boolean)
@@ -64,22 +68,22 @@ class ProviderSessionCoordinator(
     private val host: ProviderHostGateway,
     private val sessions: ProjectChats,
     private val projectLock: ProjectLock,
-    private val visibility: AppVisibility,
+    visibility: AppVisibility,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val stateful: Stateful<ProviderCoordinatorState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = ProviderCoordinatorState(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = ProviderCoordinatorState(
+            appVisible = visibility.state.value.visible,
+            visibilityRevision = visibility.state.value.revision,
+        ),
+        reduce = { vis -> copy(appVisible = vis.visible, visibilityRevision = vis.revision) },
+        combined = visibility.state,
     )
     val state: StateFlow<ProviderCoordinatorState> = stateful.state
     private val mutableAuthEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val authEvents: Flow<ProviderAuthUpdate> = mutableAuthEvents.asSharedFlow()
-
-    @Volatile private var activeOwner: String? = null
-    private var inFlightRequests = 0
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -100,9 +104,9 @@ class ProviderSessionCoordinator(
             }
         }
         scope.launch {
-            combine(state, visibility.state) { coord, vis ->
-                if (coord.available && coord.connected && !vis.visible && !coord.working && !coord.refreshing) {
-                    IdleDisconnectKey(coord.connectionEpoch, coord.activityRevision, vis.revision)
+            state.map { coord ->
+                if (coord.available && coord.connected && !coord.appVisible && !coord.working && !coord.refreshing) {
+                    IdleDisconnectKey(coord.connectionEpoch, coord.activityRevision, coord.visibilityRevision)
                 } else null
             }.distinctUntilChanged().collectLatest { key ->
                 if (key == null) return@collectLatest
@@ -110,9 +114,8 @@ class ProviderSessionCoordinator(
                 currentCoroutineContext().ensureActive()
                 operations.withLock {
                     val coord = state.value
-                    val vis = visibility.state.value
-                    val stillIdle = coord.available && coord.connected && !vis.visible && !coord.working && !coord.refreshing &&
-                        coord.connectionEpoch == key.epoch && coord.activityRevision == key.activityRevision && vis.revision == key.visibilityRevision
+                    val stillIdle = coord.available && coord.connected && !coord.appVisible && !coord.working && !coord.refreshing &&
+                        coord.connectionEpoch == key.epoch && coord.activityRevision == key.activityRevision && coord.visibilityRevision == key.visibilityRevision
                     if (stillIdle) disconnectLocked("Provider settings stopped.")
                 }
             }
@@ -205,11 +208,15 @@ class ProviderSessionCoordinator(
             }
             currentCoroutineContext().ensureActive()
             if (!state.value.available) return Result.Failure("Provider settings are closed.")
-            activeOwner = owner
-            val nextEpoch = state.value.connectionEpoch + 1
-            stateful.update { copy(connected = true, connectionEpoch = nextEpoch, refreshing = false) }
+            stateful.update {
+                copy(connected = true, connectionEpoch = connectionEpoch + 1, refreshing = false, activeOwner = owner)
+            }
+            val snapshot = state.value
+            if (!snapshot.available || !snapshot.connected || snapshot.activeOwner != owner) {
+                return Result.Failure("Provider settings stopped.")
+            }
             connected = true
-            return Result.Success(nextEpoch)
+            return Result.Success(snapshot.connectionEpoch)
         } finally {
             if (!connected) withContext(NonCancellable) {
                 host.disconnect().handleFailure { }
@@ -234,14 +241,14 @@ class ProviderSessionCoordinator(
     }
 
     private fun detachState(message: String): String? {
-        val owner = activeOwner
-        activeOwner = null
+        val owner = state.value.activeOwner
         stateful.update {
             val cat = catalog
             copy(
                 connected = false,
                 connectionEpoch = connectionEpoch + 1,
                 refreshing = false,
+                activeOwner = null,
                 catalog = cat?.copy(refreshing = false, refreshError = if (cat.refreshing) message else cat.refreshError, connectedDraftId = null),
             )
         }
@@ -250,23 +257,18 @@ class ProviderSessionCoordinator(
 
     private suspend fun <T> withRequestTracking(block: suspend () -> Result<T, String>): Result<T, String> {
         currentCoroutineContext().ensureActive()
-        if (!state.value.available) return Result.Failure("Provider settings are closed.")
-        val admitted = synchronized(this) {
-            if (!state.value.available) false
-            else {
-                inFlightRequests++
-                stateful.update { copy(working = available, activityRevision = activityRevision + 1) }
-                true
-            }
+        val requestId = UUID.randomUUID().toString()
+        stateful.update {
+            if (!available) this
+            else copy(inFlightRequests = inFlightRequests + requestId, working = true, activityRevision = activityRevision + 1)
         }
-        if (!admitted) return Result.Failure("Provider settings are closed.")
+        if (requestId !in state.value.inFlightRequests) return Result.Failure("Provider settings are closed.")
         return try {
             block()
         } finally {
-            synchronized(this) {
-                inFlightRequests--
-                val stillWorking = inFlightRequests > 0
-                stateful.update { copy(working = available && stillWorking) }
+            stateful.update {
+                val next = inFlightRequests - requestId
+                copy(inFlightRequests = next, working = available && next.isNotEmpty())
             }
         }
     }

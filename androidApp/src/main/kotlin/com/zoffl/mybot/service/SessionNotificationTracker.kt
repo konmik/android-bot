@@ -18,25 +18,32 @@ import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+
+enum class SessionNotificationPhase { AppVisible, BackgroundWorking, BackgroundIdle }
 
 sealed interface SessionNotification {
-    data object Hidden : SessionNotification
-    data class Visible(val textResource: Int, val deviceActive: Boolean) : SessionNotification
-}
+    val phase: SessionNotificationPhase
+    val visibilityRevision: Long
 
-private enum class SessionNotificationPhase { AppVisible, BackgroundWorking, BackgroundIdle }
+    data class Hidden(
+        override val phase: SessionNotificationPhase = SessionNotificationPhase.AppVisible,
+        override val visibilityRevision: Long = 0L,
+    ) : SessionNotification
+
+    data class Visible(
+        val textResource: Int,
+        val deviceActive: Boolean,
+        override val phase: SessionNotificationPhase = SessionNotificationPhase.BackgroundWorking,
+        override val visibilityRevision: Long = 0L,
+    ) : SessionNotification
+}
 
 private data class SessionNotificationSnapshot(
     val textResource: Int,
@@ -46,76 +53,86 @@ private data class SessionNotificationSnapshot(
 )
 
 class SessionNotificationTracker(
-    private val session: ProjectChats,
-    private val providerSessions: ProviderModelsClient,
-    private val deviceControl: AndroidDeviceControl,
-    private val adbSetup: AndroidAdbSetup,
-    private val visibility: AppVisibility,
+    session: ProjectChats,
+    providerSessions: ProviderModelsClient,
+    deviceControl: AndroidDeviceControl,
+    adbSetup: AndroidAdbSetup,
+    visibility: AppVisibility,
     dispatchers: AppDispatchers,
 ) {
     private val stateful: Stateful<SessionNotification> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = notificationFor(currentSnapshot()),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = reduceNotification(
+            null,
+            sessionNotificationSnapshot(
+                session.state.value,
+                providerSessions.state.value,
+                deviceControl.state.value,
+                adbSetup.state.value,
+                visibility.state.value,
+            ),
+        ),
+        reduce = { snapshot -> reduceNotification(this, snapshot) },
+        combined = combine(
+            session.state,
+            providerSessions.state,
+            deviceControl.state,
+            adbSetup.state,
+            visibility.state,
+            ::sessionNotificationSnapshot,
+        ),
     )
     val state: StateFlow<SessionNotification> = stateful.state
 
-    suspend fun track(): Unit {
-        coroutineScope {
-            val latest = MutableStateFlow(currentSnapshot())
-            val mirror = launch(start = CoroutineStart.UNDISPATCHED) {
-                combine(
-                    session.state,
-                    providerSessions.state,
-                    deviceControl.state,
-                    adbSetup.state,
-                    visibility.state,
-                    ::sessionNotificationSnapshot,
-                ).distinctUntilChanged().collect { snapshot ->
-                    latest.value = snapshot
-                    stateful.update {
-                        if (this is SessionNotification.Visible && snapshot.phase != SessionNotificationPhase.AppVisible) {
-                            SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive)
-                        } else {
-                            this
-                        }
+    suspend fun track() {
+        state
+            .map { notification ->
+                if (notification is SessionNotification.Visible && notification.phase == SessionNotificationPhase.BackgroundIdle) {
+                    notification.visibilityRevision
+                } else {
+                    null
+                }
+            }
+            .distinctUntilChanged()
+            .collectLatest { revision ->
+                if (revision == null) return@collectLatest
+                delay(5.minutes)
+                stateful.update {
+                    if (this is SessionNotification.Visible && phase == SessionNotificationPhase.BackgroundIdle && visibilityRevision == revision) {
+                        SessionNotification.Hidden(phase, visibilityRevision)
+                    } else {
+                        this
                     }
                 }
             }
-            try {
-                latest.map { it.phase to it.visibilityRevision }.distinctUntilChanged().collectLatest { (phase, _) ->
-                    val snapshot = latest.value
-                    when (phase) {
-                        SessionNotificationPhase.AppVisible -> stateful.update { SessionNotification.Hidden }
-                        SessionNotificationPhase.BackgroundWorking -> stateful.update {
-                            SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive)
-                        }
-                        SessionNotificationPhase.BackgroundIdle -> {
-                            stateful.update { SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive) }
-                            delay(5.minutes)
-                            stateful.update { SessionNotification.Hidden }
-                        }
-                    }
-                }
-            } finally {
-                mirror.cancel()
+    }
+}
+
+private fun reduceNotification(current: SessionNotification?, snapshot: SessionNotificationSnapshot): SessionNotification =
+    when (snapshot.phase) {
+        SessionNotificationPhase.AppVisible -> SessionNotification.Hidden(snapshot.phase, snapshot.visibilityRevision)
+        SessionNotificationPhase.BackgroundWorking -> SessionNotification.Visible(
+            snapshot.textResource,
+            snapshot.deviceActive,
+            snapshot.phase,
+            snapshot.visibilityRevision,
+        )
+        SessionNotificationPhase.BackgroundIdle -> {
+            if (current is SessionNotification.Hidden &&
+                current.phase == SessionNotificationPhase.BackgroundIdle &&
+                current.visibilityRevision == snapshot.visibilityRevision
+            ) {
+                SessionNotification.Hidden(snapshot.phase, snapshot.visibilityRevision)
+            } else {
+                SessionNotification.Visible(
+                    snapshot.textResource,
+                    snapshot.deviceActive,
+                    snapshot.phase,
+                    snapshot.visibilityRevision,
+                )
             }
         }
     }
-
-    private fun currentSnapshot(): SessionNotificationSnapshot = sessionNotificationSnapshot(
-        session.state.value,
-        providerSessions.state.value,
-        deviceControl.state.value,
-        adbSetup.state.value,
-        visibility.state.value,
-    )
-}
-
-private fun notificationFor(snapshot: SessionNotificationSnapshot): SessionNotification =
-    if (snapshot.phase == SessionNotificationPhase.AppVisible) SessionNotification.Hidden
-    else SessionNotification.Visible(snapshot.textResource, snapshot.deviceActive)
 
 private fun sessionNotificationSnapshot(
     projects: ProjectChatsState,

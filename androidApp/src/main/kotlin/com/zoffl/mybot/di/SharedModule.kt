@@ -31,6 +31,7 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import org.koin.core.module.dsl.singleOf
@@ -67,6 +68,7 @@ fun sharedModule() = module {
     singleOf(::ProviderHostGateway)
     singleOf(::ProviderSessionCoordinator)
     singleOf(::ProviderAuthentication)
+    singleOf(::ProviderModelsStore)
     singleOf(::ProviderModelsClient)
     singleOf(::AndroidPermissions)
     singleOf(::AppPermissions)

@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlLeases
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -65,6 +66,7 @@ class DeviceTestOwners(
         backend,
         AdbInputLeases(connection, mockDispatchers(ioDispatcher)),
         credentials,
+        DeviceControlLeases(mockDispatchers(ioDispatcher)),
         mockDispatchers(ioDispatcher),
     )
 }

@@ -6,15 +6,12 @@ import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
 
 data class AdbInputLease(val token: String, val expiresAt: Long)
 
-data class AdbInputLeasesState(val leases: Map<String, AdbInputLease> = emptyMap())
+data class AdbInputLeasesState(val leases: Map<String, AdbInputLease> = emptyMap(), val connected: Boolean = false)
 
 fun isInputLeasesIdle(state: AdbInputLeasesState, now: Long = SystemClock.uptimeMillis()): Boolean =
     state.leases.values.none { now < it.expiresAt }
@@ -28,25 +25,17 @@ class AdbInputLeases(
     connection: AdbConnection,
     dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val stateful: Stateful<AdbInputLeasesState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = AdbInputLeasesState(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        initial = AdbInputLeasesState(connected = connection.state.value is AdbConnectionState.Connected),
+        reduce = { status ->
+            val nowConnected = status is AdbConnectionState.Connected
+            if (connected && !nowConnected) copy(leases = emptyMap(), connected = false)
+            else copy(connected = nowConnected)
+        },
+        combined = connection.state,
     )
     val state: StateFlow<AdbInputLeasesState> = stateful.state
-
-    init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var wasConnected = connection.state.value is AdbConnectionState.Connected
-            connection.state.collect { status ->
-                val connected = status is AdbConnectionState.Connected
-                if (wasConnected && !connected) clear()
-                wasConnected = connected
-            }
-        }
-    }
 
     fun begin(owner: String): AdbInputLease {
         val lease = AdbInputLease(UUID.randomUUID().toString(), SystemClock.uptimeMillis() + 10_000)
@@ -62,6 +51,6 @@ class AdbInputLeases(
     }
 
     fun clear() {
-        stateful.update { AdbInputLeasesState() }
+        stateful.update { copy(leases = emptyMap()) }
     }
 }

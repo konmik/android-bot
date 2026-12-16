@@ -4,7 +4,7 @@ import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
-import java.util.concurrent.atomic.AtomicLong
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +22,6 @@ data class ProjectLockState(
 )
 
 class ProjectLock(dispatchers: AppDispatchers) {
-    private val sequence = AtomicLong(0L)
     private val stateful: Stateful<ProjectLockState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = ProjectLockState(),
@@ -32,20 +31,16 @@ class ProjectLock(dispatchers: AppDispatchers) {
     val state: StateFlow<ProjectLockState> = stateful.state
 
     fun reserveProjectChange(): Result<ProjectChangeReservation, String> {
-        val id = sequence.incrementAndGet()
-        var blocked = false
+        val id = UUID.randomUUID().mostSignificantBits
         stateful.update {
-            if (backupId != null) {
-                blocked = true
-                this
-            } else {
-                blocked = false
+            if (backupId != null) this
+            else {
                 val next = changeIds + id
                 copy(activeProjectChanges = next.size, changeIds = next)
             }
         }
-        return if (blocked) Result.Failure("A project backup is being captured.")
-        else Result.Success(ProjectChangeReservation(id))
+        return if (id in state.value.changeIds) Result.Success(ProjectChangeReservation(id))
+        else Result.Failure("A project backup is being captured.")
     }
 
     fun releaseProjectChange(reservation: ProjectChangeReservation) {
@@ -59,19 +54,13 @@ class ProjectLock(dispatchers: AppDispatchers) {
     }
 
     fun reserveBackup(): Result<BackupReservation, String> {
-        val id = sequence.incrementAndGet()
-        var blocked = false
+        val id = UUID.randomUUID().mostSignificantBits
         stateful.update {
-            if (backupId != null || changeIds.isNotEmpty()) {
-                blocked = true
-                this
-            } else {
-                blocked = false
-                copy(backupActive = true, backupId = id)
-            }
+            if (backupId != null || changeIds.isNotEmpty()) this
+            else copy(backupActive = true, backupId = id)
         }
-        return if (blocked) Result.Failure("Projects are unavailable for backup.")
-        else Result.Success(BackupReservation(id))
+        return if (state.value.backupId == id) Result.Success(BackupReservation(id))
+        else Result.Failure("Projects are unavailable for backup.")
     }
 
     fun releaseBackup(reservation: BackupReservation) {
