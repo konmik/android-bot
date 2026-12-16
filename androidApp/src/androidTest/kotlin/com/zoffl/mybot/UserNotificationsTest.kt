@@ -59,6 +59,7 @@ class UserNotificationsTest {
         val notifications = manager.activeNotifications.filter { it.tag in tags }
         assertEquals(2, notifications.size)
         val notification = notifications.first { it.tag == tags.first() }.notification
+        assertEquals(R.drawable.ic_notification, notification.smallIcon.resId)
         assertEquals(title, notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals(body, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(body, notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())

@@ -17,7 +17,7 @@ The command returns an error when app notifications or the channel are blocked.
 
 ### When the app goes into the background, it shows a notification to keep conversations running.
 
-The session service owns the project sessions. While the app is visible, its notification is hidden, including while Pi works. In the background, the service uses foreground mode and shows an ongoing notification with Android's standard chat icon. Its status accounts for all loaded project sessions, provider work, and active device control. The notification hides after 5 continuous minutes of background inactivity and returns when background work resumes. The text describes startup, current work, or inactivity. Hiding it removes foreground mode and keeps the service and sessions running. Tapping the notification reopens the app. The app requests notification permission once and keeps the service running if permission is denied.
+The session service owns the project sessions. While the app is visible, its notification is hidden, including while Pi works. In the background, the service uses foreground mode and shows an ongoing notification with the app icon. Its status accounts for all loaded project sessions, provider work, and active device control. The notification hides after 5 continuous minutes of background inactivity and returns when background work resumes. The text describes startup, current work, or inactivity. Hiding it removes foreground mode and keeps the service and sessions running. Tapping the notification reopens the app. The app requests notification permission once and keeps the service running if permission is denied.
 
 ### Scheduled tasks show a foreground notification while they run.
 

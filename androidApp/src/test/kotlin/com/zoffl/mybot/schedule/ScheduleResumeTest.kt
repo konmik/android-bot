@@ -3,6 +3,9 @@ package com.zoffl.mybot.schedule
 import kotlinx.coroutines.Dispatchers
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
+import android.app.NotificationManager
+import android.content.Intent
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -22,9 +25,13 @@ import io.mockk.mockk
 import io.mockk.spyk
 import java.time.Instant
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -32,10 +39,13 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
+@OptIn(ExperimentalCoroutinesApi::class)
 class ScheduleResumeTest {
     @get:Rule val temporary = TemporaryFolder()
 
@@ -128,5 +138,29 @@ class ScheduleResumeTest {
 
         assertEquals("2026-01-01T00:02:00Z", fixture.armed.getValue(fixture.task.id))
         assertEquals(0, fixture.executions)
+    }
+
+    @Test
+    fun runningScheduledTaskShowsForegroundNotificationWithAppIcon() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val fixture = Fixture(dispatcher).seed()
+        val schedules = fixture.schedules()
+        val controller = ServiceController.of(fixture.service(schedules), Intent())
+        try {
+            controller.create()
+            val service = controller.get()
+            service.onStartCommand(
+                Intent().putExtra("id", fixture.task.id).putExtra("generation", fixture.task.generation).putExtra("due", fixture.task.nextRunAt),
+                0,
+                1,
+            )
+            val notification = shadowOf(service.getSystemService(NotificationManager::class.java)).getNotification(2)
+            assertNotNull(notification)
+            assertEquals(R.drawable.ic_notification, notification.smallIcon.resId)
+        } finally {
+            controller.destroy()
+            Dispatchers.resetMain()
+        }
     }
 }

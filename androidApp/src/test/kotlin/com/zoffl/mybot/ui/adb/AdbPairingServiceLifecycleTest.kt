@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.service.adb.AdbPairingService
@@ -142,6 +143,7 @@ class AdbPairingServiceLifecycleTest {
     @Test
     fun aReplyWithoutRemoteInputReportsAnErrorAndInvalidatesItsOldCancelAction() = runTest {
         withService { service, setup, pairing ->
+            assertEquals(R.drawable.ic_notification, notification(service).smallIcon.resId)
             assertFalse(notification(service).actions.any { it.remoteInputs.orEmpty().isNotEmpty() })
             start(service)
             runCurrent()

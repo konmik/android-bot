@@ -89,7 +89,7 @@ class AdbPairingService(
             PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_adb)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Pair Android debugging")
             .setContentText(status.message)
             .setStyle(Notification.BigTextStyle().bigText(status.message))

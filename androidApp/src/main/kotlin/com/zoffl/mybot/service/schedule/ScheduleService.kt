@@ -1,6 +1,5 @@
 package com.zoffl.mybot.service.schedule
 
-import android.R.drawable.ic_lock_idle_alarm
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
@@ -13,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
@@ -119,7 +119,7 @@ class ScheduleService(
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(
             2,
-            Notification.Builder(this, "schedule").setSmallIcon(ic_lock_idle_alarm)
+            Notification.Builder(this, "schedule").setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,

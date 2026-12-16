@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import com.zoffl.mybot.DeviceTestOwners
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
@@ -117,6 +118,7 @@ class UserNotificationContractsTest {
         val posted = manager.activeNotifications.single()
         assertEquals("assistant-notice", posted.tag)
         assertEquals(0, posted.id)
+        assertEquals(R.drawable.ic_notification, posted.notification.smallIcon.resId)
         assertEquals("Task finished", posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         assertEquals("First line\nSecond line", posted.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT).toString())
         assertNull(posted.notification.contentIntent)

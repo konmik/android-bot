@@ -1,7 +1,6 @@
 package com.zoffl.mybot.gateway.notifications
 
 import com.zoffl.mybot.util.AppDispatchers
-import android.R.drawable.stat_notify_chat
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationChannel
@@ -10,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import kotlinx.coroutines.withContext
@@ -30,7 +30,7 @@ class UserNotifications(private val app: Application, private val dispatchers: A
                     return@withContext Result.Failure(NotificationFailure.PermissionRequired)
                 }
                 val builder = Notification.Builder(app, channel)
-                    .setSmallIcon(stat_notify_chat).setContentTitle(title).setContentText(body)
+                    .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(body)
                     .setStyle(Notification.BigTextStyle().bigText(body)).setAutoCancel(true)
                 app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { intent ->
                     intent.data = Uri.Builder().scheme("mybot").authority("notification").appendPath(id).build()

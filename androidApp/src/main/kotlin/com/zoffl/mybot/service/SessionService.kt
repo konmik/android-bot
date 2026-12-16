@@ -1,6 +1,5 @@
 package com.zoffl.mybot.service
 
-import android.R as AndroidR
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
@@ -158,7 +157,7 @@ class SessionService(
         val intent = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val contentIntent = PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val builder = Notification.Builder(this, "session")
-            .setSmallIcon(AndroidR.drawable.stat_notify_chat)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(BuildConfig.APP_NAME)
             .setContentText(text)
             .setContentIntent(contentIntent)
