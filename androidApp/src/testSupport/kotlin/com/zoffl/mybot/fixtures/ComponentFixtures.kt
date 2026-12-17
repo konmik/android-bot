@@ -173,6 +173,8 @@ fun mockVirtualScreenPreview(
     every { this@mockk.state } returns state
     every { toggle() } just Runs
     every { hide() } just Runs
+    every { attachSurface(any()) } just Runs
+    every { detachSurface(any()) } just Runs
 }
 
 fun fixtureAdb(

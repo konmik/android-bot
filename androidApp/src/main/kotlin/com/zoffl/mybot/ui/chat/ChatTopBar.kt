@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import android.view.Surface
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.fadeIn
@@ -56,6 +57,8 @@ fun ChatTopBar(
     requestError: String?,
     onBack: () -> Unit,
     onTogglePreview: () -> Unit,
+    onAttachPreviewSurface: (Surface) -> Unit,
+    onDetachPreviewSurface: (Surface) -> Unit,
     onStop: () -> Unit,
     onClear: () -> Unit,
 ) {
@@ -135,12 +138,20 @@ fun ChatTopBar(
                 ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
             banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
-        VirtualScreenPreviewPopup(virtualScreenPreview)
+        VirtualScreenPreviewPopup(
+            virtualScreenPreview = virtualScreenPreview,
+            onAttachSurface = onAttachPreviewSurface,
+            onDetachSurface = onDetachPreviewSurface,
+        )
     }
 }
 
 @Composable
-private fun VirtualScreenPreviewPopup(virtualScreenPreview: VirtualScreenPreviewState) {
+private fun VirtualScreenPreviewPopup(
+    virtualScreenPreview: VirtualScreenPreviewState,
+    onAttachSurface: (Surface) -> Unit,
+    onDetachSurface: (Surface) -> Unit,
+) {
     val previewVisible = virtualScreenPreview !is VirtualScreenPreviewState.Hidden
     val previewTransition = remember { MutableTransitionState(previewVisible) }
     previewTransition.targetState = previewVisible
@@ -158,7 +169,11 @@ private fun VirtualScreenPreviewPopup(virtualScreenPreview: VirtualScreenPreview
                         enter = fadeIn(),
                         exit = fadeOut(),
                     ) {
-                        VirtualScreenPreviewOverlay(state = renderedPreview)
+                        VirtualScreenPreviewOverlay(
+                            state = renderedPreview,
+                            onAttachSurface = onAttachSurface,
+                            onDetachSurface = onDetachSurface,
+                        )
                     }
                 }
             }

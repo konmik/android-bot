@@ -7,15 +7,20 @@ import android.content.pm.ProviderInfo
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
+import android.view.Surface
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,7 +71,14 @@ class AdbInputProviderContractTest {
         val dispatcher = Dispatchers.Unconfined
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val provider = AdbInputProvider(lazy { throw IllegalStateException("Input unavailable") }, lazyOf(leases), lazyOf(store), lazyOf(mockDispatchers(dispatcher)))
+        val previewSurface = PreviewSurfaceGateway()
+        val provider = AdbInputProvider(
+            lazy { throw IllegalStateException("Input unavailable") },
+            lazyOf(leases),
+            lazyOf(store),
+            lazyOf(mockDispatchers(dispatcher)),
+            lazyOf(previewSurface),
+        )
         provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
         ShadowBinder.setCallingUid(2000)
         assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
@@ -102,13 +114,31 @@ class AdbInputProviderContractTest {
         assertThrows(UnsupportedOperationException::class.java) { provider.delete(uri, null, null) }
     }
 
-    private fun provider(): AdbInputProvider {
+    @Test
+    fun previewSurfaceCallReturnsAttachedValidSurfaceAndClearsOnDetach() {
+        val gateway = PreviewSurfaceGateway()
+        val provider = provider(gateway)
+        ShadowBinder.setCallingUid(2000)
+
+        assertNull(provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
+
+        val surface = mockk<Surface> {
+            every { isValid } returns true
+        }
+        gateway.attach(surface)
+        assertSame(surface, provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
+
+        gateway.detach(surface)
+        assertNull(provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
+    }
+
+    private fun provider(previewSurface: PreviewSurfaceGateway = PreviewSurfaceGateway()): AdbInputProvider {
         val dispatcher = Dispatchers.Unconfined
         val app = RuntimeEnvironment.getApplication()
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(app, mockDispatchers(dispatcher))
-        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher)).apply {
+        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher), previewSurface).apply {
             attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }

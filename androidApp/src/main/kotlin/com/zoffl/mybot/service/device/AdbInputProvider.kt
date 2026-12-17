@@ -8,6 +8,7 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.stateful.device.AdbInputCommand
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
@@ -30,13 +31,15 @@ class AdbInputProvider(
     private val inputLeases: Lazy<AdbInputLeases>,
     private val recoveryStore: Lazy<AdbInputRecoveryStore>,
     private val dispatchers: Lazy<AppDispatchers>,
+    private val previewSurface: Lazy<PreviewSurfaceGateway>,
 ) : ContentProvider() {
     constructor(
         session: AdbInputSession,
         leases: AdbInputLeases,
         store: AdbInputRecoveryStore,
         dispatchers: AppDispatchers,
-    ) : this(lazyOf(session), lazyOf(leases), lazyOf(store), lazyOf(dispatchers))
+        previewSurface: PreviewSurfaceGateway,
+    ) : this(lazyOf(session), lazyOf(leases), lazyOf(store), lazyOf(dispatchers), lazyOf(previewSurface))
 
     private val scope by lazy { CoroutineScope(SupervisorJob() + dispatchers.value.io) }
 
@@ -75,19 +78,18 @@ class AdbInputProvider(
     }
 
     private suspend fun handleShellCall(method: String, extras: Bundle?): Bundle {
-        val store = recoveryStore.value
         return when (method) {
             "generation" -> Bundle().apply { putLong("generation", inputSession.value.state.value.generation) }
             "prepare" -> {
                 if (extras == null) return failure("Missing input recovery.")
-                store.save(extras.getString("previous"), extras.getString("enabled")).handleFailure { return failure(it) }
+                recoveryStore.value.save(extras.getString("previous"), extras.getString("enabled")).handleFailure { return failure(it) }
                 Bundle()
             }
             "clear" -> {
-                store.clear().handleFailure { return failure(it) }
+                recoveryStore.value.clear().handleFailure { return failure(it) }
                 Bundle()
             }
-            "recovery" -> when (val record = store.read()) {
+            "recovery" -> when (val record = recoveryStore.value.read()) {
                 is Result.Failure -> failure(record.error)
                 is Result.Success -> Bundle().apply {
                     putString("previous", record.value.previous)
@@ -100,6 +102,9 @@ class AdbInputProvider(
                 val token = extras.getString("inputLease", "").orEmpty()
                 val command = decodeCommand(extras) ?: return failure("Invalid input request.")
                 encodeReply(inputSession.value.execute(owner, token, command))
+            }
+            "preview-surface" -> Bundle().apply {
+                previewSurface.value.currentSurface()?.let { putParcelable("surface", it) }
             }
             else -> failure("Invalid input request.")
         }

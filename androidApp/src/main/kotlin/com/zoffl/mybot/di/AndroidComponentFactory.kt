@@ -36,6 +36,7 @@ class AndroidComponentFactory : AppComponentFactory() {
             lazy { KoinPlatform.getKoin().get() },
             lazy { KoinPlatform.getKoin().get() },
             lazy { KoinPlatform.getKoin().get() },
+            lazy { KoinPlatform.getKoin().get() },
         )
         else -> super.instantiateProvider(cl, className)
     }

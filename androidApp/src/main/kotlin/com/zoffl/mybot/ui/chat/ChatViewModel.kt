@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import android.net.Uri
+import android.view.Surface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -262,6 +263,14 @@ class ChatViewModel(
 
     fun hideVirtualScreenPreview() {
         virtualScreenPreview.hide()
+    }
+
+    fun attachVirtualScreenSurface(surface: Surface) {
+        virtualScreenPreview.attachSurface(surface)
+    }
+
+    fun detachVirtualScreenSurface(surface: Surface) {
+        virtualScreenPreview.detachSurface(surface)
     }
 
     override fun onCleared() {

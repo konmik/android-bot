@@ -107,5 +107,5 @@ App naming follows [Branding](branding.md). Chat components use `BuildConfig.APP
 
 - Provide a toggle button in the chat top bar to show or hide a floating preview of the virtual screen.
 - Size the preview panel to 1/8 of the screen area while preserving aspect ratio and fitting within the chat viewport.
-- Stream scaled virtual display frames in real time while the preview is open and stop streaming when hidden or leaving chat.
+- Stream virtual display frames in real time onto an embedded hardware-accelerated surface while the preview is open and stop streaming when hidden or leaving chat.
 - Show an inactive or disconnected placeholder when no virtual screen frame is active or device control is disconnected.

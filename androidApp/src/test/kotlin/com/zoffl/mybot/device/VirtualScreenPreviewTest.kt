@@ -1,12 +1,12 @@
 package com.zoffl.mybot.device
 
+import android.view.Surface
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbPreviewEvent
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE
-import com.zoffl.mybot.gateway.device.virtualScreenPreviewSize
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
@@ -15,7 +15,6 @@ import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlin.math.roundToInt
 import kotlin.test.assertIs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -29,8 +28,12 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VirtualScreenPreviewTest {
+    private fun validSurface(): Surface = mockk {
+        every { isValid } returns true
+    }
+
     @Test
-    fun hiddenToggleAndHideSyncWithTransportIdempotently() = runTest {
+    fun surfaceAttachDetachToggleAndHideSyncWithTransportIdempotently() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 1L))
         val previewEvents = MutableSharedFlow<AdbPreviewEvent>(extraBufferCapacity = 4)
@@ -42,7 +45,8 @@ class VirtualScreenPreviewTest {
                 Result.Success(Unit)
             }
         }
-        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), mockDispatchers(dispatcher))
+        val surfaceGateway = PreviewSurfaceGateway()
+        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), surfaceGateway, mockDispatchers(dispatcher))
         runCurrent()
 
         assertEquals(VirtualScreenPreviewState.Hidden, preview.state.value)
@@ -56,20 +60,42 @@ class VirtualScreenPreviewTest {
         preview.toggle()
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Inactive, preview.state.value)
+        assertTrue(calls.isEmpty())
+
+        val firstSurface = validSurface()
+        preview.attachSurface(firstSurface)
+        runCurrent()
         assertEquals(listOf(true), calls)
+
+        val secondSurface = validSurface()
+        preview.attachSurface(secondSurface)
+        runCurrent()
+        assertEquals(listOf(true, true), calls)
+
+        preview.detachSurface(firstSurface)
+        runCurrent()
+        assertEquals(listOf(true, true), calls)
+
+        preview.detachSurface(secondSurface)
+        runCurrent()
+        assertEquals(listOf(true, true, false), calls)
+
+        preview.attachSurface(secondSurface)
+        runCurrent()
+        assertEquals(listOf(true, true, false, true), calls)
 
         preview.toggle()
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Hidden, preview.state.value)
-        assertEquals(listOf(true, false), calls)
+        assertEquals(listOf(true, true, false, true, false), calls)
 
         preview.hide()
         runCurrent()
-        assertEquals(listOf(true, false), calls)
+        assertEquals(listOf(true, true, false, true, false), calls)
     }
 
     @Test
-    fun frameAndInactiveEventsUpdateStateAndFilterStaleGenerations() = runTest {
+    fun activeAndInactiveEventsUpdateStateAndFilterStaleGenerations() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val connectionState = MutableStateFlow<AdbConnectionState>(AdbConnectionState.Connected(generation = 2L))
         val previewEvents = MutableSharedFlow<AdbPreviewEvent>(extraBufferCapacity = 8)
@@ -77,10 +103,10 @@ class VirtualScreenPreviewTest {
             every { this@mockk.previewEvents } returns previewEvents
             coEvery { setPreviewEnabled(any()) } returns Result.Success(Unit)
         }
-        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), mockDispatchers(dispatcher))
+        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), PreviewSurfaceGateway(), mockDispatchers(dispatcher))
         runCurrent()
 
-        previewEvents.tryEmit(AdbPreviewEvent.Frame(2L, 254, 571, "hidden-ignored"))
+        previewEvents.tryEmit(AdbPreviewEvent.Active(2L, 720, 1616))
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Hidden, preview.state.value)
 
@@ -88,27 +114,26 @@ class VirtualScreenPreviewTest {
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Inactive, preview.state.value)
 
-        previewEvents.tryEmit(AdbPreviewEvent.Frame(1L, 254, 571, "stale-generation"))
+        previewEvents.tryEmit(AdbPreviewEvent.Active(1L, 720, 1616))
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Inactive, preview.state.value)
 
-        previewEvents.tryEmit(AdbPreviewEvent.Frame(2L, 254, 571, "frame-one"))
+        previewEvents.tryEmit(AdbPreviewEvent.Active(2L, 720, 1616))
         runCurrent()
-        val first = assertIs<VirtualScreenPreviewState.Frame>(preview.state.value)
-        assertEquals(254, first.width)
-        assertEquals(571, first.height)
-        assertEquals("frame-one", first.jpegBase64)
+        val first = assertIs<VirtualScreenPreviewState.Active>(preview.state.value)
+        assertEquals(720, first.width)
+        assertEquals(1616, first.height)
         assertEquals(2L, first.connectionGeneration)
 
-        previewEvents.tryEmit(AdbPreviewEvent.Frame(2L, 254, 571, "frame-two"))
+        previewEvents.tryEmit(AdbPreviewEvent.Active(2L, 1616, 720))
         runCurrent()
-        val second = assertIs<VirtualScreenPreviewState.Frame>(preview.state.value)
-        assertEquals("frame-two", second.jpegBase64)
-        assertTrue(second.revision > first.revision)
+        val rotated = assertIs<VirtualScreenPreviewState.Active>(preview.state.value)
+        assertEquals(1616, rotated.width)
+        assertEquals(720, rotated.height)
 
         previewEvents.tryEmit(AdbPreviewEvent.Inactive(1L))
         runCurrent()
-        assertEquals(second, preview.state.value)
+        assertEquals(rotated, preview.state.value)
 
         previewEvents.tryEmit(AdbPreviewEvent.Inactive(2L))
         runCurrent()
@@ -128,10 +153,11 @@ class VirtualScreenPreviewTest {
                 Result.Success(Unit)
             }
         }
-        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), mockDispatchers(dispatcher))
+        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), PreviewSurfaceGateway(), mockDispatchers(dispatcher))
         runCurrent()
 
         preview.toggle()
+        preview.attachSurface(validSurface())
         runCurrent()
         assertEquals(VirtualScreenPreviewState.Disconnected, preview.state.value)
         assertTrue(calls.isEmpty())
@@ -141,9 +167,9 @@ class VirtualScreenPreviewTest {
         assertEquals(VirtualScreenPreviewState.Inactive, preview.state.value)
         assertEquals(listOf(1L to true), calls)
 
-        previewEvents.tryEmit(AdbPreviewEvent.Frame(1L, 200, 400, "gen-1"))
+        previewEvents.tryEmit(AdbPreviewEvent.Active(1L, 720, 1616))
         runCurrent()
-        assertIs<VirtualScreenPreviewState.Frame>(preview.state.value)
+        assertIs<VirtualScreenPreviewState.Active>(preview.state.value)
 
         connectionState.value = AdbConnectionState.Disconnected(generation = 2L)
         runCurrent()
@@ -170,8 +196,12 @@ class VirtualScreenPreviewTest {
             }
             coEvery { setPreviewEnabled(false) } returns Result.Success(Unit)
         }
-        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), mockDispatchers(dispatcher))
+        val preview = VirtualScreenPreview(transport, mockAdbConnection(connectionState), PreviewSurfaceGateway(), mockDispatchers(dispatcher))
         runCurrent()
+
+        preview.attachSurface(validSurface())
+        runCurrent()
+        assertEquals(0, attempts)
 
         preview.toggle()
         runCurrent()
@@ -183,21 +213,11 @@ class VirtualScreenPreviewTest {
     }
 
     @Test
-    fun reconcileVirtualScreenPreviewPreservesMatchingGenerationFrame() {
-        val frame = VirtualScreenPreviewState.Frame(200, 400, "abc", 1L, 5L)
+    fun reconcileVirtualScreenPreviewPreservesMatchingGenerationActive() {
+        val active = VirtualScreenPreviewState.Active(720, 1616, 5L)
         assertEquals(VirtualScreenPreviewState.Hidden, reconcileVirtualScreenPreview(VirtualScreenPreviewState.Hidden, AdbConnectionState.Connected(5L)))
-        assertEquals(VirtualScreenPreviewState.Disconnected, reconcileVirtualScreenPreview(frame, AdbConnectionState.Disconnected(5L)))
-        assertEquals(frame, reconcileVirtualScreenPreview(frame, AdbConnectionState.Connected(5L)))
-        assertEquals(VirtualScreenPreviewState.Inactive, reconcileVirtualScreenPreview(frame, AdbConnectionState.Connected(6L)))
-    }
-
-    @Test
-    fun virtualScreenPreviewSizeScalesByOneEighthAreaAndCoercesPositive() {
-        assertEquals(
-            (720 * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt() to (1616 * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt(),
-            virtualScreenPreviewSize(720, 1616),
-        )
-        assertEquals(1 to 1, virtualScreenPreviewSize(0, 0))
-        assertEquals(1 to 1, virtualScreenPreviewSize(1, 1))
+        assertEquals(VirtualScreenPreviewState.Disconnected, reconcileVirtualScreenPreview(active, AdbConnectionState.Disconnected(5L)))
+        assertEquals(active, reconcileVirtualScreenPreview(active, AdbConnectionState.Connected(5L)))
+        assertEquals(VirtualScreenPreviewState.Inactive, reconcileVirtualScreenPreview(active, AdbConnectionState.Connected(6L)))
     }
 }

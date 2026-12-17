@@ -271,6 +271,8 @@ fun ChatContent(
                 requestError = requestError,
                 onBack = onBack,
                 onTogglePreview = chatModel::toggleVirtualScreenPreview,
+                onAttachPreviewSurface = chatModel::attachVirtualScreenSurface,
+                onDetachPreviewSurface = chatModel::detachVirtualScreenSurface,
                 onStop = {
                     if (!stopEnabled) return@ChatTopBar
                     stopping = true

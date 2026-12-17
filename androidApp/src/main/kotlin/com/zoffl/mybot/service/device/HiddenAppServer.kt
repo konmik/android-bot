@@ -7,11 +7,13 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.system.Os
 import android.util.Log
+import android.view.Surface
 import com.zoffl.mybot.gateway.device.AndroidKeyguard
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -71,6 +73,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
     private val ioDispatcher = AppDispatchers().io
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val commandMutex = Mutex()
+    private val previewMutex = Mutex()
     private val writeLock = Any()
     private val owners = ConcurrentHashMap<String, DisplayPolicy>()
     private val pendingCommands = ConcurrentHashMap<String, Job>()
@@ -80,6 +83,8 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
     private lateinit var displays: HiddenDisplayController
     private lateinit var input: HiddenInputController
     private lateinit var installedApps: InstalledApps
+    private lateinit var inputProviderUri: Uri
+    private lateinit var providerGateway: HiddenInputProviderGateway
     private lateinit var context: Context
 
     private var output: PrintStream = System.out
@@ -144,9 +149,10 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         tasks = HiddenTasks.create(ioDispatcher).getOrElse { return Result.Failure(it) }
         installedApps = InstalledApps(context, ioDispatcher)
         val inputMethod = ComponentName(args[0], imeClassName).flattenToShortString()
-        val inputProviderUri = Uri.parse("content://${args[0]}.adb-input")
+        inputProviderUri = Uri.parse("content://${args[0]}.adb-input")
+        providerGateway = HiddenInputProviderGateway(ioDispatcher)
         displays = HiddenDisplayController(context, tasks, mainHandler, inputMethod, shell, ioDispatcher)
-        input = HiddenInputController(context, tasks, displays, shell, HiddenInputProviderGateway(ioDispatcher), inputMethod, inputProviderUri, ioDispatcher)
+        input = HiddenInputController(context, tasks, displays, shell, providerGateway, inputMethod, inputProviderUri, ioDispatcher)
         input.recoverInput().handleFailure { return Result.Failure(it) }
         if (args.size > 1 && args[1] == "--recover") return Result.Success(false)
         tasks.tasks().handleFailure { return Result.Failure(it) }
@@ -159,12 +165,11 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
             displays.previewEvents.collect { event ->
                 when (event) {
                     HiddenPreviewEvent.Inactive -> send(JSONObject().put("event", "preview-inactive"))
-                    is HiddenPreviewEvent.Frame -> send(
+                    is HiddenPreviewEvent.Active -> send(
                         JSONObject()
-                            .put("event", "preview-frame")
+                            .put("event", "preview-active")
                             .put("width", event.width)
-                            .put("height", event.height)
-                            .put("jpeg", event.jpegBase64),
+                            .put("height", event.height),
                     )
                 }
             }
@@ -219,8 +224,10 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
                     }
                     if (operation == "preview") {
                         val enabled = request.optJSONObject("args")?.optBoolean("enabled", false) == true
-                        displays.setPreviewEnabled(enabled)
-                        send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
+                        scope.launch {
+                            val reply = previewMutex.withLock { previewReply(enabled) }
+                            if (isActive) send(reply.put("id", id))
+                        }
                         continue
                     }
                     lateinit var job: Job
@@ -259,6 +266,30 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         processLock = null
         processLockFile?.let { file -> captureResult("Close lock file.") { file.close() } }
         processLockFile = null
+    }
+
+    private suspend fun previewReply(enabled: Boolean): JSONObject {
+        if (!enabled) {
+            displays.setPreviewSurface(null)
+            return JSONObject().put("ok", true).put("result", JSONObject())
+        }
+        val result = try {
+            providerGateway.call(inputProviderUri, "preview-surface", null, Bundle())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.Failure(nativeFailure(error, "adb_failed"))
+        }
+        return when (result) {
+            is Result.Success -> {
+                val surface = result.value?.getParcelable("surface", Surface::class.java)
+                displays.setPreviewSurface(surface)
+                JSONObject().put("ok", true).put("result", JSONObject())
+            }
+            is Result.Failure -> JSONObject()
+                .put("ok", false)
+                .put("error", JSONObject().put("code", result.error.code).put("message", result.error.message))
+        }
     }
 
     private suspend fun commandReply(request: JSONObject, operation: String): JSONObject {

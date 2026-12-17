@@ -1,22 +1,24 @@
 package com.zoffl.mybot
 
 import android.app.UiAutomation
-import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.os.Build
-import android.util.Base64
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.AdbPreviewEvent
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
-import com.zoffl.mybot.gateway.device.virtualScreenPreviewSize
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.filterIsInstance
@@ -26,7 +28,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -207,51 +208,61 @@ class HiddenServerProtocolTest {
     @Test
     fun previewRpcEmitsInactiveWhenNoVirtualDisplayIsActive(): Unit = runBlocking {
         val transport = testAdbTransport()
+        val previewSurface = testPreviewSurface()
         val generation = testAdbConnection().state.value.generation
+        val surfaceTexture = SurfaceTexture(0)
+        val surface = Surface(surfaceTexture)
         val nextEvent = async(start = CoroutineStart.UNDISPATCHED) {
             withTimeout(5_000L) { transport.previewEvents.first() }
         }
         try {
+            previewSurface.attach(surface)
             transport.setPreviewEnabled(true).assertSuccess()
             assertEquals(AdbPreviewEvent.Inactive(generation), nextEvent.await())
         } finally {
             nextEvent.cancel()
             transport.setPreviewEnabled(false).assertSuccess()
+            previewSurface.detach(surface)
+            surface.release()
+            surfaceTexture.release()
         }
     }
 
     @Test
-    fun previewRpcStreamsScaledJpegFrameForActiveVirtualDisplay(): Unit = runBlocking {
+    fun previewRpcStreamsHardwareFramesOntoAttachedSurfaceForActiveVirtualDisplay(): Unit = runBlocking {
         val transport = testAdbTransport()
+        val previewSurface = testPreviewSurface()
+        val generation = testAdbConnection().state.value.generation
         val owner = bind(DisplayPolicy.VirtualOnly)
         val launch = transport.launchHidden(
             owner,
             IntentLaunchSpec(component = "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"),
         ).assertSuccess()
-        val nextFrame = async(start = CoroutineStart.UNDISPATCHED) {
-            withTimeout(10_000L) { transport.previewEvents.filterIsInstance<AdbPreviewEvent.Frame>().first() }
+        val callbackThread = HandlerThread("preview-surface-test").apply { start() }
+        val frameArrived = CompletableDeferred<Unit>()
+        val surfaceTexture = SurfaceTexture(0).apply {
+            setDefaultBufferSize(256, 512)
+            setOnFrameAvailableListener({ frameArrived.complete(Unit) }, Handler(callbackThread.looper))
+        }
+        val surface = Surface(surfaceTexture)
+        val nextActive = async(start = CoroutineStart.UNDISPATCHED) {
+            withTimeout(10_000L) { transport.previewEvents.filterIsInstance<AdbPreviewEvent.Active>().first() }
         }
         try {
+            previewSurface.attach(surface)
             transport.setPreviewEnabled(true).assertSuccess()
-            val frame = nextFrame.await()
-            val (expectedWidth, expectedHeight) = virtualScreenPreviewSize(
-                launch.geometry.screenWidth,
-                launch.geometry.screenHeight,
-            )
-            assertEquals(expectedWidth, frame.width)
-            assertEquals(expectedHeight, frame.height)
-            val bytes = Base64.decode(frame.jpegBase64, Base64.DEFAULT)
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            assertNotNull(decoded)
-            try {
-                assertEquals(expectedWidth, decoded.width)
-                assertEquals(expectedHeight, decoded.height)
-            } finally {
-                decoded.recycle()
-            }
+            val active = nextActive.await()
+            assertEquals(generation, active.connectionGeneration)
+            assertEquals(launch.geometry.screenWidth, active.width)
+            assertEquals(launch.geometry.screenHeight, active.height)
+            withTimeout(10_000L) { frameArrived.await() }
         } finally {
-            nextFrame.cancel()
+            nextActive.cancel()
             transport.setPreviewEnabled(false).assertSuccess()
+            previewSurface.detach(surface)
+            surface.release()
+            surfaceTexture.release()
+            callbackThread.quitSafely()
         }
     }
 

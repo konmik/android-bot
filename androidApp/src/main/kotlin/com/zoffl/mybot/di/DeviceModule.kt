@@ -12,6 +12,7 @@ import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.DeviceAdbBackend
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
@@ -45,6 +46,7 @@ fun deviceModule() = module {
     singleOf(::AdbInputSession)
     singleOf(::AdbTransport)
     singleOf(::AdbConnection)
+    singleOf(::PreviewSurfaceGateway)
     singleOf(::VirtualScreenPreview)
     singleOf(::AdbSettingsStore)
     singleOf(::AdbPairingClient)

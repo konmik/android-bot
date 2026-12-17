@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
@@ -22,6 +25,7 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
+import android.view.Surface
 import androidx.core.graphics.scale
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -30,6 +34,7 @@ import com.zoffl.mybot.util.handleFailure
 import java.io.ByteArrayOutputStream
 import java.io.Closeable
 import java.lang.reflect.InvocationTargetException
+import java.nio.ByteBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -65,15 +70,9 @@ data class HiddenOwnerDisplay(val displayId: Int, val isVirtual: Boolean, val ge
 const val VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION = 1.0 / 8.0
 val VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE: Double = sqrt(VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION)
 
-fun virtualScreenPreviewSize(width: Int, height: Int): Pair<Int, Int> {
-    val targetWidth = (width * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt().coerceAtLeast(1)
-    val targetHeight = (height * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE).roundToInt().coerceAtLeast(1)
-    return targetWidth to targetHeight
-}
-
 sealed interface HiddenPreviewEvent {
     data object Inactive : HiddenPreviewEvent
-    data class Frame(val width: Int, val height: Int, val jpegBase64: String) : HiddenPreviewEvent
+    data class Active(val width: Int, val height: Int) : HiddenPreviewEvent
 }
 
 // 720 pixels on the short side is optimal for AI image and text recognition.
@@ -102,7 +101,10 @@ class HiddenDisplayController(
     private val mutablePreviewEvents = MutableSharedFlow<HiddenPreviewEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val previewEvents: Flow<HiddenPreviewEvent> = mutablePreviewEvents.asSharedFlow()
     private val previewSignals = Channel<Unit>(Channel.CONFLATED)
-    @Volatile private var previewEnabled = false
+    private val previewSurfaceLock = Any()
+    private val previewPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var previewSurface: Surface? = null
+    @Volatile private var hasPreviewSurface = false
     @Volatile private var previewTarget: Target? = null
     private val previewEpoch = AtomicLong(0L)
 
@@ -116,43 +118,55 @@ class HiddenDisplayController(
     init {
         scope.launch {
             var lastEpoch = -1L
-            var lastSentInactive = false
+            var lastEvent: HiddenPreviewEvent? = null
             for (signal in previewSignals) {
-                if (!previewEnabled) {
-                    lastSentInactive = false
+                if (!hasPreviewSurface) {
+                    lastEvent = null
                     continue
                 }
                 val epoch = previewEpoch.get()
                 if (epoch != lastEpoch) {
                     lastEpoch = epoch
-                    lastSentInactive = false
+                    lastEvent = null
                 }
                 val current = previewTarget
                 if (current == null) {
-                    if (!lastSentInactive) {
+                    if (lastEvent != HiddenPreviewEvent.Inactive) {
                         mutablePreviewEvents.tryEmit(HiddenPreviewEvent.Inactive)
-                        lastSentInactive = true
+                        lastEvent = HiddenPreviewEvent.Inactive
                     }
                     continue
                 }
-                val frame = encodePreviewFrame(current)
-                if (frame != null) {
-                    lastSentInactive = false
-                    if (previewEnabled) {
-                        mutablePreviewEvents.tryEmit(frame)
-                        delay(100.milliseconds)
+                val rendered = renderPreview(current)
+                if (rendered != null) {
+                    val next = HiddenPreviewEvent.Active(rendered.first, rendered.second)
+                    if (hasPreviewSurface && lastEvent != next) {
+                        mutablePreviewEvents.tryEmit(next)
+                        lastEvent = next
                     }
-                } else if (!lastSentInactive) {
+                } else if (hasPreviewSurface && lastEvent != HiddenPreviewEvent.Inactive) {
                     mutablePreviewEvents.tryEmit(HiddenPreviewEvent.Inactive)
-                    lastSentInactive = true
+                    lastEvent = HiddenPreviewEvent.Inactive
                 }
             }
         }
     }
 
-    fun setPreviewEnabled(enabled: Boolean) {
-        previewEnabled = enabled
-        if (enabled) {
+    fun setPreviewSurface(surface: Surface?) {
+        val valid = surface?.takeIf { it.isValid }
+        val previous = synchronized(previewSurfaceLock) {
+            val existing = previewSurface
+            previewSurface = valid
+            hasPreviewSurface = valid != null
+            existing
+        }
+        if (previous != null && previous !== surface) {
+            captureResult({}) { previous.release() }.handleFailure { }
+        }
+        if (surface != null && valid == null && surface !== previous) {
+            captureResult({}) { surface.release() }.handleFailure { }
+        }
+        if (valid != null) {
             previewEpoch.incrementAndGet()
             previewSignals.trySend(Unit)
         }
@@ -271,12 +285,18 @@ class HiddenDisplayController(
         }
 
     override fun close() {
-        previewEnabled = false
+        val oldSurface = synchronized(previewSurfaceLock) {
+            val existing = previewSurface
+            previewSurface = null
+            hasPreviewSurface = false
+            existing
+        }
         previewTarget = null
         previewSignals.close()
         idleJob?.cancel()
         idleJob = null
         scope.cancel()
+        oldSurface?.let { captureResult({}) { it.release() }.handleFailure { } }
         val old = target
         target = null
         owner = null
@@ -366,14 +386,14 @@ class HiddenDisplayController(
         val old = target
         target = null; previewTarget = null; owner = null; generation += 1L
         old?.let { captureResult({}) { it.close() }.handleFailure { } }
-        if (previewEnabled) previewSignals.trySend(Unit)
+        if (hasPreviewSurface) previewSignals.trySend(Unit)
     }
 
     private fun releaseToIdleLocked() {
         owner = null
         generation += 1L
         target?.clearFrame()
-        if (previewEnabled) previewSignals.trySend(Unit)
+        if (hasPreviewSurface) previewSignals.trySend(Unit)
         val expectedGen = generation
         idleJob?.cancel()
         idleJob = scope.launch {
@@ -384,21 +404,21 @@ class HiddenDisplayController(
         }
     }
 
-    private fun encodePreviewFrame(current: Target): HiddenPreviewEvent.Frame? {
-        val bitmap = current.copyFrame().getOrElse { return null }
-        var scaled: Bitmap? = null
-        return try {
-            val (targetWidth, targetHeight) = virtualScreenPreviewSize(bitmap.width, bitmap.height)
-            scaled = if (targetWidth == bitmap.width && targetHeight == bitmap.height) bitmap
-            else bitmap.scale(targetWidth, targetHeight)
-            val jpeg = ByteArrayOutputStream()
-            if (!scaled.compress(Bitmap.CompressFormat.JPEG, 75, jpeg)) return null
-            val jpegBase64 = Base64.encodeToString(jpeg.toByteArray(), Base64.NO_WRAP)
-            HiddenPreviewEvent.Frame(scaled.width, scaled.height, jpegBase64)
-        } finally {
-            if (scaled != null && scaled !== bitmap) scaled.recycle()
-            bitmap.recycle()
+    private fun renderPreview(current: Target): Pair<Int, Int>? = synchronized(previewSurfaceLock) {
+        val surface = previewSurface ?: return null
+        if (!surface.isValid) {
+            previewSurface = null
+            hasPreviewSurface = false
+            captureResult({}) { surface.release() }.handleFailure { }
+            return null
         }
+        val rendered = current.renderToSurface(surface, previewPaint)
+        if (rendered == null && !surface.isValid) {
+            previewSurface = null
+            hasPreviewSurface = false
+            captureResult({}) { surface.release() }.handleFailure { }
+        }
+        rendered
     }
 
     private suspend fun capturePhysical(): Result<Bitmap, DeviceError> {
@@ -508,7 +528,13 @@ class HiddenDisplayController(
             val width = (sourceWidth * scale).roundToInt()
             val height = (sourceHeight * scale).roundToInt()
             val densityDpi = (sourceDensity * scale).roundToInt().coerceAtLeast(1)
-            val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 4)
+            val reader = ImageReader.newInstance(
+                width,
+                height,
+                PixelFormat.RGBA_8888,
+                4,
+                HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or HardwareBuffer.USAGE_CPU_READ_OFTEN,
+            )
             var display: VirtualDisplay? = null
             var created: Target? = null
             try {
@@ -534,7 +560,7 @@ class HiddenDisplayController(
                 }
                 created = Target(display, reader).also {
                     it.observeFrames(handler) {
-                        if (previewEnabled) previewSignals.trySend(Unit)
+                        if (hasPreviewSurface) previewSignals.trySend(Unit)
                     }
                 }
                 Result.Success(created)
@@ -590,6 +616,7 @@ class HiddenDisplayController(
         val displayId: Int = display.display.displayId
         private val frameLock = Any()
         private val captureLock = Any()
+        private val renderLock = Any()
         private var selectedTaskId = -1
         private val trackedTaskIds = mutableSetOf<Int>()
         private var released = false
@@ -599,6 +626,7 @@ class HiddenDisplayController(
         private var captureAfter = 0L
         private var frame: Image? = null
         private var capturing: Image? = null
+        private var rendering: Image? = null
 
         fun taskId(): Int = synchronized(frameLock) { selectedTaskId }
         fun taskIds(): Set<Int> = synchronized(frameLock) { trackedTaskIds.toSet() }
@@ -620,7 +648,54 @@ class HiddenDisplayController(
             val image = synchronized(frameLock) { frame?.also { capturing = it } }
                 ?: return@synchronized Result.Failure(DeviceError("screenshot_failed", "screenshot_failed"))
             try { Result.Success(toBitmap(image)) } finally {
-                synchronized(frameLock) { capturing = null; if (frame !== image) image.close() }
+                synchronized(frameLock) {
+                    capturing = null
+                    if (frame !== image && rendering !== image) image.close()
+                }
+            }
+        }
+
+        fun renderToSurface(surface: Surface, paint: Paint): Pair<Int, Int>? = synchronized(renderLock) {
+            val image = synchronized(frameLock) { frame?.also { rendering = it } } ?: return@synchronized null
+            try {
+                val width = image.width
+                val height = image.height
+                val buffer = image.hardwareBuffer
+                if (buffer != null) {
+                    try {
+                        val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, null)
+                        if (hwBitmap != null) {
+                            try {
+                                val canvas = surface.lockHardwareCanvas()
+                                try {
+                                    canvas.drawBitmap(hwBitmap, null, Rect(0, 0, canvas.width, canvas.height), paint)
+                                } finally {
+                                    surface.unlockCanvasAndPost(canvas)
+                                }
+                            } finally {
+                                hwBitmap.recycle()
+                            }
+                            width to height
+                        } else {
+                            renderSoftwareBitmap(image, surface, paint, width, height)
+                        }
+                    } finally {
+                        buffer.close()
+                    }
+                } else {
+                    renderSoftwareBitmap(image, surface, paint, width, height)
+                }
+            } catch (_: IllegalArgumentException) {
+                null
+            } catch (_: IllegalStateException) {
+                null
+            } catch (_: Surface.OutOfResourcesException) {
+                null
+            } finally {
+                synchronized(frameLock) {
+                    rendering = null
+                    if (frame !== image && capturing !== image) image.close()
+                }
             }
         }
 
@@ -638,32 +713,95 @@ class HiddenDisplayController(
         }
 
         private fun replaceFrame(image: Image?) {
-            val old = frame; frame = image
-            if (old !== capturing) old?.close()
+            val old = frame
+            frame = image
+            if (old != null && old !== capturing && old !== rendering) old.close()
+        }
+
+        private fun renderSoftwareBitmap(
+            image: Image,
+            surface: Surface,
+            paint: Paint,
+            width: Int,
+            height: Int,
+        ): Pair<Int, Int> {
+            val bitmap = copySoftwareBitmap(image)
+            try {
+                val canvas = surface.lockCanvas(null)
+                try {
+                    canvas.drawBitmap(bitmap, null, Rect(0, 0, canvas.width, canvas.height), paint)
+                } finally {
+                    surface.unlockCanvasAndPost(canvas)
+                }
+            } finally {
+                bitmap.recycle()
+            }
+            return width to height
         }
 
         private fun toBitmap(image: Image): Bitmap {
-            val plane = image.planes[0]
-            val buffer = plane.buffer
-            val w = image.width; val h = image.height
-            val pixels = IntArray(w * h)
-            for (y in 0 until h) for (x in 0 until w) {
-                val at = y * plane.rowStride + x * plane.pixelStride
-                pixels[y * w + x] = ((buffer.get(at + 3).toInt() and 255) shl 24) or
-                    ((buffer.get(at).toInt() and 255) shl 16) or
-                    ((buffer.get(at + 1).toInt() and 255) shl 8) or (buffer.get(at + 2).toInt() and 255)
+            val buffer = image.hardwareBuffer
+            if (buffer != null) {
+                try {
+                    val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, null)
+                    if (hwBitmap != null) {
+                        val copied = try {
+                            hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
+                        } finally {
+                            hwBitmap.recycle()
+                        }
+                        if (copied != null) return copied
+                    }
+                } finally {
+                    buffer.close()
+                }
             }
-            return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            return copySoftwareBitmap(image)
+        }
+
+        private fun copySoftwareBitmap(image: Image): Bitmap {
+            val plane = image.planes[0]
+            val buffer = plane.buffer.duplicate()
+            buffer.rewind()
+            val width = image.width
+            val height = image.height
+            val rowPixels = plane.rowStride / plane.pixelStride
+            if (rowPixels > width && buffer.remaining() < rowPixels * height * 4) {
+                val tight = ByteArray(width * height * 4)
+                val rowBytes = width * 4
+                for (y in 0 until height) {
+                    buffer.position(y * plane.rowStride)
+                    buffer.get(tight, y * rowBytes, rowBytes)
+                }
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(tight))
+                return bitmap
+            }
+            val padded = Bitmap.createBitmap(rowPixels, height, Bitmap.Config.ARGB_8888)
+            var keepPadded = false
+            return try {
+                padded.copyPixelsFromBuffer(buffer)
+                if (rowPixels == width) {
+                    keepPadded = true
+                    padded
+                } else {
+                    Bitmap.createBitmap(padded, 0, 0, width, height)
+                }
+            } finally {
+                if (!keepPadded) padded.recycle()
+            }
         }
 
         override fun close() = synchronized(captureLock) {
-            val alreadyReleased = synchronized(frameLock) {
-                if (released) true else { replaceFrame(null); released = true; hasFrame = false; false }
+            synchronized(renderLock) {
+                val alreadyReleased = synchronized(frameLock) {
+                    if (released) true else { replaceFrame(null); released = true; hasFrame = false; false }
+                }
+                if (alreadyReleased) return@synchronized
+                captureResult({}) { reader.setOnImageAvailableListener(null, null) }.handleFailure { }
+                captureResult({}) { display.release() }.handleFailure { }
+                captureResult({}) { reader.close() }.handleFailure { }
             }
-            if (alreadyReleased) return@synchronized
-            captureResult({}) { reader.setOnImageAvailableListener(null, null) }.handleFailure { }
-            captureResult({}) { display.release() }.handleFailure { }
-            captureResult({}) { reader.close() }.handleFailure { }
         }
     }
 }

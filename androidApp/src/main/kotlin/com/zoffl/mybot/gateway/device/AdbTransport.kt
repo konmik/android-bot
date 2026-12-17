@@ -76,11 +76,10 @@ sealed interface AdbTransportEvent {
 sealed interface AdbPreviewEvent {
     val connectionGeneration: Long
     data class Inactive(override val connectionGeneration: Long) : AdbPreviewEvent
-    data class Frame(
+    data class Active(
         override val connectionGeneration: Long,
         val width: Int,
         val height: Int,
-        val jpegBase64: String,
     ) : AdbPreviewEvent
 }
 
@@ -413,12 +412,11 @@ class AdbTransport(
                             if (owner != null && generation != null) mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, active.generation, generation))
                         }
                         "preview-inactive" -> mutablePreviewEvents.tryEmit(AdbPreviewEvent.Inactive(active.generation))
-                        "preview-frame" -> {
+                        "preview-active" -> {
                             val width = (value["width"] as? JsonPrimitive)?.intOrNull
                             val height = (value["height"] as? JsonPrimitive)?.intOrNull
-                            val jpeg = (value["jpeg"] as? JsonPrimitive)?.contentOrNull
-                            if (width != null && height != null && width > 0 && height > 0 && !jpeg.isNullOrEmpty()) {
-                                mutablePreviewEvents.tryEmit(AdbPreviewEvent.Frame(active.generation, width, height, jpeg))
+                            if (width != null && height != null && width > 0 && height > 0) {
+                                mutablePreviewEvents.tryEmit(AdbPreviewEvent.Active(active.generation, width, height))
                             }
                         }
                         else -> {

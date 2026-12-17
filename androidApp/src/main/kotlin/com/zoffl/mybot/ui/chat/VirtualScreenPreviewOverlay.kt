@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.chat
 
-import android.graphics.BitmapFactory
-import android.util.Base64
-import androidx.compose.foundation.Image
+import android.view.Surface as AndroidSurface
+import androidx.compose.foundation.AndroidEmbeddedExternalSurface
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,12 +13,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -33,12 +31,16 @@ private const val DefaultPreviewAspectRatio = 9f / 20f
 @Composable
 fun VirtualScreenPreviewOverlay(
     state: VirtualScreenPreviewState,
+    onAttachSurface: (AndroidSurface) -> Unit,
+    onDetachSurface: (AndroidSurface) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (state is VirtualScreenPreviewState.Hidden) return
-    val frame = state as? VirtualScreenPreviewState.Frame
-    val aspectRatio = if (frame != null && frame.width > 0 && frame.height > 0) {
-        frame.width.toFloat() / frame.height.toFloat()
+    val currentAttach by rememberUpdatedState(onAttachSurface)
+    val currentDetach by rememberUpdatedState(onDetachSurface)
+    val active = state as? VirtualScreenPreviewState.Active
+    val aspectRatio = if (active != null && active.width > 0 && active.height > 0) {
+        active.width.toFloat() / active.height.toFloat()
     } else {
         DefaultPreviewAspectRatio
     }
@@ -52,23 +54,23 @@ fun VirtualScreenPreviewOverlay(
         border = buttonFrameBorder(),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        when (state) {
-            VirtualScreenPreviewState.Hidden -> Unit
-            is VirtualScreenPreviewState.Frame -> {
-                val bitmap = remember(state.revision) { decodePreviewBitmap(state.jpegBase64) }
-                if (bitmap != null) {
-                    Image(
-                        bitmap = bitmap,
-                        contentDescription = "Virtual screen preview frame",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    PreviewPlaceholder("Virtual screen inactive")
+        Box(Modifier.fillMaxSize()) {
+            AndroidEmbeddedExternalSurface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .semantics { contentDescription = "Virtual screen preview surface" },
+            ) {
+                onSurface { surface, _, _ ->
+                    currentAttach(surface)
+                    surface.onDestroyed { currentDetach(surface) }
                 }
             }
-            VirtualScreenPreviewState.Inactive -> PreviewPlaceholder("Virtual screen inactive")
-            VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder("Device control disconnected")
+            when (state) {
+                VirtualScreenPreviewState.Hidden -> Unit
+                is VirtualScreenPreviewState.Active -> Unit
+                VirtualScreenPreviewState.Inactive -> PreviewPlaceholder("Virtual screen inactive")
+                VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder("Device control disconnected")
+            }
         }
     }
 }
@@ -76,7 +78,10 @@ fun VirtualScreenPreviewOverlay(
 @Composable
 private fun PreviewPlaceholder(text: String) {
     Box(
-        modifier = Modifier.fillMaxSize().padding(8.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -86,11 +91,4 @@ private fun PreviewPlaceholder(text: String) {
             textAlign = TextAlign.Center,
         )
     }
-}
-
-private fun decodePreviewBitmap(jpegBase64: String): ImageBitmap? = try {
-    val bytes = Base64.decode(jpegBase64, Base64.DEFAULT)
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-} catch (_: IllegalArgumentException) {
-    null
 }

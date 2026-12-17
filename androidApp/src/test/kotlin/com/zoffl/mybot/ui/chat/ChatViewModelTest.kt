@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import android.view.Surface
 import com.zoffl.mybot.util.AppDispatchers
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -324,6 +325,8 @@ class ChatViewModelTest {
             every { hide() } answers {
                 previewState.value = VirtualScreenPreviewState.Hidden
             }
+            every { attachSurface(any()) } returns Unit
+            every { detachSurface(any()) } returns Unit
         }
         val model = createChatViewModel(
             SavedStateHandle(),
@@ -337,14 +340,20 @@ class ChatViewModelTest {
         assertFalse(model.conversation().topBar.previewVisible)
         assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().virtualScreenPreview)
 
+        val surface = mockk<Surface>()
+        model.attachVirtualScreenSurface(surface)
+        verify(exactly = 1) { preview.attachSurface(surface) }
+        model.detachVirtualScreenSurface(surface)
+        verify(exactly = 1) { preview.detachSurface(surface) }
+
         model.toggleVirtualScreenPreview()
         assertTrue(model.conversation().topBar.previewVisible)
         assertEquals(VirtualScreenPreviewState.Inactive, model.conversation().virtualScreenPreview)
 
-        val frame = VirtualScreenPreviewState.Frame(254, 571, "frame-data", 1L, 3L)
-        previewState.value = frame
+        val active = VirtualScreenPreviewState.Active(720, 1616, 3L)
+        previewState.value = active
         assertTrue(model.conversation().topBar.previewVisible)
-        assertEquals(frame, model.conversation().virtualScreenPreview)
+        assertEquals(active, model.conversation().virtualScreenPreview)
 
         model.hideVirtualScreenPreview()
         assertFalse(model.conversation().topBar.previewVisible)

@@ -8,6 +8,7 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.HiddenApps
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.stateful.device.AdbPairing
 import org.koin.core.context.GlobalContext
 
@@ -21,3 +22,4 @@ fun testAdbPairing(): AdbPairing = GlobalContext.get().get()
 fun testAdbAuthorizationTimeout(): AdbAuthorizationTimeout = GlobalContext.get().get()
 
 fun testDeviceSocketServer(): DeviceSocketServer = GlobalContext.get().get()
+fun testPreviewSurface(): PreviewSurfaceGateway = GlobalContext.get().get()

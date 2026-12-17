@@ -4,6 +4,7 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
+import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
@@ -29,7 +30,14 @@ class AdbInputProviderTest {
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val provider = AdbInputProvider(lazy { resolutions++; session }, lazyOf(leases), lazyOf(store), lazyOf(mockDispatchers(dispatcher)))
+        val previewSurface = PreviewSurfaceGateway()
+        val provider = AdbInputProvider(
+            lazy { resolutions++; session },
+            lazyOf(leases),
+            lazyOf(store),
+            lazyOf(mockDispatchers(dispatcher)),
+            lazyOf(previewSurface),
+        )
         assertTrue(provider.onCreate())
         assertEquals(0, resolutions)
         ShadowBinder.setCallingUid(2000)
