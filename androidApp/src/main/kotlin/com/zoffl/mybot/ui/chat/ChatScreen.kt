@@ -822,11 +822,12 @@ private fun ChatConversationLayout(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
             ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
                 Modifier.align(Alignment.TopCenter).padding(top = topClearance))
+            val previewTop = (barPadding.calculateTopPadding() - 6.dp).coerceAtLeast(0.dp)
             VirtualScreenPreviewOverlay(
                 state = virtualScreenPreview,
-                maxWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp),
-                maxHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(1.dp),
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = topClearance, end = 12.dp),
+                maxWidth = (maxWidth - 28.dp).coerceAtLeast(1.dp),
+                maxHeight = (maxHeight - previewTop - bottomClearance).coerceAtLeast(1.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = previewTop, end = 14.dp),
             )
         }
     }
