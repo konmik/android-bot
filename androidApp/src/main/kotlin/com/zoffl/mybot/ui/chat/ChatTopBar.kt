@@ -33,6 +33,8 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.ui.components.buttonFrameBorder
@@ -125,11 +127,17 @@ fun ChatTopBar(
                 ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
             banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(end = 14.dp),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            VirtualScreenPreviewOverlay(state = virtualScreenPreview)
+        if (virtualScreenPreview !is VirtualScreenPreviewState.Hidden) {
+            Box(Modifier.fillMaxWidth()) {
+                Popup(
+                    alignment = Alignment.TopEnd,
+                    properties = PopupProperties(focusable = false),
+                ) {
+                    Box(Modifier.padding(end = 14.dp)) {
+                        VirtualScreenPreviewOverlay(state = virtualScreenPreview)
+                    }
+                }
+            }
         }
     }
 }

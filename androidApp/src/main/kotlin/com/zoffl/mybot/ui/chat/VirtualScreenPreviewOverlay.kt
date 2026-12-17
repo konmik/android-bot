@@ -2,9 +2,6 @@ package com.zoffl.mybot.ui.chat
 
 import android.graphics.BitmapFactory
 import android.util.Base64
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -38,46 +35,40 @@ fun VirtualScreenPreviewOverlay(
     state: VirtualScreenPreviewState,
     modifier: Modifier = Modifier,
 ) {
+    if (state is VirtualScreenPreviewState.Hidden) return
     val frame = state as? VirtualScreenPreviewState.Frame
     val aspectRatio = if (frame != null && frame.width > 0 && frame.height > 0) {
         frame.width.toFloat() / frame.height.toFloat()
     } else {
         DefaultPreviewAspectRatio
     }
-    AnimatedVisibility(
-        visible = state !is VirtualScreenPreviewState.Hidden,
-        modifier = modifier,
-        enter = fadeIn(),
-        exit = fadeOut(),
+    Surface(
+        modifier = modifier
+            .fillMaxWidth(PreviewWidthFraction)
+            .aspectRatio(aspectRatio)
+            .semantics { contentDescription = "Virtual screen preview panel" },
+        shape = RoundedCornerShape(10.dp),
+        shadowElevation = 6.dp,
+        border = buttonFrameBorder(),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(PreviewWidthFraction)
-                .aspectRatio(aspectRatio)
-                .semantics { contentDescription = "Virtual screen preview panel" },
-            shape = RoundedCornerShape(10.dp),
-            shadowElevation = 6.dp,
-            border = buttonFrameBorder(),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ) {
-            when (state) {
-                VirtualScreenPreviewState.Hidden -> Unit
-                is VirtualScreenPreviewState.Frame -> {
-                    val bitmap = remember(state.revision) { decodePreviewBitmap(state.jpegBase64) }
-                    if (bitmap != null) {
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = "Virtual screen preview frame",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        PreviewPlaceholder("Virtual screen inactive")
-                    }
+        when (state) {
+            VirtualScreenPreviewState.Hidden -> Unit
+            is VirtualScreenPreviewState.Frame -> {
+                val bitmap = remember(state.revision) { decodePreviewBitmap(state.jpegBase64) }
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap,
+                        contentDescription = "Virtual screen preview frame",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    PreviewPlaceholder("Virtual screen inactive")
                 }
-                VirtualScreenPreviewState.Inactive -> PreviewPlaceholder("Virtual screen inactive")
-                VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder("Device control disconnected")
             }
+            VirtualScreenPreviewState.Inactive -> PreviewPlaceholder("Virtual screen inactive")
+            VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder("Device control disconnected")
         }
     }
 }
