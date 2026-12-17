@@ -13,6 +13,10 @@ import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE
+import com.zoffl.mybot.gateway.runtime.ChatContent
+import com.zoffl.mybot.gateway.runtime.ChatMessage
+import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
@@ -84,6 +88,45 @@ class ChatVirtualScreenPreviewTest {
         compose.waitForIdle()
         button.assertIsNotSelected()
         compose.onNodeWithContentDescription("Virtual screen preview panel").assertDoesNotExist()
+    }
+
+    @Test
+    fun togglingPreviewDoesNotScrollChatMessages() {
+        val previewState = MutableStateFlow<VirtualScreenPreviewState>(VirtualScreenPreviewState.Hidden)
+        val preview = mockk<VirtualScreenPreview> {
+            every { state } returns previewState
+            every { toggle() } answers {
+                previewState.value = if (previewState.value is VirtualScreenPreviewState.Hidden) {
+                    VirtualScreenPreviewState.Inactive
+                } else {
+                    VirtualScreenPreviewState.Hidden
+                }
+            }
+            every { hide() } answers {
+                previewState.value = VirtualScreenPreviewState.Hidden
+            }
+        }
+        val messages = List(30) { index ->
+            ChatMessage(ChatRole.User, listOf(ChatContent.Text("Message $index")), id = "message-$index")
+        }
+        compose.setContent {
+            ChatScreen(ChatState.Ready(ChatConversationData(messages = messages)), {}, virtualScreenPreview = preview)
+        }
+        compose.waitForIdle()
+        val before = compose.onNodeWithText("Message 29").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        val button = compose.onNodeWithContentDescription("Virtual screen preview")
+        button.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Virtual screen preview panel").assertIsDisplayed()
+        val afterEnable = compose.onNodeWithText("Message 29").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(before, afterEnable)
+
+        button.performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Virtual screen preview panel").assertDoesNotExist()
+        val afterDisable = compose.onNodeWithText("Message 29").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertEquals(before, afterDisable)
     }
 
     private fun encodedSampleJpeg(width: Int, height: Int): String {
