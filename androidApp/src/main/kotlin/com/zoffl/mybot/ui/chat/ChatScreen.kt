@@ -66,7 +66,6 @@ import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.ChatRole
-import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import com.mikepenz.markdown.m3.Markdown
@@ -259,7 +258,6 @@ fun ChatContent(
 
     ChatConversationLayout(
         history = history,
-        virtualScreenPreview = state.virtualScreenPreview,
         awaitingSubmittedTurn = awaitingSubmittedTurn,
         hasError = composer.chatError != null || requestError != null,
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
@@ -267,6 +265,7 @@ fun ChatContent(
         topBar = {
             ChatTopBar(
                 state = topBar,
+                virtualScreenPreview = state.virtualScreenPreview,
                 stopEnabled = stopEnabled,
                 clearEnabled = clearEnabled,
                 requestError = requestError,
@@ -379,7 +378,6 @@ fun ChatContent(
 @Composable
 private fun ChatConversationLayout(
     history: ChatHistoryState,
-    virtualScreenPreview: VirtualScreenPreviewState,
     awaitingSubmittedTurn: Boolean,
     hasError: Boolean,
     onSubmittedTurnShown: () -> Unit,
@@ -822,13 +820,6 @@ private fun ChatConversationLayout(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
             ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
                 Modifier.align(Alignment.TopCenter).padding(top = topClearance))
-            val previewTop = (barPadding.calculateTopPadding() - 6.dp).coerceAtLeast(0.dp)
-            VirtualScreenPreviewOverlay(
-                state = virtualScreenPreview,
-                maxWidth = (maxWidth - 28.dp).coerceAtLeast(1.dp),
-                maxHeight = (maxHeight - previewTop - bottomClearance).coerceAtLeast(1.dp),
-                modifier = Modifier.align(Alignment.TopEnd).padding(top = previewTop, end = 14.dp),
-            )
         }
     }
 }

@@ -34,11 +34,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.ui.components.buttonFrameBorder
 
 @Composable
 fun ChatTopBar(
     state: ChatTopBarState,
+    virtualScreenPreview: VirtualScreenPreviewState,
     stopEnabled: Boolean,
     clearEnabled: Boolean,
     requestError: String?,
@@ -50,75 +52,85 @@ fun ChatTopBar(
     val background = MaterialTheme.colorScheme.background
     val subtitleStyle = MaterialTheme.typography.bodySmall
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
-        Modifier.fillMaxWidth()
-            .chatEdgeFade(ChatFadeEdge.Top, background)
-            .statusBarsPadding()
-            .padding(10.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+    Column(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth()
+                .chatEdgeFade(ChatFadeEdge.Top, background)
+                .statusBarsPadding()
+                .padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 4.dp),
         ) {
-            ChatTopBarButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    state.title,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.titleLarge,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 20.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    state.modelName?.let { name ->
-                        Text(
-                            name,
-                            modifier = Modifier.weight(1f, fill = false),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = subtitleStyle,
-                            color = subtitleColor,
-                        )
-                        Box(Modifier.padding(horizontal = 5.dp).size(3.dp).background(subtitleColor, CircleShape))
-                        Text(
-                            state.thinkingLevel.name,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            style = subtitleStyle,
-                            color = subtitleColor,
-                        )
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ChatTopBarButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                }
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        state.title,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        state.modelName?.let { name ->
+                            Text(
+                                name,
+                                modifier = Modifier.weight(1f, fill = false),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = subtitleStyle,
+                                color = subtitleColor,
+                            )
+                            Box(Modifier.padding(horizontal = 5.dp).size(3.dp).background(subtitleColor, CircleShape))
+                            Text(
+                                state.thinkingLevel.name,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = subtitleStyle,
+                                color = subtitleColor,
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ChatTopBarButton(
+                        onClick = onTogglePreview,
+                        modifier = Modifier.semantics { selected = state.previewVisible },
+                        containerColor = if (state.previewVisible) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+                    ) {
+                        Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = "Virtual screen preview")
+                    }
+                    if (state.showStop) {
+                        ChatTopBarButton(
+                            onClick = onStop,
+                            enabled = stopEnabled,
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                        ) {
+                            Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
+                        }
+                    } else {
+                        ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
+                            Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
+                        }
                     }
                 }
             }
-            ChatTopBarButton(
-                onClick = onTogglePreview,
-                modifier = Modifier.semantics { selected = state.previewVisible },
-                containerColor = if (state.previewVisible) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = "Virtual screen preview")
-            }
-            if (state.showStop) {
-                ChatTopBarButton(
-                    onClick = onStop,
-                    enabled = stopEnabled,
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
-                }
-            } else {
-                ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
-                    Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
-                }
-            }
+            val banner = requestError ?: state.scheduledRuns.takeIf { it > 0 }
+                ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
+            banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
-        val banner = requestError ?: state.scheduledRuns.takeIf { it > 0 }
-            ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
-        banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(end = 14.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            VirtualScreenPreviewOverlay(state = virtualScreenPreview)
+        }
     }
 }
 

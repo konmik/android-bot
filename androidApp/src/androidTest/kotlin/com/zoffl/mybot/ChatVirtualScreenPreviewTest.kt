@@ -12,10 +12,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
+import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
-import com.zoffl.mybot.ui.chat.computeVirtualScreenPreviewDp
 import io.mockk.every
 import io.mockk.mockk
 import java.io.ByteArrayOutputStream
@@ -61,19 +61,11 @@ class ChatVirtualScreenPreviewTest {
 
         val metrics = InstrumentationRegistry.getInstrumentation().targetContext.resources.displayMetrics
         val density = metrics.density
-        val screenWidthDp = metrics.widthPixels / density
-        val screenHeightDp = metrics.heightPixels / density
-        val (expectedW, expectedH) = computeVirtualScreenPreviewDp(
-            screenWidthDp = screenWidthDp,
-            screenHeightDp = screenHeightDp,
-            frameWidth = null,
-            frameHeight = null,
-            maxWidthDp = screenWidthDp,
-            maxHeightDp = screenHeightDp,
-        )
+        val rowWidthDp = (metrics.widthPixels / density) - 14f
+        val expectedWidthDp = rowWidthDp * VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE.toFloat()
         val bounds = compose.onNodeWithContentDescription("Virtual screen preview panel").fetchSemanticsNode().boundsInRoot
-        assertEquals(expectedW, bounds.width / density, 2f)
-        assertEquals(expectedH, bounds.height / density, 2f)
+        assertEquals(expectedWidthDp, bounds.width / density, 3f)
+        assertEquals(expectedWidthDp * (20f / 9f), bounds.height / density, 3f)
 
         val jpeg = encodedSampleJpeg(180, 320)
         compose.runOnIdle {

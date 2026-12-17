@@ -5,19 +5,16 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbPreviewEvent
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.DeviceError
-import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION
 import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE
 import com.zoffl.mybot.gateway.device.virtualScreenPreviewSize
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.device.reconcileVirtualScreenPreview
-import com.zoffl.mybot.ui.chat.computeVirtualScreenPreviewDp
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.test.assertIs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -202,41 +199,5 @@ class VirtualScreenPreviewTest {
         )
         assertEquals(1 to 1, virtualScreenPreviewSize(0, 0))
         assertEquals(1 to 1, virtualScreenPreviewSize(1, 1))
-    }
-
-    @Test
-    fun computeVirtualScreenPreviewDpMatchesOneEighthAreaAndClampsProportionally() {
-        val (portraitW, portraitH) = computeVirtualScreenPreviewDp(
-            screenWidthDp = 400f,
-            screenHeightDp = 800f,
-            frameWidth = null,
-            frameHeight = null,
-            maxWidthDp = 380f,
-            maxHeightDp = 600f,
-        )
-        assertEquals(400f * 800f * VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION.toFloat(), portraitW * portraitH, 0.5f)
-        assertEquals(0.5f, portraitW / portraitH, 0.001f)
-
-        val (landscapeW, landscapeH) = computeVirtualScreenPreviewDp(
-            screenWidthDp = 400f,
-            screenHeightDp = 800f,
-            frameWidth = 1600,
-            frameHeight = 800,
-            maxWidthDp = 380f,
-            maxHeightDp = 600f,
-        )
-        assertEquals(400f * 800f * VIRTUAL_SCREEN_PREVIEW_AREA_FRACTION.toFloat(), landscapeW * landscapeH, 0.5f)
-        assertEquals(2.0f, landscapeW / landscapeH, 0.001f)
-
-        val (clampedW, clampedH) = computeVirtualScreenPreviewDp(
-            screenWidthDp = 400f,
-            screenHeightDp = 800f,
-            frameWidth = 720,
-            frameHeight = 1440,
-            maxWidthDp = 100f,
-            maxHeightDp = 150f,
-        )
-        assertTrue(clampedW <= 100.01f && clampedH <= 150.01f)
-        assertTrue(abs((clampedW / clampedH) - 0.5f) < 0.001f)
     }
 }
