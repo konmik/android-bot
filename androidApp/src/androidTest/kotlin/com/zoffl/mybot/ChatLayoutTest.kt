@@ -35,6 +35,7 @@ import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import com.zoffl.mybot.gateway.runtime.ChatContent
@@ -47,6 +48,10 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.ui.chat.ChatConversationLayout
+import com.zoffl.mybot.ui.chat.ChatHistoryState
+import com.zoffl.mybot.ui.chat.chatTimeline
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertTrue
@@ -1100,5 +1105,47 @@ class ChatLayoutTest {
         history.performScrollToNode(hasText("Message 0"))
         compose.onNodeWithText("Message 0").assertIsDisplayed()
         compose.runOnIdle { assertEquals(2, requests) }
+    }
+
+    @Test
+    fun scrollingHistoryDoesNotRecomposeConversationChrome() {
+        val messages = List(40) { index ->
+            if (index % 2 == 0) {
+                ChatMessage(ChatRole.User, listOf(ChatContent.Text("Prompt $index")), id = "user-$index")
+            } else {
+                ChatMessage(
+                    ChatRole.Assistant,
+                    listOf(ChatContent.Text("Heading $index\n\n- Item **one** for $index\n- Item two for $index")),
+                    id = "assistant-$index",
+                )
+            }
+        }
+        val history = ChatHistoryState(
+            isStarting = false,
+            timeline = chatTimeline(messages),
+        )
+        var topBarCompositions = 0
+        compose.setContent {
+            ChatConversationLayout(
+                history = history,
+                awaitingSubmittedTurn = false,
+                hasError = false,
+                onSubmittedTurnShown = {},
+                onRequestOlderMessages = { Result.Success(Unit) },
+                topBar = {
+                    topBarCompositions++
+                    Text("Top bar")
+                },
+                composerContent = { Text("Composer") },
+            )
+        }
+        compose.waitForIdle()
+        val settledCompositions = topBarCompositions
+        val list = compose.onNode(hasScrollToIndexAction())
+        repeat(4) { list.performTouchInput { swipeDown() } }
+        compose.waitForIdle()
+        repeat(4) { list.performTouchInput { swipeUp() } }
+        compose.waitForIdle()
+        assertEquals("Scrolling history must not recompose chat chrome", settledCompositions, topBarCompositions)
     }
 }

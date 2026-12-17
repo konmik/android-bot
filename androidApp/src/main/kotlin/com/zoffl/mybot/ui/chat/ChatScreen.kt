@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -35,6 +37,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -45,15 +48,15 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -68,26 +71,54 @@ import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
-import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.compose.LocalImageTransformer
+import com.mikepenz.markdown.compose.LocalMarkdownAnimations
+import com.mikepenz.markdown.compose.LocalMarkdownAnnotator
+import com.mikepenz.markdown.compose.LocalMarkdownColors
+import com.mikepenz.markdown.compose.LocalMarkdownComponents
+import com.mikepenz.markdown.compose.LocalMarkdownDimens
+import com.mikepenz.markdown.compose.LocalMarkdownExtendedSpans
+import com.mikepenz.markdown.compose.LocalMarkdownInlineContent
+import com.mikepenz.markdown.compose.LocalMarkdownPadding
+import com.mikepenz.markdown.compose.LocalMarkdownTypography
+import com.mikepenz.markdown.compose.LocalReferenceLinkHandler
+import com.mikepenz.markdown.compose.MarkdownSuccess
+import com.mikepenz.markdown.compose.components.MarkdownComponents
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
+import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.markdownDimens
 import com.mikepenz.markdown.model.markdownAnimations
+import com.mikepenz.markdown.model.markdownAnnotator
+import com.mikepenz.markdown.model.markdownExtendedSpans
+import com.mikepenz.markdown.model.markdownInlineContent
+import com.mikepenz.markdown.model.markdownPadding
+import com.mikepenz.markdown.model.parseMarkdown
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
-import kotlin.math.roundToInt
+import kotlinx.coroutines.withContext
+import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
+import org.intellij.markdown.parser.CancellationToken
+import org.intellij.markdown.parser.MarkdownParser
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 
 private data class HistoryViewportAnchor(
-    val visibleTurnKey: String,
+    val visibleItemKey: String,
     val viewportOffset: Int,
-    val firstLoadedTurnKey: String?,
+    val firstLoadedItemKey: String?,
     val previousPageRevision: Long,
     val previousHistoryError: String?,
 )
@@ -96,11 +127,32 @@ private data class SubmittedTurnPlacement(val turnKey: String, val listIndex: In
 
 private data class CompletedReply(val turnKey: String, val rows: List<ChatTimelineItem>)
 
-private data class ReplyRowBounds(val top: Int, val bottom: Int)
+private data class ChatListRow(val item: ChatTimelineItem, val turnKey: String, val isLastInTurn: Boolean)
 
-private fun LayoutCoordinates.replyRowBounds(): ReplyRowBounds {
-    val top = positionInParent().y.roundToInt()
-    return ReplyRowBounds(top, top + size.height)
+private data class ChatScrollState(
+    val previouslyAtTail: Boolean = false,
+    val followingReplies: Boolean = true,
+    val previousViewportHeight: Int = 0,
+)
+
+private fun interface AssistantContentPlacementListener {
+    fun onContentPlaced(content: String, heightPx: Int)
+}
+
+private enum class ChatRowContentType {
+    UserMessage,
+    AssistantMessage,
+    UserImage,
+    AssistantImage,
+    Tools,
+    HistoryStatus,
+    ReservedSpacer,
+}
+
+private fun ChatTimelineRow.contentType(): ChatRowContentType = when (this) {
+    is ChatTimelineRow.Message -> if (role == ChatRole.User) ChatRowContentType.UserMessage else ChatRowContentType.AssistantMessage
+    is ChatTimelineRow.Image -> if (role == ChatRole.User) ChatRowContentType.UserImage else ChatRowContentType.AssistantImage
+    is ChatTimelineRow.Tools -> ChatRowContentType.Tools
 }
 
 @Composable
@@ -261,7 +313,7 @@ fun ChatContent(
         awaitingSubmittedTurn = awaitingSubmittedTurn,
         hasError = composer.chatError != null || requestError != null,
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
-        onRequestOlderMessages = { actionScope.launch { chatModel.loadOlder() } },
+        onRequestOlderMessages = chatModel::loadOlder,
         topBar = {
             ChatTopBar(
                 state = topBar,
@@ -377,67 +429,78 @@ fun ChatContent(
     )
 }
 
+private val UserBubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp)
+private val ChatImageShape = RoundedCornerShape(12.dp)
+
 @Composable
-private fun ChatConversationLayout(
+fun ChatConversationLayout(
     history: ChatHistoryState,
     awaitingSubmittedTurn: Boolean,
     hasError: Boolean,
     onSubmittedTurnShown: () -> Unit,
-    onRequestOlderMessages: () -> Unit,
+    onRequestOlderMessages: suspend () -> Result<Unit, String>,
     topBar: @Composable () -> Unit,
     composerContent: @Composable () -> Unit,
 ) {
     val cwd = history.cwd
     var previousBottomClearance by remember(cwd) { mutableStateOf(0.dp) }
-    val chronologicalRows = remember(history.timeline.turns) { history.timeline.turns.flatMap { it.rows } }
-    val newestRowKey = chronologicalRows.lastOrNull()?.key
-    var previousNewestRowKey by remember(cwd) { mutableStateOf(newestRowKey) }
-    var historyBoundaryRowKey by remember(cwd) { mutableStateOf(chronologicalRows.firstOrNull()?.key) }
-    val chronologicalTurns = remember(history.timeline.turns, historyBoundaryRowKey) {
-        val boundary = historyBoundaryRowKey ?: return@remember history.timeline.turns
+    val chronologicalRows = remember(history.timeline.turns) {
         history.timeline.turns.flatMap { turn ->
-            val rowIndex = turn.rows.indexOfFirst { it.key == boundary }
-            if (rowIndex > 0) {
-                listOf(turn.copy(rows = turn.rows.take(rowIndex)), ChatTurn(boundary, turn.rows.drop(rowIndex)))
-            } else listOf(turn)
+            val lastIndex = turn.rows.lastIndex
+            turn.rows.mapIndexed { index, item ->
+                ChatListRow(item, turn.key, index == lastIndex)
+            }
         }
     }
-    val newestUserTurnKey = chronologicalTurns.lastOrNull { turn ->
-        when (val row = turn.rows.first().row) {
-            is ChatTimelineRow.Message -> row.role == ChatRole.User
-            is ChatTimelineRow.Image -> row.role == ChatRole.User
-            else -> false
-        }
-    }?.key
+    val latestHistory by rememberUpdatedState(history)
+    val latestRows by rememberUpdatedState(chronologicalRows)
+    val newestRowKey = chronologicalRows.lastOrNull()?.item?.key
+    val firstLoadedItemKey = chronologicalRows.firstOrNull()?.item?.key
+    var previousNewestRowKey by remember(cwd) { mutableStateOf(newestRowKey) }
+    val newestUserTurnKey = remember(history.timeline.turns) {
+        history.timeline.turns.lastOrNull { turn ->
+            when (val row = turn.rows.first().row) {
+                is ChatTimelineRow.Message -> row.role == ChatRole.User
+                is ChatTimelineRow.Image -> row.role == ChatRole.User
+                else -> false
+            }
+        }?.key
+    }
     var previousUserTurnKey by remember(cwd) { mutableStateOf(newestUserTurnKey) }
     var reserveLatestTurn by remember(cwd) { mutableStateOf(false) }
     var submittedPlacement by remember(cwd) { mutableStateOf<SubmittedTurnPlacement?>(null) }
     var measuredMiddleOffset by remember(cwd) { mutableStateOf<Int?>(null) }
-    val previousTailRowIndex = chronologicalRows.indexOfFirst { it.key == previousNewestRowKey }
-    val newUserRowIndex = chronologicalRows.indexOfFirst { it.key == newestUserTurnKey }
+    val previousTailRowIndex = chronologicalRows.indexOfFirst { it.item.key == previousNewestRowKey }
+    val newUserRowIndex = chronologicalRows.indexOfFirst { it.item.key == newestUserTurnKey }
     val hasNewSubmittedTurn = newestUserTurnKey != null && newestUserTurnKey != previousUserTurnKey &&
         (awaitingSubmittedTurn || previousTailRowIndex in 0..<newUserRowIndex)
     val reservedTurnKey = newestUserTurnKey.takeIf { hasNewSubmittedTurn || reserveLatestTurn }
+    val reservedTurnRows = remember(history.timeline.turns, reservedTurnKey) {
+        reservedTurnKey?.let { key -> history.timeline.turns.lastOrNull { it.key == key }?.rows }.orEmpty()
+    }
+    val reservedRowKeys = remember(reservedTurnRows) { reservedTurnRows.mapTo(hashSetOf()) { it.key } }
     var positioningInitialHistory by remember(cwd) { mutableStateOf(true) }
     var extraTopPaddingPx by remember(cwd) { mutableStateOf(0) }
     var initialLayoutSettled by remember(cwd) { mutableStateOf(false) }
     val useReverseHistoryLayout = positioningInitialHistory && !hasNewSubmittedTurn
     val density = LocalDensity.current
-    val displayedTurns = remember(chronologicalTurns, useReverseHistoryLayout) {
-        if (useReverseHistoryLayout) chronologicalTurns.asReversed() else chronologicalTurns
+    val displayedRows = remember(chronologicalRows, useReverseHistoryLayout) {
+        if (useReverseHistoryLayout) chronologicalRows.asReversed() else chronologicalRows
     }
     var activeHistoryListState by remember(cwd) { mutableStateOf(LazyListState()) }
     val historyListState = activeHistoryListState
-    val lastTurnListIndex = chronologicalTurns.lastIndex + if (history.hasOlderMessages) 1 else 0
+    val lastRowListIndex = chronologicalRows.lastIndex + if (history.hasOlderMessages) 1 else 0
     var settledSubmission by remember(historyListState) { mutableStateOf<Pair<SubmittedTurnPlacement, Int>?>(null) }
-    var followingReplies by remember(cwd) { mutableStateOf(true) }
+    val scrollStateRef = remember(cwd) { Ref<ChatScrollState>().apply { value = ChatScrollState() } }
+    var historyAnchor by remember(cwd) { mutableStateOf<HistoryViewportAnchor?>(null) }
     val completion = history.completedAssistantMessage
     val completedMessageId = completion?.messageId
     val completionId = completion?.durableId
     val newestIsCompletedReply = completedMessageId != null &&
-        chronologicalRows.lastOrNull()?.let(::chatMessageKey) == "message:$completedMessageId"
+        chronologicalRows.lastOrNull()?.item?.let(::chatMessageKey) == "message:$completedMessageId"
     var observedCompletionId by remember(cwd) { mutableStateOf(completionId) }
-    val latestTurn = chronologicalTurns.lastOrNull()
+    val latestTurn = history.timeline.turns.lastOrNull()
+    val latestTurnRowKeys = remember(latestTurn) { latestTurn?.rows?.mapTo(hashSetOf()) { it.key }.orEmpty() }
     val completedReply = remember(completedMessageId, latestTurn) {
         if (completedMessageId == null || latestTurn == null) return@remember null
         val rows = latestTurn.rows.filter { item ->
@@ -452,41 +515,66 @@ private fun ChatConversationLayout(
     var replyToReveal by remember(cwd) { mutableStateOf<CompletedReply?>(null) }
     val pendingReply = replyToReveal
     val revealRowKeys = remember(pendingReply) { pendingReply?.rows?.mapTo(hashSetOf()) { it.key }.orEmpty() }
-    val revealBounds = remember(cwd, pendingReply) { mutableStateMapOf<String, ReplyRowBounds>() }
+    val settledReplyRows = remember(cwd, pendingReply) { mutableStateMapOf<String, String>() }
     val parsedMessages = remember(cwd) { mutableMapOf<String, State.Success>() }
     val measuredMessages = remember(cwd) { mutableStateMapOf<String, Pair<String, Int>>() }
-    val newestAssistant = (chronologicalRows.lastOrNull()?.row as? ChatTimelineRow.Message)?.takeIf { it.role == ChatRole.Assistant }
+    val reservedRowHeights = remember(cwd) { mutableStateMapOf<String, Int>() }
+    fun recordReservedRowHeight(key: String, heightPx: Int) {
+        if (reservedRowHeights[key] != heightPx) reservedRowHeights[key] = heightPx
+    }
+    val newestAssistant = (chronologicalRows.lastOrNull()?.item?.row as? ChatTimelineRow.Message)
+        ?.takeIf { it.role == ChatRole.Assistant }
     val newestMarkdown = key(cwd, newestRowKey) {
         newestAssistant?.let { rememberMarkdownState(it.text, retainState = true, immediate = true) }
     }
     val newestMarkdownState = newestMarkdown?.state?.collectAsState()?.value
     var rowKeyAwaitingScroll by remember(cwd) { mutableStateOf<String?>(null) }
-    var historyAnchor by remember(cwd) { mutableStateOf<HistoryViewportAnchor?>(null) }
-    val visibleTurnPosition = remember(historyListState) {
-        derivedStateOf {
-            historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let { it.key.toString() to it.offset }
-        }
-    }.value
-    val onLoadOlderMessages: () -> Unit = {
-        historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
-            historyAnchor = HistoryViewportAnchor(it.key.toString(), it.offset, chronologicalTurns.firstOrNull()?.key, history.pageRevision, history.historyError)
-        }
-        onRequestOlderMessages()
-    }
     val initialReverseLayout = if (useReverseHistoryLayout) historyListState.layoutInfo else null
-    val initialTurnMeasurementsReady = initialReverseLayout != null && initialReverseLayout.visibleItemsInfo.isNotEmpty() &&
+    val initialRowMeasurementsReady = initialReverseLayout != null && initialReverseLayout.visibleItemsInfo.isNotEmpty() &&
         initialReverseLayout.visibleItemsInfo.all { visible ->
-            displayedTurns.getOrNull(visible.index)?.rows?.all { item ->
-                val row = item.row as? ChatTimelineRow.Message
-                row?.role != ChatRole.Assistant || measuredMessages[item.key]?.first == row.text
-            } ?: true
+            val item = displayedRows.getOrNull(visible.index)?.item
+            val row = item?.row as? ChatTimelineRow.Message
+            row?.role != ChatRole.Assistant || measuredMessages[item.key]?.first == row.text
         }
-    LaunchedEffect(useReverseHistoryLayout, initialReverseLayout?.viewportSize, initialTurnMeasurementsReady) {
+    LaunchedEffect(useReverseHistoryLayout, initialReverseLayout?.viewportSize, initialRowMeasurementsReady) {
         initialLayoutSettled = false
-        if (useReverseHistoryLayout && initialTurnMeasurementsReady) {
+        if (useReverseHistoryLayout && initialRowMeasurementsReady) {
             withFrameNanos { }
             withFrameNanos { }
             initialLayoutSettled = true
+        }
+    }
+    LaunchedEffect(cwd, chronologicalRows) {
+        val activeKeys = chronologicalRows.mapTo(HashSet(chronologicalRows.size)) { it.item.key }
+        parsedMessages.keys.retainAll(activeKeys)
+        measuredMessages.keys.retainAll(activeKeys)
+        reservedRowHeights.keys.retainAll(activeKeys)
+        val pending = chronologicalRows.asReversed().mapNotNull { entry ->
+            val row = entry.item.row as? ChatTimelineRow.Message
+            if (row?.role == ChatRole.Assistant && parsedMessages[entry.item.key]?.content != row.text) {
+                entry.item.key to row.text
+            } else null
+        }
+        if (pending.isNotEmpty()) {
+            val flavour = GFMFlavourDescriptor()
+            for ((key, text) in pending) {
+                currentCoroutineContext().ensureActive()
+                if (parsedMessages[key]?.content == text) continue
+                val parsed = withContext(Dispatchers.Default) {
+                    val parseContext = currentCoroutineContext()
+                    val parser = MarkdownParser(flavour, cancellationToken = CancellationToken { parseContext.ensureActive() })
+                    val result = parseMarkdown(text, flavour = flavour, parser = parser)
+                    parseContext.ensureActive()
+                    result as? State.Success
+                }
+                currentCoroutineContext().ensureActive()
+                val stillCurrent = latestRows.any {
+                    it.item.key == key && (it.item.row as? ChatTimelineRow.Message)?.text == text
+                }
+                if (parsed != null && stillCurrent && parsedMessages[key]?.content != text) {
+                    parsedMessages[key] = parsed
+                }
+            }
         }
     }
     val viewportHeight = remember(historyListState) {
@@ -495,23 +583,57 @@ private fun ChatConversationLayout(
             layout.viewportSize.height - if (layout.reverseLayout) layout.beforeContentPadding else layout.afterContentPadding
         }
     }.value
-    val previousViewportHeight = remember(cwd) { mutableStateOf(0) }
-    val previouslyAtTail = remember(cwd) { mutableStateOf(false) }
-    val tailInView = remember(historyListState, lastTurnListIndex) {
-        derivedStateOf {
+    LaunchedEffect(historyListState, useReverseHistoryLayout, lastRowListIndex) {
+        snapshotFlow {
             val layout = historyListState.layoutInfo
-            val lastTurn = layout.visibleItemsInfo.lastOrNull()
-            !layout.reverseLayout && lastTurn?.index == lastTurnListIndex &&
-                lastTurn.offset + lastTurn.size <= layout.viewportEndOffset - layout.afterContentPadding
+            val currentViewportHeight = layout.viewportSize.height -
+                if (layout.reverseLayout) layout.beforeContentPadding else layout.afterContentPadding
+            val atTail = if (layout.reverseLayout) {
+                !historyListState.canScrollBackward
+            } else {
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()
+                !historyListState.canScrollForward ||
+                    (lastVisible?.index == lastRowListIndex &&
+                        lastVisible.offset + lastVisible.size <= layout.viewportEndOffset - layout.afterContentPadding)
+            }
+            val atRestAtBottom = !layout.reverseLayout && !historyListState.canScrollForward && !historyListState.isScrollInProgress
+            Triple(currentViewportHeight, atTail, atRestAtBottom)
+        }.distinctUntilChanged().collect { (currentViewportHeight, atTail, atRestAtBottom) ->
+            val current = scrollStateRef.value ?: ChatScrollState()
+            val updatedAtTail = if (currentViewportHeight > 0 && currentViewportHeight == current.previousViewportHeight) {
+                atTail
+            } else current.previouslyAtTail
+            val updatedFollowing = if (atRestAtBottom) true else current.followingReplies
+            scrollStateRef.value = current.copy(
+                previouslyAtTail = updatedAtTail,
+                followingReplies = updatedFollowing,
+            )
         }
-    }.value
-    val stickToBottom = !useReverseHistoryLayout && !historyListState.canScrollForward
-    val atRestAtBottom = stickToBottom && !historyListState.isScrollInProgress
+    }
+    LaunchedEffect(historyListState, useReverseHistoryLayout, history.loadingHistory, firstLoadedItemKey, history.pageRevision, history.historyError) {
+        if (!useReverseHistoryLayout && history.loadingHistory) {
+            snapshotFlow {
+                historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }
+                    ?.let { it.key.toString() to it.offset }
+            }.distinctUntilChanged().collect { visible ->
+                val anchor = historyAnchor
+                if (visible != null && (anchor == null || anchor.firstLoadedItemKey == firstLoadedItemKey)) {
+                    historyAnchor = HistoryViewportAnchor(
+                        visible.first,
+                        visible.second,
+                        firstLoadedItemKey,
+                        history.pageRevision,
+                        history.historyError,
+                    )
+                }
+            }
+        }
+    }
     val newestAssistantMessageMeasured = newestAssistant == null ||
+        rowKeyAwaitingScroll != newestRowKey ||
         measuredMessages[newestRowKey]?.first == newestAssistant.text
-    val switchFromInitialLayout = initialLayoutSettled && initialTurnMeasurementsReady
+    val switchFromInitialLayout = initialLayoutSettled && initialRowMeasurementsReady
     SideEffect {
-        if (historyBoundaryRowKey == null) historyBoundaryRowKey = chronologicalRows.firstOrNull()?.key
         if (switchFromInitialLayout) {
             val layout = initialReverseLayout
             val topItem = layout.visibleItemsInfo.last()
@@ -520,20 +642,18 @@ private fun ChatConversationLayout(
             activeHistoryListState = LazyListState(layout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0))
             positioningInitialHistory = false
         }
-        val anchor = historyAnchor
-        if (!useReverseHistoryLayout && history.loadingHistory &&
-            (anchor == null || anchor.firstLoadedTurnKey == chronologicalTurns.firstOrNull()?.key)) {
-            visibleTurnPosition?.let { (key, offset) ->
-                historyAnchor = HistoryViewportAnchor(key, offset, chronologicalTurns.firstOrNull()?.key, history.pageRevision, history.historyError)
-            }
-        }
-        val keys = chronologicalRows.mapTo(mutableSetOf()) { it.key }
-        parsedMessages.keys.retainAll(keys)
-        measuredMessages.keys.retainAll(keys)
-        if (newestRowKey != null && newestMarkdownState is State.Success) {
+        if (newestRowKey != null && newestMarkdownState is State.Success && newestMarkdownState.content == newestAssistant?.text) {
             parsedMessages[newestRowKey] = newestMarkdownState
         }
-        if (hasNewSubmittedTurn || atRestAtBottom) followingReplies = true
+        val currentScroll = scrollStateRef.value ?: ChatScrollState()
+        val layout = historyListState.layoutInfo
+        val stickToBottomNow = !useReverseHistoryLayout && !historyListState.canScrollForward
+        val lastVisible = layout.visibleItemsInfo.lastOrNull()
+        val tailInViewNow = !layout.reverseLayout && lastVisible?.index == lastRowListIndex &&
+            lastVisible.offset + lastVisible.size <= layout.viewportEndOffset - layout.afterContentPadding
+        val nextFollowing = if (hasNewSubmittedTurn || (stickToBottomNow && !historyListState.isScrollInProgress)) {
+            true
+        } else currentScroll.followingReplies
         if (replyToReveal != completedReply) replyToReveal = null
         if (completionId != observedCompletionId) {
             observedCompletionId = completionId
@@ -543,27 +663,30 @@ private fun ChatConversationLayout(
             }
         }
         if (replyToReveal == null && !newestIsCompletedReply && !useReverseHistoryLayout && reservedTurnKey == null &&
-            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottom && !history.isStarting
+            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottomNow && !history.isStarting
         ) {
             rowKeyAwaitingScroll = newestRowKey
         }
         val canScrollToNewestRow = newestAssistantMessageMeasured && rowKeyAwaitingScroll != null && rowKeyAwaitingScroll == newestRowKey
-        val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && previouslyAtTail.value &&
-            viewportHeight > 0 && previousViewportHeight.value != 0 && viewportHeight != previousViewportHeight.value
-        val layout = historyListState.layoutInfo
-        val tailSize = layout.visibleItemsInfo.lastOrNull { it.key == chronologicalTurns.lastOrNull()?.key }?.size ?: 0
+        val resizedAtBottom = !useReverseHistoryLayout && reservedTurnKey == null && currentScroll.previouslyAtTail &&
+            viewportHeight > 0 && currentScroll.previousViewportHeight != 0 && viewportHeight != currentScroll.previousViewportHeight
+        val tailSize = layout.visibleItemsInfo.lastOrNull { it.key == newestRowKey }?.size ?: 0
         val turnKeyToPlace = newestUserTurnKey.takeIf { hasNewSubmittedTurn || submittedPlacement != null }
         submittedPlacement = turnKeyToPlace?.let { key ->
-            val index = chronologicalTurns.indexOfFirst { it.key == key }
-            SubmittedTurnPlacement(key, index + if (history.hasOlderMessages) 1 else 0,
-                index == 0 && !history.hasOlderMessages, submittedPlacement?.bubbleHeight.takeUnless { hasNewSubmittedTurn })
+            val index = chronologicalRows.indexOfFirst { it.item.key == key }
+            SubmittedTurnPlacement(
+                key,
+                index + if (history.hasOlderMessages) 1 else 0,
+                index == 0 && !history.hasOlderMessages,
+                submittedPlacement?.bubbleHeight.takeUnless { hasNewSubmittedTurn },
+            )
         }
         val scrollRequest = when {
             submittedPlacement != null || replyToReveal != null -> null
-            canScrollToNewestRow -> lastTurnListIndex to tailSize
+            canScrollToNewestRow -> lastRowListIndex to tailSize
             resizedAtBottom -> {
                 val usableEndOffset = layout.viewportEndOffset - layout.afterContentPadding
-                lastTurnListIndex to (tailSize - usableEndOffset.coerceAtMost(0))
+                lastRowListIndex to (tailSize - usableEndOffset.coerceAtMost(0))
             }
             else -> null
         }
@@ -576,33 +699,23 @@ private fun ChatConversationLayout(
         if (canScrollToNewestRow || hasNewSubmittedTurn) rowKeyAwaitingScroll = null
         previousNewestRowKey = newestRowKey
         previousUserTurnKey = newestUserTurnKey
-        if (viewportHeight > 0) {
-            previousViewportHeight.value = viewportHeight
-            previouslyAtTail.value = if (useReverseHistoryLayout) !historyListState.canScrollBackward
-                else stickToBottom || tailInView || (resizedAtBottom && scrollRequest != null)
-        }
-    }
-    LaunchedEffect(historyListState, chronologicalTurns.firstOrNull()?.key, chronologicalTurns.size, history.hasOlderMessages,
-        history.loadingHistory, history.pageRevision, history.historyError, historyAnchor) {
-        val anchor = historyAnchor ?: return@LaunchedEffect
-        if (history.loadingHistory) return@LaunchedEffect
-        if (anchor.firstLoadedTurnKey != chronologicalTurns.firstOrNull()?.key || !history.hasOlderMessages) {
-            val index = chronologicalTurns.indexOfFirst { it.key == anchor.visibleTurnKey }
-            if (index >= 0) {
-                val count = chronologicalTurns.size + if (history.hasOlderMessages) 1 else 0
-                snapshotFlow { historyListState.layoutInfo.totalItemsCount }.first { it == count }
-                historyListState.scrollToItem(index + if (history.hasOlderMessages) 1 else 0, -anchor.viewportOffset)
-            }
-            historyAnchor = null
-        } else if ((history.historyError != null && history.historyError != anchor.previousHistoryError) || history.pageRevision != anchor.previousPageRevision) {
-            historyAnchor = null
+        scrollStateRef.value = if (viewportHeight > 0) {
+            currentScroll.copy(
+                previouslyAtTail = if (useReverseHistoryLayout) !historyListState.canScrollBackward
+                    else stickToBottomNow || tailInViewNow || (resizedAtBottom && scrollRequest != null),
+                followingReplies = nextFollowing,
+                previousViewportHeight = viewportHeight,
+            )
+        } else {
+            currentScroll.copy(followingReplies = nextFollowing)
         }
     }
     LaunchedEffect(historyListState) {
         historyListState.interactionSource.interactions.collect { interaction ->
             if (interaction is DragInteraction.Start) {
                 submittedPlacement = null
-                followingReplies = false
+                val current = scrollStateRef.value ?: ChatScrollState()
+                scrollStateRef.value = current.copy(followingReplies = false)
             }
         }
     }
@@ -632,21 +745,81 @@ private fun ChatConversationLayout(
         }
         settledSubmission = target to middleOffset
     }
-    LaunchedEffect(historyListState, useReverseHistoryLayout, history.pageRevision, history.hasOlderMessages, history.loadingHistory, history.historyError, displayedTurns.size, historyAnchor) {
-        if (!useReverseHistoryLayout && history.hasOlderMessages && !history.loadingHistory && history.historyError == null && historyAnchor == null) {
+    LaunchedEffect(cwd, historyListState, useReverseHistoryLayout) {
+        if (useReverseHistoryLayout) return@LaunchedEffect
+        while (true) {
             snapshotFlow {
-                historyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+                val current = latestHistory
+                if (current.hasOlderMessages && !current.loadingHistory && current.historyError == null && historyAnchor == null) {
+                    historyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: Int.MAX_VALUE
+                } else Int.MAX_VALUE
             }.first { it <= 5 }
-            onLoadOlderMessages()
+            val current = latestHistory
+            val anchor = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key != "history-loading" }?.let {
+                HistoryViewportAnchor(
+                    it.key.toString(),
+                    it.offset,
+                    latestRows.firstOrNull()?.item?.key,
+                    current.pageRevision,
+                    current.historyError,
+                )
+            }
+            historyAnchor = anchor
+            try {
+                val result = onRequestOlderMessages()
+                val after = latestHistory
+                if (result is Result.Failure && anchor != null && historyAnchor == anchor &&
+                    !after.loadingHistory &&
+                    after.historyError == anchor.previousHistoryError &&
+                    after.pageRevision == anchor.previousPageRevision
+                ) {
+                    historyAnchor = null
+                }
+            } catch (cancelled: CancellationException) {
+                if (anchor != null && historyAnchor == anchor && !latestHistory.loadingHistory) {
+                    historyAnchor = null
+                }
+                throw cancelled
+            }
+            if (anchor != null) {
+                snapshotFlow { historyAnchor != anchor }.first { it }
+            }
         }
     }
-    val messageTextStyle = TextStyle(
-        color = MaterialTheme.colorScheme.onSurface,
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 15.sp,
-        lineHeight = 24.sp,
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val messageTextStyle = remember(onSurfaceColor) {
+        TextStyle(
+            color = onSurfaceColor,
+            fontFamily = FontFamily.Default,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+        )
+    }
+    val markdownColors = markdownColor()
+    val markdownTypography = markdownTypography(
+        h1 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold) },
+        h2 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold) },
+        h3 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold) },
+        h4 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold) },
+        h5 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold) },
+        h6 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold) },
+        text = messageTextStyle,
+        paragraph = messageTextStyle,
+        ordered = messageTextStyle,
+        inlineCode = messageTextStyle,
+        code = remember(messageTextStyle) { messageTextStyle.copy(fontFamily = FontFamily.Monospace) },
     )
+    val markdownPadding = markdownPadding()
+    val markdownDimens = markdownDimens(codeBackgroundCornerSize = 8.dp)
+    val markdownAnimations = markdownAnimations(animateTextSize = { this })
+    val markdownExtendedSpans = markdownExtendedSpans()
+    val markdownInlineContent = markdownInlineContent()
+    val markdownImageTransformer = remember { NoOpImageTransformerImpl() }
+    val markdownAnnotator = remember { markdownAnnotator() }
+    val markdownComponents = remember {
+        markdownComponents(checkbox = { MarkdownCheckBox(it.content, it.node, it.typography.text) })
+    }
     Scaffold(
         modifier = Modifier.background(MaterialTheme.colorScheme.background)
             .imePadding()
@@ -660,7 +833,40 @@ private fun ChatConversationLayout(
             val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && !hasError
             val bottomClearance = if (preserveComposerClearance) previousBottomClearance else measuredBottomClearance
             SideEffect { previousBottomClearance = bottomClearance }
-            LaunchedEffect(historyListState, pendingReply, topClearance, measuredBottomClearance, lastTurnListIndex, history.loadingHistory) {
+            val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
+            val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: reservedTurnKey?.let { reservedRowHeights[it] } ?: 0
+            val firstTurnReserved = reservedTurnKey == history.timeline.turns.firstOrNull()?.key && !history.hasOlderMessages
+            val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
+                if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
+            }
+            val reservedSpacerHeight = if (reservedTurnKey != null && !useReverseHistoryLayout) {
+                val reservedRowsHeightPx = reservedTurnRows.sumOf { reservedRowHeights[it.key] ?: 0 } +
+                    (reservedTurnRows.size - 1).coerceAtLeast(0) * with(density) { 20.dp.roundToPx() }
+                val remainingPx = with(density) { reservedTurnMinimumHeight.roundToPx() } -
+                    reservedRowsHeightPx - with(density) { 16.dp.roundToPx() }
+                with(density) { remainingPx.coerceAtLeast(0).toDp() }
+            } else 0.dp
+            val showReservedSpacer = reservedSpacerHeight > 0.dp
+            val expectedItemCount = chronologicalRows.size +
+                (if (history.hasOlderMessages) 1 else 0) +
+                (if (showReservedSpacer) 1 else 0)
+            SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
+            LaunchedEffect(historyListState, firstLoadedItemKey, chronologicalRows.size, history.hasOlderMessages,
+                history.loadingHistory, history.pageRevision, history.historyError, historyAnchor, showReservedSpacer) {
+                val anchor = historyAnchor ?: return@LaunchedEffect
+                if (history.loadingHistory) return@LaunchedEffect
+                if (anchor.firstLoadedItemKey != firstLoadedItemKey || !history.hasOlderMessages) {
+                    val index = chronologicalRows.indexOfFirst { it.item.key == anchor.visibleItemKey }
+                    if (index >= 0) {
+                        snapshotFlow { historyListState.layoutInfo.totalItemsCount }.first { it == expectedItemCount }
+                        historyListState.scrollToItem(index + if (history.hasOlderMessages) 1 else 0, -anchor.viewportOffset)
+                    }
+                    historyAnchor = null
+                } else if ((history.historyError != null && history.historyError != anchor.previousHistoryError) || history.pageRevision != anchor.previousPageRevision) {
+                    historyAnchor = null
+                }
+            }
+            LaunchedEffect(historyListState, pendingReply, topClearance, measuredBottomClearance, expectedItemCount, history.loadingHistory) {
                 val reply = pendingReply ?: return@LaunchedEffect
                 if (history.loadingHistory) return@LaunchedEffect
                 val scroll = snapshotFlow {
@@ -668,15 +874,31 @@ private fun ChatConversationLayout(
                     val submission = submittedPlacement
                     if (submission != null && settledSubmission != (submission to measuredMiddleOffset)) return@snapshotFlow null
                     val layout = historyListState.layoutInfo
-                    if (layout.reverseLayout || layout.totalItemsCount != lastTurnListIndex + 1) return@snapshotFlow null
-                    val turn = layout.visibleItemsInfo.firstOrNull { it.key == reply.turnKey } ?: return@snapshotFlow 0
-                    val bounds = reply.rows.map { revealBounds[it.key] ?: return@snapshotFlow null }
-                    val top = turn.offset + bounds.minOf { it.top }
-                    val bottom = turn.offset + bounds.maxOf { it.bottom }
+                    if (layout.reverseLayout || layout.totalItemsCount != expectedItemCount) return@snapshotFlow null
+                    val followingReplies = scrollStateRef.value?.followingReplies ?: true
+                    val visibleReplyItems = layout.visibleItemsInfo.filter { it.key in revealRowKeys }
+                    if (visibleReplyItems.isEmpty()) {
+                        val turnVisible = layout.visibleItemsInfo.any { it.key in latestTurnRowKeys }
+                        if (!turnVisible || !followingReplies) return@snapshotFlow 0
+                        return@snapshotFlow Int.MAX_VALUE
+                    }
+                    val allVisibleSettled = visibleReplyItems.all { visible ->
+                        val rowItem = reply.rows.firstOrNull { it.key == visible.key } ?: return@all true
+                        val expected = when (val row = rowItem.row) {
+                            is ChatTimelineRow.Message -> row.text
+                            is ChatTimelineRow.Image -> row.image.path
+                            is ChatTimelineRow.Tools -> null
+                        }
+                        expected == null || settledReplyRows[rowItem.key] == expected
+                    }
+                    if (!allVisibleSettled) return@snapshotFlow null
+                    val top = visibleReplyItems.minOf { it.offset }
+                    val bottom = visibleReplyItems.maxOf { it.offset + it.size }
                     val visibleTop = layout.viewportStartOffset + with(density) { topClearance.roundToPx() }
                     val visibleBottom = layout.viewportEndOffset - with(density) { measuredBottomClearance.roundToPx() }
                     when {
                         !followingReplies && (bottom <= visibleTop || top >= visibleBottom) -> 0
+                        visibleReplyItems.none { it.key == reply.rows.last().key } -> Int.MAX_VALUE
                         bottom - top > visibleBottom - visibleTop -> (bottom - visibleBottom).coerceAtLeast(0)
                         top < visibleTop -> top - visibleTop
                         bottom > visibleBottom -> bottom - visibleBottom
@@ -684,7 +906,13 @@ private fun ChatConversationLayout(
                     }
                 }.first { it != null } ?: return@LaunchedEffect
                 if (replyToReveal != reply) return@LaunchedEffect
-                if (scroll != 0) {
+                if (scroll == Int.MAX_VALUE) {
+                    val lastReplyIndex = chronologicalRows.indexOfFirst { it.item.key == reply.rows.last().key }
+                    if (lastReplyIndex >= 0) {
+                        submittedPlacement = null
+                        historyListState.animateScrollToItem(lastReplyIndex + if (history.hasOlderMessages) 1 else 0)
+                    }
+                } else if (scroll != 0) {
                     submittedPlacement = null
                     coroutineScope {
                         launch { historyListState.animateScrollBy(scroll.toFloat(), tween(durationMillis = 300)) }.join()
@@ -692,14 +920,7 @@ private fun ChatConversationLayout(
                 }
                 if (replyToReveal == reply) replyToReveal = null
             }
-            val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
-            val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: measuredMessages[reservedTurnKey]?.second ?: 0
-            val firstTurnReserved = reservedTurnKey == chronologicalTurns.firstOrNull()?.key && !history.hasOlderMessages
-            val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
-                if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
-            }
-            SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
-            if (displayedTurns.isEmpty()) {
+            if (displayedRows.isEmpty()) {
                 EmptyChatContent(
                     isGeneralChat = history.isGeneralChat,
                     botDetails = history.botDetails,
@@ -707,113 +928,144 @@ private fun ChatConversationLayout(
                 )
             } else {
                 val extraHistoryTopPadding = with(density) { extraTopPaddingPx.toDp() }
-                LazyColumn(
-                    state = historyListState,
-                    reverseLayout = useReverseHistoryLayout,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = object : PaddingValues by PaddingValues(horizontal = 16.dp) {
+                val overrideBottom = if (preserveComposerClearance) bottomClearance else null
+                val listContentPadding = remember(barPadding, extraHistoryTopPadding, overrideBottom) {
+                    object : PaddingValues by PaddingValues(horizontal = 16.dp) {
                         override fun calculateTopPadding() = barPadding.calculateTopPadding() + 16.dp + extraHistoryTopPadding
 
                         override fun calculateBottomPadding() =
-                            if (preserveComposerClearance) bottomClearance else barPadding.calculateBottomPadding() + 16.dp
-                    },
-                    verticalArrangement = Arrangement.spacedBy(16.dp, if (useReverseHistoryLayout) Alignment.Bottom else Alignment.Top),
-                ) {
-                    if (history.hasOlderMessages && !useReverseHistoryLayout) {
-                        item(key = "history-loading") { HistoryStatus(history.historyError) }
+                            overrideBottom ?: (barPadding.calculateBottomPadding() + 16.dp)
                     }
-                    items(displayedTurns, key = { it.key }) { turn ->
-                        Column(
-                            modifier = Modifier.fillMaxWidth().heightIn(min = if (turn.key == reservedTurnKey) reservedTurnMinimumHeight else 0.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
-                        ) {
-                            turn.rows.forEach { item ->
-                                key(item.key) {
-                                    when (val row = item.row) {
-                                        is ChatTimelineRow.Message -> {
-                                            if (row.role == ChatRole.User) {
-                                                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-                                                    Surface(
-                                                        modifier = Modifier.padding(start = 36.dp).onPlaced { coordinates ->
-                                                            measuredMessages[item.key] = row.text to coordinates.size.height
-                                                            submittedPlacement?.takeIf { it.turnKey == item.key && it.bubbleHeight != coordinates.size.height }?.let {
-                                                                submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
-                                                            }
-                                                        },
-                                                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp),
-                                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                                    ) {
-                                                        SelectionContainer {
-                                                            Text(row.text.ifEmpty { "..." }, modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp), style = messageTextStyle)
-                                                        }
-                                                    }
+                }
+                CompositionLocalProvider(
+                    LocalMarkdownPadding provides markdownPadding,
+                    LocalMarkdownDimens provides markdownDimens,
+                    LocalMarkdownColors provides markdownColors,
+                    LocalMarkdownTypography provides markdownTypography,
+                    LocalImageTransformer provides markdownImageTransformer,
+                    LocalMarkdownAnnotator provides markdownAnnotator,
+                    LocalMarkdownExtendedSpans provides markdownExtendedSpans,
+                    LocalMarkdownInlineContent provides markdownInlineContent,
+                    LocalMarkdownComponents provides markdownComponents,
+                    LocalMarkdownAnimations provides markdownAnimations,
+                ) {
+                    LazyColumn(
+                        state = historyListState,
+                        reverseLayout = useReverseHistoryLayout,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = listContentPadding,
+                        verticalArrangement = Arrangement.spacedBy(16.dp, if (useReverseHistoryLayout) Alignment.Bottom else Alignment.Top),
+                    ) {
+                        if (history.hasOlderMessages && !useReverseHistoryLayout) {
+                            item(key = "history-loading", contentType = ChatRowContentType.HistoryStatus) {
+                                HistoryStatus(history.historyError)
+                            }
+                        }
+                        items(
+                            items = displayedRows,
+                            key = { it.item.key },
+                            contentType = { it.item.row.contentType() },
+                        ) { entry ->
+                            val item = entry.item
+                            val inReservedTurn = item.key in reservedRowKeys
+                            val rowPaddingModifier = if (entry.isLastInTurn) Modifier else Modifier.padding(bottom = 4.dp)
+                            when (val row = item.row) {
+                                is ChatTimelineRow.Message -> {
+                                    if (row.role == ChatRole.User) {
+                                        val measureUserBubble = inReservedTurn || submittedPlacement?.turnKey == item.key
+                                        UserMessageRow(
+                                            text = row.text,
+                                            textStyle = messageTextStyle,
+                                            modifier = rowPaddingModifier,
+                                            onHeightMeasured = if (measureUserBubble) { height ->
+                                                if (inReservedTurn) recordReservedRowHeight(item.key, height)
+                                                submittedPlacement?.takeIf { it.turnKey == item.key && it.bubbleHeight != height }?.let {
+                                                    submittedPlacement = it.copy(bubbleHeight = height)
                                                 }
-                                            } else {
-                                                val content = row.text
-                                                val cachedMarkdown = parsedMessages[item.key]
-                                                val parsedMarkdown = if (item.key == newestRowKey && newestMarkdownState != null) {
-                                                    newestMarkdownState
-                                                } else if (cachedMarkdown?.content == content) {
-                                                    cachedMarkdown
-                                                } else {
-                                                    rememberMarkdownState(content, retainState = true, immediate = true).state.collectAsState().value
+                                            } else null,
+                                        )
+                                    } else {
+                                        val trackInitialOrNewest = useReverseHistoryLayout || item.key == newestRowKey
+                                        val trackReveal = item.key in revealRowKeys
+                                        val placementListener = if (trackInitialOrNewest || inReservedTurn || trackReveal) {
+                                            AssistantContentPlacementListener { measuredContent, height ->
+                                                if (trackInitialOrNewest) {
+                                                    val next = measuredContent to height
+                                                    if (measuredMessages[item.key] != next) measuredMessages[item.key] = next
                                                 }
-                                                val displayedMarkdown = if (parsedMarkdown is State.Loading && cachedMarkdown != null) cachedMarkdown else parsedMarkdown
-                                                SideEffect {
-                                                    if (parsedMarkdown is State.Success) parsedMessages[item.key] = parsedMarkdown
-                                                }
-                                                val measuredReply = item.key in revealRowKeys &&
-                                                    (displayedMarkdown is State.Success && displayedMarkdown.content == content || displayedMarkdown is State.Error)
-                                                SelectionContainer(if (measuredReply) Modifier.onPlaced {
-                                                    revealBounds[item.key] = it.replyRowBounds()
-                                                } else Modifier) {
-                                                    Markdown(
-                                                        state = displayedMarkdown,
-                                                        animations = markdownAnimations(animateTextSize = { this }),
-                                                        dimens = markdownDimens(codeBackgroundCornerSize = 8.dp),
-                                                        typography = markdownTypography(
-                                                            h1 = messageTextStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
-                                                            h2 = messageTextStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold),
-                                                            h3 = messageTextStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold),
-                                                            h4 = messageTextStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold),
-                                                            h5 = messageTextStyle.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold),
-                                                            h6 = messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold),
-                                                            text = messageTextStyle,
-                                                            paragraph = messageTextStyle,
-                                                            ordered = messageTextStyle,
-                                                            inlineCode = messageTextStyle,
-                                                            code = messageTextStyle.copy(fontFamily = FontFamily.Monospace),
-                                                        ),
-                                                        modifier = Modifier.fillMaxWidth().onPlaced {
-                                                            if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
-                                                                val measuredContent = if (displayedMarkdown is State.Success) displayedMarkdown.content else content
-                                                                measuredMessages[item.key] = measuredContent to it.size.height
-                                                            }
-                                                        },
-                                                    )
+                                                if (inReservedTurn) recordReservedRowHeight(item.key, height)
+                                                if (trackReveal && measuredContent == row.text && settledReplyRows[item.key] != row.text) {
+                                                    settledReplyRows[item.key] = row.text
                                                 }
                                             }
-                                        }
-                                        is ChatTimelineRow.Image -> Box(Modifier.fillMaxWidth().then(
-                                            if (item.key in revealRowKeys) Modifier.onPlaced { revealBounds[item.key] = it.replyRowBounds() } else Modifier,
-                                        ), contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart) {
-                                            ChatImagePreview(row.image, Modifier.heightIn(max = 240.dp).clip(RoundedCornerShape(12.dp)).onPlaced { coordinates ->
-                                                if (row.role == ChatRole.User) measuredMessages[item.key] = row.image.path to coordinates.size.height
-                                                submittedPlacement?.takeIf { row.role == ChatRole.User && it.turnKey == item.key && it.bubbleHeight != coordinates.size.height }?.let {
-                                                    submittedPlacement = it.copy(bubbleHeight = coordinates.size.height)
+                                        } else null
+                                        AssistantMarkdownRow(
+                                            itemKey = item.key,
+                                            content = row.text,
+                                            parsedMessages = parsedMessages,
+                                            newestMarkdownState = if (item.key == newestRowKey) newestMarkdownState else null,
+                                            parseImmediately = useReverseHistoryLayout,
+                                            components = markdownComponents,
+                                            modifier = rowPaddingModifier,
+                                            onContentPlaced = placementListener,
+                                        )
+                                    }
+                                }
+                                is ChatTimelineRow.Image -> {
+                                    val trackReveal = item.key in revealRowKeys
+                                    val measureImage = inReservedTurn || (row.role == ChatRole.User && submittedPlacement?.turnKey == item.key) || trackReveal
+                                    Box(
+                                        rowPaddingModifier.fillMaxWidth(),
+                                        contentAlignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart,
+                                    ) {
+                                        ChatImagePreview(
+                                            row.image,
+                                            Modifier.heightIn(max = 240.dp).clip(ChatImageShape).then(
+                                                if (measureImage) {
+                                                    Modifier.onPlaced { coordinates ->
+                                                        val height = coordinates.size.height
+                                                        if (inReservedTurn) recordReservedRowHeight(item.key, height)
+                                                        if (row.role == ChatRole.User) {
+                                                            submittedPlacement?.takeIf { it.turnKey == item.key && it.bubbleHeight != height }?.let {
+                                                                submittedPlacement = it.copy(bubbleHeight = height)
+                                                            }
+                                                        }
+                                                        if (trackReveal && settledReplyRows[item.key] != row.image.path) {
+                                                            settledReplyRows[item.key] = row.image.path
+                                                        }
+                                                    }
+                                                } else Modifier,
+                                            ),
+                                            backgroundColor = MaterialTheme.colorScheme.background,
+                                        )
+                                    }
+                                }
+                                is ChatTimelineRow.Tools -> {
+                                    Box(
+                                        rowPaddingModifier.fillMaxWidth().then(
+                                            if (inReservedTurn) {
+                                                Modifier.onPlaced { coordinates ->
+                                                    recordReservedRowHeight(item.key, coordinates.size.height)
                                                 }
-                                            }, backgroundColor = MaterialTheme.colorScheme.background)
-                                        }
-                                        is ChatTimelineRow.Tools -> ToolTimeline(row.timeline)
+                                            } else Modifier,
+                                        ),
+                                    ) {
+                                        ToolTimeline(row.timeline)
                                     }
                                 }
                             }
                         }
+                        if (showReservedSpacer) {
+                            item(key = "reserved-turn-spacer", contentType = ChatRowContentType.ReservedSpacer) {
+                                Spacer(Modifier.fillMaxWidth().height(reservedSpacerHeight))
+                            }
+                        }
+                        if (history.hasOlderMessages && useReverseHistoryLayout) {
+                            item(key = "history-loading", contentType = ChatRowContentType.HistoryStatus) {
+                                HistoryStatus(history.historyError)
+                            }
+                        }
                     }
-                    if (history.hasOlderMessages && useReverseHistoryLayout) {
-                        item(key = "history-loading") { HistoryStatus(history.historyError) }
-                    }
-
                 }
             }
             val starting = history.isStarting
@@ -822,6 +1074,74 @@ private fun ChatConversationLayout(
                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
             ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
                 Modifier.align(Alignment.TopCenter).padding(top = topClearance))
+        }
+    }
+}
+
+@Composable
+private fun UserMessageRow(
+    text: String,
+    textStyle: TextStyle,
+    modifier: Modifier = Modifier,
+    onHeightMeasured: ((Int) -> Unit)? = null,
+) {
+    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Surface(
+            modifier = Modifier.padding(start = 36.dp).then(
+                if (onHeightMeasured != null) Modifier.onPlaced { onHeightMeasured(it.size.height) } else Modifier,
+            ),
+            shape = UserBubbleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            SelectionContainer {
+                Text(
+                    text.ifEmpty { "..." },
+                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
+                    style = textStyle,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMarkdownRow(
+    itemKey: String,
+    content: String,
+    parsedMessages: MutableMap<String, State.Success>,
+    newestMarkdownState: State?,
+    parseImmediately: Boolean,
+    components: MarkdownComponents,
+    modifier: Modifier = Modifier,
+    onContentPlaced: AssistantContentPlacementListener? = null,
+) {
+    val cachedMarkdown = parsedMessages[itemKey]
+    val displayedMarkdown = if (newestMarkdownState != null) {
+        newestMarkdownState
+    } else if (cachedMarkdown?.content == content) {
+        cachedMarkdown
+    } else {
+        val parsed = rememberMarkdownState(content, retainState = true, immediate = parseImmediately).state.collectAsState().value
+        SideEffect {
+            if (parsed is State.Success && parsed.content == content) parsedMessages[itemKey] = parsed
+        }
+        if (parsed is State.Loading && cachedMarkdown != null) cachedMarkdown else parsed
+    }
+    val placementModifier = if (onContentPlaced != null) {
+        Modifier.onPlaced { coordinates ->
+            if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
+                val measuredContent = if (displayedMarkdown is State.Success) displayedMarkdown.content else content
+                onContentPlaced.onContentPlaced(measuredContent, coordinates.size.height)
+            }
+        }
+    } else Modifier
+    val contentModifier = Modifier.fillMaxWidth().then(placementModifier)
+    SelectionContainer(modifier) {
+        CompositionLocalProvider(LocalReferenceLinkHandler provides displayedMarkdown.referenceLinkHandler) {
+            when (displayedMarkdown) {
+                is State.Success -> MarkdownSuccess(displayedMarkdown, components, contentModifier)
+                else -> Box(contentModifier)
+            }
         }
     }
 }

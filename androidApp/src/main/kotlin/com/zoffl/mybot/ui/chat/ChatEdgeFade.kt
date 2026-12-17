@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -16,7 +16,7 @@ fun Modifier.chatEdgeFade(
     edge: ChatFadeEdge,
     background: Color,
     contentPadding: Dp = 0.dp,
-): Modifier = drawBehind {
+): Modifier = drawWithCache {
     val height = size.height.toDp()
     val padding = contentPadding.roundToPx().toDp().coerceIn(0.dp, height)
     val contentHeight = height - padding
@@ -25,16 +25,16 @@ fun Modifier.chatEdgeFade(
     val fromTop = edge == ChatFadeEdge.Top
     val edgeY = if (fromTop) 0f else size.height
     val transparentY = if (fromTop) fadeHeight.toPx() else (padding - fadeDistance).toPx()
-
-    drawRect(
-        Brush.verticalGradient(
-            0f to background.copy(alpha = 0.9f),
-            (contentHeight / fadeHeight) to background.copy(alpha = 0.75f),
-            1f to background.copy(alpha = 0f),
-            startY = edgeY,
-            endY = transparentY,
-        ),
-        topLeft = Offset(0f, minOf(edgeY, transparentY)),
-        size = Size(size.width, abs(transparentY - edgeY)),
+    val brush = Brush.verticalGradient(
+        0f to background.copy(alpha = 0.9f),
+        (contentHeight / fadeHeight) to background.copy(alpha = 0.75f),
+        1f to background.copy(alpha = 0f),
+        startY = edgeY,
+        endY = transparentY,
     )
+    val topLeft = Offset(0f, minOf(edgeY, transparentY))
+    val rectSize = Size(size.width, abs(transparentY - edgeY))
+    onDrawBehind {
+        drawRect(brush, topLeft = topLeft, size = rectSize)
+    }
 }

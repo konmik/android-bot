@@ -32,6 +32,11 @@ import coil3.size.Scale
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
 
+private fun interface ImageOverlay {
+    @Composable
+    fun Content(imageWidth: Int, imageHeight: Int)
+}
+
 @Composable
 fun ChatImagePreview(
     image: ChatImage,
@@ -42,8 +47,31 @@ fun ChatImagePreview(
         image = image,
         modifier = modifier.size(width = 320.dp, height = 240.dp),
         contentDescription = "Attached image",
-        backgroundColor = backgroundColor,
+        maxDimension = 512,
     )
+}
+
+@Composable
+fun ChatImageThumbnail(
+    image: ChatImage,
+    modifier: Modifier,
+    maxDimension: Int,
+) {
+    val context = LocalContext.current
+    val request = remember(context, image, maxDimension) {
+        chatImageRequest(context, image, maxDimension)
+    }
+    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Fit)
+    val state by painter.state.collectAsState()
+    Box(modifier, contentAlignment = Alignment.Center) {
+        when (state) {
+            is AsyncImagePainter.State.Success -> {
+                Image(painter, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            }
+            is AsyncImagePainter.State.Error -> Text("Could not load image.", color = MaterialTheme.colorScheme.error)
+            else -> Unit
+        }
+    }
 }
 
 @Composable
@@ -57,24 +85,24 @@ fun ToolScreenshot(
         image = image,
         modifier = modifier.height(560.dp),
         contentDescription = "Device screenshot",
-        backgroundColor = MaterialTheme.colorScheme.surface,
-        fullSize = true,
-    ) { imageWidth, imageHeight ->
-        if (normalizedClickPosition != null) {
-            Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
-                val scale = minOf(size.width / imageWidth, size.height / imageHeight)
-                val width = imageWidth * scale
-                val height = imageHeight * scale
-                val center = Offset(
-                    (size.width - width) / 2 + normalizedClickPosition.first * width,
-                    (size.height - height) / 2 + normalizedClickPosition.second * height,
-                )
-                drawCircle(markerColor.copy(alpha = 0.22f), 12.dp.toPx(), center)
-                drawCircle(markerColor, 12.dp.toPx(), center, style = Stroke(2.dp.toPx()))
-                drawCircle(markerColor, 3.dp.toPx(), center)
+        maxDimension = 1536,
+        overlay = ImageOverlay { imageWidth, imageHeight ->
+            if (normalizedClickPosition != null) {
+                Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
+                    val scale = minOf(size.width / imageWidth, size.height / imageHeight)
+                    val width = imageWidth * scale
+                    val height = imageHeight * scale
+                    val center = Offset(
+                        (size.width - width) / 2 + normalizedClickPosition.first * width,
+                        (size.height - height) / 2 + normalizedClickPosition.second * height,
+                    )
+                    drawCircle(markerColor.copy(alpha = 0.22f), 12.dp.toPx(), center)
+                    drawCircle(markerColor, 12.dp.toPx(), center, style = Stroke(2.dp.toPx()))
+                    drawCircle(markerColor, 3.dp.toPx(), center)
+                }
             }
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -82,13 +110,12 @@ private fun ChatImageRenderer(
     image: ChatImage,
     modifier: Modifier,
     contentDescription: String,
-    backgroundColor: Color,
-    fullSize: Boolean = false,
-    overlay: @Composable (imageWidth: Int, imageHeight: Int) -> Unit = { _, _ -> },
+    maxDimension: Int,
+    overlay: ImageOverlay? = null,
 ) {
     val context = LocalContext.current
-    val request = remember(context, image, fullSize) {
-        chatImageRequest(context, image, fullSize)
+    val request = remember(context, image, maxDimension) {
+        chatImageRequest(context, image, maxDimension)
     }
     val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Fit)
     val state by painter.state.collectAsState()
@@ -97,7 +124,7 @@ private fun ChatImageRenderer(
             is AsyncImagePainter.State.Success -> {
                 Image(painter, contentDescription = contentDescription, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 val loaded = current.result.image
-                overlay(loaded.width, loaded.height)
+                overlay?.Content(loaded.width, loaded.height)
             }
             is AsyncImagePainter.State.Error -> Text("Could not load image.", color = MaterialTheme.colorScheme.error)
             else -> Unit
@@ -107,13 +134,14 @@ private fun ChatImageRenderer(
     }
 }
 
-fun chatImageRequest(context: Context, image: ChatImage, fullSize: Boolean = false): ImageRequest {
-    val maxDimension = if (fullSize) 1536 else 512
-    return ImageRequest.Builder(context)
+fun chatImageRequest(context: Context, image: ChatImage, fullSize: Boolean = false): ImageRequest =
+    chatImageRequest(context, image, if (fullSize) 1536 else 512)
+
+fun chatImageRequest(context: Context, image: ChatImage, maxDimension: Int): ImageRequest =
+    ImageRequest.Builder(context)
         .data(image)
         .size(maxDimension)
         .scale(Scale.FIT)
         .precision(Precision.INEXACT)
         .memoryCacheKeyExtra("maxDimension", maxDimension.toString())
         .build()
-}

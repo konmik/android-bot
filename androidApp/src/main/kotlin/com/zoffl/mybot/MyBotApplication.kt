@@ -8,6 +8,7 @@ import coil3.decode.DataSource
 import coil3.decode.ImageSource
 import coil3.fetch.Fetcher
 import coil3.fetch.SourceFetchResult
+import coil3.key.Keyer
 import com.zoffl.mybot.di.componentModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.di.sharedModule
@@ -35,8 +36,10 @@ class MyBotApplication : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: Context): ImageLoader = ImageLoader.Builder(context)
-        .interceptorCoroutineContext(dispatchers.io)
+        .fetcherCoroutineContext(dispatchers.io)
+        .decoderCoroutineContext(dispatchers.io)
         .components {
+            add(Keyer<ChatImage> { image, _ -> "${image.path}:${image.mimeType}" })
             add(Fetcher.Factory<ChatImage> { image, options, _ ->
                 Fetcher {
                     val file = chatImages.resolveFile(image).getOrElse { return@Fetcher null }
