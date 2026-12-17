@@ -1,5 +1,9 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +28,10 @@ import androidx.compose.material3.contentColorFor
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
@@ -127,14 +135,30 @@ fun ChatTopBar(
                 ?.let { "$it scheduled task${if (it == 1) "" else "s"}" }
             banner?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
         }
-        if (virtualScreenPreview !is VirtualScreenPreviewState.Hidden) {
-            Box(Modifier.fillMaxWidth()) {
-                Popup(
-                    alignment = Alignment.TopEnd,
-                    properties = PopupProperties(focusable = false),
-                ) {
-                    Box(Modifier.padding(end = 14.dp)) {
-                        VirtualScreenPreviewOverlay(state = virtualScreenPreview)
+        VirtualScreenPreviewPopup(virtualScreenPreview)
+    }
+}
+
+@Composable
+private fun VirtualScreenPreviewPopup(virtualScreenPreview: VirtualScreenPreviewState) {
+    val previewVisible = virtualScreenPreview !is VirtualScreenPreviewState.Hidden
+    val previewTransition = remember { MutableTransitionState(previewVisible) }
+    previewTransition.targetState = previewVisible
+    var renderedPreview by remember { mutableStateOf(virtualScreenPreview) }
+    if (previewVisible) renderedPreview = virtualScreenPreview
+    if (previewTransition.currentState || previewTransition.targetState) {
+        Box(Modifier.fillMaxWidth()) {
+            Popup(
+                alignment = Alignment.TopEnd,
+                properties = PopupProperties(focusable = false),
+            ) {
+                Box(Modifier.padding(end = 14.dp)) {
+                    AnimatedVisibility(
+                        visibleState = previewTransition,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        VirtualScreenPreviewOverlay(state = renderedPreview)
                     }
                 }
             }
