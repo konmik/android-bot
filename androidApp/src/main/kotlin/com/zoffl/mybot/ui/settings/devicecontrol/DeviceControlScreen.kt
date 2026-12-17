@@ -19,6 +19,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.ui.settings.components.SettingsSwitchRow
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -27,10 +28,26 @@ fun DeviceControlScreen(
     model: DeviceControlViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val connected = state is DeviceControlUiState.Connected
     SettingsPage(SettingsDestination.DeviceControl()) {
         SettingsCategory("Control access") {
-            SettingsRow("Android debugging", if (connected) "Connected" else "Disconnected", onClick = onOpen)
+            SettingsRow("Android debugging", if (state.connected) "Connected" else "Disconnected", onClick = onOpen)
+        }
+        SettingsCategory("Virtual screen") {
+            SettingsSwitchRow(
+                title = "Keep virtual screen always on",
+                summary = "Keep the virtual screen running when idle and reconnect after app restart",
+                checked = state.virtualScreenAlwaysOn,
+                enabled = !state.savingVirtualScreenAlwaysOn,
+                onCheckedChange = model::setVirtualScreenAlwaysOn,
+            )
+        }
+        state.virtualScreenError?.let { error ->
+            Text(
+                error,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
         }
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(

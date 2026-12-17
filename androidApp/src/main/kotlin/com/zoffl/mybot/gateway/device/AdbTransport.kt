@@ -3,19 +3,23 @@ package com.zoffl.mybot.gateway.device
 import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.os.Build
+import android.util.AtomicFile
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.writeAtomically
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.AdbAuthenticationFailedException
 import io.github.muntashirakon.adb.AdbPairingRequiredException
 import java.io.BufferedReader
 import java.io.Closeable
+import java.io.File
 import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.security.PrivateKey
@@ -114,6 +118,19 @@ class AdbTransport(
         if (current is AdbTransportStatus.Connected) Result.Success(Unit) else startHelper(null, false)
 
     suspend fun disconnect(expectedGeneration: Long? = null): Boolean = withContext(dispatchers.io) {
+        if (expectedGeneration == null) {
+            if (lock.withLock { session != null }) {
+                try {
+                    withTimeout(1_500L) { rpc("", "shutdown") }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                }
+            } else {
+                readHelperEndpoint()?.let { shutdownSavedHelper(it) }
+            }
+            clearHelperEndpoint()
+        }
         closeSession(expectedGeneration, unsolicited = false)
     }
 
@@ -124,6 +141,9 @@ class AdbTransport(
 
     suspend fun setPreviewEnabled(enabled: Boolean): Result<Unit, DeviceError> =
         rpc("", "preview", buildJsonObject { put("enabled", enabled) }).map {}
+
+    suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, DeviceError> =
+        rpc("", "virtual-screen-policy", buildJsonObject { put("alwaysOn", enabled) }).map {}
 
     suspend fun launchHidden(owner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> =
         rpc(owner, "launch", encodeIntentSpec(spec)).let { result ->
@@ -196,7 +216,8 @@ class AdbTransport(
         }
 
     private suspend fun startHelper(port: Int?, allowAuthorizationPrompt: Boolean): Result<Unit, String> = withContext(dispatchers.io) {
-        if (port == null && !adbLock.withLock { adbManager?.isConnected == true }) {
+        val savedEndpoint = readHelperEndpoint()
+        if (port == null && savedEndpoint == null && !adbLock.withLock { adbManager?.isConnected == true }) {
             return@withContext Result.Failure("Android debugging disconnected.")
         }
         val caller = currentCoroutineContext()
@@ -214,8 +235,18 @@ class AdbTransport(
         val cancelHook = caller[Job]?.invokeOnCompletion { connecting.close() }
         var connected: Session? = null
         try {
-            val active = withTimeout(30_000) { bootstrapHelper(connecting, port, allowAuthorizationPrompt) }
-                .getOrElse { return@withContext Result.Failure(it) }
+            val active = withTimeout(30_000) {
+                val reconnected = if (savedEndpoint != null) reconnectSavedHelper(connecting, savedEndpoint) else null
+                if (reconnected != null) {
+                    Result.Success(reconnected)
+                } else if (connecting.isClosed()) {
+                    Result.Failure("Android debugging setup was cancelled.")
+                } else if (port == null && !adbLock.withLock { adbManager?.isConnected == true }) {
+                    Result.Failure("Android debugging disconnected.")
+                } else {
+                    bootstrapHelper(connecting, port, allowAuthorizationPrompt)
+                }
+            }.getOrElse { return@withContext Result.Failure(it) }
             connected = active
             currentCoroutineContext().ensureActive()
             val accepted = lock.withLock {
@@ -237,7 +268,8 @@ class AdbTransport(
             currentCoroutineContext().ensureActive()
             Result.Failure("Android debugging connection timed out.")
         } catch (cancelled: CancellationException) {
-            throw cancelled
+            currentCoroutineContext().ensureActive()
+            Result.Failure("Android debugging setup was cancelled.")
         } catch (error: Exception) {
             Result.Failure(error.message ?: "Android debugging connection failed.")
         } finally {
@@ -284,6 +316,7 @@ class AdbTransport(
         if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") {
             return Result.Failure(event["message"]?.jsonPrimitive?.contentOrNull ?: "The Android debugging helper did not start.")
         }
+        saveHelperEndpoint(event)
         socket.soTimeout = 0
         runInterruptible {
             bootstrap.openOutputStream().write(10)
@@ -492,6 +525,139 @@ class AdbTransport(
         }
     }
 
+    private suspend fun reconnectSavedHelper(connecting: Attempt, endpoint: HelperReconnectEndpoint): Session? {
+        val connected = connectSavedEndpoint(endpoint, connectTimeoutMs = 2_000, readTimeoutMs = 10_000, owner = connecting)
+            ?: run {
+                if (!connecting.isClosed()) clearHelperEndpoint()
+                return null
+            }
+        val (socket, reader, event) = connected
+        var succeeded = false
+        try {
+            val readySourceDir = event["sourceDir"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val expectedSourceDir = currentSourceDir()
+            if (expectedSourceDir.isNotEmpty() && readySourceDir.isNotEmpty() && readySourceDir != expectedSourceDir) {
+                requestHelperShutdown(socket, reader)
+                clearHelperEndpoint()
+                return null
+            }
+            socket.soTimeout = 0
+            succeeded = true
+            return Session(socket, reader)
+        } finally {
+            if (!succeeded) {
+                connecting.release(socket)
+                captureResult({}) { socket.close() }.handleFailure { }
+            }
+        }
+    }
+
+    private suspend fun shutdownSavedHelper(endpoint: HelperReconnectEndpoint) {
+        val connected = connectSavedEndpoint(endpoint, connectTimeoutMs = 1_000, readTimeoutMs = 1_500, owner = null) ?: return
+        try {
+            requestHelperShutdown(connected.first, connected.second)
+        } finally {
+            captureResult({}) { connected.first.close() }.handleFailure { }
+        }
+    }
+
+    private suspend fun connectSavedEndpoint(
+        endpoint: HelperReconnectEndpoint,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        owner: Attempt?,
+    ): Triple<Socket, BufferedReader, JsonObject>? {
+        val socket = Socket()
+        var handedOff = false
+        try {
+            owner?.own(socket)
+            runInterruptible { socket.connect(InetSocketAddress("127.0.0.1", endpoint.port), connectTimeoutMs) }
+            socket.soTimeout = readTimeoutMs
+            if (authenticateHelper(socket, endpoint.secret, dispatchers.io) is Result.Failure) return null
+            val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
+            val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
+                .getOrElse { return null } ?: return null
+            val event = Json.parseToJsonElement(ready).jsonObject
+            if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") return null
+            handedOff = true
+            return Triple(socket, reader, event)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        } finally {
+            if (!handedOff) {
+                owner?.release(socket)
+                captureResult({}) { socket.close() }.handleFailure { }
+            }
+        }
+    }
+
+    private suspend fun requestHelperShutdown(socket: Socket, reader: BufferedReader) {
+        try {
+            socket.soTimeout = 1_500
+            val frame = buildJsonObject {
+                put("id", UUID.randomUUID().toString())
+                put("owner", "")
+                put("operation", "shutdown")
+                put("args", buildJsonObject {})
+            }.toString().toByteArray(Charsets.UTF_8)
+            runInterruptible {
+                val out = socket.getOutputStream()
+                out.write(frame)
+                out.write('\n'.code)
+                out.flush()
+            }
+            readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun helperEndpointFile(): File? = captureResult({}) {
+        context.noBackupFilesDir?.let { File(it, "adb-helper-endpoint.json") }
+    }.getOrElse { null }
+
+    private fun currentSourceDir(): String = captureResult({}) {
+        context.applicationInfo?.sourceDir.orEmpty()
+    }.getOrElse { "" }
+
+    private fun readHelperEndpoint(): HelperReconnectEndpoint? {
+        val file = helperEndpointFile() ?: return null
+        return captureResult({}) {
+            val atomic = AtomicFile(file)
+            if (!atomic.baseFile.exists()) return null
+            val text = atomic.openRead().use { it.readBytes().toString(Charsets.UTF_8) }
+            val obj = Json.parseToJsonElement(text).jsonObject
+            val port = obj["port"]?.jsonPrimitive?.intOrNull ?: return null
+            val secret = obj["secret"]?.jsonPrimitive?.contentOrNull ?: return null
+            if (port !in 1..65535 || secret.length != 64) return null
+            HelperReconnectEndpoint(port, secret)
+        }.getOrElse { null }
+    }
+
+    private fun saveHelperEndpoint(event: JsonObject) {
+        val port = event["reconnectPort"]?.jsonPrimitive?.intOrNull ?: return
+        val secret = event["reconnectSecret"]?.jsonPrimitive?.contentOrNull ?: return
+        if (port !in 1..65535 || secret.length != 64) return
+        val file = helperEndpointFile() ?: return
+        val payload = buildJsonObject {
+            put("port", port)
+            put("secret", secret)
+        }.toString().toByteArray(Charsets.UTF_8)
+        AtomicFile(file).writeAtomically({ it.message ?: "Could not save helper endpoint." }) { output ->
+            output.write(payload)
+        }.handleFailure { }
+    }
+
+    private fun clearHelperEndpoint() {
+        val file = helperEndpointFile() ?: return
+        captureResult({}) { AtomicFile(file).delete() }.handleFailure { }
+    }
+
+    private data class HelperReconnectEndpoint(val port: Int, val secret: String)
+
     private class Pending(
         val owner: String, val operation: String, val targetGeneration: Long?,
         val replies: Channel<Result<JsonObject, DeviceError>>, var frame: ByteArray?,
@@ -526,6 +692,7 @@ class AdbTransport(
         private val lock = ReentrantLock()
         private val resources = mutableListOf<Closeable>()
         private var closed = false
+        fun isClosed(): Boolean = lock.withLock { closed }
         fun own(resource: Closeable) = lock.withLock {
             if (closed) {
                 captureResult({}) { resource.close() }.handleFailure { }

@@ -71,4 +71,4 @@ Backup rules exclude Pi auth files and their temporary and backup files. Backup 
 - Keep backup connection settings independent of provider authentication.
 - Allow opening Android debugging setup.
 
-The backup section is described in [Backup](backup.md). The Android debugging connection serves both visible and [hidden apps](hidden-launch.md).
+The backup section is described in [Backup](backup.md). The Android debugging connection serves both visible and [hidden apps](hidden-launch.md). Device control settings also provide the always-on option described in [Virtual screen](virtual-screen.md).

@@ -33,6 +33,8 @@ import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
+import com.zoffl.mybot.stateful.device.VirtualScreenSettingsState
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.projects.BackupReservation
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -155,7 +157,18 @@ fun fixtureHome(
     ProjectBackup(settings, lock, sessions, archive, sftp, mockDispatchers()),
 )
 
-fun fixtureDevice(device: StateFlow<DeviceState>) = DeviceControlViewModel(mockDeviceControl(device))
+fun fixtureDevice(
+    device: StateFlow<DeviceState>,
+    virtualScreen: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState(loaded = true)),
+) = DeviceControlViewModel(mockDeviceControl(device), mockVirtualScreenSettings(virtualScreen))
+
+fun mockVirtualScreenSettings(
+    state: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState(loaded = true)),
+): VirtualScreenSettings = mockk {
+    every { this@mockk.state } returns state
+    coEvery { ensureLoaded() } just Runs
+    coEvery { setAlwaysOn(any()) } returns Result.Success(Unit)
+}
 
 fun mockAdbAuthorizationTimeout(state: StateFlow<AdbAuthorizationTimeoutState> = MutableStateFlow(AdbAuthorizationTimeoutState(disabled = true))): AdbAuthorizationTimeout = mockk {
     every { this@mockk.state } returns state

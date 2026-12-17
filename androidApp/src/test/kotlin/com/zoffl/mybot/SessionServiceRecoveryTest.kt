@@ -23,6 +23,8 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceControlSetupState
 import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
+import com.zoffl.mybot.stateful.device.VirtualScreenSettingsState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectLock
@@ -589,8 +591,12 @@ class SessionServiceRecoveryTest {
             every { state } returns setupState
             coEvery { start() } returns false
         }
+        val virtualScreenSettings = mockk<VirtualScreenSettings> {
+            every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+            coEvery { ensureLoaded() } returns Unit
+        }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
-        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
+        val original = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
         var originalDestroyed = false
         var recreated: ServiceController<SessionService>? = null
         try {
@@ -607,7 +613,7 @@ class SessionServiceRecoveryTest {
             verify(exactly = 1) { host.release(retention) }
             assertSame(context, registry.context(cwd).assertSuccess())
             assertEquals("Saved response", chatMessageText(chats.state.value.chat.data.messages.single()))
-            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
+            recreated = ServiceController.of(SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())), Intent())
             recreated.create()
             runCurrent()
             chats.providerContext().assertSuccess()
@@ -655,8 +661,12 @@ class SessionServiceRecoveryTest {
             every { release(any()) } returns Unit
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+        val virtualScreenSettings = mockk<VirtualScreenSettings> {
+            every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+            coEvery { ensureLoaded() } returns Unit
+        }
         val controller = ServiceController.of(
-            SessionService(projects, providers, credentials, device, setup, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility),
+            SessionService(projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(UnconfinedTestDispatcher(testScheduler), Dispatchers.Main.immediate), visibility),
             Intent(),
         )
         try {

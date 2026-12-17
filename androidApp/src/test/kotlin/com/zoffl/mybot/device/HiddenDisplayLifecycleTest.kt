@@ -10,11 +10,9 @@ import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ResolveInfo
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
 import android.graphics.SurfaceTexture
+import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
@@ -34,6 +32,8 @@ import com.zoffl.mybot.gateway.device.HiddenShell
 import com.zoffl.mybot.gateway.device.HiddenTakeoverEvent
 import com.zoffl.mybot.gateway.device.HiddenTasks
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
+import com.zoffl.mybot.gateway.device.PreviewFrameSink
+import com.zoffl.mybot.gateway.device.PreviewRenderOutcome
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.util.Result
@@ -631,21 +631,21 @@ class HiddenDisplayLifecycleTest {
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
             controller.previewEvents.collect { previews += it }
         }
-        val firstSurface = mockk<Surface> {
-            every { isValid } returns true
-            every { release() } just Runs
+        val firstSink = mockk<PreviewFrameSink> {
+            every { sendFrame(any()) } returns PreviewRenderOutcome.Rendered
+            every { close() } just Runs
         }
-        val secondSurface = mockk<Surface> {
-            every { isValid } returns true
-            every { release() } just Runs
+        val secondSink = mockk<PreviewFrameSink> {
+            every { sendFrame(any()) } returns PreviewRenderOutcome.Rendered
+            every { close() } just Runs
         }
         try {
-            controller.setPreviewSurface(firstSurface)
+            controller.setPreviewSink(firstSink)
             runCurrent()
             assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive), previews)
-            controller.setPreviewSurface(null)
+            controller.setPreviewSink(null)
             runCurrent()
-            controller.setPreviewSurface(secondSurface)
+            controller.setPreviewSink(secondSink)
             runCurrent()
             assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive, HiddenPreviewEvent.Inactive), previews)
         } finally {
@@ -674,18 +674,12 @@ class HiddenDisplayLifecycleTest {
             every { close() } just Runs
         }
         var drawnFrames = 0
-        val canvas = mockk<Canvas> {
-            every { width } returns 90
-            every { height } returns 180
-            every { drawBitmap(any(), null, any<Rect>(), any<Paint>()) } answers {
+        fun mockPreviewSink(): PreviewFrameSink = mockk {
+            every { sendFrame(any()) } answers {
                 drawnFrames += 1
+                PreviewRenderOutcome.Rendered
             }
-        }
-        fun mockPreviewSurface(): Surface = mockk {
-            every { isValid } returns true
-            every { lockCanvas(null) } returns canvas
-            every { unlockCanvasAndPost(canvas) } just Runs
-            every { release() } just Runs
+            every { close() } just Runs
         }
         val previews = mutableListOf<HiddenPreviewEvent>()
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
@@ -695,7 +689,7 @@ class HiddenDisplayLifecycleTest {
         try {
             every { ImageReader.newInstance(any(), any(), any(), any(), any()) } returns reader
             val launched = controller.launchChecked("first", launchSpec()).assertSuccess()
-            controller.setPreviewSurface(mockPreviewSurface())
+            controller.setPreviewSink(mockPreviewSink())
             runCurrent()
             assertEquals(listOf<HiddenPreviewEvent>(HiddenPreviewEvent.Inactive), previews)
 
@@ -744,7 +738,7 @@ class HiddenDisplayLifecycleTest {
             }
 
             val countBeforeClear = previews.size
-            controller.setPreviewSurface(null)
+            controller.setPreviewSink(null)
             runCurrent()
             nextImage = mockRgbaImage(launched.geometry.screenWidth, launched.geometry.screenHeight, 0, 255, 0)
             listener?.onImageAvailable(reader)
@@ -752,7 +746,7 @@ class HiddenDisplayLifecycleTest {
             assertEquals(2, drawnFrames)
             assertEquals(countBeforeClear, previews.size)
 
-            controller.setPreviewSurface(mockPreviewSurface())
+            controller.setPreviewSink(mockPreviewSink())
             runCurrent()
             assertEquals(3, drawnFrames)
             assertEquals(
@@ -766,7 +760,7 @@ class HiddenDisplayLifecycleTest {
                 HiddenPreviewEvent.Active(launched.geometry.screenWidth, launched.geometry.screenHeight),
                 previews.last(),
             )
-            controller.setPreviewSurface(mockPreviewSurface())
+            controller.setPreviewSink(mockPreviewSink())
             runCurrent()
             assertEquals(4, drawnFrames)
             assertEquals(
@@ -783,6 +777,28 @@ class HiddenDisplayLifecycleTest {
             displaySurface.release()
             surfaceTexture.release()
         }
+    }
+
+    @Test
+    fun alwaysOnPreventsIdleExpiryUntilDisabledAndSurvivesReleaseCurrentOwner() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        val displayId = first.geometry.displayId
+        controller.setAlwaysOn(true)
+        controller.releaseOwner("first")
+        advanceBy(120_000)
+        assertNotNull(displayManager.getDisplay(displayId))
+
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        assertEquals(displayId, second.geometry.displayId)
+        controller.releaseCurrentOwner()
+        advanceBy(120_000)
+        assertNotNull(displayManager.getDisplay(displayId))
+
+        controller.setAlwaysOn(false)
+        advanceBy(59_999)
+        assertNotNull(displayManager.getDisplay(displayId))
+        advanceBy(1)
+        assertNull(displayManager.getDisplay(displayId))
     }
 
     private fun mockRgbaImage(width: Int, height: Int, red: Int, green: Int, blue: Int, rowPaddingBytes: Int = 0): Image {
@@ -803,11 +819,14 @@ class HiddenDisplayLifecycleTest {
             every { this@mockk.rowStride } returns rowStride
             every { pixelStride } returns 4
         }
+        val hwBuffer = mockk<HardwareBuffer>(relaxed = true) {
+            every { usage } returns HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
+        }
         return mockk {
             every { this@mockk.width } returns width
             every { this@mockk.height } returns height
             every { timestamp } returns System.nanoTime() + 1_000_000L
-            every { hardwareBuffer } returns null
+            every { hardwareBuffer } returns hwBuffer
             every { planes } returns arrayOf(plane)
             every { close() } just Runs
         }

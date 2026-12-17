@@ -15,6 +15,7 @@ import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.device.AdbConnectionState
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
@@ -259,6 +260,63 @@ class HiddenServerProtocolTest {
         } finally {
             nextActive.cancel()
             transport.setPreviewEnabled(false).assertSuccess()
+            previewSurface.detach(surface)
+            surface.release()
+            surfaceTexture.release()
+            callbackThread.quitSafely()
+        }
+    }
+
+    @Test
+    fun alwaysOnVirtualScreenSurvivesDisconnectAndReconnectsToSameDisplay(): Unit = runBlocking {
+        val transport = testAdbTransport()
+        val connection = testAdbConnection()
+        val previewSurface = testPreviewSurface()
+        val owner = bind(DisplayPolicy.VirtualOnly)
+        transport.setVirtualScreenAlwaysOn(true).assertSuccess()
+        val launch = transport.launchHidden(
+            owner,
+            IntentLaunchSpec(component = "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"),
+        ).assertSuccess()
+        val generationBefore = connection.state.value.generation
+        val callbackThread = HandlerThread("preview-reconnect-test").apply { start() }
+        val frameArrived = CompletableDeferred<Unit>()
+        val surfaceTexture = SurfaceTexture(0).apply {
+            setDefaultBufferSize(256, 512)
+            setOnFrameAvailableListener({ frameArrived.complete(Unit) }, Handler(callbackThread.looper))
+        }
+        val surface = Surface(surfaceTexture)
+        try {
+            assertTrue(transport.disconnect(expectedGeneration = generationBefore))
+            val reconnected = withTimeout(10_000L) {
+                connection.state.first { it is AdbConnectionState.Connected && it.generation > generationBefore }
+            }
+            val generationAfter = reconnected.generation
+            assertTrue(generationAfter > generationBefore)
+
+            val nextActive = async(start = CoroutineStart.UNDISPATCHED) {
+                withTimeout(10_000L) { transport.previewEvents.filterIsInstance<AdbPreviewEvent.Active>().first() }
+            }
+            try {
+                previewSurface.attach(surface)
+                transport.setPreviewEnabled(true).assertSuccess()
+                val active = nextActive.await()
+                assertEquals(generationAfter, active.connectionGeneration)
+                assertEquals(launch.geometry.screenWidth, active.width)
+                assertEquals(launch.geometry.screenHeight, active.height)
+                withTimeout(10_000L) { frameArrived.await() }
+            } finally {
+                nextActive.cancel()
+                transport.setPreviewEnabled(false).assertSuccess()
+            }
+
+            val secondOwner = bind(DisplayPolicy.VirtualOnly)
+            val relaunch = transport.launchHidden(
+                secondOwner,
+                IntentLaunchSpec(component = "${instrumentation.context.packageName}/com.zoffl.mybot.HiddenLaunchActivity"),
+            ).assertSuccess()
+            assertEquals(launch.geometry.displayId, relaunch.geometry.displayId)
+        } finally {
             previewSurface.detach(surface)
             surface.release()
             surfaceTexture.release()

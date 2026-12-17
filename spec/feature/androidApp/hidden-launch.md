@@ -17,10 +17,10 @@ Hidden actions temporarily focus the virtual display and restore the previous ta
 - Only one bot controls the display at a time.
 - A bot releases control when its turn finishes, stops, fails, or explicitly releases control.
 - The next bot can acquire the display immediately after control is released.
-- Releasing control starts a one-minute idle timer.
+- Releasing control starts a one-minute idle timer unless always on is enabled in [Virtual screen](virtual-screen.md).
 - Acquiring control cancels the idle timer.
 - The timer does not run while a bot holds control, including time spent waiting for its model.
-- After one idle minute, close the display and release its image buffers even if app tasks remain on it.
+- After one idle minute with always on disabled, close the display and release its image buffers even if app tasks remain on it.
 - The next hidden app launch creates a display when none exists.
 - Bot identities and screenshots remain separate when the display is reused.
 - Reject screenshots and input from a previous control lease.

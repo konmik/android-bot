@@ -7,13 +7,12 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.system.Os
+import android.system.OsConstants
 import android.util.Log
-import android.view.Surface
 import com.zoffl.mybot.gateway.device.AndroidKeyguard
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -40,15 +39,19 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.PrintStream
 import java.io.RandomAccessFile
 import java.lang.reflect.InvocationTargetException
+import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.channels.FileLock
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.milliseconds
@@ -61,6 +64,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,8 +94,12 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
     private var output: PrintStream = System.out
     private var protocolInput: InputStream = System.`in`
     private var callback: Socket? = null
+    private var reconnectListener: ServerSocket? = null
+    private var reconnectSecret: String? = null
+    @Volatile private var shutdownRequested = false
     private var processLockFile: RandomAccessFile? = null
     private var processLock: FileLock? = null
+    private var processPidFile: File? = null
 
     private fun run(args: Array<String>) {
         val started = try {
@@ -118,18 +126,36 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
 
     private suspend fun initialize(args: Array<String>): Result<Boolean, DeviceError> {
         if (args.isEmpty()) return Result.Failure(DeviceError("invalid_arguments", "Missing app package."))
-        val lockPath = "/data/local/tmp/mybot-device-control-" + Process.myUid() / 100000 + ".lock"
+        val userId = Process.myUid() / 100000
+        val lockPath = "/data/local/tmp/mybot-device-control-$userId.lock"
+        val pidFile = File("/data/local/tmp/mybot-device-control-$userId.pid")
+        processPidFile = pidFile
         val file = RandomAccessFile(lockPath, "rw")
         processLockFile = file
         Os.chmod(lockPath, 384)
         var waitedMs = 0L
+        var signaledTerm = false
+        var signaledKill = false
         while (true) {
             val acquired = file.channel.tryLock()
             if (acquired != null) { processLock = acquired; break }
+            if (args.getOrNull(1) == "--callback") {
+                if (!signaledTerm && waitedMs >= 500L) {
+                    signaledTerm = true
+                    signalPreviousHelper(pidFile, OsConstants.SIGTERM)
+                } else if (!signaledKill && waitedMs >= 2_500L) {
+                    signaledKill = true
+                    signalPreviousHelper(pidFile, OsConstants.SIGKILL)
+                }
+            }
             if (waitedMs >= 5_000L) return Result.Failure(DeviceError("adb_failed", "The previous Android debugging helper has not stopped."))
             delay(25.milliseconds)
             waitedMs += 25L
         }
+        captureResult("Write helper pid.") {
+            pidFile.writeText(Process.myPid().toString())
+            Os.chmod(pidFile.absolutePath, 384)
+        }.handleFailure { }
         Looper.prepareMainLooper()
         val mainHandler = Handler(Looper.getMainLooper())
         val thread = Class.forName("android.app.ActivityThread")
@@ -180,8 +206,12 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
                 displays.monitor()
             }
         }
-        send(JSONObject().put("event", "ready"))
-        scope.launch { serve() }
+        if (args.getOrNull(1) == "--callback") {
+            reconnectListener = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
+            reconnectSecret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+        }
+        send(readyEvent())
+        scope.launch { runConnectionLoop() }
         return Result.Success(true)
     }
 
@@ -208,11 +238,48 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         }
     }
 
-    private suspend fun serve() {
+    private fun readyEvent(): JSONObject = JSONObject().put("event", "ready").apply {
+        val listener = reconnectListener
+        val secret = reconnectSecret
+        if (listener != null && secret != null) {
+            put("reconnectPort", listener.localPort)
+            put("reconnectSecret", secret)
+            val classpath = Os.getenv("CLASSPATH").orEmpty().ifEmpty { System.getProperty("java.class.path").orEmpty() }
+            if (classpath.isNotEmpty()) put("sourceDir", classpath)
+        }
+    }
+
+    private suspend fun runConnectionLoop() {
+        var exitCode = 0
+        try {
+            while (scope.isActive && !shutdownRequested) {
+                val loopError = serveCurrentConnection()
+                if (loopError != 0) exitCode = loopError
+                resetClientConnection()
+                if (shutdownRequested || !displays.isAlwaysOn() || reconnectListener == null) break
+                displays.releaseCurrentOwner()
+                if (!acceptReconnection()) break
+                exitCode = 0
+                send(readyEvent())
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } finally {
+            resetClientConnection()
+            captureResult("Close reconnect listener.") { reconnectListener?.close() }
+            reconnectListener = null
+            captureResult("Close displays.") { displays.close() }
+            releaseProcessLock()
+            scope.cancel()
+            exitProcess(exitCode)
+        }
+    }
+
+    private suspend fun serveCurrentConnection(): Int {
         var exitCode = 0
         try {
             BufferedReader(InputStreamReader(protocolInput, StandardCharsets.UTF_8)).use { reader ->
-                while (scope.isActive) {
+                while (scope.isActive && !shutdownRequested) {
                     val source = readBoundedLine(reader, 1_048_576, DeviceError("invalid_arguments", "Hidden request is too large."), ioDispatcher)
                         .getOrElse { continue } ?: break
                     val request = try { JSONObject(source) } catch (_: JSONException) { continue }
@@ -222,11 +289,24 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
                         pendingCommands.remove(id)?.cancel()
                         continue
                     }
+                    if (operation == "shutdown") {
+                        shutdownRequested = true
+                        send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
+                        break
+                    }
                     if (operation == "preview") {
                         val enabled = request.optJSONObject("args")?.optBoolean("enabled", false) == true
                         scope.launch {
                             val reply = previewMutex.withLock { previewReply(enabled) }
                             if (isActive) send(reply.put("id", id))
+                        }
+                        continue
+                    }
+                    if (operation == "virtual-screen-policy") {
+                        val alwaysOn = request.optJSONObject("args")?.optBoolean("alwaysOn", false) == true
+                        scope.launch {
+                            displays.setAlwaysOn(alwaysOn)
+                            if (isActive) send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
                         }
                         continue
                     }
@@ -250,18 +330,76 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         } catch (error: Exception) {
             Log.w("HiddenAppServer", error.message ?: "Hidden protocol failed.")
             exitCode = 1
-        } finally {
-            pendingCommands.values.forEach { it.cancel() }
-            captureResult("Recover input.") { input.recoverInput().handleFailure { Log.w("HiddenAppServer", "${it.code}: ${it.message}") } }
-            captureResult("Close displays.") { displays.close() }
-            callback?.let { sock -> captureResult("Close callback.") { sock.close() } }
-            releaseProcessLock()
-            scope.cancel()
-            exitProcess(exitCode)
         }
+        return exitCode
+    }
+
+    private suspend fun resetClientConnection() {
+        displays.setPreviewSink(null)
+        pendingCommands.values.forEach { it.cancel() }
+        pendingCommands.clear()
+        owners.clear()
+        captureResult("Recover input.") { input.recoverInput().handleFailure { Log.w("HiddenAppServer", "${it.code}: ${it.message}") } }
+        val active = callback
+        callback = null
+        active?.let { sock -> captureResult("Close callback.") { sock.close() } }
+    }
+
+    private suspend fun acceptReconnection(): Boolean {
+        val listener = reconnectListener ?: return false
+        val secret = reconnectSecret ?: return false
+        while (scope.isActive && !shutdownRequested) {
+            val client = try {
+                runInterruptible(ioDispatcher) { listener.accept() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return false
+            }
+            var accepted = false
+            try {
+                client.soTimeout = 10_000
+                val auth = authenticateHelperApp(client, secret, ioDispatcher)
+                if (auth is Result.Success) {
+                    client.soTimeout = 0
+                    synchronized(writeLock) {
+                        callback = client
+                        protocolInput = client.getInputStream()
+                        output = PrintStream(client.getOutputStream(), true, StandardCharsets.UTF_8.name())
+                    }
+                    accepted = true
+                    return true
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+            } finally {
+                if (!accepted) captureResult("Close rejected reconnect socket.") { client.close() }
+            }
+        }
+        return false
+    }
+
+    private fun signalPreviousHelper(pidFile: File, signal: Int) {
+        captureResult("Signal previous helper.") {
+            if (!pidFile.exists()) return@captureResult
+            val pid = pidFile.readText().trim().toIntOrNull() ?: return@captureResult
+            if (pid <= 1 || pid == Process.myPid()) return@captureResult
+            val cmdline = File("/proc/$pid/cmdline").takeIf { it.exists() }?.readText().orEmpty()
+            if (cmdline.contains("HiddenAppServer")) Os.kill(pid, signal)
+        }.handleFailure { }
     }
 
     private fun releaseProcessLock() {
+        val pidFile = processPidFile
+        processPidFile = null
+        if (pidFile != null) {
+            captureResult("Remove helper pid.") {
+                if (pidFile.exists() && pidFile.readText().trim() == Process.myPid().toString()) {
+                    pidFile.delete()
+                }
+            }.handleFailure { }
+        }
         processLock?.let { lock -> captureResult("Release lock.") { if (lock.isValid) lock.release() } }
         processLock = null
         processLockFile?.let { file -> captureResult("Close lock file.") { file.close() } }
@@ -270,20 +408,12 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
 
     private suspend fun previewReply(enabled: Boolean): JSONObject {
         if (!enabled) {
-            displays.setPreviewSurface(null)
+            displays.setPreviewSink(null)
             return JSONObject().put("ok", true).put("result", JSONObject())
         }
-        val result = try {
-            providerGateway.call(inputProviderUri, "preview-surface", null, Bundle())
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (error: Exception) {
-            Result.Failure(nativeFailure(error, "adb_failed"))
-        }
-        return when (result) {
+        return when (val result = providerGateway.openPreviewSession(inputProviderUri)) {
             is Result.Success -> {
-                val surface = result.value?.getParcelable("surface", Surface::class.java)
-                displays.setPreviewSurface(surface)
+                displays.setPreviewSink(result.value)
                 JSONObject().put("ok", true).put("result", JSONObject())
             }
             is Result.Failure -> JSONObject()
@@ -465,6 +595,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
 
     private fun send(message: JSONObject) {
         synchronized(writeLock) {
+            if (reconnectListener != null && callback?.isClosed != false) return
             output.println(message)
             output.flush()
         }

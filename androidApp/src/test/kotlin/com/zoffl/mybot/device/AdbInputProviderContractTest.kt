@@ -4,10 +4,10 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
+import android.hardware.HardwareBuffer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
-import android.view.Surface
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
@@ -20,7 +20,6 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -115,21 +114,21 @@ class AdbInputProviderContractTest {
     }
 
     @Test
-    fun previewSurfaceCallReturnsAttachedValidSurfaceAndClearsOnDetach() {
-        val gateway = PreviewSurfaceGateway()
+    fun previewFrameCallRendersAndClosesHardwareBufferThroughGateway() {
+        val gateway = mockk<PreviewSurfaceGateway>()
         val provider = provider(gateway)
         ShadowBinder.setCallingUid(2000)
 
-        assertNull(provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
+        assertFalse(provider.call("preview-frame", null, Bundle()).getBoolean("rendered"))
 
-        val surface = mockk<Surface> {
-            every { isValid } returns true
+        var closed = false
+        val buffer = mockk<HardwareBuffer> {
+            every { close() } answers { closed = true }
         }
-        gateway.attach(surface)
-        assertSame(surface, provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
-
-        gateway.detach(surface)
-        assertNull(provider.call("preview-surface", null, Bundle()).getParcelable("surface", Surface::class.java))
+        every { gateway.renderHardwareBuffer(buffer) } returns true
+        val extras = Bundle().apply { putParcelable("buffer", buffer) }
+        assertTrue(provider.call("preview-frame", null, extras).getBoolean("rendered"))
+        assertTrue(closed)
     }
 
     private fun provider(previewSurface: PreviewSurfaceGateway = PreviewSurfaceGateway()): AdbInputProvider {

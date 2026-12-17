@@ -7,9 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Paint
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.hardware.HardwareBuffer
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -25,7 +23,6 @@ import android.os.SystemClock
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.view.Display
-import android.view.Surface
 import androidx.core.graphics.scale
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -75,6 +72,16 @@ sealed interface HiddenPreviewEvent {
     data class Active(val width: Int, val height: Int) : HiddenPreviewEvent
 }
 
+enum class PreviewRenderOutcome {
+    Rendered,
+    Skipped,
+    Disconnected,
+}
+
+interface PreviewFrameSink : Closeable {
+    fun sendFrame(buffer: HardwareBuffer): PreviewRenderOutcome
+}
+
 // 720 pixels on the short side is optimal for AI image and text recognition.
 private const val MAX_SCREENSHOT_SHORT_SIDE = 720
 private const val DEFAULT_VIRTUAL_WIDTH = MAX_SCREENSHOT_SHORT_SIDE
@@ -101,16 +108,15 @@ class HiddenDisplayController(
     private val mutablePreviewEvents = MutableSharedFlow<HiddenPreviewEvent>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val previewEvents: Flow<HiddenPreviewEvent> = mutablePreviewEvents.asSharedFlow()
     private val previewSignals = Channel<Unit>(Channel.CONFLATED)
-    private val previewSurfaceLock = Any()
-    private val previewPaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var previewSurface: Surface? = null
-    @Volatile private var hasPreviewSurface = false
+    private val previewSinkLock = Any()
+    @Volatile private var previewSink: PreviewFrameSink? = null
     @Volatile private var previewTarget: Target? = null
     private val previewEpoch = AtomicLong(0L)
 
     private var target: Target? = null
     private var owner: String? = null
     private var generation: Long = 0L
+    @Volatile private var alwaysOn = false
     private var idleJob: Job? = null
     private var virtualDevice: Any? = null
     private val associationAddress = "02:00:00:00:4d:42"
@@ -120,7 +126,7 @@ class HiddenDisplayController(
             var lastEpoch = -1L
             var lastEvent: HiddenPreviewEvent? = null
             for (signal in previewSignals) {
-                if (!hasPreviewSurface) {
+                if (previewSink == null) {
                     lastEvent = null
                     continue
                 }
@@ -140,11 +146,11 @@ class HiddenDisplayController(
                 val rendered = renderPreview(current)
                 if (rendered != null) {
                     val next = HiddenPreviewEvent.Active(rendered.first, rendered.second)
-                    if (hasPreviewSurface && lastEvent != next) {
+                    if (previewSink != null && lastEvent != next) {
                         mutablePreviewEvents.tryEmit(next)
                         lastEvent = next
                     }
-                } else if (hasPreviewSurface && lastEvent != HiddenPreviewEvent.Inactive) {
+                } else if (previewSink != null && lastEvent != HiddenPreviewEvent.Inactive) {
                     mutablePreviewEvents.tryEmit(HiddenPreviewEvent.Inactive)
                     lastEvent = HiddenPreviewEvent.Inactive
                 }
@@ -152,21 +158,16 @@ class HiddenDisplayController(
         }
     }
 
-    fun setPreviewSurface(surface: Surface?) {
-        val valid = surface?.takeIf { it.isValid }
-        val previous = synchronized(previewSurfaceLock) {
-            val existing = previewSurface
-            previewSurface = valid
-            hasPreviewSurface = valid != null
+    fun setPreviewSink(sink: PreviewFrameSink?) {
+        val previous = synchronized(previewSinkLock) {
+            val existing = previewSink
+            previewSink = sink
             existing
         }
-        if (previous != null && previous !== surface) {
-            captureResult({}) { previous.release() }.handleFailure { }
+        if (previous != null && previous !== sink) {
+            captureResult({}) { previous.close() }.handleFailure { }
         }
-        if (surface != null && valid == null && surface !== previous) {
-            captureResult({}) { surface.release() }.handleFailure { }
-        }
-        if (valid != null) {
+        if (sink != null) {
             previewEpoch.incrementAndGet()
             previewSignals.trySend(Unit)
         }
@@ -191,10 +192,30 @@ class HiddenDisplayController(
         }
     }
 
+    fun isAlwaysOn(): Boolean = alwaysOn
+
+    suspend fun setAlwaysOn(enabled: Boolean) = withContext(ioDispatcher) {
+        poolLock.withLock {
+            alwaysOn = enabled
+            if (enabled) {
+                idleJob?.cancel()
+                idleJob = null
+            } else if (target != null && owner == null && idleJob == null) {
+                scheduleIdleDestroyLocked()
+            }
+        }
+    }
+
     suspend fun releaseOwner(requestedOwner: String) = withContext(ioDispatcher) {
         poolLock.withLock {
             if (owner != requestedOwner || target == null) return@withLock
             releaseToIdleLocked()
+        }
+    }
+
+    suspend fun releaseCurrentOwner() = withContext(ioDispatcher) {
+        poolLock.withLock {
+            if (owner != null) releaseToIdleLocked()
         }
     }
 
@@ -285,10 +306,9 @@ class HiddenDisplayController(
         }
 
     override fun close() {
-        val oldSurface = synchronized(previewSurfaceLock) {
-            val existing = previewSurface
-            previewSurface = null
-            hasPreviewSurface = false
+        val oldSink = synchronized(previewSinkLock) {
+            val existing = previewSink
+            previewSink = null
             existing
         }
         previewTarget = null
@@ -296,7 +316,7 @@ class HiddenDisplayController(
         idleJob?.cancel()
         idleJob = null
         scope.cancel()
-        oldSurface?.let { captureResult({}) { it.release() }.handleFailure { } }
+        oldSink?.let { captureResult({}) { it.close() }.handleFailure { } }
         val old = target
         target = null
         owner = null
@@ -386,37 +406,37 @@ class HiddenDisplayController(
         val old = target
         target = null; previewTarget = null; owner = null; generation += 1L
         old?.let { captureResult({}) { it.close() }.handleFailure { } }
-        if (hasPreviewSurface) previewSignals.trySend(Unit)
+        if (previewSink != null) previewSignals.trySend(Unit)
     }
 
     private fun releaseToIdleLocked() {
         owner = null
         generation += 1L
+        idleJob?.cancel()
+        idleJob = null
+        if (!alwaysOn) scheduleIdleDestroyLocked()
+    }
+
+    private fun scheduleIdleDestroyLocked() {
         val expectedGen = generation
         idleJob?.cancel()
         idleJob = scope.launch {
             delay(60_000.milliseconds)
             poolLock.withLock {
-                if (owner == null && generation == expectedGen) destroyPoolLocked()
+                if (owner == null && generation == expectedGen && !alwaysOn) destroyPoolLocked()
             }
         }
     }
 
-    private fun renderPreview(current: Target): Pair<Int, Int>? = synchronized(previewSurfaceLock) {
-        val surface = previewSurface ?: return null
-        if (!surface.isValid) {
-            previewSurface = null
-            hasPreviewSurface = false
-            captureResult({}) { surface.release() }.handleFailure { }
+    private fun renderPreview(current: Target): Pair<Int, Int>? = synchronized(previewSinkLock) {
+        val sink = previewSink ?: return null
+        val rendered = current.renderToSink(sink)
+        if (rendered.second == PreviewRenderOutcome.Disconnected) {
+            previewSink = null
+            captureResult({}) { sink.close() }.handleFailure { }
             return null
         }
-        val rendered = current.renderToSurface(surface, previewPaint)
-        if (rendered == null && !surface.isValid) {
-            previewSurface = null
-            hasPreviewSurface = false
-            captureResult({}) { surface.release() }.handleFailure { }
-        }
-        rendered
+        if (rendered.second == PreviewRenderOutcome.Rendered) rendered.first else null
     }
 
     private suspend fun capturePhysical(): Result<Bitmap, DeviceError> {
@@ -558,7 +578,7 @@ class HiddenDisplayController(
                 }
                 created = Target(display, reader).also {
                     it.observeFrames(handler) {
-                        if (hasPreviewSurface) previewSignals.trySend(Unit)
+                        if (previewSink != null) previewSignals.trySend(Unit)
                     }
                 }
                 Result.Success(created)
@@ -651,42 +671,17 @@ class HiddenDisplayController(
             }
         }
 
-        fun renderToSurface(surface: Surface, paint: Paint): Pair<Int, Int>? = synchronized(renderLock) {
-            val image = synchronized(frameLock) { frame?.also { rendering = it } } ?: return@synchronized null
+        fun renderToSink(sink: PreviewFrameSink): Pair<Pair<Int, Int>?, PreviewRenderOutcome> = synchronized(renderLock) {
+            val image = synchronized(frameLock) { frame?.also { rendering = it } }
+                ?: return@synchronized null to PreviewRenderOutcome.Skipped
             try {
-                val width = image.width
-                val height = image.height
-                val buffer = image.hardwareBuffer
-                if (buffer != null) {
-                    try {
-                        val hwBitmap = Bitmap.wrapHardwareBuffer(buffer, null)
-                        if (hwBitmap != null) {
-                            try {
-                                val canvas = surface.lockHardwareCanvas()
-                                try {
-                                    canvas.drawBitmap(hwBitmap, null, Rect(0, 0, canvas.width, canvas.height), paint)
-                                } finally {
-                                    surface.unlockCanvasAndPost(canvas)
-                                }
-                            } finally {
-                                hwBitmap.recycle()
-                            }
-                            width to height
-                        } else {
-                            renderSoftwareBitmap(image, surface, paint, width, height)
-                        }
-                    } finally {
-                        buffer.close()
-                    }
-                } else {
-                    renderSoftwareBitmap(image, surface, paint, width, height)
+                val buffer = image.hardwareBuffer ?: return@synchronized null to PreviewRenderOutcome.Skipped
+                val outcome = try {
+                    sink.sendFrame(buffer)
+                } finally {
+                    buffer.close()
                 }
-            } catch (_: IllegalArgumentException) {
-                null
-            } catch (_: IllegalStateException) {
-                null
-            } catch (_: Surface.OutOfResourcesException) {
-                null
+                if (outcome == PreviewRenderOutcome.Rendered) (image.width to image.height) to outcome else null to outcome
             } finally {
                 synchronized(frameLock) {
                     rendering = null
@@ -712,27 +707,6 @@ class HiddenDisplayController(
             val old = frame
             frame = image
             if (old != null && old !== capturing && old !== rendering) old.close()
-        }
-
-        private fun renderSoftwareBitmap(
-            image: Image,
-            surface: Surface,
-            paint: Paint,
-            width: Int,
-            height: Int,
-        ): Pair<Int, Int> {
-            val bitmap = copySoftwareBitmap(image)
-            try {
-                val canvas = surface.lockCanvas(null)
-                try {
-                    canvas.drawBitmap(bitmap, null, Rect(0, 0, canvas.width, canvas.height), paint)
-                } finally {
-                    surface.unlockCanvasAndPost(canvas)
-                }
-            } finally {
-                bitmap.recycle()
-            }
-            return width to height
         }
 
         private fun toBitmap(image: Image): Bitmap {

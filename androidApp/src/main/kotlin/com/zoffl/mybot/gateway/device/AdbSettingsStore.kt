@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.commitChanges
@@ -9,18 +9,32 @@ import com.zoffl.mybot.util.flatMap
 import kotlinx.coroutines.withContext
 
 class AdbSettingsStore(private val context: Context, private val dispatchers: AppDispatchers) {
-    suspend fun isAutoConnectEnabled(): Result<Boolean, String> = withContext(dispatchers.io) {
-        captureResult("Could not read Android debugging settings.") {
-            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(KEY_ENABLED, false)
+    suspend fun isAutoConnectEnabled(): Result<Boolean, String> =
+        readFlag(KEY_ENABLED, "Could not read Android debugging settings.")
+
+    suspend fun setAutoConnectEnabled(enabled: Boolean): Result<Unit, String> =
+        writeFlag(
+            KEY_ENABLED,
+            enabled,
+            if (enabled) "Could not enable automatic Android debugging." else "Could not disable automatic Android debugging.",
+        )
+
+    suspend fun isVirtualScreenAlwaysOn(): Result<Boolean, String> =
+        readFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, "Could not read virtual screen settings.")
+
+    suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, String> =
+        writeFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, enabled, "Could not save virtual screen settings.")
+
+    private suspend fun readFlag(key: String, error: String): Result<Boolean, String> = withContext(dispatchers.io) {
+        captureResult(error) {
+            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).getBoolean(key, false)
         }
     }
 
-    suspend fun setAutoConnectEnabled(enabled: Boolean): Result<Unit, String> = withContext(dispatchers.io) {
-        val message = if (enabled) "Could not enable automatic Android debugging."
-        else "Could not disable automatic Android debugging."
-        captureResult({ it.message ?: message }) {
-            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).commitChanges(message) {
-                putBoolean(KEY_ENABLED, enabled)
+    private suspend fun writeFlag(key: String, value: Boolean, error: String): Result<Unit, String> = withContext(dispatchers.io) {
+        captureResult({ it.message ?: error }) {
+            context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).commitChanges(error) {
+                putBoolean(key, value)
             }
         }.flatMap { it }
     }
@@ -28,5 +42,6 @@ class AdbSettingsStore(private val context: Context, private val dispatchers: Ap
     private companion object {
         const val PREFERENCES = "adb"
         const val KEY_ENABLED = "enabled"
+        const val KEY_VIRTUAL_SCREEN_ALWAYS_ON = "virtual_screen_always_on"
     }
 }

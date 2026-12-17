@@ -3,6 +3,7 @@ package com.zoffl.mybot.service.device
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
+import android.hardware.HardwareBuffer
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
@@ -60,6 +61,16 @@ class AdbInputProvider(
             return Bundle()
         }
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
+        if (method == "preview-frame") {
+            val buffer = extras?.getParcelable("buffer", HardwareBuffer::class.java)
+                ?: return Bundle().apply { putBoolean("rendered", false) }
+            val rendered = try {
+                previewSurface.value.renderHardwareBuffer(buffer)
+            } finally {
+                buffer.close()
+            }
+            return Bundle().apply { putBoolean("rendered", rendered) }
+        }
         if (Thread.currentThread().isInterrupted) return failure("Input action was interrupted.")
         return try {
             runBlocking(dispatchers.value.io) {
@@ -102,9 +113,6 @@ class AdbInputProvider(
                 val token = extras.getString("inputLease", "").orEmpty()
                 val command = decodeCommand(extras) ?: return failure("Invalid input request.")
                 encodeReply(inputSession.value.execute(owner, token, command))
-            }
-            "preview-surface" -> Bundle().apply {
-                previewSurface.value.currentSurface()?.let { putParcelable("surface", it) }
             }
             else -> failure("Invalid input request.")
         }

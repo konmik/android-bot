@@ -1,0 +1,61 @@
+package com.zoffl.mybot
+
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import com.zoffl.mybot.fixtures.mockDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceControlState
+import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
+import com.zoffl.mybot.stateful.device.VirtualScreenSettingsState
+import com.zoffl.mybot.stateful.readiness.Readiness
+import androidx.compose.material3.MaterialTheme
+import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
+import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+
+class DeviceControlScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @Test
+    fun togglesKeepVirtualScreenAlwaysOnSetting() {
+        val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState(connected = true)))
+        val settingsState = MutableStateFlow(VirtualScreenSettingsState(loaded = true, alwaysOn = false))
+        val settings = mockk<VirtualScreenSettings> {
+            every { state } returns settingsState
+            coEvery { setAlwaysOn(any()) } answers {
+                settingsState.value = settingsState.value.copy(alwaysOn = firstArg())
+                Result.Success(Unit)
+            }
+        }
+        val model = DeviceControlViewModel(mockDeviceControl(deviceState), settings)
+
+        compose.setContent {
+            MaterialTheme {
+                DeviceControlScreen(onOpen = {}, model = model)
+            }
+        }
+
+        val toggle = compose.onNodeWithText("Keep virtual screen always on")
+        toggle.assertIsDisplayed()
+        toggle.assertIsOff()
+
+        toggle.performClick()
+        compose.waitForIdle()
+        toggle.assertIsOn()
+
+        toggle.performClick()
+        compose.waitForIdle()
+        toggle.assertIsOff()
+    }
+}

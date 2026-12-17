@@ -34,7 +34,7 @@ The app uses a pairing notification for code entry, discovers this phone's ADB e
 - Keep active device control working without Wi-Fi or mobile data.
 - Do not require a cable for active device control.
 
-ADB starts a detached helper. The app and helper authenticate each other using separate proofs from a random launch secret. Commands continue over loopback when Wireless debugging or network connections stop. Starting a helper after an app-process or phone restart requires Wireless debugging.
+ADB starts a detached helper. The app and helper authenticate each other using separate proofs from a random launch secret. Commands continue over loopback when Wireless debugging or network connections stop. When always on is enabled in [Virtual screen](virtual-screen.md), the detached helper stays alive across app restarts and the app reconnects over loopback without requiring Wireless debugging. Starting a fresh helper after an app-process or phone restart requires Wireless debugging.
 
 ### Phone commands preserve a healthy helper connection.
 

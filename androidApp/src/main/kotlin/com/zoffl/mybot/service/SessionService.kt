@@ -19,6 +19,7 @@ import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
@@ -44,6 +45,7 @@ class SessionService(
     private val credentials: ScreenCredentials,
     private val deviceControl: AndroidDeviceControl,
     private val adbSetup: AndroidAdbSetup,
+    private val virtualScreenSettings: VirtualScreenSettings,
     private val host: AgentHostGateway,
     private val socketServer: DeviceSocketServer,
     private val dispatchers: AppDispatchers,
@@ -73,6 +75,7 @@ class SessionService(
         if (adbSetup.state.value.enabled) showForeground(R.string.session_idle, false)
         scope.launch(dispatchers.io) { socketServer.start().handleFailure { Log.w("SessionService", it) } }
         scope.launch(dispatchers.io) { adbSetup.start() }
+        scope.launch(dispatchers.io) { virtualScreenSettings.ensureLoaded() }
         runtime = scope.launch(dispatchers.io) {
             val retention: HostRetentionId = host.retain().getOrElse {
                 Log.w("SessionService", it)
