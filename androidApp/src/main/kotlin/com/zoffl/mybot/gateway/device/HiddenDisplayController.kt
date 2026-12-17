@@ -324,7 +324,7 @@ class HiddenDisplayController(
                 task.taskId == acquired.taskId() && task.topPackageName == resolved.packageName &&
                     task.topClassName == resolved.className && task.displayId == acquired.displayId
             }
-            if (!sameActivity) acquired.clearFrame()
+            if (!sameActivity) acquired.expectFreshFrame()
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
             shell.command("am", "start", "-W", "--display", acquired.displayId.toString(), intent.toUri(Intent.URI_INTENT_SCHEME))
                 .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
@@ -392,8 +392,6 @@ class HiddenDisplayController(
     private fun releaseToIdleLocked() {
         owner = null
         generation += 1L
-        target?.clearFrame()
-        if (hasPreviewSurface) previewSignals.trySend(Unit)
         val expectedGen = generation
         idleJob?.cancel()
         idleJob = scope.launch {
@@ -638,10 +636,8 @@ class HiddenDisplayController(
             trackedTaskIds.add(id)
             Unit
         }
-        fun clearFrame() = synchronized(frameLock) {
+        fun expectFreshFrame() = synchronized(frameLock) {
             captureAfter = System.nanoTime()
-            replaceFrame(null)
-            hasFrame = false
         }
 
         fun copyFrame(): Result<Bitmap, DeviceError> = synchronized(captureLock) {

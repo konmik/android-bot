@@ -655,7 +655,7 @@ class HiddenDisplayLifecycleTest {
 
     @Test
     @Config(sdk = [37])
-    fun previewRendersFramesToSurfaceUpdatesStopsWhenClearedAndReportsInactiveOnDestroy() = withController { controller, _, _ ->
+    fun previewRendersFramesToSurfaceUpdatesStopsWhenClearedAndReportsInactiveOnDestroy() = withController { controller, advanceBy, _ ->
         shadowOf(displayManager.getDisplay(Display.DEFAULT_DISPLAY)).apply {
             setRealWidth(160)
             setRealHeight(320)
@@ -760,7 +760,21 @@ class HiddenDisplayLifecycleTest {
                 previews.last(),
             )
 
-            controller.destroyPool()
+            controller.releaseOwner("first")
+            runCurrent()
+            assertEquals(
+                HiddenPreviewEvent.Active(launched.geometry.screenWidth, launched.geometry.screenHeight),
+                previews.last(),
+            )
+            controller.setPreviewSurface(mockPreviewSurface())
+            runCurrent()
+            assertEquals(4, drawnFrames)
+            assertEquals(
+                HiddenPreviewEvent.Active(launched.geometry.screenWidth, launched.geometry.screenHeight),
+                previews.last(),
+            )
+
+            advanceBy(60_000)
             runCurrent()
             assertEquals(HiddenPreviewEvent.Inactive, previews.last())
         } finally {
