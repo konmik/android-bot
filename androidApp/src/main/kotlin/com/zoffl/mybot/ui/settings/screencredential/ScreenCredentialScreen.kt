@@ -53,6 +53,7 @@ import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -85,6 +86,24 @@ fun ScreenCredentialScreen(
     val kind = selectedKind ?: defaultCredentialKind(status)
     val feedback = remember { BringIntoViewRequester() }
     fun clear() { input.edit { replace(0, length, "") } }
+    fun runCredentialAction(action: suspend () -> Result<String, String>) {
+        if (busy) return
+        clear()
+        focus.clearFocus()
+        busy = true
+        message = null
+        scope.launch {
+            try {
+                message = action().fold({ it }, { it })
+            } finally {
+                busy = false
+            }
+            if (message != null) {
+                withFrameNanos { }
+                feedback.bringIntoView()
+            }
+        }
+    }
     ProtectCredentialEditor(::clear)
     SettingsPage(SettingsDestination.ScreenCredential(), loading = status is ScreenCredentialUiState.Loading || busy) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -223,24 +242,7 @@ fun ScreenCredentialScreen(
                         if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
                             AppOutlinedButton(
                                 enabled = !busy,
-                                onClick = {
-                                    if (busy) return@AppOutlinedButton
-                                    clear()
-                                    focus.clearFocus()
-                                    busy = true
-                                    message = null
-                                    scope.launch {
-                                        try {
-                                            message = model.remove().fold({ it }, { it })
-                                        } finally {
-                                            busy = false
-                                        }
-                                        if (message != null) {
-                                            withFrameNanos { }
-                                            feedback.bringIntoView()
-                                        }
-                                    }
-                                },
+                                onClick = { runCredentialAction { model.remove() } },
                             ) { Text("Remove") }
                         }
                         Button(
@@ -248,23 +250,8 @@ fun ScreenCredentialScreen(
                             shape = RoundedCornerShape(28.dp),
                             enabled = !busy && (kind == CredentialKind.None || input.text.length in 4..64),
                             onClick = {
-                                if (busy) return@Button
                                 val secret = input.text.toString()
-                                clear()
-                                focus.clearFocus()
-                                busy = true
-                                message = null
-                                scope.launch {
-                                    try {
-                                        message = model.save(kind, secret).fold({ it }, { it })
-                                    } finally {
-                                        busy = false
-                                    }
-                                    if (message != null) {
-                                        withFrameNanos { }
-                                        feedback.bringIntoView()
-                                    }
-                                }
+                                runCredentialAction { model.save(kind, secret) }
                             },
                         ) { Text("Save") }
                     }

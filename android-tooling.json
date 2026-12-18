@@ -19,6 +19,20 @@
       "reason": "Resets NavBackStack to Destination.Main when SetupReadiness leaves Ready while setup-gated routes are on the stack."
     },
     {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatAttachments.kt",
+      "owner": "ImageAttachmentMenu",
+      "effect": "DisposableEffect",
+      "count": 1,
+      "reason": "Discards an unconsumed temporary camera capture file when the attachment menu leaves composition outside a configuration change."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
+      "owner": "ChatContent",
+      "effect": "LaunchedEffect",
+      "count": 2,
+      "reason": "Bridges ChatViewModel rejected-prompt events and completed dictation transcripts into Compose-owned text box draft state."
+    },
+    {
       "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
       "owner": "ChatConversationLayout",
       "effect": "LaunchedEffect",

@@ -60,10 +60,10 @@ fun DefaultModelScreen(
             return@SettingsPage
         }
         val error = saveError ?: loaded.error ?: catalog.selectionError
-        val loadingModels = state.querying || catalog.refreshing
+        val loadingModels = loaded.querying || catalog.refreshing
         val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsSearchField(state.search, { saveError = null; model.updateQuery(it, state.scope) }, "Search models", enabled)
+            SettingsSearchField(loaded.search, { saveError = null; model.setQuery(it, loaded.scope) }, "Search models", enabled)
             Column {
                 Text(
                     "Only showing models from configured providers.",
@@ -77,11 +77,11 @@ fun DefaultModelScreen(
                 )
             }
             if (catalog.hasScopes) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppOutlinedButton(onClick = { saveError = null; model.updateQuery(state.search, "all") }, enabled = enabled) {
+                AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "all") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "all", onClick = null)
                     Text("All models")
                 }
-                AppOutlinedButton(onClick = { saveError = null; model.updateQuery(state.search, "scoped") }, enabled = enabled) {
+                AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "scoped") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "scoped", onClick = null)
                     Text("Scoped models")
                 }

@@ -103,14 +103,19 @@ fun SearchEngineScreen(
     val message = actionError ?: (state as? SearchEngineUiState.Failed)?.error
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
 
+    fun resetEditor() {
+        editedApiKey = null
+        editedDefault = null
+        keyVisible = false
+        dialog = SearchEngineDialog.None
+    }
+
     fun handleBack() {
         if (saving) return
         if (hasChanges) {
             dialog = SearchEngineDialog.Discard
         } else {
-            editedApiKey = null
-            editedDefault = null
-            keyVisible = false
+            resetEditor()
             onBack()
         }
     }
@@ -169,10 +174,7 @@ fun SearchEngineScreen(
                             try {
                                 when (val result = model.save(apiKey, useAsDefault)) {
                                     is Result.Success -> {
-                                        editedApiKey = null
-                                        editedDefault = null
-                                        keyVisible = false
-                                        dialog = SearchEngineDialog.None
+                                        resetEditor()
                                         onSaved()
                                     }
                                     is Result.Failure -> if (result.error.isNotEmpty()) actionError = result.error
@@ -276,10 +278,7 @@ fun SearchEngineScreen(
             confirmButton = {
                 AppOutlinedButton(
                     onClick = {
-                        editedApiKey = null
-                        editedDefault = null
-                        keyVisible = false
-                        dialog = SearchEngineDialog.None
+                        resetEditor()
                         onBack()
                     },
                 ) { Text("Discard") }
@@ -310,10 +309,7 @@ fun SearchEngineScreen(
                             try {
                                 when (val result = model.delete()) {
                                     is Result.Success -> {
-                                        editedApiKey = null
-                                        editedDefault = null
-                                        keyVisible = false
-                                        dialog = SearchEngineDialog.None
+                                        resetEditor()
                                         onSaved()
                                     }
                                     is Result.Failure -> if (result.error.isNotEmpty()) actionError = result.error

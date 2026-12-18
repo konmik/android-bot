@@ -36,7 +36,6 @@ fun NewProjectDialog(
     model: NewProjectViewModel = koinViewModel(),
 ) {
     val ui by model.state.collectAsState()
-    val setupRequired = ui is NewProjectUiState.SetupRequired
     var projectName by rememberSaveable { mutableStateOf("") }
     var projectFolder by rememberSaveable { mutableStateOf("") }
     var projectError by remember { mutableStateOf<String?>(null) }
@@ -78,13 +77,13 @@ fun NewProjectDialog(
                     AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
                     AppOutlinedButton(
                         onClick = {
-                            if (saving || setupRequired || !canCreateProject) return@AppOutlinedButton
+                            if (saving || ui !is NewProjectUiState.Ready || !canCreateProject) return@AppOutlinedButton
                             saving = true
                             projectError = null
                             scope.launch {
                                 try {
                                     when (val result = model.create(projectName, projectFolder)) {
-                                        is Result.Success -> if (model.state.value is NewProjectUiState.Ready) {
+                                        is Result.Success -> if (ui is NewProjectUiState.Ready) {
                                             onCreated(Destination.Chat(result.value))
                                         }
                                         is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error

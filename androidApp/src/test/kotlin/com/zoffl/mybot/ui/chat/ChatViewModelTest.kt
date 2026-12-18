@@ -271,7 +271,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun rejectedPromptIsRestoredOnlyInItsOwnSession() = runTest {
+    fun rejectedPromptIsExposedOnlyForItsOwnSession() = runTest {
         val rejected = ChatPrompt("Rejected draft", listOf(image))
         val rejectedStream = MutableSharedFlow<Pair<String, ChatPrompt>>(extraBufferCapacity = 4)
         val service = TestComponents(TestComponentState(chat = ChatState.NotStarted(ChatConversationData(cwd = "/projects/first"))))
@@ -288,16 +288,13 @@ class ChatViewModelTest {
             Result.Success(service.chat("/projects/first")), dictation, { Result.Failure("unused") }, openingProjects = projects)
         val second = fixtureChat(SavedStateHandle(), "/projects/second", service.sessions, mockChatActions({}, null, {}),
             Result.Success(service.chat("/projects/second")), dictation, { Result.Failure("unused") }, openingProjects = projects)
-        val store = ViewModelStore().apply { put("first", first); put("second", second) }
-        try {
-            rejectedStream.tryEmit("/projects/second" to rejected)
-            assertEquals("", first.conversation().composer.draftText)
-            assertTrue(first.conversation().composer.attachments.isEmpty())
-            assertEquals("Rejected draft", second.conversation().composer.draftText)
-            assertEquals(listOf(image), second.conversation().composer.attachments)
-        } finally {
-            store.clear()
-        }
+        val firstRejected = mutableListOf<ChatPrompt>()
+        val secondRejected = mutableListOf<ChatPrompt>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { first.rejectedPrompts.collect { firstRejected.add(it) } }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { second.rejectedPrompts.collect { secondRejected.add(it) } }
+        rejectedStream.tryEmit("/projects/second" to rejected)
+        assertTrue(firstRejected.isEmpty())
+        assertEquals(listOf(rejected), secondRejected)
     }
 
     @Test

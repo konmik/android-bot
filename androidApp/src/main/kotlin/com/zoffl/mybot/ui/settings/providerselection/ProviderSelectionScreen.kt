@@ -45,8 +45,16 @@ fun ProviderSelectionScreen(
     model: ProviderSelectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val searching = state.searching
-
+    val search = when (val current = state) {
+        is ProviderSelectionUiState.Loading -> current.search
+        is ProviderSelectionUiState.Loaded -> current.search
+        is ProviderSelectionUiState.Failed -> current.search
+    }
+    val searching = when (val current = state) {
+        is ProviderSelectionUiState.Loading -> current.searching
+        is ProviderSelectionUiState.Loaded -> current.searching
+        is ProviderSelectionUiState.Failed -> current.searching
+    }
     val loaded = state as? ProviderSelectionUiState.Loaded
     val filtered = loaded?.providers.orEmpty()
     val error = loaded?.error ?: (state as? ProviderSelectionUiState.Failed)?.error
@@ -72,7 +80,7 @@ fun ProviderSelectionScreen(
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp)) {
-                SettingsSearchField(state.search, model::updateSearch, "Search providers")
+                SettingsSearchField(search, model::setSearch, "Search providers")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
                 Box(Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp)) {
