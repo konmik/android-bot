@@ -3,14 +3,11 @@ package com.zoffl.mybot.service.device
 import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
-import android.hardware.HardwareBuffer
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
-import com.zoffl.mybot.stateful.device.AdbInputCommand
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
@@ -20,64 +17,44 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
 class AdbInputProvider(
-    private val inputSession: Lazy<AdbInputSession>,
-    private val inputLeases: Lazy<AdbInputLeases>,
-    private val recoveryStore: Lazy<AdbInputRecoveryStore>,
-    private val dispatchers: Lazy<AppDispatchers>,
-    private val previewSurface: Lazy<PreviewSurfaceGateway>,
+    private val inputSession: AdbInputSession,
+    private val inputLeases: AdbInputLeases,
+    private val recoveryStore: AdbInputRecoveryStore,
+    private val dispatchers: AppDispatchers,
 ) : ContentProvider() {
-    constructor(
-        session: AdbInputSession,
-        leases: AdbInputLeases,
-        store: AdbInputRecoveryStore,
-        dispatchers: AppDispatchers,
-        previewSurface: PreviewSurfaceGateway,
-    ) : this(lazyOf(session), lazyOf(leases), lazyOf(store), lazyOf(dispatchers), lazyOf(previewSurface))
-
-    private val scope by lazy { CoroutineScope(SupervisorJob() + dispatchers.value.io) }
+    private val recoveryLock = Mutex()
 
     override fun onCreate(): Boolean = true
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
         if (method == "recover" && Binder.getCallingUid() == Process.myUid()) {
-            scope.launch {
-                if (isInputLeasesIdle(inputLeases.value.state.value)) {
-                    val store = recoveryStore.value
-                    val current = store.currentDefaultIme().getOrElse { return@launch }
-                    val saved = store.read().getOrElse { return@launch }
-                    if (current == store.expectedImeComponent() && saved.previous.isNotEmpty() && saved.previous != "null") {
-                        inputSession.value.requestRecovery(saved.previous)
-                    }
-                }
-            }
-            return Bundle()
+            return executeWithTimeout { recoverKeyboard() }
         }
         if (Binder.getCallingUid() != 2000) throw SecurityException("Only Android shell can control the input method.")
-        if (method == "preview-frame") {
-            val buffer = extras?.getParcelable("buffer", HardwareBuffer::class.java)
-                ?: return Bundle().apply { putBoolean("rendered", false) }
-            val rendered = try {
-                previewSurface.value.renderHardwareBuffer(buffer)
-            } finally {
-                buffer.close()
-            }
-            return Bundle().apply { putBoolean("rendered", rendered) }
-        }
+        return executeWithTimeout { handleShellCall(method, extras) }
+    }
+
+    private fun executeWithTimeout(block: suspend () -> Bundle): Bundle {
         if (Thread.currentThread().isInterrupted) return failure("Input action was interrupted.")
         return try {
-            runBlocking(dispatchers.value.io) {
+            runBlocking(dispatchers.io) {
                 try {
-                    withTimeout(3.seconds) { handleShellCall(method, extras) }
+                    withTimeout(3.seconds) { block() }
                 } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
                     failure("Input action timed out.")
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (error: Exception) {
                     failure(error.message ?: "Input action failed.")
                 }
@@ -88,19 +65,30 @@ class AdbInputProvider(
         }
     }
 
+    private suspend fun recoverKeyboard(): Bundle = recoveryLock.withLock {
+        if (!isInputLeasesIdle(inputLeases.state.value)) return@withLock Bundle()
+        val current = recoveryStore.currentDefaultIme().getOrElse { return@withLock failure(it) }
+        val saved = recoveryStore.read().getOrElse { return@withLock failure(it) }
+        if (!isInputLeasesIdle(inputLeases.state.value)) return@withLock Bundle()
+        if (current == recoveryStore.expectedImeComponent() && saved.previous.isNotEmpty() && saved.previous != "null") {
+            inputSession.requestRecovery(saved.previous)
+        }
+        Bundle()
+    }
+
     private suspend fun handleShellCall(method: String, extras: Bundle?): Bundle {
         return when (method) {
-            "generation" -> Bundle().apply { putLong("generation", inputSession.value.state.value.generation) }
+            "generation" -> Bundle().apply { putLong("generation", inputSession.state.value.generation) }
             "prepare" -> {
                 if (extras == null) return failure("Missing input recovery.")
-                recoveryStore.value.save(extras.getString("previous"), extras.getString("enabled")).handleFailure { return failure(it) }
+                recoveryStore.save(extras.getString("previous"), extras.getString("enabled")).handleFailure { return failure(it) }
                 Bundle()
             }
             "clear" -> {
-                recoveryStore.value.clear().handleFailure { return failure(it) }
+                recoveryStore.clear().handleFailure { return failure(it) }
                 Bundle()
             }
-            "recovery" -> when (val record = recoveryStore.value.read()) {
+            "recovery" -> when (val record = recoveryStore.read()) {
                 is Result.Failure -> failure(record.error)
                 is Result.Success -> Bundle().apply {
                     putString("previous", record.value.previous)
@@ -111,21 +99,17 @@ class AdbInputProvider(
                 if (extras == null) return failure("Invalid input request.")
                 val owner = extras.getString("inputOwner", "").orEmpty()
                 val token = extras.getString("inputLease", "").orEmpty()
-                val command = decodeCommand(extras) ?: return failure("Invalid input request.")
-                encodeReply(inputSession.value.execute(owner, token, command))
+                val pkg = extras.getString("package").orEmpty()
+                val displayId = extras.getInt("displayId")
+                val reply = when (extras.getString("operation")) {
+                    "session" -> inputSession.acquireSession(owner, token, pkg, displayId, extras.getLong("afterSession", -1L))
+                    "type" -> inputSession.typeText(owner, token, pkg, displayId, extras.getLong("session", -1L), extras.getString("value", "").orEmpty())
+                    "editor-action" -> inputSession.performEditorAction(owner, token, pkg, displayId, extras.getLong("session", -1L))
+                    else -> return failure("Invalid input request.")
+                }
+                encodeReply(reply)
             }
             else -> failure("Invalid input request.")
-        }
-    }
-
-    private fun decodeCommand(extras: Bundle): AdbInputCommand? {
-        val pkg = extras.getString("package").orEmpty()
-        val displayId = extras.getInt("displayId")
-        return when (extras.getString("operation")) {
-            "session" -> AdbInputCommand.Session(pkg, displayId, extras.getLong("afterSession", -1L))
-            "type" -> AdbInputCommand.Type(pkg, displayId, extras.getLong("session", -1L), extras.getString("value", "").orEmpty())
-            "editor-action" -> AdbInputCommand.EditorAction(pkg, displayId, extras.getLong("session", -1L))
-            else -> null
         }
     }
 

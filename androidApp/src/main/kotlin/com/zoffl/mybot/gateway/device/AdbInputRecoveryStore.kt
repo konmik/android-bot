@@ -1,12 +1,13 @@
 package com.zoffl.mybot.gateway.device
 
-import com.zoffl.mybot.util.AppDispatchers
 import android.content.ComponentName
 import android.content.Context
 import android.provider.Settings
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.commitChanges
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,27 +22,33 @@ class AdbInputRecoveryStore(private val context: Context, private val dispatcher
 
     suspend fun currentDefaultIme(): Result<String?, String> = withContext(dispatchers.io) {
         captureResult("Could not read default input method.") {
-            Settings.Secure.getString(context.contentResolver, "default_input_method")
+            runInterruptible { Settings.Secure.getString(context.contentResolver, "default_input_method") }
         }
     }
 
     suspend fun read(): Result<InputRecoveryRecord, String> = withContext(dispatchers.io) {
         gate.withLock {
             captureResult("Could not read input recovery.") {
-                val prefs = context.getSharedPreferences("adb-input-recovery", 0)
-                InputRecoveryRecord(prefs.getString("previous", "").orEmpty(), prefs.getString("enabled", "").orEmpty())
+                runInterruptible {
+                    val prefs = context.getSharedPreferences("adb-input-recovery", 0)
+                    InputRecoveryRecord(prefs.getString("previous", "").orEmpty(), prefs.getString("enabled", "").orEmpty())
+                }
             }
         }
     }
 
     suspend fun save(previous: String?, enabled: String?): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
-            captureResult("Could not save input recovery.") { context.getSharedPreferences("adb-input-recovery", 0) }.let { res ->
+            captureResult("Could not save input recovery.") {
+                runInterruptible { context.getSharedPreferences("adb-input-recovery", 0) }
+            }.let { res ->
                 when (res) {
                     is Result.Failure -> res
-                    is Result.Success -> res.value.commitChanges("Could not save input recovery.") {
-                        putString("previous", previous)
-                        putString("enabled", enabled)
+                    is Result.Success -> runInterruptible {
+                        res.value.commitChanges("Could not save input recovery.") {
+                            putString("previous", previous)
+                            putString("enabled", enabled)
+                        }
                     }
                 }
             }
@@ -50,10 +57,14 @@ class AdbInputRecoveryStore(private val context: Context, private val dispatcher
 
     suspend fun clear(): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock {
-            captureResult("Could not clear input recovery.") { context.getSharedPreferences("adb-input-recovery", 0) }.let { res ->
+            captureResult("Could not clear input recovery.") {
+                runInterruptible { context.getSharedPreferences("adb-input-recovery", 0) }
+            }.let { res ->
                 when (res) {
                     is Result.Failure -> res
-                    is Result.Success -> res.value.commitChanges("Could not clear input recovery.") { clear() }
+                    is Result.Success -> runInterruptible {
+                        res.value.commitChanges("Could not clear input recovery.") { clear() }
+                    }
                 }
             }
         }

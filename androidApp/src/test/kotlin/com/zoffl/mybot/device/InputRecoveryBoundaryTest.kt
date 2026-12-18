@@ -9,7 +9,6 @@ import android.os.Process
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.gateway.device.InputRecoveryRecord
-import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputLeases
@@ -69,7 +68,7 @@ class InputRecoveryBoundaryTest {
             coEvery { currentDefaultIme() } answers { Result.Success(currentIme) }
             coEvery { read() } answers { Result.Success(InputRecoveryRecord(previousIme, "")) }
         }
-        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher), PreviewSurfaceGateway())
+        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
         ShadowBinder.setCallingUid(Process.myUid())
         withInput(session) { native ->
             currentIme = null; provider.call("recover", null, null)

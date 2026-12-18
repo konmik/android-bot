@@ -5,13 +5,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.chat.LocalChatImageLoader
 import com.zoffl.mybot.ui.openChatFromNotification
 import com.zoffl.mybot.ui.savedAppBackStack
 import com.zoffl.mybot.util.handleFailure
@@ -21,6 +24,7 @@ class MainActivity(
     private val notifications: UserNotifications,
     private val schedules: ScheduleTasks,
     private val visibility: AppVisibility,
+    private val imageLoader: ChatImageLoader,
 ) : ComponentActivity() {
 
     private val backStack by savedAppBackStack {
@@ -32,7 +36,12 @@ class MainActivity(
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val stack = backStack
-        setContent { App(backStack = stack) }
+        val loader = imageLoader.imageLoader()
+        setContent {
+            CompositionLocalProvider(LocalChatImageLoader provides loader) {
+                App(backStack = stack)
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

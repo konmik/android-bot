@@ -1,6 +1,7 @@
 package com.zoffl.mybot.di
 
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.gateway.device.AdbDiscovery
@@ -66,6 +67,7 @@ fun deviceModule() = module {
     singleOf(::DeviceSocketServer)
     singleOf(::CameraCaptures)
     singleOf(::StoredChatImages)
+    singleOf(::ChatImageLoader)
     singleOf(::ChatAttachmentStore)
     singleOf(::DeviceSystemMonitor)
     singleOf(::SpeechGateway)

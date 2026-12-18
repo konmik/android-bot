@@ -1,19 +1,20 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import android.content.ContentValues
 import android.content.pm.ProviderInfo
-import android.hardware.HardwareBuffer
 import android.net.Uri
 import android.os.Bundle
 import android.os.Process
 import com.zoffl.mybot.fixtures.mockAdbConnection
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
+import com.zoffl.mybot.gateway.device.InputRecoveryRecord
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -66,18 +67,14 @@ class AdbInputProviderContractTest {
     }
 
     @Test
-    fun failedInitializationReturnsAnErrorInsteadOfThrowing() {
+    fun unexpectedFailureReturnsAnErrorInsteadOfThrowing() {
         val dispatcher = Dispatchers.Unconfined
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val session = mockk<AdbInputSession> {
+            every { state } throws IllegalStateException("Input unavailable")
+        }
         val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val previewSurface = PreviewSurfaceGateway()
-        val provider = AdbInputProvider(
-            lazy { throw IllegalStateException("Input unavailable") },
-            lazyOf(leases),
-            lazyOf(store),
-            lazyOf(mockDispatchers(dispatcher)),
-            lazyOf(previewSurface),
-        )
+        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
         provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
         ShadowBinder.setCallingUid(2000)
         assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
@@ -103,6 +100,25 @@ class AdbInputProviderContractTest {
     }
 
     @Test
+    fun recoverySkipsRequestWhenLeaseBecomesActiveDuringLookup() {
+        val dispatcher = Dispatchers.Unconfined
+        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
+        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
+        val store = mockk<AdbInputRecoveryStore> {
+            every { expectedImeComponent() } returns "bot/.Keyboard"
+            coEvery { currentDefaultIme() } coAnswers {
+                leases.begin("active-owner")
+                Result.Success("bot/.Keyboard")
+            }
+            coEvery { read() } returns Result.Success(InputRecoveryRecord("previous/.Keyboard", ""))
+        }
+        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
+        ShadowBinder.setCallingUid(Process.myUid())
+        assertFalse(provider.call("recover", null, null).containsKey("error"))
+        assertNull(session.state.value.recovery)
+    }
+
+    @Test
     fun supportsOnlyTheCommandContract() {
         val provider = provider()
         val uri = Uri.parse("content://test.adb-input")
@@ -113,31 +129,13 @@ class AdbInputProviderContractTest {
         assertThrows(UnsupportedOperationException::class.java) { provider.delete(uri, null, null) }
     }
 
-    @Test
-    fun previewFrameCallRendersAndClosesHardwareBufferThroughGateway() {
-        val gateway = mockk<PreviewSurfaceGateway>()
-        val provider = provider(gateway)
-        ShadowBinder.setCallingUid(2000)
-
-        assertFalse(provider.call("preview-frame", null, Bundle()).getBoolean("rendered"))
-
-        var closed = false
-        val buffer = mockk<HardwareBuffer> {
-            every { close() } answers { closed = true }
-        }
-        every { gateway.renderHardwareBuffer(buffer) } returns true
-        val extras = Bundle().apply { putParcelable("buffer", buffer) }
-        assertTrue(provider.call("preview-frame", null, extras).getBoolean("rendered"))
-        assertTrue(closed)
-    }
-
-    private fun provider(previewSurface: PreviewSurfaceGateway = PreviewSurfaceGateway()): AdbInputProvider {
+    private fun provider(): AdbInputProvider {
         val dispatcher = Dispatchers.Unconfined
         val app = RuntimeEnvironment.getApplication()
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(app, mockDispatchers(dispatcher))
-        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher), previewSurface).apply {
+        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher)).apply {
             attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }

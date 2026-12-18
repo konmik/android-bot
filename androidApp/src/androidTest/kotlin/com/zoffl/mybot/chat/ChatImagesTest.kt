@@ -1,14 +1,15 @@
 package com.zoffl.mybot.chat
 
 import com.zoffl.mybot.fixtures.mockDispatchers
-import coil3.SingletonImageLoader
 import coil3.decode.DataSource
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.ui.chat.chatImageRequest
 import kotlinx.coroutines.Dispatchers
+import org.koin.mp.KoinPlatform
 
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.result.assertFailure
@@ -170,7 +171,7 @@ class ChatImagesTest {
             assertEquals(DataSource.MEMORY_CACHE, cached.dataSource)
             assertSame(preview.image, cached.image)
             val invalid = chatImageRequest(context, image.copy(path = "/invalid-image-reference"))
-            assertTrue(SingletonImageLoader.get(context).execute(invalid) is ErrorResult)
+            assertTrue(imageLoader().execute(invalid) is ErrorResult)
             source.writeText("invalid image")
             images.import(session, Uri.fromFile(source)).assertFailure()
             assertTrue(finalFile.isFile)
@@ -180,8 +181,10 @@ class ChatImagesTest {
         }
     }
 
+    private fun imageLoader() = KoinPlatform.getKoin().get<ChatImageLoader>().imageLoader()
+
     private suspend fun loadImage(image: ChatImage, fullSize: Boolean = false): SuccessResult {
-        val result = SingletonImageLoader.get(context).execute(chatImageRequest(context, image, fullSize))
+        val result = imageLoader().execute(chatImageRequest(context, image, fullSize))
         if (result is ErrorResult) throw AssertionError("Could not load the fixture image.", result.throwable)
         return result as SuccessResult
     }

@@ -12,12 +12,14 @@ import androidx.compose.material3.MaterialTheme
 import com.zoffl.mybot.ui.theme.systemColorScheme
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.gateway.chat.CameraCaptures
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.gateway.chat.StoredChatImages
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
@@ -25,6 +27,7 @@ import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.chat.ChatContent
 import com.zoffl.mybot.ui.chat.ChatUiState
+import com.zoffl.mybot.ui.chat.LocalChatImageLoader
 import io.mockk.coEvery
 import io.mockk.every
 import kotlinx.coroutines.CoroutineScope
@@ -111,7 +114,10 @@ fun ChatTestScreen(
             { images.import(attachmentSessionId, it) }, cameraCaptures, openingProjects = projectsMock, virtualScreenPreview = preview)
     }
     val uiState by model.state.collectAsState()
-    MaterialTheme(colorScheme = systemColorScheme()) {
-        (uiState as? ChatUiState.Conversation)?.let { ChatContent(state = it, onBack = onBack, chatModel = model) }
+    val imageLoader = koinInject<ChatImageLoader>()
+    CompositionLocalProvider(LocalChatImageLoader provides imageLoader.imageLoader()) {
+        MaterialTheme(colorScheme = systemColorScheme()) {
+            (uiState as? ChatUiState.Conversation)?.let { ChatContent(state = it, onBack = onBack, chatModel = model) }
+        }
     }
 }

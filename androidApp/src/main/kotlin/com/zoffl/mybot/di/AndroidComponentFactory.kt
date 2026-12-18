@@ -12,6 +12,7 @@ import com.zoffl.mybot.service.SessionService
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.mybot.service.device.PreviewFrameProvider
 import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.service.schedule.ScheduleService
 import org.koin.mp.KoinPlatform
@@ -31,13 +32,8 @@ class AndroidComponentFactory : AppComponentFactory() {
     }
 
     override fun instantiateProvider(cl: ClassLoader, className: String): ContentProvider = when (className) {
-        AdbInputProvider::class.java.name -> AdbInputProvider(
-            lazy { KoinPlatform.getKoin().get() },
-            lazy { KoinPlatform.getKoin().get() },
-            lazy { KoinPlatform.getKoin().get() },
-            lazy { KoinPlatform.getKoin().get() },
-            lazy { KoinPlatform.getKoin().get() },
-        )
+        AdbInputProvider::class.java.name -> KoinPlatform.getKoin().get<AdbInputProvider>()
+        PreviewFrameProvider::class.java.name -> KoinPlatform.getKoin().get<PreviewFrameProvider>()
         else -> super.instantiateProvider(cl, className)
     }
 

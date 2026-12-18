@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -24,6 +25,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
@@ -31,6 +34,8 @@ import coil3.size.Precision
 import coil3.size.Scale
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingLayer
+
+val LocalChatImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
 
 private fun interface ImageOverlay {
     @Composable
@@ -57,11 +62,7 @@ fun ChatImageThumbnail(
     modifier: Modifier,
     maxDimension: Int,
 ) {
-    val context = LocalContext.current
-    val request = remember(context, image, maxDimension) {
-        chatImageRequest(context, image, maxDimension)
-    }
-    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Fit)
+    val painter = rememberChatImagePainter(image, maxDimension)
     val state by painter.state.collectAsState()
     Box(modifier, contentAlignment = Alignment.Center) {
         when (state) {
@@ -113,11 +114,7 @@ private fun ChatImageRenderer(
     maxDimension: Int,
     overlay: ImageOverlay? = null,
 ) {
-    val context = LocalContext.current
-    val request = remember(context, image, maxDimension) {
-        chatImageRequest(context, image, maxDimension)
-    }
-    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Fit)
+    val painter = rememberChatImagePainter(image, maxDimension)
     val state by painter.state.collectAsState()
     Box(modifier, contentAlignment = Alignment.Center) {
         when (val current = state) {
@@ -132,6 +129,16 @@ private fun ChatImageRenderer(
         val loading = state is AsyncImagePainter.State.Loading || state == AsyncImagePainter.State.Empty
         LoadingLayer(loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
+}
+
+@Composable
+private fun rememberChatImagePainter(image: ChatImage, maxDimension: Int): AsyncImagePainter {
+    val context = LocalContext.current
+    val imageLoader = LocalChatImageLoader.current ?: SingletonImageLoader.get(context)
+    val request = remember(context, image, maxDimension) {
+        chatImageRequest(context, image, maxDimension)
+    }
+    return rememberAsyncImagePainter(model = request, imageLoader = imageLoader, contentScale = ContentScale.Fit)
 }
 
 fun chatImageRequest(context: Context, image: ChatImage, fullSize: Boolean = false): ImageRequest =

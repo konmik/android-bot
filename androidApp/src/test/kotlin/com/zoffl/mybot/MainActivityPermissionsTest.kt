@@ -200,7 +200,7 @@ class MainActivityPermissionsTest {
                 singleOf(::testDispatcher)
             })
         }
-        val controller = ActivityController.of(MainActivity(container.koin.get(), container.koin.get(), container.koin.get()), Intent(app, MainActivity::class.java))
+        val controller = ActivityController.of(MainActivity(container.koin.get(), container.koin.get(), container.koin.get(), container.koin.get()), Intent(app, MainActivity::class.java))
         try {
             controller.create()
             action(controller)

@@ -12,12 +12,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-sealed interface AdbInputCommand {
-    data class Session(val packageName: String, val displayId: Int, val afterSession: Long) : AdbInputCommand
-    data class Type(val packageName: String, val displayId: Int, val expectedSession: Long, val value: String) : AdbInputCommand
-    data class EditorAction(val packageName: String, val displayId: Int, val expectedSession: Long) : AdbInputCommand
-}
-
 sealed interface AdbInputReply {
     val generation: Long
     data class Session(val session: Long, override val generation: Long) : AdbInputReply
@@ -33,19 +27,48 @@ sealed interface AdbInputReply {
     ) : AdbInputReply
 }
 
-data class PendingInputRequest(
-    val id: Long,
-    val command: AdbInputCommand,
-    val owner: String,
-    val token: String,
-)
+sealed interface ActiveInputOperation {
+    data class SessionLookup(
+        val id: Long,
+        val owner: String,
+        val token: String,
+        val packageName: String,
+        val displayId: Int,
+        val afterSession: Long,
+    ) : ActiveInputOperation
+
+    data class TextEntry(
+        val id: Long,
+        val owner: String,
+        val token: String,
+        val packageName: String,
+        val displayId: Int,
+        val expectedSession: Long,
+        val value: String,
+    ) : ActiveInputOperation
+
+    data class EditorAction(
+        val id: Long,
+        val owner: String,
+        val token: String,
+        val packageName: String,
+        val displayId: Int,
+        val expectedSession: Long,
+    ) : ActiveInputOperation
+}
+
+fun activeOperationId(operation: ActiveInputOperation): Long = when (operation) {
+    is ActiveInputOperation.SessionLookup -> operation.id
+    is ActiveInputOperation.TextEntry -> operation.id
+    is ActiveInputOperation.EditorAction -> operation.id
+}
 
 data class PendingKeyboardRecovery(val id: Long, val previous: String)
 
 data class AdbInputMethodState(
     val generation: Long = 0,
     val editorAttached: Boolean = false,
-    val activeRequest: PendingInputRequest? = null,
+    val activeOperation: ActiveInputOperation? = null,
     val recovery: PendingKeyboardRecovery? = null,
     val sequence: Long = 0L,
     val leases: AdbInputLeasesState = AdbInputLeasesState(),
@@ -71,15 +94,21 @@ class AdbInputSession(
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             state.collect { current ->
-                val request = current.activeRequest
-                if (request != null && !isInputLeaseValid(current.leases, request.owner, request.token)) {
+                val operation = current.activeOperation
+                if (operation != null && !hasValidLease(operation, current.leases)) {
                     val cancelled = synchronized(replyLock) {
-                        if (state.value.activeRequest?.id == request.id) pendingReply else null
+                        if (state.value.activeOperation?.let(::activeOperationId) == activeOperationId(operation)) pendingReply else null
                     }
                     cancelled?.trySend(AdbInputReply.Failed("cancelled", current.generation))
                 }
             }
         }
+    }
+
+    private fun hasValidLease(operation: ActiveInputOperation, leases: AdbInputLeasesState): Boolean = when (operation) {
+        is ActiveInputOperation.SessionLookup -> isInputLeaseValid(leases, operation.owner, operation.token)
+        is ActiveInputOperation.TextEntry -> isInputLeaseValid(leases, operation.owner, operation.token)
+        is ActiveInputOperation.EditorAction -> isInputLeaseValid(leases, operation.owner, operation.token)
     }
 
     fun setAttached(attached: Boolean) {
@@ -106,31 +135,68 @@ class AdbInputSession(
         stateful.update { if (recovery?.id == id) copy(recovery = null) else this }
     }
 
-    fun completeRequest(id: Long, reply: AdbInputReply) {
-        val channel = synchronized(replyLock) { if (state.value.activeRequest?.id == id) pendingReply else null }
+    fun completeOperation(id: Long, reply: AdbInputReply) {
+        val channel = synchronized(replyLock) {
+            if (state.value.activeOperation?.let(::activeOperationId) == id) pendingReply else null
+        }
         channel?.trySend(reply)
     }
 
-    suspend fun execute(owner: String, token: String, command: AdbInputCommand): AdbInputReply = operations.withLock {
+    suspend fun acquireSession(
+        owner: String,
+        token: String,
+        packageName: String,
+        displayId: Int,
+        afterSession: Long,
+    ): AdbInputReply = runOperation(owner, token, detachedError = "input_pending") { id ->
+        ActiveInputOperation.SessionLookup(id, owner, token, packageName, displayId, afterSession)
+    }
+
+    suspend fun typeText(
+        owner: String,
+        token: String,
+        packageName: String,
+        displayId: Int,
+        expectedSession: Long,
+        value: String,
+    ): AdbInputReply = runOperation(owner, token, detachedError = "stale_input") { id ->
+        ActiveInputOperation.TextEntry(id, owner, token, packageName, displayId, expectedSession, value)
+    }
+
+    suspend fun performEditorAction(
+        owner: String,
+        token: String,
+        packageName: String,
+        displayId: Int,
+        expectedSession: Long,
+    ): AdbInputReply = runOperation(owner, token, detachedError = "stale_input") { id ->
+        ActiveInputOperation.EditorAction(id, owner, token, packageName, displayId, expectedSession)
+    }
+
+    private suspend fun runOperation(
+        owner: String,
+        token: String,
+        detachedError: String,
+        createOperation: (Long) -> ActiveInputOperation,
+    ): AdbInputReply = operations.withLock {
         val current = state.value
         if (!isInputLeaseValid(leases.state.value, owner, token)) return@withLock AdbInputReply.Failed("cancelled", current.generation)
-        if (!current.editorAttached) {
-            return@withLock AdbInputReply.Failed(if (command is AdbInputCommand.Session) "input_pending" else "stale_input", current.generation)
-        }
+        if (!current.editorAttached) return@withLock AdbInputReply.Failed(detachedError, current.generation)
         val channel = Channel<AdbInputReply>(1)
         synchronized(replyLock) { pendingReply = channel }
         stateful.update {
             val next = sequence + 1L
-            copy(sequence = next, activeRequest = PendingInputRequest(next, command, owner, token))
+            copy(sequence = next, activeOperation = createOperation(next))
         }
-        val id = state.value.activeRequest!!.id
+        val id = activeOperationId(state.value.activeOperation!!)
         try {
             if (!isInputLeaseValid(leases.state.value, owner, token)) return@withLock AdbInputReply.Failed("cancelled", state.value.generation)
             if (!state.value.editorAttached) return@withLock AdbInputReply.Failed("stale_input", state.value.generation)
             channel.receive()
         } finally {
-            stateful.update { if (activeRequest?.id == id) copy(activeRequest = null) else this }
+            stateful.update { if (activeOperation?.let(::activeOperationId) == id) copy(activeOperation = null) else this }
             synchronized(replyLock) { if (pendingReply === channel) pendingReply = null }
+            channel.close()
         }
     }
 }

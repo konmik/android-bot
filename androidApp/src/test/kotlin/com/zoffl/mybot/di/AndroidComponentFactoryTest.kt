@@ -3,7 +3,11 @@ package com.zoffl.mybot.di
 import android.app.Activity
 import android.app.Application
 import android.app.Service
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Intent
+import android.database.Cursor
+import android.net.Uri
 import android.os.IBinder
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
@@ -11,6 +15,7 @@ import com.zoffl.mybot.service.SessionService
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.mybot.service.device.PreviewFrameProvider
 import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.service.schedule.ScheduleService
 import org.junit.After
@@ -29,6 +34,15 @@ import org.robolectric.annotation.Config
 
 class PlainTestService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
+}
+
+class PlainTestProvider : ContentProvider() {
+    override fun onCreate(): Boolean = true
+    override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?): Int = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?): Int = 0
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -61,7 +75,15 @@ class AndroidComponentFactoryTest {
         assertTrue(factory.instantiateService(loader, AdbPairingService::class.java.name, Intent()) is AdbPairingService)
         assertTrue(factory.instantiateService(loader, ScheduleService::class.java.name, Intent()) is ScheduleService)
         assertTrue(factory.instantiateService(loader, PlainTestService::class.java.name, Intent()) is PlainTestService)
-        assertTrue(factory.instantiateProvider(loader, AdbInputProvider::class.java.name) is AdbInputProvider)
+        val firstProvider = factory.instantiateProvider(loader, AdbInputProvider::class.java.name)
+        val secondProvider = factory.instantiateProvider(loader, AdbInputProvider::class.java.name)
+        assertTrue(firstProvider is AdbInputProvider)
+        assertNotSame(firstProvider, secondProvider)
+        val firstPreviewProvider = factory.instantiateProvider(loader, PreviewFrameProvider::class.java.name)
+        val secondPreviewProvider = factory.instantiateProvider(loader, PreviewFrameProvider::class.java.name)
+        assertTrue(firstPreviewProvider is PreviewFrameProvider)
+        assertNotSame(firstPreviewProvider, secondPreviewProvider)
+        assertTrue(factory.instantiateProvider(loader, PlainTestProvider::class.java.name) is PlainTestProvider)
         val firstRecovery = KoinPlatform.getKoin().get<DeviceControlRecoveryReceiver>()
         val secondRecovery = KoinPlatform.getKoin().get<DeviceControlRecoveryReceiver>()
         assertNotSame(firstRecovery, secondRecovery)

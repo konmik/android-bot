@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -22,10 +23,12 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
 import com.zoffl.mybot.gateway.runtime.parseToolCallDetails
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
+import com.zoffl.mybot.ui.chat.LocalChatImageLoader
 import com.zoffl.mybot.ui.chat.ToolTimeline
 import com.zoffl.mybot.ui.chat.toolTimeline
 import kotlinx.serialization.json.Json
@@ -35,6 +38,7 @@ import org.junit.After
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.koin.mp.KoinPlatform
 
 class ToolTimelineDetailsTest {
     @get:Rule
@@ -48,10 +52,13 @@ class ToolTimelineDetailsTest {
 
     @Composable
     private fun TestToolTimeline(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?) {
+        val loader = remember { KoinPlatform.getKoin().get<ChatImageLoader>().imageLoader() }
         val timeline = remember(tools, precedingScreenshotTool) {
             toolTimeline(tools.map(::parsedTool), precedingScreenshotTool?.let(::parsedTool))
         }
-        ToolTimeline(timeline)
+        CompositionLocalProvider(LocalChatImageLoader provides loader) {
+            ToolTimeline(timeline)
+        }
     }
 
     private fun parsedTool(tool: ChatTool): ChatTool {

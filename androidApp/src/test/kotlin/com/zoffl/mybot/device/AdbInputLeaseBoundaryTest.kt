@@ -15,10 +15,10 @@ import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AdbInputCommand
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
+import com.zoffl.mybot.stateful.device.activeOperationId
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlLeases
@@ -77,7 +77,7 @@ class AdbInputLeaseBoundaryTest {
 
         control.finish(owner)
 
-        assertEquals("cancelled", (input.execute(owner, lease.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("cancelled", (input.acquireSession(owner, lease.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
     }
 
     @Test
@@ -99,12 +99,12 @@ class AdbInputLeaseBoundaryTest {
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val input = AdbInputSession(leases, mockDispatchers(dispatcher))
         val lease = leases.begin("owner")
-        assertEquals("input_pending", (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("input_pending", (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
-        assertEquals(7L, (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Session).session)
+        assertEquals(7L, (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Session).session)
         input.setAttached(false)
-        assertEquals("input_pending", (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("input_pending", (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
         assertEquals(1, applied)
     }
 
@@ -117,10 +117,10 @@ class AdbInputLeaseBoundaryTest {
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val expired = leases.begin("expired")
         ShadowSystemClock.advanceBy(Duration.ofMillis(expired.expiresAt - SystemClock.uptimeMillis()))
-        assertEquals("cancelled", (input.execute("expired", expired.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("cancelled", (input.acquireSession("expired", expired.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
         val revoked = leases.begin("revoked")
         leases.revoke("revoked", revoked.token)
-        assertEquals("cancelled", (input.execute("revoked", revoked.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("cancelled", (input.acquireSession("revoked", revoked.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
         assertEquals(0, applied)
     }
 
@@ -134,11 +134,11 @@ class AdbInputLeaseBoundaryTest {
         val first = leases.begin("first")
         val virtual = leases.begin("virtual")
         val replacement = leases.begin("first")
-        assertEquals("cancelled", (input.execute("first", first.token, sessionCommand()) as AdbInputReply.Failed).error)
-        assertEquals("cancelled", (input.execute("first", virtual.token, sessionCommand()) as AdbInputReply.Failed).error)
-        assertTrue(input.execute("first", replacement.token, sessionCommand()) is AdbInputReply.Session)
+        assertEquals("cancelled", (input.acquireSession("first", first.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
+        assertEquals("cancelled", (input.acquireSession("first", virtual.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
+        assertTrue(input.acquireSession("first", replacement.token, "editor.app", 0, -1L) is AdbInputReply.Session)
         leases.revoke("first", replacement.token)
-        assertTrue(input.execute("virtual", virtual.token, sessionCommand()) is AdbInputReply.Session)
+        assertTrue(input.acquireSession("virtual", virtual.token, "editor.app", 0, -1L) is AdbInputReply.Session)
         assertEquals(2, applied)
     }
 
@@ -150,10 +150,9 @@ class AdbInputLeaseBoundaryTest {
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val lease = leases.begin("owner")
-        assertEquals(7L, (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Session).session)
+        assertEquals(7L, (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Session).session)
         leases.revoke("owner", lease.token)
-        val edit = AdbInputCommand.Type("editor.app", 0, 7L, "Never written")
-        assertEquals("cancelled", (input.execute("owner", lease.token, edit) as AdbInputReply.Failed).error)
+        assertEquals("cancelled", (input.typeText("owner", lease.token, "editor.app", 0, 7L, "Never written") as AdbInputReply.Failed).error)
         assertEquals(1, applied)
     }
 
@@ -165,11 +164,10 @@ class AdbInputLeaseBoundaryTest {
         var applied = 0
         attachKeyboard(backgroundScope, dispatcher, input) { applied++ }
         val lease = leases.begin("owner")
-        assertEquals(7L, (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Session).session)
+        assertEquals(7L, (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Session).session)
         input.setAttached(false)
-        val edit = AdbInputCommand.Type("editor.app", 0, 7L, "Never written")
-        assertEquals("stale_input", (input.execute("owner", lease.token, edit) as AdbInputReply.Failed).error)
-        assertEquals("input_pending", (input.execute("owner", lease.token, sessionCommand()) as AdbInputReply.Failed).error)
+        assertEquals("stale_input", (input.typeText("owner", lease.token, "editor.app", 0, 7L, "Never written") as AdbInputReply.Failed).error)
+        assertEquals("input_pending", (input.acquireSession("owner", lease.token, "editor.app", 0, -1L) as AdbInputReply.Failed).error)
         assertEquals(1, applied)
     }
 
@@ -183,15 +181,14 @@ class AdbInputLeaseBoundaryTest {
         var handled = 0L
         scope.launch(dispatcher) {
             input.state.collect { state ->
-                val req = state.activeRequest ?: return@collect
-                if (req.id != handled) {
-                    handled = req.id
+                val operation = state.activeOperation ?: return@collect
+                val id = activeOperationId(operation)
+                if (id != handled) {
+                    handled = id
                     onApply()
-                    input.completeRequest(req.id, AdbInputReply.Session(7L, state.generation))
+                    input.completeOperation(id, AdbInputReply.Session(7L, state.generation))
                 }
             }
         }
     }
-
-    private fun sessionCommand() = AdbInputCommand.Session("editor.app", 0, -1L)
 }

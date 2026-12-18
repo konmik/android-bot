@@ -24,6 +24,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.collectLatest
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModel
@@ -42,6 +43,8 @@ import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
+import com.zoffl.mybot.ui.chat.LocalChatImageLoader
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
@@ -534,6 +537,8 @@ fun TestApp(
         }
     }
     KoinIsolatedContext(dependencies.container) {
-        App(initialDestination, backStack)
+        CompositionLocalProvider(LocalChatImageLoader provides dependencies.container.koin.get<ChatImageLoader>().imageLoader()) {
+            App(initialDestination, backStack)
+        }
     }
 }

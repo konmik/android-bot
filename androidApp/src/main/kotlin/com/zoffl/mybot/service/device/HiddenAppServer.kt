@@ -88,6 +88,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
     private lateinit var input: HiddenInputController
     private lateinit var installedApps: InstalledApps
     private lateinit var inputProviderUri: Uri
+    private lateinit var previewProviderUri: Uri
     private lateinit var providerGateway: HiddenInputProviderGateway
     private lateinit var context: Context
 
@@ -176,6 +177,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         installedApps = InstalledApps(context, ioDispatcher)
         val inputMethod = ComponentName(args[0], imeClassName).flattenToShortString()
         inputProviderUri = Uri.parse("content://${args[0]}.adb-input")
+        previewProviderUri = Uri.parse("content://${args[0]}.preview-frame")
         providerGateway = HiddenInputProviderGateway(ioDispatcher)
         displays = HiddenDisplayController(context, tasks, mainHandler, inputMethod, shell, ioDispatcher)
         input = HiddenInputController(context, tasks, displays, shell, providerGateway, inputMethod, inputProviderUri, ioDispatcher)
@@ -411,7 +413,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
             displays.setPreviewSink(null)
             return JSONObject().put("ok", true).put("result", JSONObject())
         }
-        return when (val result = providerGateway.openPreviewSession(inputProviderUri)) {
+        return when (val result = providerGateway.openPreviewSession(previewProviderUri)) {
             is Result.Success -> {
                 displays.setPreviewSink(result.value)
                 JSONObject().put("ok", true).put("result", JSONObject())

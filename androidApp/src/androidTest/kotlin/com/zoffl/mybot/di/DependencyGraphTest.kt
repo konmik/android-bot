@@ -6,6 +6,7 @@ import android.content.Intent
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.mybot.service.device.PreviewFrameProvider
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.stateful.projects.ProjectChats
@@ -22,6 +23,7 @@ import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import com.zoffl.mybot.MainActivity
+import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.service.SessionService
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.service.schedule.ScheduleReceiver
@@ -58,8 +60,16 @@ class DependencyGraphTest {
             assertTrue(factory.instantiateService(app.classLoader, AdbInputMethod::class.java.name, null) is AdbInputMethod)
             assertNotSame(factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null),
                 factory.instantiateService(app.classLoader, AdbPairingService::class.java.name, null))
-            assertTrue(factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name) is AdbInputProvider)
+            val firstProvider = factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name)
+            val secondProvider = factory.instantiateProvider(app.classLoader, AdbInputProvider::class.java.name)
+            assertTrue(firstProvider is AdbInputProvider)
+            assertNotSame(firstProvider, secondProvider)
+            val firstPreviewProvider = factory.instantiateProvider(app.classLoader, PreviewFrameProvider::class.java.name)
+            val secondPreviewProvider = factory.instantiateProvider(app.classLoader, PreviewFrameProvider::class.java.name)
+            assertTrue(firstPreviewProvider is PreviewFrameProvider)
+            assertNotSame(firstPreviewProvider, secondPreviewProvider)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
+            assertTrue(factory.instantiateReceiver(app.classLoader, DeviceControlRecoveryReceiver::class.java.name, null) is DeviceControlRecoveryReceiver)
             assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
         }
     }
@@ -71,6 +81,7 @@ class DependencyGraphTest {
             androidContext(app)
             modules(sharedModule(), deviceModule())
         }
+        var failure: Throwable? = null
         try {
             val second = koinApplication {
                 androidContext(app)
@@ -81,11 +92,25 @@ class DependencyGraphTest {
                 assertNotSame(first.koin.get<ProviderModelsClient>(), second.koin.get<ProviderModelsClient>())
                 assertSame(first.koin.get<DeviceSystemMonitor>(), first.koin.get<DeviceSystemMonitor>())
                 assertNotSame(first.koin.get<DeviceSystemMonitor>(), second.koin.get<DeviceSystemMonitor>())
+            } catch (error: Throwable) {
+                failure = error
+                throw error
             } finally {
-                second.close()
+                closePreservingFailure(failure) { second.close() }
             }
+        } catch (error: Throwable) {
+            if (failure == null) failure = error
+            throw error
         } finally {
-            first.close()
+            closePreservingFailure(failure) { first.close() }
+        }
+    }
+
+    private fun closePreservingFailure(primary: Throwable?, close: () -> Unit) {
+        try {
+            close()
+        } catch (cleanup: Throwable) {
+            if (primary != null) primary.addSuppressed(cleanup) else throw cleanup
         }
     }
 

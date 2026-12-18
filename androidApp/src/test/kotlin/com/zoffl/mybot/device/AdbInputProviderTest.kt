@@ -1,10 +1,9 @@
 package com.zoffl.mybot.device
 
-import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.fixtures.mockAdbConnection
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
@@ -24,26 +23,16 @@ import org.robolectric.shadows.ShadowBinder
 @LooperMode(LooperMode.Mode.PAUSED)
 class AdbInputProviderTest {
     @Test
-    fun startupResolvesInputOnceAndGenerationReadsDoNotWaitForTheMainThread() {
-        var resolutions = 0
+    fun generationReadsDoNotWaitForTheMainThread() {
         val dispatcher = Dispatchers.Unconfined
         val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val session = AdbInputSession(leases, mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val previewSurface = PreviewSurfaceGateway()
-        val provider = AdbInputProvider(
-            lazy { resolutions++; session },
-            lazyOf(leases),
-            lazyOf(store),
-            lazyOf(mockDispatchers(dispatcher)),
-            lazyOf(previewSurface),
-        )
+        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
         assertTrue(provider.onCreate())
-        assertEquals(0, resolutions)
         ShadowBinder.setCallingUid(2000)
         repeat(2) {
             assertEquals(0L, provider.call("generation", null, null).getLong("generation", -1))
         }
-        assertEquals(1, resolutions)
     }
 }
