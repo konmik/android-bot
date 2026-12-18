@@ -82,9 +82,9 @@ fun App(
     val setup by model.state.collectAsState()
     val setupReady = setup is AppUiState.Ready
     val chatStateHolder = rememberSaveableStateHolder()
-    val hasBlockedChat = !setupReady && backStack.any { it is Destination.Chat }
+    val hasBlockedRoute = !setupReady && backStack.any { it is Destination.Chat || it is Destination.NewProject }
     SideEffect {
-        if (hasBlockedChat) {
+        if (hasBlockedRoute) {
             backStack.clear()
             backStack.add(Destination.Main())
         }
@@ -128,13 +128,14 @@ fun App(
                     }
                 }
                 entry<Destination.NewProject>(metadata = DialogSceneStrategy.dialog()) {
-                    NewProjectDialog(
-                        onCreated = { destination ->
-                            backStack.removeLastOrNull()
-                            openChat(destination)
-                        },
-                        onUnavailable = { backStack.removeLastOrNull() },
-                    )
+                    if (setupReady) {
+                        NewProjectDialog(
+                            onCreated = { destination ->
+                                backStack.removeLastOrNull()
+                                openChat(destination)
+                            },
+                        )
+                    }
                 }
                 entry<Destination.AdbSetup> { AdbSetupScreen(onDone = back) }
                 entry<Destination.Settings> { destination ->

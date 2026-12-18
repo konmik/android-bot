@@ -17,13 +17,11 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,21 +47,9 @@ fun DefaultModelScreen(
     model: DefaultModelViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var search by rememberSaveable { mutableStateOf("") }
-    var scope by rememberSaveable { mutableStateOf<String?>(null) }
-    var querying by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
-
-    LaunchedEffect(model, search, scope) {
-        querying = true
-        try {
-            model.query(search, scope)
-        } finally {
-            querying = false
-        }
-    }
 
     val enabled = !saving
     val loaded = state as? DefaultModelUiState.Loaded
@@ -74,10 +60,10 @@ fun DefaultModelScreen(
             return@SettingsPage
         }
         val error = saveError ?: loaded.error ?: catalog.selectionError
-        val loadingModels = querying || catalog.refreshing
+        val loadingModels = state.querying || catalog.refreshing
         val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsSearchField(search, { search = it; saveError = null }, "Search models", enabled)
+            SettingsSearchField(state.search, { saveError = null; model.updateQuery(it, state.scope) }, "Search models", enabled)
             Column {
                 Text(
                     "Only showing models from configured providers.",
@@ -91,11 +77,11 @@ fun DefaultModelScreen(
                 )
             }
             if (catalog.hasScopes) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppOutlinedButton(onClick = { scope = "all"; saveError = null }, enabled = enabled) {
+                AppOutlinedButton(onClick = { saveError = null; model.updateQuery(state.search, "all") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "all", onClick = null)
                     Text("All models")
                 }
-                AppOutlinedButton(onClick = { scope = "scoped"; saveError = null }, enabled = enabled) {
+                AppOutlinedButton(onClick = { saveError = null; model.updateQuery(state.search, "scoped") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "scoped", onClick = null)
                     Text("Scoped models")
                 }

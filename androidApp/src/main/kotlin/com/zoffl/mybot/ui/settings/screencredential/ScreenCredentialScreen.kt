@@ -32,7 +32,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,12 +84,6 @@ fun ScreenCredentialScreen(
     val scope = rememberCoroutineScope()
     val kind = selectedKind ?: defaultCredentialKind(status)
     val feedback = remember { BringIntoViewRequester() }
-    LaunchedEffect(message) {
-        if (message != null) {
-            withFrameNanos { }
-            feedback.bringIntoView()
-        }
-    }
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
     SettingsPage(SettingsDestination.ScreenCredential(), loading = status is ScreenCredentialUiState.Loading || busy) {
@@ -242,6 +235,10 @@ fun ScreenCredentialScreen(
                                         } finally {
                                             busy = false
                                         }
+                                        if (message != null) {
+                                            withFrameNanos { }
+                                            feedback.bringIntoView()
+                                        }
                                     }
                                 },
                             ) { Text("Remove") }
@@ -262,6 +259,10 @@ fun ScreenCredentialScreen(
                                         message = model.save(kind, secret).fold({ it }, { it })
                                     } finally {
                                         busy = false
+                                    }
+                                    if (message != null) {
+                                        withFrameNanos { }
+                                        feedback.bringIntoView()
                                     }
                                 }
                             },

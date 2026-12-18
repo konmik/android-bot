@@ -117,7 +117,7 @@ class LoadingLayerTest {
                 NewProjectViewModel(service.readiness, projects)
             }
             MaterialTheme(colorScheme = colorScheme) {
-                NewProjectDialog({}, {}, model = model)
+                NewProjectDialog({}, model = model)
             }
         }
         compose.onNodeWithText("Project name").performTextInput("Example")

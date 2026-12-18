@@ -34,7 +34,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -83,9 +82,8 @@ fun SearchEngineScreen(
     ),
 ) {
     val state by model.state.collectAsState()
-    var initialized by rememberSaveable { mutableStateOf(false) }
-    var apiKey by rememberSaveable { mutableStateOf("") }
-    var useAsDefault by rememberSaveable { mutableStateOf(false) }
+    var editedApiKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var editedDefault by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var keyVisible by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var actionError by remember { mutableStateOf<String?>(null) }
@@ -97,17 +95,11 @@ fun SearchEngineScreen(
     val engine = loaded?.engine
     val savedKey = loaded?.savedKey.orEmpty()
     val savedDefault = loaded?.savedDefault == true
-
-    LaunchedEffect(loading, savedKey, savedDefault) {
-        if (!loading && !initialized) {
-            apiKey = savedKey
-            useAsDefault = savedDefault
-            initialized = true
-        }
-    }
+    val apiKey = editedApiKey ?: savedKey
+    val useAsDefault = editedDefault ?: savedDefault
 
     val busy = loading || saving
-    val hasChanges = !loading && initialized && (apiKey != savedKey || useAsDefault != savedDefault)
+    val hasChanges = loaded != null && (apiKey != savedKey || useAsDefault != savedDefault)
     val message = actionError ?: (state as? SearchEngineUiState.Failed)?.error
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
 
@@ -116,7 +108,8 @@ fun SearchEngineScreen(
         if (hasChanges) {
             dialog = SearchEngineDialog.Discard
         } else {
-            apiKey = ""
+            editedApiKey = null
+            editedDefault = null
             keyVisible = false
             onBack()
         }
@@ -176,7 +169,8 @@ fun SearchEngineScreen(
                             try {
                                 when (val result = model.save(apiKey, useAsDefault)) {
                                     is Result.Success -> {
-                                        apiKey = ""
+                                        editedApiKey = null
+                                        editedDefault = null
                                         keyVisible = false
                                         dialog = SearchEngineDialog.None
                                         onSaved()
@@ -205,7 +199,7 @@ fun SearchEngineScreen(
                 if (engine?.hasApiKey == true) {
                     OutlinedTextField(
                         value = apiKey,
-                        onValueChange = { if (!busy) { apiKey = it; actionError = null } },
+                        onValueChange = { if (!busy) { editedApiKey = it; actionError = null } },
                         label = { Text("API key") },
                         supportingText = if (!engine.requiresKey) ({ Text("Optional") }) else null,
                         visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -240,7 +234,7 @@ fun SearchEngineScreen(
                             role = Role.Switch,
                             onValueChange = { value ->
                                 if (selectable) {
-                                    useAsDefault = value
+                                    editedDefault = value
                                     actionError = null
                                 }
                             },
@@ -282,7 +276,8 @@ fun SearchEngineScreen(
             confirmButton = {
                 AppOutlinedButton(
                     onClick = {
-                        apiKey = ""
+                        editedApiKey = null
+                        editedDefault = null
                         keyVisible = false
                         dialog = SearchEngineDialog.None
                         onBack()
@@ -315,7 +310,8 @@ fun SearchEngineScreen(
                             try {
                                 when (val result = model.delete()) {
                                     is Result.Success -> {
-                                        apiKey = ""
+                                        editedApiKey = null
+                                        editedDefault = null
                                         keyVisible = false
                                         dialog = SearchEngineDialog.None
                                         onSaved()

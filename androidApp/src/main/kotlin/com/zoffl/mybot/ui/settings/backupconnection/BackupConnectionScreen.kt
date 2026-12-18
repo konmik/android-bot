@@ -11,7 +11,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -69,7 +69,6 @@ fun BackupConnectionScreen(
 ) {
     val state by model.state.collectAsState()
     var draft by remember { mutableStateOf<BackupConnection?>(null) }
-    var initialized by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<BackupFieldEdit?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -83,14 +82,7 @@ fun BackupConnectionScreen(
         BackupConnectionUiState.Loading -> null
     }
 
-    LaunchedEffect(loading, loadedConnection) {
-        if (!loading && !initialized) {
-            draft = loadedConnection
-            initialized = true
-        }
-    }
-
-    val currentDraft = draft ?: loadedConnection.takeIf { !initialized }
+    val currentDraft = draft ?: loadedConnection
     val error = saveError ?: stateError
     val enabled = !loading && !saving
 
@@ -152,6 +144,7 @@ fun BackupConnectionScreen(
         }
         editing?.let { edit ->
             val focusRequester = remember(edit.field) { FocusRequester() }
+            var focusRequested by remember(edit.field) { mutableStateOf(false) }
             AlertDialog(
                 onDismissRequest = { editing = null },
                 title = { Text(edit.field.label) },
@@ -165,9 +158,13 @@ fun BackupConnectionScreen(
                         visualTransformation = if (edit.field == BackupField.Password) PasswordVisualTransformation() else VisualTransformation.None,
                         singleLine = true,
                         enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
+                            if (!focusRequested) {
+                                focusRequested = true
+                                focusRequester.requestFocus()
+                            }
+                        },
                     )
-                    LaunchedEffect(edit.field) { focusRequester.requestFocus() }
                 },
                 confirmButton = {
                     AppOutlinedButton(

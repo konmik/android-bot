@@ -28,12 +28,14 @@ sealed interface DefaultModelUiState {
     val search: String
     val scope: String?
     val canonical: ProviderCatalog?
+    val querying: Boolean
 
     data class Loading(
         override val queryId: String? = null,
         override val search: String = "",
         override val scope: String? = null,
         override val canonical: ProviderCatalog? = null,
+        override val querying: Boolean = false,
     ) : DefaultModelUiState
 
     data class Loaded(
@@ -43,6 +45,7 @@ sealed interface DefaultModelUiState {
         override val search: String = "",
         override val scope: String? = null,
         override val canonical: ProviderCatalog? = null,
+        override val querying: Boolean = false,
     ) : DefaultModelUiState
 
     data class Failed(
@@ -51,6 +54,7 @@ sealed interface DefaultModelUiState {
         override val search: String = "",
         override val scope: String? = null,
         override val canonical: ProviderCatalog? = null,
+        override val querying: Boolean = false,
     ) : DefaultModelUiState
 }
 
@@ -86,6 +90,7 @@ private fun reduceDefaultModel(current: DefaultModelUiState, provider: ProviderS
 }
 
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
+    private var activeQuery: Job? = null
     private val stateful: Stateful<DefaultModelUiState> = stateful(
         scope = viewModelScope,
         initial = reduceDefaultModel(DefaultModelUiState.Loading(), session.state.value),
@@ -100,42 +105,76 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
                 stateful.update {
                     when (this) {
                         is DefaultModelUiState.Loaded -> copy(error = error)
-                        is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error, queryId, search, scope, canonical)
+                        is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(error, queryId, search, scope, canonical, querying)
                     }
                 }
             }
         }
         viewModelScope.launch {
-            var activeQuery: Job? = null
             state.map { it.canonical }.distinctUntilChanged().collect {
-                activeQuery?.cancel()
                 val current = state.value
-                activeQuery = launch { query(current.search, current.scope) }
+                startQuery(current.search, current.scope)
             }
         }
+    }
+
+    private fun startQuery(search: String, scope: String?) {
+        activeQuery?.cancel()
+        activeQuery = viewModelScope.launch { query(search, scope) }
+    }
+
+    fun updateQuery(search: String, scope: String?) {
+        val current = state.value
+        if (current.search == search && current.scope == scope) return
+        startQuery(search, scope)
     }
 
     suspend fun query(search: String = "", scope: String? = null) {
         val stamp = UUID.randomUUID().toString()
         stateful.update {
             when (this) {
-                is DefaultModelUiState.Loading -> copy(queryId = stamp, search = search, scope = scope)
-                is DefaultModelUiState.Loaded -> copy(queryId = stamp, search = search, scope = scope)
-                is DefaultModelUiState.Failed -> copy(queryId = stamp, search = search, scope = scope)
+                is DefaultModelUiState.Loading -> copy(queryId = stamp, search = search, scope = scope, querying = true)
+                is DefaultModelUiState.Loaded -> copy(queryId = stamp, search = search, scope = scope, querying = true)
+                is DefaultModelUiState.Failed -> copy(queryId = stamp, search = search, scope = scope, querying = true)
             }
         }
-        val result = captureResult({ it.message ?: "Could not load model settings." }) {
-            session.query(ProviderQuery(modelSearch = search, scope = scope))
-        }.flatMap { it }
-        currentCoroutineContext().ensureActive()
-        val raw = providerCatalog(session.state.value)
-        stateful.update {
-            if (queryId != stamp) return@update this
-            when (result) {
-                is Result.Success -> DefaultModelUiState.Loaded(result.value.withCanonical(raw), queryId = queryId, search = this.search, scope = this.scope, canonical = canonical)
-                is Result.Failure -> when (this) {
-                    is DefaultModelUiState.Loaded -> copy(error = result.error)
-                    is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(result.error, queryId, this.search, this.scope, canonical)
+        try {
+            val result = captureResult({ it.message ?: "Could not load model settings." }) {
+                session.query(ProviderQuery(modelSearch = search, scope = scope))
+            }.flatMap { it }
+            currentCoroutineContext().ensureActive()
+            val raw = providerCatalog(session.state.value)
+            stateful.update {
+                if (queryId != stamp) return@update this
+                when (result) {
+                    is Result.Success -> DefaultModelUiState.Loaded(
+                        result.value.withCanonical(raw),
+                        queryId = queryId,
+                        search = this.search,
+                        scope = this.scope,
+                        canonical = canonical,
+                        querying = false,
+                    )
+                    is Result.Failure -> when (this) {
+                        is DefaultModelUiState.Loaded -> copy(error = result.error, querying = false)
+                        is DefaultModelUiState.Loading, is DefaultModelUiState.Failed -> DefaultModelUiState.Failed(
+                            result.error,
+                            queryId,
+                            this.search,
+                            this.scope,
+                            canonical,
+                            querying = false,
+                        )
+                    }
+                }
+            }
+        } finally {
+            stateful.update {
+                if (queryId != stamp) return@update this
+                when (this) {
+                    is DefaultModelUiState.Loading -> copy(querying = false)
+                    is DefaultModelUiState.Loaded -> copy(querying = false)
+                    is DefaultModelUiState.Failed -> copy(querying = false)
                 }
             }
         }

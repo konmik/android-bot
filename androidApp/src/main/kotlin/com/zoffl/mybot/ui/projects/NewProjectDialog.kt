@@ -13,7 +13,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,19 +23,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
 fun NewProjectDialog(
     onCreated: (Destination.Chat) -> Unit,
-    onUnavailable: () -> Unit,
     model: NewProjectViewModel = koinViewModel(),
 ) {
     val ui by model.state.collectAsState()
@@ -45,15 +41,9 @@ fun NewProjectDialog(
     var projectFolder by rememberSaveable { mutableStateOf("") }
     var projectError by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var createJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val canCreateProject = projectName.isNotBlank() && projectFolder.isNotBlank()
 
-    LaunchedEffect(setupRequired) { if (setupRequired) createJob?.cancel() }
-    LifecycleResumeEffect(setupRequired) {
-        if (setupRequired) onUnavailable()
-        onPauseOrDispose { }
-    }
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -91,15 +81,16 @@ fun NewProjectDialog(
                             if (saving || setupRequired || !canCreateProject) return@AppOutlinedButton
                             saving = true
                             projectError = null
-                            createJob = scope.launch {
+                            scope.launch {
                                 try {
                                     when (val result = model.create(projectName, projectFolder)) {
-                                        is Result.Success -> onCreated(Destination.Chat(result.value))
+                                        is Result.Success -> if (model.state.value is NewProjectUiState.Ready) {
+                                            onCreated(Destination.Chat(result.value))
+                                        }
                                         is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error
                                     }
                                 } finally {
                                     saving = false
-                                    createJob = null
                                 }
                             }
                         },

@@ -25,10 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -61,12 +61,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
         is SettingsDestination.BackupConnection -> 12.dp
         else -> 24.dp
     }
-    if (screenCredential) {
-        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-        LaunchedEffect(imeVisible, scrollBehavior.state.heightOffsetLimit) {
-            if (imeVisible) scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
-        }
-    }
+    val imeVisible = screenCredential && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding().then(
             if (displayedPage == SettingsDestination.Home() || screenCredential) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
@@ -111,7 +106,17 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
             }
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
+        Box(
+            Modifier.fillMaxSize().padding(insets).then(
+                if (screenCredential) {
+                    Modifier.onPlaced {
+                        if (imeVisible && scrollBehavior.state.heightOffset != scrollBehavior.state.heightOffsetLimit) {
+                            scrollBehavior.state.heightOffset = scrollBehavior.state.heightOffsetLimit
+                        }
+                    }
+                } else Modifier,
+            ),
+        ) {
             if (screenCredential) {
                 content()
             } else {

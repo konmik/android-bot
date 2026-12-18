@@ -20,13 +20,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -50,17 +45,7 @@ fun ProviderSelectionScreen(
     model: ProviderSelectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var search by rememberSaveable { mutableStateOf("") }
-    var searching by remember { mutableStateOf(false) }
-
-    LaunchedEffect(model, search) {
-        searching = true
-        try {
-            model.load(search)
-        } finally {
-            searching = false
-        }
-    }
+    val searching = state.searching
 
     val loaded = state as? ProviderSelectionUiState.Loaded
     val filtered = loaded?.providers.orEmpty()
@@ -87,7 +72,7 @@ fun ProviderSelectionScreen(
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets)) {
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp)) {
-                SettingsSearchField(search, { search = it }, "Search providers")
+                SettingsSearchField(state.search, model::updateSearch, "Search providers")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
                 Box(Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp)) {
