@@ -53,7 +53,7 @@ class ChatCameraRequestTest {
     }
 
     @Test
-    fun creatingAndDiscardingACameraCaptureManagesTheTemporaryFile() = runTest {
+    fun creatingACameraCapturePreparesAContentUriInCache() = runTest {
         val app = RuntimeEnvironment.getApplication()
         val cameraCaptures = CameraCaptures(app, mockDispatchers(Dispatchers.Unconfined))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(),
@@ -65,7 +65,22 @@ class ChatCameraRequestTest {
         assertEquals("content", capture.uri.scheme)
         assertEquals(file.name, capture.uri.lastPathSegment)
         assertTrue(file.isFile)
-        model.discardCameraCapture(capture.id)
-        assertFalse(file.exists())
+    }
+
+    @Test
+    fun creatingACameraCaptureRemovesAbandonedCaptureFiles() = runTest {
+        val app = RuntimeEnvironment.getApplication()
+        val cameraCaptures = CameraCaptures(app, mockDispatchers(Dispatchers.Unconfined))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", TestComponents(),
+            actions = mockChatActions({}, null, {}), cameraCaptures = cameraCaptures)
+
+        val abandoned = model.createCameraCapture().assertSuccess()
+        val abandonedFile = File(app.cacheDir, abandoned.id)
+        assertTrue(abandonedFile.isFile)
+
+        val replacement = model.createCameraCapture().assertSuccess()
+        val replacementFile = File(app.cacheDir, replacement.id)
+        assertFalse(abandonedFile.exists())
+        assertTrue(replacementFile.isFile)
     }
 }

@@ -265,10 +265,6 @@ class ChatViewModel(
 
     suspend fun createCameraCapture(): Result<PreparedCameraCapture, String> = attachments.createCameraCapture()
 
-    suspend fun discardCameraCapture(id: String) = attachments.discardCameraCapture(id)
-
-    fun releaseCameraCapture(id: String) = attachments.releaseCameraCapture(id)
-
     suspend fun importAttachment(uri: Uri): Result<ChatImage, String> = attachments.importAttachment(cwd, uri)
 
     suspend fun importCameraCapture(id: String): Result<ChatImage, String> = attachments.importCameraCapture(cwd, id)

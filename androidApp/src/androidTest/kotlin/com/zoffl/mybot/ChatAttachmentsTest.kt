@@ -134,7 +134,6 @@ class ChatAttachmentsTest {
     fun cameraPhotoUsesPersistentImageAndRemovesCaptureFile() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val sessionId = UUID.randomUUID().toString()
-        val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         val sent = mutableListOf<ChatImage>()
         val messages = listOf(ChatMessage(ChatRole.User, "Name a fruit."), ChatMessage(ChatRole.Assistant, "Apricot."))
         val state = mutableStateOf<ChatState>(ChatState.Ready(ChatConversationData(cwd = "/projects/attachment-test", messages = messages)))
@@ -191,7 +190,7 @@ class ChatAttachmentsTest {
                 assertEquals(1536, decoded.width)
                 assertEquals(768, decoded.height)
                 decoded.recycle()
-                assertEquals(before, context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet())
+                assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("camera-") })
                 state.value = ChatState.Ready(state.value.data.copy(error = "The selected model does not support images."))
                 rejected.tryEmit(ChatPrompt("", sent.toList()))
             }
@@ -204,7 +203,7 @@ class ChatAttachmentsTest {
     }
 
     @Test
-    fun cancelledCameraKeepsComposerEmptyAndRemovesCaptureFile() {
+    fun cancelledCameraKeepsComposerEmptyAndNextCaptureReplacesTempFile() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val before = context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet()
         Intents.init()
@@ -218,18 +217,24 @@ class ChatAttachmentsTest {
             compose.onNodeWithContentDescription("Attach image").performClick()
             compose.onNodeWithText("Take photo").performClick()
             compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
+            val firstCapture = compose.runOnIdle {
+                context.cacheDir.listFiles().orEmpty().single { it.name.startsWith("camera-") && it !in before }
+            }
+            compose.onNodeWithContentDescription("Attach image").performClick()
+            compose.onNodeWithText("Take photo").performClick()
+            compose.onNodeWithContentDescription("Send").assertIsNotEnabled()
             compose.runOnIdle {
-                assertEquals(before, context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.toSet())
+                assertFalse(firstCapture.exists())
+                assertEquals(1, context.cacheDir.listFiles().orEmpty().count { it.name.startsWith("camera-") && it !in before })
             }
         } finally {
             Intents.release()
+            context.cacheDir.listFiles().orEmpty().filter { it.name.startsWith("camera-") }.forEach { it.delete() }
         }
     }
 
     @Test
-    fun successfulClearDiscardsThePendingCameraCapture() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val before = context.cacheDir.listFiles().orEmpty().toSet()
+    fun successfulClearIgnoresThePendingCameraCapture() {
         val clearSucceeds = mutableStateOf(false)
         var requestCode: Int? = null
         val owner = deferredActivityResults { code, _ -> requestCode = code }
@@ -240,19 +245,12 @@ class ChatAttachmentsTest {
         }
         compose.onNodeWithContentDescription("Attach image").performClick()
         compose.onNodeWithText("Take photo").performClick()
-        val capture = compose.runOnIdle {
-            context.cacheDir.listFiles().orEmpty().single { it.name.startsWith("camera-") && it !in before }
-        }
 
         val clear = compose.onNodeWithContentDescription("Clear")
         clear.performClick()
-        compose.runOnIdle {
-            assertTrue(capture.exists())
-            clearSucceeds.value = true
-        }
+        compose.runOnIdle { clearSucceeds.value = true }
         clear.performClick()
         compose.runOnIdle {
-            assertFalse(capture.exists())
             assertTrue(owner.activityResultRegistry.dispatchResult(requireNotNull(requestCode), Activity.RESULT_OK, null))
         }
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()

@@ -99,7 +99,6 @@ import com.mikepenz.markdown.model.rememberMarkdownState
 import com.mikepenz.markdown.model.State
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -358,11 +357,7 @@ fun ChatContent(
                                     importGeneration++
                                     attachmentError = null
                                     awaitingImagePicker = false
-                                    val staleCaptureId = pendingCaptureId
                                     pendingCaptureId = null
-                                    if (staleCaptureId != null) {
-                                        withContext(NonCancellable) { chatModel.discardCameraCapture(staleCaptureId) }
-                                    }
                                 }
                                 is Result.Failure -> requestError = result.error
                             }
@@ -418,7 +413,6 @@ fun ChatContent(
                     getPendingCaptureId = { pendingCaptureId },
                     onPendingCaptureIdChange = { pendingCaptureId = it },
                     onCreateCameraCapture = chatModel::createCameraCapture,
-                    onReleaseCameraCapture = chatModel::releaseCameraCapture,
                     onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
                     onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },
                     onError = { attachmentError = it },

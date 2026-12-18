@@ -23,10 +23,6 @@ class ChatAttachmentStore(
 ) {
     suspend fun createCameraCapture(): Result<PreparedCameraCapture, String> = cameraCaptures.create()
 
-    suspend fun discardCameraCapture(id: String) = cameraCaptures.discard(id)
-
-    fun releaseCameraCapture(id: String) = cameraCaptures.release(id)
-
     suspend fun importAttachment(cwd: String, uri: Uri): Result<ChatImage, String> {
         val sessionState = registry.state.value.sessions[cwd]
             ?: return Result.Failure("The conversation is unavailable.")
