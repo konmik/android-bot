@@ -8,7 +8,8 @@ import android.view.animation.Transformation
 import androidx.activity.ComponentActivity
 import android.view.ContextThemeWrapper
 import androidx.compose.material3.Text
-import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.window.Dialog
@@ -30,8 +31,7 @@ class DialogAnimationTest {
         compose.setContent {
             Dialog(onDismissRequest = {}) {
                 val window = (LocalView.current.parent as DialogWindowProvider).window
-                SideEffect { windowAnimations = window.attributes.windowAnimations }
-                Text("Dialog animation")
+                Text("Dialog animation", Modifier.onPlaced { windowAnimations = window.attributes.windowAnimations })
             }
         }
         compose.runOnIdle { assertEquals(R.style.NavigationWindowAnimation, windowAnimations) }

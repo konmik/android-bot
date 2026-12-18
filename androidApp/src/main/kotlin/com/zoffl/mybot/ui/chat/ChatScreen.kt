@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.chat
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import com.zoffl.mybot.ui.viewModelArguments
-import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -35,10 +34,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
@@ -46,7 +43,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
@@ -64,12 +60,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.ChatRole
-import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import com.mikepenz.markdown.compose.LocalImageTransformer
 import com.mikepenz.markdown.compose.LocalMarkdownAnimations
@@ -183,246 +177,73 @@ fun ChatContent(
     val topBar = state.topBar
     val composer = state.composer
     val cwd = history.cwd
-    var draftText by rememberSaveable(cwd) { mutableStateOf("") }
-    var savedAttachments by rememberSaveable(cwd) { mutableStateOf(emptyList<String>()) }
-    val attachments = remember(savedAttachments) { savedAttachments.chunked(2).map { ChatImage(it[0], it[1]) } }
-    fun setAttachments(next: List<ChatImage>) {
-        savedAttachments = next.flatMap { listOf(it.path, it.mimeType) }
-    }
-    var selectionStart by rememberSaveable(cwd) { mutableStateOf(draftText.length) }
-    var selectionEnd by rememberSaveable(cwd) { mutableStateOf(draftText.length) }
     var composition by remember(cwd) { mutableStateOf<TextRange?>(null) }
-    var draftRevision by remember(cwd) { mutableStateOf(0L) }
-    var submittedText by rememberSaveable(cwd) { mutableStateOf<String?>(null) }
-    var submittedAttachments by rememberSaveable(cwd) { mutableStateOf(emptyList<String>()) }
-    val submittedPrompt = remember(submittedText, submittedAttachments) {
-        submittedText?.let { text ->
-            ChatPrompt(text, submittedAttachments.chunked(2).map { ChatImage(it[0], it[1]) })
-        }
-    }
-    fun setSubmittedPrompt(prompt: ChatPrompt?) {
-        submittedText = prompt?.text
-        submittedAttachments = prompt?.images?.flatMap { listOf(it.path, it.mimeType) }.orEmpty()
-    }
-    var editedAfterSubmit by rememberSaveable(cwd) { mutableStateOf(false) }
-    var sending by remember(cwd) { mutableStateOf(false) }
-    var steering by remember(cwd) { mutableStateOf(false) }
-    var stopping by remember(cwd) { mutableStateOf(false) }
-    var clearing by remember(cwd) { mutableStateOf(false) }
-    var requestError by remember(cwd) { mutableStateOf<String?>(null) }
-    var isImporting by remember(cwd) { mutableStateOf(false) }
-    var attachmentError by remember(cwd) { mutableStateOf<String?>(null) }
-    var importGeneration by remember(cwd) { mutableStateOf(0L) }
-    var clearGeneration by rememberSaveable(cwd) { mutableStateOf(0) }
-    var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
-    val activity = LocalActivity.current
-    DisposableEffect(chatModel, cwd, activity) {
-        onDispose {
-            if (activity?.isChangingConfigurations != true) {
-                chatModel.cancelDictation()
-                chatModel.hideVirtualScreenPreview()
-            }
-        }
-    }
-    LaunchedEffect(chatModel, cwd) {
-        chatModel.rejectedPrompts.collect { rejected ->
-            awaitingSubmittedTurn = false
-            val accepts = submittedPrompt == null || (!editedAfterSubmit && submittedPrompt == rejected)
-            if (accepts && draftText.isEmpty() && attachments.isEmpty()) {
-                draftText = rejected.text
-                setAttachments(rejected.images)
-                selectionStart = rejected.text.length
-                selectionEnd = rejected.text.length
-                composition = null
-                draftRevision++
-                editedAfterSubmit = true
-            }
-        }
-    }
-    val actionScope = rememberCoroutineScope()
-    val hasDraftContent = draftText.isNotBlank() || attachments.isNotEmpty()
-    val sendEnabled = composer.sendEnabled && !sending && !clearing && !isImporting && hasDraftContent
-    val steerEnabled = composer.steerEnabled && !steering && !clearing && !isImporting && hasDraftContent
-    val stopEnabled = topBar.stopEnabled && !stopping
-    val clearEnabled = topBar.clearEnabled && !clearing && !sending && !steering && !isImporting
-    val attachEnabled = composer.attachEnabled && !sending && !steering && !clearing && !stopping && !isImporting
-    val dictationEnabled = composer.dictationEnabled && !clearing
-
-    fun clearDraft() {
-        draftText = ""
-        setAttachments(emptyList())
-        selectionStart = 0
-        selectionEnd = 0
-        composition = null
-        draftRevision++
-    }
-
-    fun submitDraft(isSteer: Boolean) {
-        if (if (isSteer) !steerEnabled else !sendEnabled) return
-        val prompt = ChatPrompt(draftText, attachments)
-        val revision = draftRevision
-        if (isSteer) steering = true else sending = true
-        requestError = null
-        setSubmittedPrompt(prompt)
-        editedAfterSubmit = false
-        actionScope.launch {
-            try {
-                when (val result = if (isSteer) chatModel.steer(prompt) else chatModel.send(prompt)) {
-                    is Result.Success -> {
-                        if (draftRevision == revision) clearDraft()
-                        awaitingSubmittedTurn = true
-                    }
-                    is Result.Failure -> requestError = result.error
-                }
-            } finally {
-                if (isSteer) steering = false else sending = false
-            }
-        }
-    }
-
-    fun startImport(import: suspend () -> Result<ChatImage, String>) {
-        val generation = ++importGeneration
-        isImporting = true
-        attachmentError = null
-        actionScope.launch {
-            try {
-                when (val result = import()) {
-                    is Result.Success -> if (importGeneration == generation) {
-                        setAttachments(attachments + result.value)
-                        draftRevision++
-                        editedAfterSubmit = true
-                    }
-                    is Result.Failure -> if (importGeneration == generation) {
-                        attachmentError = result.error
-                    }
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                if (importGeneration == generation) {
-                    attachmentError = failure.message ?: "Could not attach the image."
-                }
-            } finally {
-                if (importGeneration == generation) isImporting = false
-            }
-        }
-    }
+    val hasDraftContent = composer.draftText.isNotBlank() || composer.attachments.isNotEmpty()
+    val sendEnabled = composer.sendEnabled && hasDraftContent
+    val steerEnabled = composer.steerEnabled && hasDraftContent
 
     ChatConversationLayout(
         history = history,
-        awaitingSubmittedTurn = awaitingSubmittedTurn,
-        hasError = composer.chatError != null || requestError != null,
-        onSubmittedTurnShown = { awaitingSubmittedTurn = false },
+        awaitingSubmittedTurn = history.awaitingSubmittedTurn,
+        hasError = composer.chatError != null || topBar.requestError != null,
+        onSubmittedTurnShown = chatModel::onSubmittedTurnShown,
         onRequestOlderMessages = chatModel::loadOlder,
         topBar = {
             ChatTopBar(
                 state = topBar,
                 virtualScreenPreview = state.virtualScreenPreview,
-                stopEnabled = stopEnabled,
-                clearEnabled = clearEnabled,
-                requestError = requestError,
+                stopEnabled = topBar.stopEnabled,
+                clearEnabled = topBar.clearEnabled,
+                requestError = topBar.requestError,
                 onBack = onBack,
                 onTogglePreview = chatModel::toggleVirtualScreenPreview,
                 onAttachPreviewSurface = chatModel::attachVirtualScreenSurface,
                 onDetachPreviewSurface = chatModel::detachVirtualScreenSurface,
-                onStop = {
-                    if (!stopEnabled) return@ChatTopBar
-                    stopping = true
-                    requestError = null
-                    actionScope.launch {
-                        try {
-                            val result = chatModel.stop()
-                            if (result is Result.Failure) requestError = result.error
-                        } finally {
-                            stopping = false
-                        }
-                    }
-                },
-                onClear = {
-                    if (!clearEnabled) return@ChatTopBar
-                    clearing = true
-                    requestError = null
-                    val revision = draftRevision
-                    actionScope.launch {
-                        try {
-                            when (val result = chatModel.clearChat()) {
-                                is Result.Success -> {
-                                    if (draftRevision == revision) clearDraft()
-                                    editedAfterSubmit = true
-                                    clearGeneration++
-                                    importGeneration++
-                                    attachmentError = null
-                                }
-                                is Result.Failure -> requestError = result.error
-                            }
-                        } finally {
-                            clearing = false
-                        }
-                    }
-                },
+                onStop = chatModel::stopResponding,
+                onClear = chatModel::requestClearChat,
             )
         },
         composerContent = {
-            val selection = TextRange(selectionStart, selectionEnd).coerceIn(0, draftText.length)
-            val editorValue = TextFieldValue(draftText, selection, composition?.takeIf { it.max <= draftText.length && !it.collapsed })
-            SideEffect {
-                selectionStart = selection.start
-                selectionEnd = selection.end
-                composition = editorValue.composition
-            }
-            val transcript = (composer.dictation as? DictationState.Idle)?.transcript
-            LaunchedEffect(transcript?.id, draftText) {
-                if (transcript != null) {
-                    val currentSelection = TextRange(selectionStart, selectionEnd).coerceIn(0, draftText.length)
-                    val inserted = ChatDraftPrompt(draftText, currentSelection).insertDictation(transcript.text)
-                    if (chatModel.consumeDictation(transcript.id)) {
-                        draftText = inserted.text
-                        selectionStart = inserted.selection.start
-                        selectionEnd = inserted.selection.end
-                        composition = null
-                        draftRevision++
-                        editedAfterSubmit = true
-                    }
-                }
-            }
+            val selection = TextRange(composer.selectionStart, composer.selectionEnd).coerceIn(0, composer.draftText.length)
+            val editorValue = TextFieldValue(
+                composer.draftText,
+                selection,
+                composition?.takeIf { it.max <= composer.draftText.length && !it.collapsed },
+            )
             ChatPromptComposer(
                 state = composer,
-                attachments = attachments,
-                isImporting = isImporting,
+                attachments = composer.attachments,
+                isImporting = composer.isImporting,
                 sendEnabled = sendEnabled,
                 steerEnabled = steerEnabled,
-                dictationEnabled = dictationEnabled,
+                dictationEnabled = composer.dictationEnabled,
                 editorValue = editorValue,
                 onEditorValueChange = { value ->
-                    selectionStart = value.selection.start
-                    selectionEnd = value.selection.end
                     composition = value.composition
-                    if (draftText != value.text) {
-                        draftText = value.text
-                        draftRevision++
-                        editedAfterSubmit = true
-                    }
+                    chatModel.updateDraftEditor(value.text, value.selection.start, value.selection.end)
                 },
-                onRemoveAttachment = { image ->
-                    setAttachments(attachments.filterNot { it.path == image.path })
-                    draftRevision++
-                    editedAfterSubmit = true
+                onRemoveAttachment = chatModel::removeDraftAttachment,
+                onSend = {
+                    composition = null
+                    chatModel.submitDraft(isSteer = false)
                 },
-                onSend = { submitDraft(isSteer = false) },
-                onSteer = { submitDraft(isSteer = true) },
+                onSteer = {
+                    composition = null
+                    chatModel.submitDraft(isSteer = true)
+                },
                 onToggleDictation = chatModel::toggleDictation,
                 onCancelDictation = chatModel::cancelDictation,
             ) {
                 ImageAttachmentMenu(
                     cwd = cwd,
-                    enabled = attachEnabled,
-                    clearGeneration = clearGeneration,
-                    error = attachmentError,
-                    onCreateCameraCapture = chatModel::createCameraCapture,
-                    onDiscardCameraCapture = chatModel::discardCameraCapture,
-                    onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
-                    onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },
-                    onError = { attachmentError = it },
+                    enabled = composer.attachEnabled,
+                    error = composer.attachmentError,
+                    onStartImagePicker = chatModel::startImagePicker,
+                    onImagePickerResult = chatModel::handleImagePickerResult,
+                    onImagePickerFailure = chatModel::failImagePicker,
+                    onBeginCameraCapture = chatModel::beginCameraCapture,
+                    onCameraCaptureResult = chatModel::handleCameraCaptureResult,
+                    onCameraLaunchFailure = chatModel::failCameraLaunch,
                 )
             }
         },
@@ -443,7 +264,7 @@ fun ChatConversationLayout(
     composerContent: @Composable () -> Unit,
 ) {
     val cwd = history.cwd
-    var previousBottomClearance by remember(cwd) { mutableStateOf(0.dp) }
+    val previousBottomClearanceRef = remember(cwd) { Ref<Dp>().apply { value = 0.dp } }
     val chronologicalRows = remember(history.timeline.turns) {
         history.timeline.turns.flatMap { turn ->
             val lastIndex = turn.rows.lastIndex
@@ -469,7 +290,6 @@ fun ChatConversationLayout(
     var previousUserTurnKey by remember(cwd) { mutableStateOf(newestUserTurnKey) }
     var reserveLatestTurn by remember(cwd) { mutableStateOf(false) }
     var submittedPlacement by remember(cwd) { mutableStateOf<SubmittedTurnPlacement?>(null) }
-    var measuredMiddleOffset by remember(cwd) { mutableStateOf<Int?>(null) }
     val previousTailRowIndex = chronologicalRows.indexOfFirst { it.item.key == previousNewestRowKey }
     val newUserRowIndex = chronologicalRows.indexOfFirst { it.item.key == newestUserTurnKey }
     val hasNewSubmittedTurn = newestUserTurnKey != null && newestUserTurnKey != previousUserTurnKey &&
@@ -719,32 +539,6 @@ fun ChatConversationLayout(
             }
         }
     }
-    LaunchedEffect(cwd, historyListState, submittedPlacement, measuredMiddleOffset) {
-        val target = submittedPlacement ?: return@LaunchedEffect
-        val middleOffset = measuredMiddleOffset ?: return@LaunchedEffect
-        settledSubmission = null
-        val targetTop = if (target.isFirstTurn) 0 else middleOffset - (target.bubbleHeight ?: 0)
-        snapshotFlow { historyListState.layoutInfo }.first {
-            !it.reverseLayout && it.totalItemsCount > target.listIndex
-        }
-        val addedSpace = (targetTop - extraTopPaddingPx).coerceAtLeast(0)
-        if (addedSpace > 0) {
-            extraTopPaddingPx += addedSpace
-            historyListState.requestScrollToItem(historyListState.firstVisibleItemIndex, historyListState.firstVisibleItemScrollOffset + addedSpace)
-            withFrameNanos { }
-        }
-        historyListState.animateScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
-        val firstItem = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
-        val removableSpace = firstItem?.let {
-            extraTopPaddingPx.coerceAtMost((-it.offset).coerceAtLeast(0))
-        } ?: extraTopPaddingPx
-        if (removableSpace > 0) {
-            extraTopPaddingPx -= removableSpace
-            historyListState.requestScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
-            withFrameNanos { }
-        }
-        settledSubmission = target to middleOffset
-    }
     LaunchedEffect(cwd, historyListState, useReverseHistoryLayout) {
         if (useReverseHistoryLayout) return@LaunchedEffect
         while (true) {
@@ -827,17 +621,24 @@ fun ChatConversationLayout(
         topBar = topBar,
         bottomBar = composerContent,
     ) { barPadding ->
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().onPlaced {
+                val measuredBottom = barPadding.calculateBottomPadding() + 16.dp
+                if (!(awaitingSubmittedTurn && !hasNewSubmittedTurn && !hasError)) {
+                    previousBottomClearanceRef.value = measuredBottom
+                }
+            },
+        ) {
             val topClearance = barPadding.calculateTopPadding() + 16.dp
             val measuredBottomClearance = barPadding.calculateBottomPadding() + 16.dp
             val preserveComposerClearance = awaitingSubmittedTurn && !hasNewSubmittedTurn && !hasError
-            val bottomClearance = if (preserveComposerClearance) previousBottomClearance else measuredBottomClearance
-            SideEffect { previousBottomClearance = bottomClearance }
+            val bottomClearance = if (preserveComposerClearance) previousBottomClearanceRef.value ?: measuredBottomClearance else measuredBottomClearance
             val turnMinimumHeight = (maxHeight - topClearance - bottomClearance).coerceAtLeast(0.dp)
+            val measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() }
             val reservedBubbleHeight = submittedPlacement?.bubbleHeight ?: reservedTurnKey?.let { reservedRowHeights[it] } ?: 0
             val firstTurnReserved = reservedTurnKey == history.timeline.turns.firstOrNull()?.key && !history.hasOlderMessages
             val reservedTurnMinimumHeight = turnMinimumHeight + with(density) {
-                if (firstTurnReserved) 0.dp else (reservedBubbleHeight - (turnMinimumHeight / 2).roundToPx()).coerceAtLeast(0).toDp()
+                if (firstTurnReserved) 0.dp else (reservedBubbleHeight - measuredMiddleOffset).coerceAtLeast(0).toDp()
             }
             val reservedSpacerHeight = if (reservedTurnKey != null && !useReverseHistoryLayout) {
                 val reservedRowsHeightPx = reservedTurnRows.sumOf { reservedRowHeights[it.key] ?: 0 } +
@@ -850,7 +651,31 @@ fun ChatConversationLayout(
             val expectedItemCount = chronologicalRows.size +
                 (if (history.hasOlderMessages) 1 else 0) +
                 (if (showReservedSpacer) 1 else 0)
-            SideEffect { measuredMiddleOffset = with(density) { (turnMinimumHeight / 2).roundToPx() } }
+            LaunchedEffect(cwd, historyListState, submittedPlacement, measuredMiddleOffset) {
+                val target = submittedPlacement ?: return@LaunchedEffect
+                settledSubmission = null
+                val targetTop = if (target.isFirstTurn) 0 else measuredMiddleOffset - (target.bubbleHeight ?: 0)
+                snapshotFlow { historyListState.layoutInfo }.first {
+                    !it.reverseLayout && it.totalItemsCount > target.listIndex
+                }
+                val addedSpace = (targetTop - extraTopPaddingPx).coerceAtLeast(0)
+                if (addedSpace > 0) {
+                    extraTopPaddingPx += addedSpace
+                    historyListState.requestScrollToItem(historyListState.firstVisibleItemIndex, historyListState.firstVisibleItemScrollOffset + addedSpace)
+                    withFrameNanos { }
+                }
+                historyListState.animateScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
+                val firstItem = historyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == 0 }
+                val removableSpace = firstItem?.let {
+                    extraTopPaddingPx.coerceAtMost((-it.offset).coerceAtLeast(0))
+                } ?: extraTopPaddingPx
+                if (removableSpace > 0) {
+                    extraTopPaddingPx -= removableSpace
+                    historyListState.requestScrollToItem(target.listIndex, extraTopPaddingPx - targetTop)
+                    withFrameNanos { }
+                }
+                settledSubmission = target to measuredMiddleOffset
+            }
             LaunchedEffect(historyListState, firstLoadedItemKey, chronologicalRows.size, history.hasOlderMessages,
                 history.loadingHistory, history.pageRevision, history.historyError, historyAnchor, showReservedSpacer) {
                 val anchor = historyAnchor ?: return@LaunchedEffect
@@ -1122,14 +947,15 @@ private fun AssistantMarkdownRow(
         cachedMarkdown
     } else {
         val parsed = rememberMarkdownState(content, retainState = true, immediate = parseImmediately).state.collectAsState().value
-        SideEffect {
-            if (parsed is State.Success && parsed.content == content) parsedMessages[itemKey] = parsed
-        }
         if (parsed is State.Loading && cachedMarkdown != null) cachedMarkdown else parsed
     }
-    val placementModifier = if (onContentPlaced != null) {
+    val cachedCandidate = (displayedMarkdown as? State.Success)?.takeIf { it.content == content && cachedMarkdown?.content != content }
+    val placementModifier = if (onContentPlaced != null || cachedCandidate != null) {
         Modifier.onPlaced { coordinates ->
-            if (displayedMarkdown is State.Success || displayedMarkdown is State.Error) {
+            if (cachedCandidate != null) {
+                parsedMessages[itemKey] = cachedCandidate
+            }
+            if (onContentPlaced != null && (displayedMarkdown is State.Success || displayedMarkdown is State.Error)) {
                 val measuredContent = if (displayedMarkdown is State.Success) displayedMarkdown.content else content
                 onContentPlaced.onContentPlaced(measuredContent, coordinates.size.height)
             }

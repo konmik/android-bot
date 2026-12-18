@@ -74,10 +74,7 @@ class ChatDictationTest {
             assertIs<DictationState.Listening>(model.conversation().composer.dictation)
             gateway.transcript("spoken text")
             runCurrent()
-            val transcript = requireNotNull(assertIs<DictationState.Idle>(model.conversation().composer.dictation).transcript)
-            assertEquals("spoken text", transcript.text)
-            assertTrue(model.consumeDictation(transcript.id))
-            runCurrent()
+            assertEquals("spoken text", model.conversation().composer.draftText)
             assertNull(assertIs<DictationState.Idle>(model.conversation().composer.dictation).transcript)
             receipt.complete(true)
             stopping.await().assertSuccess()
@@ -88,7 +85,7 @@ class ChatDictationTest {
     }
 
     @Test
-    fun consumingATranscriptUnblocksSending() = runTest {
+    fun recognizedTranscriptInsertsIntoDraftAndUnblocksSending() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val gateway = SpeechScenario()
         val service = readyComponents()
@@ -103,13 +100,7 @@ class ChatDictationTest {
             assertIs<DictationState.Listening>(model.conversation().composer.dictation)
             gateway.transcript("world")
             runCurrent()
-            val transcript = requireNotNull(assertIs<DictationState.Idle>(model.conversation().composer.dictation).transcript)
-            assertEquals("world", transcript.text)
-            assertFalse(model.conversation().composer.sendEnabled)
-            assertFalse(model.consumeDictation("wrong-id"))
-            assertEquals(transcript, assertIs<DictationState.Idle>(model.conversation().composer.dictation).transcript)
-            assertTrue(model.consumeDictation(transcript.id))
-            runCurrent()
+            assertEquals("world", model.conversation().composer.draftText)
             assertNull(assertIs<DictationState.Idle>(model.conversation().composer.dictation).transcript)
             assertTrue(model.conversation().composer.sendEnabled)
             assertIs<DictationState.Idle>(model.conversation().composer.dictation)

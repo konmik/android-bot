@@ -1,15 +1,18 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.BuildConfig
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -18,8 +21,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
-import kotlinx.coroutines.delay
-import kotlin.time.Duration.Companion.milliseconds
 
 private const val SpinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
@@ -32,12 +33,18 @@ fun PiStatus(
     activityMessage: String? = null,
 ) {
     val label = activityMessage?.takeIf { it.isNotEmpty() } ?: return
-    var frame by remember(activity) { mutableIntStateOf(0) }
-    LaunchedEffect(activity) {
-        while (true) {
-            delay(80.milliseconds)
-            frame = (frame + 1) % SpinnerFrames.length
-        }
+    val frame = key(activity) {
+        val transition = rememberInfiniteTransition(label = "pi-status")
+        val progress by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = SpinnerFrames.length.toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = SpinnerFrames.length * 80, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "pi-status-frame",
+        )
+        progress.toInt().coerceIn(0, SpinnerFrames.lastIndex)
     }
     val thinkingColors = if (dark) {
         listOf(0xFF6C767B, 0xFF68808D, 0xFF5489A4, 0xFF6185CC, 0xFF9776E5, 0xFFDE54C1, 0xFFFE5462)
