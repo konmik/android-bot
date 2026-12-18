@@ -9,5 +9,91 @@
   "coveragePackage": "com/zoffl/mybot/**",
   "additionalCoverage": [
     "**/hidden-helper-*.ec"
+  ],
+  "composeEffectExemptions": [
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/App.kt",
+      "owner": "App",
+      "effect": "SideEffect",
+      "count": 1,
+      "reason": "Resets NavBackStack to Destination.Main when SetupReadiness leaves Ready while setup-gated routes are on the stack."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
+      "owner": "ChatConversationLayout",
+      "effect": "LaunchedEffect",
+      "count": 9,
+      "reason": "Coordinates LazyListState scroll anchoring, initial reverse-layout settling, drag tracking, submitted-turn placement, completed-reply reveal, older-history pagination, and background markdown pre-parsing."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
+      "owner": "ChatConversationLayout",
+      "effect": "SideEffect",
+      "count": 1,
+      "reason": "Commits synchronous LazyListState scroll-to-item requests and reverse-layout handoff on frame commit."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/DictationButton.kt",
+      "owner": "DictationButton",
+      "effect": "DisposableEffect",
+      "count": 1,
+      "reason": "Registers a LocalLifecycleOwner ON_PAUSE observer and disposal cleanup to stop active microphone recording when paused or removed."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/providerauth/ProviderAuthScreen.kt",
+      "owner": "ProviderAuthScreen",
+      "effect": "LifecycleResumeEffect",
+      "count": 1,
+      "reason": "Pops the authentication route from SettingsScreen's NavBackStack once OAuth sign-in finishes and the Activity is resumed."
+    },
+    {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/screencredential/ProtectCredentialEditor.kt",
+      "owner": "ProtectCredentialEditor",
+      "effect": "DisposableEffect",
+      "count": 1,
+      "reason": "Applies and restores WindowManager.LayoutParams.FLAG_SECURE on the hosting Activity window and clears the secret input on ON_STOP and disposal."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ChatSetupNavigationTest.kt",
+      "owner": "restoringChatWithIncompleteSetupDoesNotRecreateChat",
+      "effect": "DisposableEffect",
+      "count": 1,
+      "reason": "Test hook that flips readiness during StateRestorationTester disposal before recreating composition."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ScreenCredentialSetupTest.kt",
+      "owner": "restoredChatAndSendAreBlockedAfterCredentialRemoval",
+      "effect": "DisposableEffect",
+      "count": 1,
+      "reason": "Test hook that clears credential status during StateRestorationTester disposal before recreating composition."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ChatTestScreen.kt",
+      "owner": "ChatTestScreen",
+      "effect": "SideEffect",
+      "count": 1,
+      "reason": "Test fixture bridging mutable test parameters into ChatFixtureViewModel."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ComponentTestFixture.kt",
+      "owner": "rememberComponents",
+      "effect": "SideEffect",
+      "count": 1,
+      "reason": "Test fixture bridging mutable TestComponentState inputs into ComponentFixtureViewModel."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/TestApp.kt",
+      "owner": "TestApp",
+      "effect": "SideEffect",
+      "count": 1,
+      "reason": "Test fixture updating TestAppDependencies action lambdas and authentication state on recomposition."
+    },
+    {
+      "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/TestApp.kt",
+      "owner": "TestApp",
+      "effect": "LaunchedEffect",
+      "count": 2,
+      "reason": "Test fixture loading and mirroring ProviderModelsClient state into TestComponents."
+    }
   ]
 }

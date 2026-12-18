@@ -11,6 +11,7 @@ def sourceChecks = [
     checkVisibility: ['check_visibility.py', 'Rejects internal Kotlin visibility in a single-module app.'],
     checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
     checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],
+    checkComposeEffects: ['check_compose_effects.py', 'Rejects Compose effects and effect helpers outside narrowly scoped documented exemptions.'],
 ]
 def moduleDirectory = ext.has('sourceCheckModule') ? ext.sourceCheckModule : null
 ext.sourceCheckTasks = sourceChecks.collect { name, definition ->
