@@ -54,6 +54,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import android.net.Uri
 import android.graphics.BitmapFactory
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatAttachmentsTest {
     @get:Rule

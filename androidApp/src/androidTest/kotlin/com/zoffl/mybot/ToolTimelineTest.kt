@@ -37,6 +37,7 @@ import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import androidx.compose.ui.test.hasContentDescription
+import com.zoffl.mybot.stateful.chat.data
 
 class ToolTimelineTest {
     @get:Rule

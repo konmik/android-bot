@@ -11,6 +11,7 @@ import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runners.model.MultipleFailureException
 import org.junit.runners.model.Statement
+import com.zoffl.mybot.stateful.device.generation
 
 class HiddenHelperCoverageRule(private val methodName: String? = null) : TestRule {
     private var app: Context? = null

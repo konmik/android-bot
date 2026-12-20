@@ -15,7 +15,7 @@ import androidx.navigation3.scene.SceneStrategyScope
 
 private object OverlayKey : NavMetadataKey<Boolean>
 
-private data class DirectOverlayScene<T : Any>(
+private class DirectOverlayScene<T : Any>(
     override val key: Any,
     private val entry: NavEntry<T>,
     override val previousEntries: List<NavEntry<T>>,
@@ -28,6 +28,18 @@ private data class DirectOverlayScene<T : Any>(
         CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
             entry.Content()
         }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is DirectOverlayScene<*> && key == other.key && entry == other.entry &&
+            previousEntries == other.previousEntries && overlaidEntries == other.overlaidEntries
+
+    override fun hashCode(): Int {
+        var result = key.hashCode()
+        result = 31 * result + entry.hashCode()
+        result = 31 * result + previousEntries.hashCode()
+        result = 31 * result + overlaidEntries.hashCode()
+        return result
     }
 }
 

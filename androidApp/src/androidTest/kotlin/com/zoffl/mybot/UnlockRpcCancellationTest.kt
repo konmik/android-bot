@@ -24,6 +24,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runners.model.MultipleFailureException
+import com.zoffl.mybot.stateful.device.generation
 
 @LargeTest
 class UnlockRpcCancellationTest {

@@ -43,6 +43,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.gateway.device.generation
+import com.zoffl.mybot.stateful.device.generation
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class HiddenAppsConnectionTest {

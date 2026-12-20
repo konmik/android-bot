@@ -65,12 +65,24 @@ import kotlinx.serialization.json.put
 enum class AdbAuthorization { Unknown, Accepted, PairingRequired }
 
 sealed interface AdbTransportStatus {
-    val generation: Long
-    val authorization: AdbAuthorization
-    data class Disconnected(override val generation: Long = 0, override val authorization: AdbAuthorization = AdbAuthorization.Unknown) : AdbTransportStatus
-    data class Connecting(override val generation: Long = 0, override val authorization: AdbAuthorization = AdbAuthorization.Unknown) : AdbTransportStatus
-    data class Connected(override val generation: Long = 0, override val authorization: AdbAuthorization = AdbAuthorization.Accepted) : AdbTransportStatus
+    data class Disconnected(val generation: Long = 0, val authorization: AdbAuthorization = AdbAuthorization.Unknown) : AdbTransportStatus
+    data class Connecting(val generation: Long = 0, val authorization: AdbAuthorization = AdbAuthorization.Unknown) : AdbTransportStatus
+    data class Connected(val generation: Long = 0, val authorization: AdbAuthorization = AdbAuthorization.Accepted) : AdbTransportStatus
 }
+
+val AdbTransportStatus.generation: Long
+    get() = when (this) {
+        is AdbTransportStatus.Disconnected -> generation
+        is AdbTransportStatus.Connecting -> generation
+        is AdbTransportStatus.Connected -> generation
+    }
+
+val AdbTransportStatus.authorization: AdbAuthorization
+    get() = when (this) {
+        is AdbTransportStatus.Disconnected -> authorization
+        is AdbTransportStatus.Connecting -> authorization
+        is AdbTransportStatus.Connected -> authorization
+    }
 
 sealed interface AdbTransportEvent {
     data class StatusChanged(val status: AdbTransportStatus, val disconnected: Boolean = false) : AdbTransportEvent
@@ -78,14 +90,19 @@ sealed interface AdbTransportEvent {
 }
 
 sealed interface AdbPreviewEvent {
-    val connectionGeneration: Long
-    data class Inactive(override val connectionGeneration: Long) : AdbPreviewEvent
+    data class Inactive(val connectionGeneration: Long) : AdbPreviewEvent
     data class Active(
-        override val connectionGeneration: Long,
+        val connectionGeneration: Long,
         val width: Int,
         val height: Int,
     ) : AdbPreviewEvent
 }
+
+val AdbPreviewEvent.connectionGeneration: Long
+    get() = when (this) {
+        is AdbPreviewEvent.Inactive -> connectionGeneration
+        is AdbPreviewEvent.Active -> connectionGeneration
+    }
 
 class AdbTransport(
     private val context: Context,

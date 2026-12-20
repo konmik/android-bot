@@ -46,6 +46,7 @@ import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import com.zoffl.mybot.stateful.chat.data
 
 data class TestComponentState(
     val chat: ChatState = ChatState.NotStarted(),

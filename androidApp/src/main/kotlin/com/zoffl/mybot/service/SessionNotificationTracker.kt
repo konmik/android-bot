@@ -27,21 +27,30 @@ import kotlinx.coroutines.flow.map
 enum class SessionNotificationPhase { AppVisible, BackgroundWorking, BackgroundIdle }
 
 sealed interface SessionNotification {
-    val phase: SessionNotificationPhase
-    val visibilityRevision: Long
-
     data class Hidden(
-        override val phase: SessionNotificationPhase = SessionNotificationPhase.AppVisible,
-        override val visibilityRevision: Long = 0L,
+        val phase: SessionNotificationPhase = SessionNotificationPhase.AppVisible,
+        val visibilityRevision: Long = 0L,
     ) : SessionNotification
 
     data class Visible(
         val textResource: Int,
         val deviceActive: Boolean,
-        override val phase: SessionNotificationPhase = SessionNotificationPhase.BackgroundWorking,
-        override val visibilityRevision: Long = 0L,
+        val phase: SessionNotificationPhase = SessionNotificationPhase.BackgroundWorking,
+        val visibilityRevision: Long = 0L,
     ) : SessionNotification
 }
+
+val SessionNotification.phase: SessionNotificationPhase
+    get() = when (this) {
+        is SessionNotification.Hidden -> phase
+        is SessionNotification.Visible -> phase
+    }
+
+val SessionNotification.visibilityRevision: Long
+    get() = when (this) {
+        is SessionNotification.Hidden -> visibilityRevision
+        is SessionNotification.Visible -> visibilityRevision
+    }
 
 private data class SessionNotificationSnapshot(
     val textResource: Int,

@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.chat.withData
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatHistoryCompactionTest {
     @get:Rule val compose = createComposeRule()

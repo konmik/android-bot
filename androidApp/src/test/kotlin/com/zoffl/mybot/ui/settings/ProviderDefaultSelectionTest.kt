@@ -35,6 +35,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.ui.settings.providereditor.draftId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderDefaultSelectionTest {

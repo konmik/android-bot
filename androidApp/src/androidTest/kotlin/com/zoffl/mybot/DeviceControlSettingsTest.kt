@@ -44,6 +44,7 @@ import org.hamcrest.Matchers.allOf
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class DeviceControlSettingsTest {
     @get:Rule

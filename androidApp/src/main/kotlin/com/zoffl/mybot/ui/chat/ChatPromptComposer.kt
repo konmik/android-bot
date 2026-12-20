@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.PiActivity
+import com.zoffl.mybot.stateful.speech.error
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.buttonFrameBorder

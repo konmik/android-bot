@@ -22,6 +22,7 @@ import org.junit.Rule
 import org.junit.Test
 import androidx.test.filters.LargeTest
 import android.os.Build
+import com.zoffl.mybot.stateful.device.generation
 
 @LargeTest
 class AdbReconnectTest {

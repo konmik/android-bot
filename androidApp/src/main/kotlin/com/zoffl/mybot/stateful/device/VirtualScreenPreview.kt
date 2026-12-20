@@ -2,6 +2,7 @@ package com.zoffl.mybot.stateful.device
 
 import android.view.Surface
 import com.zoffl.mybot.gateway.device.AdbPreviewEvent
+import com.zoffl.mybot.gateway.device.connectionGeneration
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
 import com.zoffl.mybot.util.AppDispatchers

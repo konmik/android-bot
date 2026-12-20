@@ -55,15 +55,25 @@ data class ChatConversationData(
 )
 
 sealed interface ChatState {
-    val data: ChatConversationData
-    data class NotStarted(override val data: ChatConversationData = ChatConversationData()) : ChatState
-    data class Starting(override val data: ChatConversationData = ChatConversationData()) : ChatState
-    data class Ready(override val data: ChatConversationData = ChatConversationData()) : ChatState
-    data class Responding(override val data: ChatConversationData = ChatConversationData(), val stopping: Boolean = false) : ChatState
-    data class Clearing(override val data: ChatConversationData = ChatConversationData()) : ChatState
-    data class Finishing(override val data: ChatConversationData = ChatConversationData()) : ChatState
-    data class Failed(override val data: ChatConversationData = ChatConversationData(), val message: String) : ChatState
+    data class NotStarted(val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Starting(val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Ready(val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Responding(val data: ChatConversationData = ChatConversationData(), val stopping: Boolean = false) : ChatState
+    data class Clearing(val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Finishing(val data: ChatConversationData = ChatConversationData()) : ChatState
+    data class Failed(val data: ChatConversationData = ChatConversationData(), val message: String) : ChatState
 }
+
+val ChatState.data: ChatConversationData
+    get() = when (this) {
+        is ChatState.NotStarted -> data
+        is ChatState.Starting -> data
+        is ChatState.Ready -> data
+        is ChatState.Responding -> data
+        is ChatState.Clearing -> data
+        is ChatState.Finishing -> data
+        is ChatState.Failed -> data
+    }
 
 fun ChatState.withData(next: ChatConversationData): ChatState = when (this) {
     is ChatState.NotStarted -> copy(data = next)

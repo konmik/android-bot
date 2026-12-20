@@ -59,6 +59,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import kotlin.math.abs
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatLayoutTest {
     @get:Rule

@@ -24,30 +24,47 @@ data class RegisteredDeviceOwner(
 )
 
 sealed interface DeviceLeaseState {
-    val leaseId: Long
-    val owner: String
-    val generation: Long
-
     data class Held(
-        override val leaseId: Long,
-        override val owner: String,
-        override val generation: Long,
+        val leaseId: Long,
+        val owner: String,
+        val generation: Long,
     ) : DeviceLeaseState
 
     data class Invalidated(
-        override val leaseId: Long,
-        override val owner: String,
-        override val generation: Long,
+        val leaseId: Long,
+        val owner: String,
+        val generation: Long,
         val invalidationToken: String? = null,
     ) : DeviceLeaseState
 
     data class Releasing(
-        override val leaseId: Long,
-        override val owner: String,
-        override val generation: Long,
+        val leaseId: Long,
+        val owner: String,
+        val generation: Long,
         val releaseToken: String? = null,
     ) : DeviceLeaseState
 }
+
+val DeviceLeaseState.leaseId: Long
+    get() = when (this) {
+        is DeviceLeaseState.Held -> leaseId
+        is DeviceLeaseState.Invalidated -> leaseId
+        is DeviceLeaseState.Releasing -> leaseId
+    }
+
+val DeviceLeaseState.owner: String
+    get() = when (this) {
+        is DeviceLeaseState.Held -> owner
+        is DeviceLeaseState.Invalidated -> owner
+        is DeviceLeaseState.Releasing -> owner
+    }
+
+val DeviceLeaseState.generation: Long
+    get() = when (this) {
+        is DeviceLeaseState.Held -> generation
+        is DeviceLeaseState.Invalidated -> generation
+        is DeviceLeaseState.Releasing -> generation
+    }
 
 enum class DeviceOwnerReleaseAction { ClearAccessRequired, Remove, Stop }
 

@@ -17,21 +17,33 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 
 sealed interface AdbConnectionState {
-    val generation: Long
-    val authorization: AdbAuthorization
     data class Disconnected(
-        override val generation: Long = 0,
-        override val authorization: AdbAuthorization = AdbAuthorization.Unknown,
+        val generation: Long = 0,
+        val authorization: AdbAuthorization = AdbAuthorization.Unknown,
     ) : AdbConnectionState
     data class Connecting(
-        override val generation: Long = 0,
-        override val authorization: AdbAuthorization = AdbAuthorization.Unknown,
+        val generation: Long = 0,
+        val authorization: AdbAuthorization = AdbAuthorization.Unknown,
     ) : AdbConnectionState
     data class Connected(
-        override val generation: Long = 0,
-        override val authorization: AdbAuthorization = AdbAuthorization.Accepted,
+        val generation: Long = 0,
+        val authorization: AdbAuthorization = AdbAuthorization.Accepted,
     ) : AdbConnectionState
 }
+
+val AdbConnectionState.generation: Long
+    get() = when (this) {
+        is AdbConnectionState.Disconnected -> generation
+        is AdbConnectionState.Connecting -> generation
+        is AdbConnectionState.Connected -> generation
+    }
+
+val AdbConnectionState.authorization: AdbAuthorization
+    get() = when (this) {
+        is AdbConnectionState.Disconnected -> authorization
+        is AdbConnectionState.Connecting -> authorization
+        is AdbConnectionState.Connected -> authorization
+    }
 
 class AdbConnection(
     private val transport: AdbTransport,

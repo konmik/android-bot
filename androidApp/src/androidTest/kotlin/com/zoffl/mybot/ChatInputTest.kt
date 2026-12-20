@@ -49,6 +49,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatInputTest {
     @get:Rule

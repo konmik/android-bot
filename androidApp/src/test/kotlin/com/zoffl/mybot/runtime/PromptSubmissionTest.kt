@@ -24,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class PromptSubmissionTest {
     private val prompt = ChatPrompt("Explain this photo", listOf(ChatImage("/attachments/photo.png", "image/png")))

@@ -28,12 +28,11 @@ fun isInputLeaseValid(state: AdbInputLeasesState, owner: String, token: String, 
 }
 
 sealed interface AdbInputReply {
-    val generation: Long
-    data class Session(val session: Long, override val generation: Long) : AdbInputReply
-    data class Performed(override val generation: Long) : AdbInputReply
+    data class Session(val session: Long, val generation: Long) : AdbInputReply
+    data class Performed(val generation: Long) : AdbInputReply
     data class Failed(
         val error: String,
-        override val generation: Long,
+        val generation: Long,
         val inputStarted: Boolean? = null,
         val hasConnection: Boolean? = null,
         val inputType: Int? = null,
@@ -41,6 +40,13 @@ sealed interface AdbInputReply {
         val displayId: Int? = null,
     ) : AdbInputReply
 }
+
+val AdbInputReply.generation: Long
+    get() = when (this) {
+        is AdbInputReply.Session -> generation
+        is AdbInputReply.Performed -> generation
+        is AdbInputReply.Failed -> generation
+    }
 
 sealed interface ActiveInputOperation {
     data class SessionLookup(

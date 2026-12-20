@@ -14,6 +14,9 @@ import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.stateful.device.kind
+import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.showOnScreen
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
@@ -28,36 +31,56 @@ enum class AdbPairingPermission(val message: String) {
 }
 
 sealed interface AdbSetupUiState {
-    val status: String
-    val kind: AdbSetupStatusKind
-    val timeoutDisabled: Boolean
-
     data class Connected(
-        override val status: String,
-        override val kind: AdbSetupStatusKind,
-        override val timeoutDisabled: Boolean = true,
+        val status: String,
+        val kind: AdbSetupStatusKind,
+        val timeoutDisabled: Boolean = true,
     ) : AdbSetupUiState
 
     data class TimeoutRequired(
-        override val status: String,
-        override val kind: AdbSetupStatusKind,
-        override val timeoutDisabled: Boolean = false,
+        val status: String,
+        val kind: AdbSetupStatusKind,
+        val timeoutDisabled: Boolean = false,
     ) : AdbSetupUiState
 
     data class Waiting(
-        override val status: String,
-        override val kind: AdbSetupStatusKind,
-        override val timeoutDisabled: Boolean,
+        val status: String,
+        val kind: AdbSetupStatusKind,
+        val timeoutDisabled: Boolean,
         val missingPermission: AdbPairingPermission?,
     ) : AdbSetupUiState
 
     data class Disconnected(
-        override val status: String,
-        override val kind: AdbSetupStatusKind,
-        override val timeoutDisabled: Boolean,
+        val status: String,
+        val kind: AdbSetupStatusKind,
+        val timeoutDisabled: Boolean,
         val missingPermission: AdbPairingPermission?,
     ) : AdbSetupUiState
 }
+
+val AdbSetupUiState.status: String
+    get() = when (this) {
+        is AdbSetupUiState.Connected -> status
+        is AdbSetupUiState.TimeoutRequired -> status
+        is AdbSetupUiState.Waiting -> status
+        is AdbSetupUiState.Disconnected -> status
+    }
+
+val AdbSetupUiState.kind: AdbSetupStatusKind
+    get() = when (this) {
+        is AdbSetupUiState.Connected -> kind
+        is AdbSetupUiState.TimeoutRequired -> kind
+        is AdbSetupUiState.Waiting -> kind
+        is AdbSetupUiState.Disconnected -> kind
+    }
+
+val AdbSetupUiState.timeoutDisabled: Boolean
+    get() = when (this) {
+        is AdbSetupUiState.Connected -> timeoutDisabled
+        is AdbSetupUiState.TimeoutRequired -> timeoutDisabled
+        is AdbSetupUiState.Waiting -> timeoutDisabled
+        is AdbSetupUiState.Disconnected -> timeoutDisabled
+    }
 
 private fun adbSetupPresentation(
     device: DeviceState,

@@ -9,6 +9,7 @@ import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.AppDispatchers

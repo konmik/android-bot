@@ -44,17 +44,14 @@ data class ProviderEditorLocal(
 )
 
 sealed interface ProviderEditorUiState {
-    val draftId: String
-    val local: ProviderEditorLocal
-
     data class Loading(
-        override val draftId: String,
+        val draftId: String,
         val provider: ModelProvider? = null,
-        override val local: ProviderEditorLocal = ProviderEditorLocal(),
+        val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 
     data class Ready(
-        override val draftId: String,
+        val draftId: String,
         val provider: ModelProvider,
         val firstProvider: Boolean,
         val currentDefault: Boolean,
@@ -62,15 +59,29 @@ sealed interface ProviderEditorUiState {
         val keyPrompt: ProviderKeyPrompt,
         val error: String? = null,
         val keyLoadError: String? = null,
-        override val local: ProviderEditorLocal = ProviderEditorLocal(),
+        val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 
     data class Unavailable(
-        override val draftId: String,
+        val draftId: String,
         val error: String,
-        override val local: ProviderEditorLocal = ProviderEditorLocal(),
+        val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 }
+
+val ProviderEditorUiState.draftId: String
+    get() = when (this) {
+        is ProviderEditorUiState.Loading -> draftId
+        is ProviderEditorUiState.Ready -> draftId
+        is ProviderEditorUiState.Unavailable -> draftId
+    }
+
+val ProviderEditorUiState.local: ProviderEditorLocal
+    get() = when (this) {
+        is ProviderEditorUiState.Loading -> local
+        is ProviderEditorUiState.Ready -> local
+        is ProviderEditorUiState.Unavailable -> local
+    }
 
 private fun buildEditorState(
     providerId: String,

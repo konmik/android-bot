@@ -35,6 +35,7 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class AppRecoveryTest {
     @get:Rule

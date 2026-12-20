@@ -26,27 +26,38 @@ data class SearchCatalogueRow(
 )
 
 sealed interface SearchCatalogueUiState {
-    val providers: List<SearchEngine>?
-    val settingsReady: Boolean
-
     data class Loading(
         val rows: List<SearchCatalogueRow> = emptyList(),
-        override val providers: List<SearchEngine>? = null,
-        override val settingsReady: Boolean = false,
+        val providers: List<SearchEngine>? = null,
+        val settingsReady: Boolean = false,
     ) : SearchCatalogueUiState
 
     data class Loaded(
         val rows: List<SearchCatalogueRow>,
-        override val providers: List<SearchEngine>,
-        override val settingsReady: Boolean = true,
+        val providers: List<SearchEngine>,
+        val settingsReady: Boolean = true,
     ) : SearchCatalogueUiState
 
     data class Failed(
         val message: String,
-        override val providers: List<SearchEngine>? = null,
-        override val settingsReady: Boolean = false,
+        val providers: List<SearchEngine>? = null,
+        val settingsReady: Boolean = false,
     ) : SearchCatalogueUiState
 }
+
+val SearchCatalogueUiState.providers: List<SearchEngine>?
+    get() = when (this) {
+        is SearchCatalogueUiState.Loading -> providers
+        is SearchCatalogueUiState.Loaded -> providers
+        is SearchCatalogueUiState.Failed -> providers
+    }
+
+val SearchCatalogueUiState.settingsReady: Boolean
+    get() = when (this) {
+        is SearchCatalogueUiState.Loading -> settingsReady
+        is SearchCatalogueUiState.Loaded -> settingsReady
+        is SearchCatalogueUiState.Failed -> settingsReady
+    }
 
 private fun buildCatalogueState(current: SearchCatalogueUiState, search: SearchState): SearchCatalogueUiState {
     if (current is SearchCatalogueUiState.Failed) return current

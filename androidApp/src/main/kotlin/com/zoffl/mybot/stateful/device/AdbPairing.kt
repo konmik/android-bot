@@ -30,67 +30,111 @@ import kotlinx.coroutines.withTimeoutOrNull
 enum class AdbSetupStatusKind { Info, Progress, Success, Error }
 
 sealed interface PairingStatus {
-    val message: String
-    val showOnScreen: Boolean
-    val kind: AdbSetupStatusKind
-
     data class Ready(
-        override val message: String = "",
-        override val showOnScreen: Boolean = true,
-        override val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
+        val message: String = "",
+        val showOnScreen: Boolean = true,
+        val kind: AdbSetupStatusKind = AdbSetupStatusKind.Info,
     ) : PairingStatus
 
-    sealed interface Active : PairingStatus {
-        val replyToken: String
-        val setupGeneration: Long
-    }
+    sealed interface Active : PairingStatus
 
     data class CheckingTimeout(
-        override val replyToken: String,
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
-        override val setupGeneration: Long = 0L,
+        val replyToken: String,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
+        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Waiting(
-        override val replyToken: String,
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
-        override val setupGeneration: Long = 0L,
+        val replyToken: String,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
+        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Pairing(
-        override val replyToken: String,
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
-        override val setupGeneration: Long = 0L,
+        val replyToken: String,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
+        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Connecting(
-        override val replyToken: String,
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
-        override val setupGeneration: Long = 0L,
+        val replyToken: String,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
+        val setupGeneration: Long = 0L,
     ) : Active
 
     data class DisablingTimeout(
-        override val replyToken: String,
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
-        override val setupGeneration: Long = 0L,
+        val replyToken: String,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
+        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Finished(
-        override val message: String,
-        override val showOnScreen: Boolean,
-        override val kind: AdbSetupStatusKind,
+        val message: String,
+        val showOnScreen: Boolean,
+        val kind: AdbSetupStatusKind,
     ) : PairingStatus
 }
+
+val PairingStatus.message: String
+    get() = when (this) {
+        is PairingStatus.Ready -> message
+        is PairingStatus.CheckingTimeout -> message
+        is PairingStatus.Waiting -> message
+        is PairingStatus.Pairing -> message
+        is PairingStatus.Connecting -> message
+        is PairingStatus.DisablingTimeout -> message
+        is PairingStatus.Finished -> message
+    }
+
+val PairingStatus.showOnScreen: Boolean
+    get() = when (this) {
+        is PairingStatus.Ready -> showOnScreen
+        is PairingStatus.CheckingTimeout -> showOnScreen
+        is PairingStatus.Waiting -> showOnScreen
+        is PairingStatus.Pairing -> showOnScreen
+        is PairingStatus.Connecting -> showOnScreen
+        is PairingStatus.DisablingTimeout -> showOnScreen
+        is PairingStatus.Finished -> showOnScreen
+    }
+
+val PairingStatus.kind: AdbSetupStatusKind
+    get() = when (this) {
+        is PairingStatus.Ready -> kind
+        is PairingStatus.CheckingTimeout -> kind
+        is PairingStatus.Waiting -> kind
+        is PairingStatus.Pairing -> kind
+        is PairingStatus.Connecting -> kind
+        is PairingStatus.DisablingTimeout -> kind
+        is PairingStatus.Finished -> kind
+    }
+
+val PairingStatus.Active.replyToken: String
+    get() = when (this) {
+        is PairingStatus.CheckingTimeout -> replyToken
+        is PairingStatus.Waiting -> replyToken
+        is PairingStatus.Pairing -> replyToken
+        is PairingStatus.Connecting -> replyToken
+        is PairingStatus.DisablingTimeout -> replyToken
+    }
+
+val PairingStatus.Active.setupGeneration: Long
+    get() = when (this) {
+        is PairingStatus.CheckingTimeout -> setupGeneration
+        is PairingStatus.Waiting -> setupGeneration
+        is PairingStatus.Pairing -> setupGeneration
+        is PairingStatus.Connecting -> setupGeneration
+        is PairingStatus.DisablingTimeout -> setupGeneration
+    }
 
 @OptIn(ExperimentalUuidApi::class)
 class AdbPairing(

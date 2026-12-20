@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Process
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.stateful.device.AdbInputReply
+import com.zoffl.mybot.stateful.device.generation
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.isInputLeasesIdle
 import com.zoffl.mybot.util.AppDispatchers

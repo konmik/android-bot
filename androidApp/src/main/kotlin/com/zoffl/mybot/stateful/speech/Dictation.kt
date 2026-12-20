@@ -19,17 +19,29 @@ import kotlinx.coroutines.launch
 data class DictationTranscript(val id: String, val text: String)
 
 sealed interface DictationState {
-    val error: String?
-    val microphoneGranted: Boolean
     data class Idle(
-        override val error: String? = null,
+        val error: String? = null,
         val transcript: DictationTranscript? = null,
-        override val microphoneGranted: Boolean = true,
+        val microphoneGranted: Boolean = true,
         val consumeToken: String? = null,
     ) : DictationState
-    data class Listening(val requestId: String, override val error: String? = null, override val microphoneGranted: Boolean = true) : DictationState
-    data class Finishing(val requestId: String, override val error: String? = null, override val microphoneGranted: Boolean = true) : DictationState
+    data class Listening(val requestId: String, val error: String? = null, val microphoneGranted: Boolean = true) : DictationState
+    data class Finishing(val requestId: String, val error: String? = null, val microphoneGranted: Boolean = true) : DictationState
 }
+
+val DictationState.error: String?
+    get() = when (this) {
+        is DictationState.Idle -> error
+        is DictationState.Listening -> error
+        is DictationState.Finishing -> error
+    }
+
+val DictationState.microphoneGranted: Boolean
+    get() = when (this) {
+        is DictationState.Idle -> microphoneGranted
+        is DictationState.Listening -> microphoneGranted
+        is DictationState.Finishing -> microphoneGranted
+    }
 
 class Dictation(
     private val gateway: SpeechGateway,

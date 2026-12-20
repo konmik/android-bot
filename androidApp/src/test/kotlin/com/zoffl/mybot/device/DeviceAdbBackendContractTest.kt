@@ -66,6 +66,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowSystemClock
+import com.zoffl.mybot.gateway.device.generation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [37])

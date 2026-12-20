@@ -55,6 +55,9 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.minutes
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
+import com.zoffl.mybot.stateful.device.kind
+import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.showOnScreen
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, application = Application::class, sdk = [37])

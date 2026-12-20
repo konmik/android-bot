@@ -34,6 +34,7 @@ import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import com.zoffl.mybot.stateful.chat.data
 
 fun fixtureProvider(catalog: ProviderCatalog?): ProviderState {
     if (catalog == null) return Readiness.Loading

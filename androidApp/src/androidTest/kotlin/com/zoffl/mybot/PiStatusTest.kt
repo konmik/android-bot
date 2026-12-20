@@ -46,6 +46,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import kotlin.math.abs
 import java.io.File
+import com.zoffl.mybot.stateful.chat.data
 
 class PiStatusTest {
     @get:Rule

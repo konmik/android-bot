@@ -25,6 +25,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.zoffl.mybot.stateful.device.generation
 
 @LargeTest
 class AdbConnectionLifecycleTest {

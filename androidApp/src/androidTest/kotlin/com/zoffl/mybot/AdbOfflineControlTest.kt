@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration.Companion.seconds
+import com.zoffl.mybot.stateful.device.generation
 
 @LargeTest
 class AdbOfflineControlTest {

@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.receive
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class PiActivityTest {
     private fun ChatState.event(json: String): ChatState = when (val decoded = decodeSessionEvent(json).assertSuccess()) {

@@ -18,6 +18,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.koin.core.context.GlobalContext
+import com.zoffl.mybot.stateful.chat.data
 
 @LargeTest
 class ConversationGatewayRuntimeTest {

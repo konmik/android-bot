@@ -22,16 +22,22 @@ import kotlinx.coroutines.withContext
 enum class ConversationLeasePhase { Registered, Active, Finishing, Closing }
 
 sealed interface ConversationDeviceLeaseState {
-    val displayPolicy: DisplayPolicy
-    data class Idle(override val displayPolicy: DisplayPolicy) : ConversationDeviceLeaseState
+    data class Idle(val displayPolicy: DisplayPolicy) : ConversationDeviceLeaseState
     data class Bound(
-        override val displayPolicy: DisplayPolicy,
+        val displayPolicy: DisplayPolicy,
         val owner: String,
         val phase: ConversationLeasePhase = ConversationLeasePhase.Registered,
         val requiresAccess: Boolean = false,
     ) : ConversationDeviceLeaseState
-    data class Closed(override val displayPolicy: DisplayPolicy, val result: Result<Unit, String>) : ConversationDeviceLeaseState
+    data class Closed(val displayPolicy: DisplayPolicy, val result: Result<Unit, String>) : ConversationDeviceLeaseState
 }
+
+val ConversationDeviceLeaseState.displayPolicy: DisplayPolicy
+    get() = when (this) {
+        is ConversationDeviceLeaseState.Idle -> displayPolicy
+        is ConversationDeviceLeaseState.Bound -> displayPolicy
+        is ConversationDeviceLeaseState.Closed -> displayPolicy
+    }
 
 fun leaseRequiresAccess(state: ConversationDeviceLeaseState): Boolean =
     state is ConversationDeviceLeaseState.Bound && state.phase != ConversationLeasePhase.Closing && state.requiresAccess

@@ -47,6 +47,7 @@ import com.zoffl.mybot.stateful.chat.mockChatActions
 import androidx.lifecycle.createSavedStateHandle
 import androidx.compose.runtime.rememberUpdatedState
 import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatFixtureViewModel(initial: TestComponentState) : ViewModel() {
     val service = TestComponents(initial)

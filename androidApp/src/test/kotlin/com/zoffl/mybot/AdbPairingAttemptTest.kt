@@ -35,6 +35,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.zoffl.mybot.stateful.device.kind
+import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.replyToken
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbPairingAttemptTest {

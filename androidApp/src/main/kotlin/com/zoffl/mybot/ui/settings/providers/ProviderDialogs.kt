@@ -37,28 +37,41 @@ import kotlinx.coroutines.flow.StateFlow
 import org.koin.compose.viewmodel.koinViewModel
 
 sealed interface ProviderDialogUiState {
-    val title: String
-    val closeLabel: String
-
-    data class Loading(override val title: String, override val closeLabel: String) : ProviderDialogUiState
+    data class Loading(val title: String, val closeLabel: String) : ProviderDialogUiState
     data class ChooseMethod(
-        override val title: String,
+        val title: String,
         val providerId: String,
         val methods: List<ProviderMethod>,
-        override val closeLabel: String = "Cancel",
+        val closeLabel: String = "Cancel",
     ) : ProviderDialogUiState
     data class SetupInfo(
-        override val title: String,
+        val title: String,
         val methodName: String,
         val methodStatus: String,
-        override val closeLabel: String = "Close",
+        val closeLabel: String = "Close",
     ) : ProviderDialogUiState
     data class Unavailable(
-        override val title: String,
+        val title: String,
         val message: String,
-        override val closeLabel: String,
+        val closeLabel: String,
     ) : ProviderDialogUiState
 }
+
+val ProviderDialogUiState.title: String
+    get() = when (this) {
+        is ProviderDialogUiState.Loading -> title
+        is ProviderDialogUiState.ChooseMethod -> title
+        is ProviderDialogUiState.SetupInfo -> title
+        is ProviderDialogUiState.Unavailable -> title
+    }
+
+val ProviderDialogUiState.closeLabel: String
+    get() = when (this) {
+        is ProviderDialogUiState.Loading -> closeLabel
+        is ProviderDialogUiState.ChooseMethod -> closeLabel
+        is ProviderDialogUiState.SetupInfo -> closeLabel
+        is ProviderDialogUiState.Unavailable -> closeLabel
+    }
 
 private fun buildDialogState(providerId: String?, methodId: String?, isSetup: Boolean, source: ProviderState): ProviderDialogUiState {
     val closeLabel = if (isSetup) "Close" else "Cancel"

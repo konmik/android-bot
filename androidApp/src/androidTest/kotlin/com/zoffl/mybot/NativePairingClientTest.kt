@@ -56,6 +56,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlin.time.Duration.Companion.seconds
+import com.zoffl.mybot.stateful.device.generation
+import com.zoffl.mybot.stateful.device.kind
+import com.zoffl.mybot.stateful.device.message
 
 @LargeTest
 class NativePairingClientTest {

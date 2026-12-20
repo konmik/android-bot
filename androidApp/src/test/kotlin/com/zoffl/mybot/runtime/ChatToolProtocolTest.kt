@@ -19,6 +19,7 @@ import com.zoffl.mybot.ui.chat.chatTimeline
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 class ChatToolProtocolTest {
     @Test

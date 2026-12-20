@@ -54,6 +54,7 @@ import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import com.zoffl.mybot.stateful.device.generation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = AdbSetupDiscoveryTest.NativeApplication::class, sdk = [37])

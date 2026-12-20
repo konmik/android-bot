@@ -34,6 +34,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatOpeningTest {

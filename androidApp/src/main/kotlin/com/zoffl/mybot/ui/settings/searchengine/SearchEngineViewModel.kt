@@ -22,9 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 sealed interface SearchEngineUiState {
-    val adding: Boolean
-
-    data class Loading(override val adding: Boolean) : SearchEngineUiState
+    data class Loading(val adding: Boolean) : SearchEngineUiState
 
     data class Loaded(
         val engine: SearchEngine,
@@ -33,12 +31,19 @@ sealed interface SearchEngineUiState {
         val savedKey: String,
         val savedDefault: Boolean,
         val engineId: String,
-        override val adding: Boolean,
+        val adding: Boolean,
         val deleteDescription: String,
     ) : SearchEngineUiState
 
-    data class Failed(override val adding: Boolean, val error: String) : SearchEngineUiState
+    data class Failed(val adding: Boolean, val error: String) : SearchEngineUiState
 }
+
+val SearchEngineUiState.adding: Boolean
+    get() = when (this) {
+        is SearchEngineUiState.Loading -> adding
+        is SearchEngineUiState.Loaded -> adding
+        is SearchEngineUiState.Failed -> adding
+    }
 
 private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<String>, String?, String> {
     val preferences = when (source) {

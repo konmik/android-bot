@@ -35,6 +35,7 @@ import android.hardware.display.DisplayManager
 import android.util.DisplayMetrics
 import android.view.Display
 import kotlin.math.roundToInt
+import com.zoffl.mybot.stateful.device.generation
 
 @LargeTest
 class AdbDeviceControlTest {

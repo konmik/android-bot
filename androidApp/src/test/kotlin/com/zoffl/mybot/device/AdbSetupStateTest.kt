@@ -45,6 +45,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Before
+import com.zoffl.mybot.stateful.device.generation
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)

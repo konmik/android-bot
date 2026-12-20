@@ -38,36 +38,49 @@ data class ProviderAuthProgress(
 )
 
 sealed interface ProviderAuthUiState {
-    val providerName: String
-    val progress: ProviderAuthProgress
-
     data class Starting(
-        override val providerName: String,
-        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+        val providerName: String,
+        val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
     data class Active(
-        override val providerName: String,
+        val providerName: String,
         val message: String? = null,
         val url: String? = null,
         val userCode: String? = null,
         val prompt: AuthPrompt? = null,
         val error: String? = null,
         val linkError: String? = null,
-        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+        val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
     data class Failed(
-        override val providerName: String,
+        val providerName: String,
         val error: String,
-        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+        val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
     data class Finished(
-        override val providerName: String,
-        override val progress: ProviderAuthProgress = ProviderAuthProgress(),
+        val providerName: String,
+        val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 }
+
+val ProviderAuthUiState.providerName: String
+    get() = when (this) {
+        is ProviderAuthUiState.Starting -> providerName
+        is ProviderAuthUiState.Active -> providerName
+        is ProviderAuthUiState.Failed -> providerName
+        is ProviderAuthUiState.Finished -> providerName
+    }
+
+val ProviderAuthUiState.progress: ProviderAuthProgress
+    get() = when (this) {
+        is ProviderAuthUiState.Starting -> progress
+        is ProviderAuthUiState.Active -> progress
+        is ProviderAuthUiState.Failed -> progress
+        is ProviderAuthUiState.Finished -> progress
+    }
 
 private fun providerAuthUiState(
     providerId: String,

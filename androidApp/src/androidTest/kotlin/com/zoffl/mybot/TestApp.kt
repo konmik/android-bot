@@ -119,6 +119,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.chat.data
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>

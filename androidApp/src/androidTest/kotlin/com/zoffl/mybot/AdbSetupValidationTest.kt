@@ -38,6 +38,7 @@ import org.junit.Before
 import org.junit.rules.ExternalResource
 import org.junit.rules.RuleChain
 import androidx.test.filters.LargeTest
+import com.zoffl.mybot.stateful.device.message
 
 @LargeTest
 class AdbSetupValidationTest {

@@ -89,6 +89,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import androidx.compose.material3.MaterialTheme
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
+import com.zoffl.mybot.stateful.chat.data
 
 class SettingsTest {
     @get:Rule

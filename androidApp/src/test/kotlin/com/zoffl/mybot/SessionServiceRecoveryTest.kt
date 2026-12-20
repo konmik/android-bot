@@ -89,6 +89,7 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import com.zoffl.mybot.stateful.chat.data
 
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34, 37])

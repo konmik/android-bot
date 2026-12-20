@@ -22,12 +22,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 sealed interface MainUiState {
-    val permissions: AppPermissionState
-    val loading: Boolean
-
     data class Setup(
-        override val permissions: AppPermissionState,
-        override val loading: Boolean,
+        val permissions: AppPermissionState,
+        val loading: Boolean,
         val showModelSetup: Boolean,
         val modelSetupError: String?,
         val searchSetupError: String?,
@@ -37,11 +34,23 @@ sealed interface MainUiState {
     ) : MainUiState
 
     data class Ready(
-        override val permissions: AppPermissionState,
-        override val loading: Boolean,
+        val permissions: AppPermissionState,
+        val loading: Boolean,
         val projects: List<Project>,
     ) : MainUiState
 }
+
+val MainUiState.permissions: AppPermissionState
+    get() = when (this) {
+        is MainUiState.Setup -> permissions
+        is MainUiState.Ready -> permissions
+    }
+
+val MainUiState.loading: Boolean
+    get() = when (this) {
+        is MainUiState.Setup -> loading
+        is MainUiState.Ready -> loading
+    }
 
 sealed interface PermissionLaunchDecision {
     data class Runtime(val permission: AppPermission, val name: String) : PermissionLaunchDecision

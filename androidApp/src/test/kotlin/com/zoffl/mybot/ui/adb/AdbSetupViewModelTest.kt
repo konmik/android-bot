@@ -31,6 +31,9 @@ import org.junit.Before
 import org.junit.Test
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.PairingStatus
+import com.zoffl.mybot.ui.settings.adbsetup.kind
+import com.zoffl.mybot.ui.settings.adbsetup.status
+import com.zoffl.mybot.ui.settings.adbsetup.timeoutDisabled
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupViewModelTest {

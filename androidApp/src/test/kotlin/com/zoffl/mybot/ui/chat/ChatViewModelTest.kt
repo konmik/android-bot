@@ -60,6 +60,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import com.zoffl.mybot.stateful.chat.data
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
