@@ -55,8 +55,14 @@ async function saveCredential(runtime, { providerId, method, credential }) {
 
 export async function createSettingsSession(send, { cwd, ModelRuntime, readStoredCredential, SettingsManager, resolveModelScopeWithDiagnostics, thinking }) {
   const runtime = await createModelRuntime({ ModelRuntime, readStoredCredential });
-  let settings = SettingsManager.create(cwd, "/credentials");
-  await initializeDefaultModel(settings, runtime, thinking);
+  let settings;
+  try {
+    settings = SettingsManager.create(cwd, "/credentials");
+    await initializeDefaultModel(settings, runtime, thinking);
+  } catch (error) {
+    try { await runtime.dispose(); } catch {}
+    throw error;
+  }
   let context = {};
   let refreshing;
   let revalidating;
@@ -67,6 +73,7 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
   let login;
   let draft;
   let closed = false;
+  let closePromise;
   const logins = new Map();
   let sequence = 0;
   const emit = event => { if (!closed) send(event, login?.redact ?? runtime.serializeEvent); };
@@ -254,13 +261,17 @@ export async function createSettingsSession(send, { cwd, ModelRuntime, readStore
     }
   }
 
-  async function close() {
-    if (closed) return;
+  function close() {
     closed = true;
     for (const attempt of logins.values()) attempt.controller.abort();
-    await stopRefresh();
-    await login?.finished;
-    await operations;
+    return (closePromise ??= (async () => {
+      let primaryError;
+      try { await stopRefresh(); } catch (error) { primaryError ??= error; }
+      try { await login?.finished; } catch (error) { primaryError ??= error; }
+      try { await operations; } catch (error) { primaryError ??= error; }
+      try { await runtime.dispose(); } catch (error) { primaryError ??= error; }
+      if (primaryError !== undefined) throw primaryError;
+    })());
   }
 
   emit({ type: "ready" });

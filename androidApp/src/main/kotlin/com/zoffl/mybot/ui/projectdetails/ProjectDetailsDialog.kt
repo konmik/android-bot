@@ -41,8 +41,9 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ButtonFrameWidth
+import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.components.LoadingLayer
-import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
@@ -88,7 +89,7 @@ fun ProjectDetailsDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        ProjectHeaderText(current.name, current.folder, Modifier.weight(1f))
+                        ProjectHeaderText(current.name, Modifier.weight(1f))
                         OutlinedIconButton(
                             onClick = {
                                 deleteError = null
@@ -102,20 +103,22 @@ fun ProjectDetailsDialog(
                             Icon(Icons.Outlined.Delete, contentDescription = "Delete project", modifier = Modifier.size(20.dp))
                         }
                     }
-                    SettingsCategory(
-                        title = "Details",
-                        loading = current.diskUsage is ProjectDetailReading.Loading ||
-                            current.nextScheduledRun is ProjectDetailReading.Loading,
-                    ) {
-                        SettingsRow(
-                            title = "Disk usage",
-                            summary = (current.diskUsage as? ProjectDetailReading.Loaded)?.text.orEmpty(),
-                            icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
-                        )
-                        SettingsRow(
-                            title = "Next scheduled run",
-                            summary = (current.nextScheduledRun as? ProjectDetailReading.Loaded)?.text.orEmpty(),
-                            icon = ImageVector.vectorResource(R.drawable.ic_schedule),
+                    Box(Modifier.fillMaxWidth()) {
+                        SettingsGroup {
+                            SettingsRow(
+                                title = "Disk usage",
+                                summary = (current.diskUsage as? ProjectDetailReading.Loaded)?.text.orEmpty(),
+                                icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
+                            )
+                            SettingsRow(
+                                title = "Next scheduled run",
+                                summary = (current.nextScheduledRun as? ProjectDetailReading.Loaded)?.text.orEmpty(),
+                                icon = ImageVector.vectorResource(R.drawable.ic_schedule),
+                            )
+                        }
+                        ContentReloadProgress(
+                            current.diskUsage is ProjectDetailReading.Loading ||
+                                current.nextScheduledRun is ProjectDetailReading.Loading
                         )
                     }
                 }
@@ -127,7 +130,7 @@ fun ProjectDetailsDialog(
                 ) {
                     val activeName = confirmingDeleteName
                     if (activeName != null) {
-                        ProjectHeaderText(activeName, destination.projectFolder)
+                        ProjectHeaderText(activeName)
                     } else {
                         Text("This project is no longer available.", style = MaterialTheme.typography.bodyMedium)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -198,15 +201,6 @@ private fun DeleteProjectConfirmationDialog(
 }
 
 @Composable
-private fun ProjectHeaderText(name: String, folder: String, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            text = folder,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+private fun ProjectHeaderText(name: String, modifier: Modifier = Modifier) {
+    Text(name, modifier = modifier, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

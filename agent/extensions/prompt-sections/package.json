@@ -10,6 +10,6 @@
     "sections"
   ],
   "peerDependencies": {
-    "@earendil-works/pi-durable": "1.5.2"
+    "@earendil-works/pi-durable": "1.10.0"
   }
 }

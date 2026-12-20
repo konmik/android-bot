@@ -39,7 +39,6 @@ sealed interface ProjectDetailsUiState {
     data object Missing : ProjectDetailsUiState
     data class Ready(
         val name: String,
-        val folder: String,
         val diskUsage: ProjectDetailReading,
         val nextScheduledRun: ProjectDetailReading,
     ) : ProjectDetailsUiState
@@ -105,7 +104,6 @@ private fun projectDetailsState(
     }
     return ProjectDetailsUiState.Ready(
         name = project.name,
-        folder = project.folder,
         diskUsage = currentDiskUsage,
         nextScheduledRun = nextScheduledRun,
     )

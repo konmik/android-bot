@@ -55,6 +55,7 @@ async function fixture() {
     getError: () => undefined,
     listCredentials: mock.fn(async () => []),
     getAuth: mock.fn(),
+    dispose: mock.fn(async () => {}),
     login: (provider, method, options) => state.login(options, provider, method),
   };
   state.settings = {
@@ -677,4 +678,5 @@ test("runtime lookup and availability expose image models and reject text-only s
     assert.throws(() => runtime.getModel("native", "text-only"), /supporting images/);
     assert.equal(runtime.getModel("native", "missing"), undefined);
   } finally { await worker.close(); }
+  assert.equal(worker.state.runtime.dispose.mock.callCount(), 1);
 });

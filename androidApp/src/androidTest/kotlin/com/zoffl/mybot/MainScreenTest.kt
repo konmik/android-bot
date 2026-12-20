@@ -296,7 +296,8 @@ class MainScreenTest {
         compose.onNodeWithText("Open chat").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
 
         compose.onNodeWithText("First project").performTouchInput { longClick() }
-        compose.onNodeWithText("first").assertIsDisplayed()
+        compose.onNodeWithText("first").assertDoesNotExist()
+        compose.onNodeWithText("Details").assertDoesNotExist()
         compose.onNodeWithText("Disk usage").assertIsDisplayed()
         compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
         compose.onNodeWithText("Next scheduled run").assertIsDisplayed()

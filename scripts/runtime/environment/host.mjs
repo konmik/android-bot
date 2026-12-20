@@ -58,6 +58,7 @@ const loadConversationDeps = () => (conversationDeps ??= Promise.all([
 function openSettingsSession({ cwd, send, fail }) {
   let session;
   let closing = false;
+  let closePromise;
   const queued = [];
   const ready = loadSettingsDeps().then(async deps => {
     if (closing) return;
@@ -82,12 +83,13 @@ function openSettingsSession({ cwd, send, fail }) {
       if (session) return session.command(cmd);
       queued.push(cmd);
     },
-    async close() {
-      if (closing) return;
+    close() {
       closing = true;
       queued.length = 0;
-      await ready;
-      await session?.close();
+      return (closePromise ??= (async () => {
+        await ready;
+        await session?.close();
+      })());
     },
   };
 }
@@ -96,9 +98,11 @@ function openConversationSession({ sessionId, cwd, deviceOwner, displayPolicy, s
   const sessionDir = `/sessions/${sessionId}`;
   const shellEnv = { PI_CODING_AGENT_DIR: sessionDir, PHONE_OWNER: deviceOwner, PHONE_DISPLAY_POLICY: displayPolicy };
   let encode = redact;
+  let modelRuntime;
   let durable;
   let commands;
   let closing = false;
+  let closePromise;
   const emit = (event, serialize = encode) => send(event, serialize);
   const stopWithError = message => { if (!closing) fail(message); };
   let queue = Promise.resolve().then(async () => {
@@ -108,7 +112,7 @@ function openConversationSession({ sessionId, cwd, deviceOwner, displayPolicy, s
     settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/.agents/skills"])]);
     await settings.flush();
     if (closing) return;
-    const modelRuntime = await deps.createModelRuntime(deps);
+    modelRuntime = await deps.createModelRuntime(deps);
     if (closing) return;
     encode = modelRuntime.serializeEvent;
     durable = await deps.openConversation({
@@ -150,12 +154,16 @@ function openConversationSession({ sessionId, cwd, deviceOwner, displayPolicy, s
         await commands.command(cmd);
       }).catch(error => stopWithError("Runtime session operation failed. " + errorMessage(error)));
     },
-    async close() {
-      if (closing) return;
+    close() {
       closing = true;
-      await queue;
-      try { await commands?.close(); }
-      finally { await durable?.close(); }
+      return (closePromise ??= (async () => {
+        await queue;
+        let primaryError;
+        try { await commands?.close(); } catch (error) { primaryError ??= error; }
+        try { await durable?.close(); } catch (error) { primaryError ??= error; }
+        try { await modelRuntime?.dispose(); } catch (error) { primaryError ??= error; }
+        if (primaryError !== undefined) throw primaryError;
+      })());
     },
   };
 }

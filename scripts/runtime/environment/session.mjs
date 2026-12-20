@@ -15,11 +15,11 @@ export function workingStatus(live) {
   const compaction = live.compactions?.[0];
   if (compaction !== undefined) return compaction.retry !== undefined ? {
     activity: "retrying",
-    message: `Retrying ${compaction.reason} compaction (attempt ${compaction.attempt + 1})...`,
-    reason: compaction.reason,
+    message: `Retrying ${compaction.trigger} compaction (attempt ${compaction.attempt + 1})...`,
+    reason: compaction.trigger,
     attempt: compaction.attempt + 1,
     retryAt: compaction.retry.at,
-  } : { activity: "compacting", message: `Compacting (${compaction.reason})...`, reason: compaction.reason };
+  } : { activity: "compacting", message: `Compacting (${compaction.trigger})...`, reason: compaction.trigger };
   const tool = live.tools?.find(slot => slot.status === "running");
   if (tool !== undefined) return {
     activity: "running_tool", message: `Running ${tool.name}...`, toolName: tool.name,
@@ -114,12 +114,17 @@ export class ConversationCommands {
             throw new Error("The session is no longer working.");
           }
         }
+        let model;
         if (command.images?.length) {
           const { model: selected } = await durable.conversation.agent(durable.context);
-          const model = selected && this.#runtime.getModel(selected.provider, selected.modelId);
+          model = selected && this.#runtime.getModel(selected.provider, selected.modelId);
           if (model && !model.input.includes("image")) throw new Error("The selected model does not support images.");
         }
-        const content = this.#images.prompt(command.message, command.images);
+        let content = this.#images.prompt(command.message, command.images);
+        if (command.images?.length) {
+          content = await durable.fitPromptImages(content, model);
+          if (this.#closed) throw new Error("The session is closed.");
+        }
         const submission = await durable.conversation.submit({
           type: "input", content, whenBusy: command.type === "steer" ? "steer" : "reject",
           ...(command.type === "steer" ? { whenIdle: "reject" } : {}),

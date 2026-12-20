@@ -23,7 +23,7 @@ function fixture(busy = true) {
     getModel: mock.fn(() => ({ input: ["text", "image"] })),
     getModelName: mock.fn((provider, modelId) => `${provider}/${modelId} display name`),
   };
-  const durable = { conversation, context, view, reset: mock.fn(() => conversation.reset(undefined, context)) };
+  const durable = { conversation, context, view, fitPromptImages: mock.fn(async content => content), reset: mock.fn(() => conversation.reset(undefined, context)) };
   const commands = new ConversationCommands(durable, images, runtime, event => events.push(event), error => events.push({ type: "fatal", error: error.message }));
   return { commands, durable, conversation, context, images, runtime, events, view, agent, settled };
 }
@@ -51,6 +51,38 @@ test("initial prompts reject busy admission and steering preserves image content
   assert.equal(idle.conversation.submit.mock.calls[0].arguments[0].whenBusy, "reject");
   await f.commands.close();
   await idle.commands.close();
+});
+
+test("fitted prompt images replace raw attachments before submission", async () => {
+  const f = fixture(false);
+  const raw = { type: "image", data: "raw-bytes", mimeType: "image/png" };
+  const resized = { type: "image", data: "fit-bytes", mimeType: "image/jpeg" };
+  const fittedContent = [{ type: "text", text: "Inspect" }, resized, { type: "text", text: "Resized to 1000x800." }];
+  f.durable.fitPromptImages = mock.fn(async () => fittedContent);
+  await f.commands.command({ id: "fit-image", type: "prompt", message: "Inspect", images: [raw] });
+  assert.equal(f.durable.fitPromptImages.mock.callCount(), 1);
+  assert.deepEqual(f.conversation.submit.mock.calls[0].arguments[0].content, fittedContent);
+  await f.commands.close();
+});
+
+test("closing while fitting prompt images rejects without submitting", async () => {
+  const f = fixture(false);
+  const started = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const raw = { type: "image", data: "raw-bytes", mimeType: "image/png" };
+  f.durable.fitPromptImages = mock.fn(async content => {
+    started.resolve();
+    await release.promise;
+    return content;
+  });
+  const pending = f.commands.command({ id: "fit-close", type: "prompt", message: "Inspect", images: [raw] });
+  await started.promise;
+  await f.commands.close();
+  release.resolve();
+  await pending;
+  assert.equal(f.conversation.submit.mock.callCount(), 0);
+  assert.equal(f.events.at(-1).success, false);
+  assert.match(f.events.at(-1).error, /closed/);
 });
 
 test("a stale steering action is rejected without starting another run", async () => {
@@ -104,7 +136,7 @@ test("public live state selects Pi status in its exact priority order", () => {
   const live = {
     run: { taskId: 1 },
     generation: { attempt: 2, retry: { at: 2500, error: "Service unavailable" }, deferred: { pollAt: 3000 } },
-    compactions: [{ reason: "overflow", attempt: 1, retry: { at: 4000, error: "Compaction unavailable" } }],
+    compactions: [{ trigger: "overflow", attempt: 1, retry: { at: 4000, error: "Compaction unavailable" } }],
     tools: [{ name: "read", status: "running" }],
   };
   assert.deepEqual(workingStatus(live), {
@@ -134,8 +166,8 @@ test("public live state selects Pi status in its exact priority order", () => {
 
 test("only the first compaction and first running tool determine the status", () => {
   assert.deepEqual(workingStatus({ compactions: [
-    { reason: "manual", attempt: 0 },
-    { reason: "threshold", attempt: 2, retry: { at: 1000, error: "Unavailable" } },
+    { trigger: "manual", attempt: 0 },
+    { trigger: "threshold", attempt: 2, retry: { at: 1000, error: "Unavailable" } },
   ] }), { activity: "compacting", message: "Compacting (manual)...", reason: "manual" });
   assert.deepEqual(workingStatus({ tools: [
     { name: "pending", status: "pending" },
@@ -159,7 +191,7 @@ test("published status metadata comes only from the selected activity", async ()
   const f = fixture();
   const live = f.view.value.docs["pi.live"];
   live.generation = { attempt: 1, retry: { at: 1000, error: "Generation failed" }, deferred: { pollAt: 2000 } };
-  live.compactions = [{ reason: "overflow", attempt: 3, retry: { at: 5000 } }];
+  live.compactions = [{ trigger: "overflow", attempt: 3, retry: { at: 5000 } }];
   const retry = await f.commands.publish();
   assert.equal(retry.data.activityMessage, "Retrying (attempt 2): Generation failed");
   assert.equal(retry.attempt, 2);

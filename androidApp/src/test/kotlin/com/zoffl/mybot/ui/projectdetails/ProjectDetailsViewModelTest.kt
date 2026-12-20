@@ -150,7 +150,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loading,
                 nextScheduledRun = ProjectDetailReading.Loading,
             ),
@@ -161,7 +160,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loading,
                 nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
             ),
@@ -173,7 +171,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
                 nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
             ),
@@ -188,7 +185,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
                 nextScheduledRun = ProjectDetailReading.Loaded(expected),
             ),
@@ -200,7 +196,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
                 nextScheduledRun = ProjectDetailReading.Loaded("Unavailable"),
             ),
@@ -247,7 +242,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loaded("Unavailable"),
                 nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
             ),
@@ -295,7 +289,6 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                folder = "alpha",
                 diskUsage = ProjectDetailReading.Loading,
                 nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
             ),
