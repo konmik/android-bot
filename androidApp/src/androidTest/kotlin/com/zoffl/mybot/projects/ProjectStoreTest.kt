@@ -22,7 +22,7 @@ import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 
 class ProjectStoreTest {
     @Test
-    fun deletionDoesNotFollowLinksOutsideTheBotFolder() = runBlocking {
+    fun deletionDoesNotFollowLinksOutsideTheBotFolder(): Unit = runBlocking {
         val base = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(base.cacheDir, "project-links-${System.nanoTime()}").apply { mkdirs() }
         val context = spyk(ContextWrapper(base)).apply {

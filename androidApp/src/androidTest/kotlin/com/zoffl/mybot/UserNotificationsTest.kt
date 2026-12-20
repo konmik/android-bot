@@ -34,6 +34,7 @@ class UserNotificationsTest {
     @Before
     fun setUp() {
         instrumentation.uiAutomation.grantRuntimePermission(app.packageName, Manifest.permission.POST_NOTIFICATIONS)
+        runBlocking { testDeviceSocketServer().start() }.assertSuccess()
         testDeviceSocketServer().status().assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }
@@ -41,7 +42,7 @@ class UserNotificationsTest {
     @After
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
-        runBlocking { testDeviceControl().unregister(owner) }
+        if (::owner.isInitialized) runBlocking { testDeviceControl().unregister(owner) }
     }
 
     @Test

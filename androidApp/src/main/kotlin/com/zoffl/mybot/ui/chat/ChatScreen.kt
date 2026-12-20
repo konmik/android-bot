@@ -314,6 +314,7 @@ fun ChatContent(
 
     ChatConversationLayout(
         history = history,
+        opening = state.opening,
         awaitingSubmittedTurn = awaitingSubmittedTurn,
         hasError = composer.chatError != null || requestError != null,
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
@@ -434,6 +435,7 @@ fun ChatConversationLayout(
     onRequestOlderMessages: suspend () -> Result<Unit, String>,
     topBar: @Composable () -> Unit,
     composerContent: @Composable () -> Unit,
+    opening: Boolean = false,
 ) {
     val cwd = history.cwd
     val previousBottomClearanceRef = remember(cwd) { Ref<Dp>().apply { value = 0.dp } }
@@ -622,7 +624,6 @@ fun ChatConversationLayout(
         }
     }
     val newestAssistantMessageMeasured = newestAssistant == null ||
-        rowKeyAwaitingScroll != newestRowKey ||
         measuredMessages[newestRowKey]?.first == newestAssistant.text
     val switchFromInitialLayout = initialLayoutSettled && initialRowMeasurementsReady
     SideEffect {
@@ -654,8 +655,14 @@ fun ChatConversationLayout(
                 if (completedReply != null) rowKeyAwaitingScroll = null
             }
         }
+        val newestIsUser = when (val row = chronologicalRows.lastOrNull()?.item?.row) {
+            is ChatTimelineRow.Message -> row.role == ChatRole.User
+            is ChatTimelineRow.Image -> row.role == ChatRole.User
+            else -> false
+        }
         if (replyToReveal == null && !newestIsCompletedReply && !useReverseHistoryLayout && reservedTurnKey == null &&
-            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottomNow && !history.isStarting
+            newestRowKey != previousNewestRowKey && newestRowKey != null && stickToBottomNow && !history.isStarting &&
+            (!history.isResponding || newestIsUser)
         ) {
             rowKeyAwaitingScroll = newestRowKey
         }
@@ -1066,10 +1073,10 @@ fun ChatConversationLayout(
                 }
             }
             val starting = history.isStarting
-            val startingWithoutMessages = starting && !history.timeline.hasMessages
+            val startingWithoutMessages = !opening && starting && !history.timeline.hasMessages
             LoadingLayer(startingWithoutMessages,
                 Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
-            ContentReloadProgress((starting || history.loadingHistory) && !startingWithoutMessages,
+            ContentReloadProgress(!opening && (starting || history.loadingHistory) && !startingWithoutMessages,
                 Modifier.align(Alignment.TopCenter).padding(top = topClearance))
         }
     }

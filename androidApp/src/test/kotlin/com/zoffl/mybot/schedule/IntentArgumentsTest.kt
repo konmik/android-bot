@@ -42,8 +42,13 @@ class IntentArgumentsTest {
         return when (val decoded = decodeDeviceRequest(raw)) {
             is Result.Failure -> Result.Failure(decoded.error.error)
             is Result.Success -> {
-                val action = (decoded.value.operation as IncomingDeviceOperation.ScheduleAdd).action as TaskAction.AndroidIntent
-                HiddenIntents.build(RuntimeEnvironment.getApplication(), action.intent)
+                when (val parsed = (decoded.value.operation as IncomingDeviceOperation.ScheduleAdd).parsed) {
+                    is Result.Failure -> Result.Failure(parsed.error)
+                    is Result.Success -> {
+                        val action = parsed.value.action as TaskAction.AndroidIntent
+                        HiddenIntents.build(RuntimeEnvironment.getApplication(), action.intent)
+                    }
+                }
             }
         }
     }

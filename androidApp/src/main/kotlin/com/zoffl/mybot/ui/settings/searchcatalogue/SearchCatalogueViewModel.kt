@@ -30,6 +30,7 @@ sealed interface SearchCatalogueUiState {
     val settingsReady: Boolean
 
     data class Loading(
+        val rows: List<SearchCatalogueRow> = emptyList(),
         override val providers: List<SearchEngine>? = null,
         override val settingsReady: Boolean = false,
     ) : SearchCatalogueUiState
@@ -50,12 +51,11 @@ sealed interface SearchCatalogueUiState {
 private fun buildCatalogueState(current: SearchCatalogueUiState, search: SearchState): SearchCatalogueUiState {
     if (current is SearchCatalogueUiState.Failed) return current
     val providers = current.providers ?: return current
-    if (!current.settingsReady) return current
     val saved = when (search) {
         is Readiness.Ready -> searchEngineIds(search.state.settings)
         is Readiness.Partial -> search.state.settings?.let(::searchEngineIds)
         Readiness.Loading, Readiness.NotSetUp -> null
-    } ?: return SearchCatalogueUiState.Loading(providers, true)
+    } ?: return SearchCatalogueUiState.Loading(providers = providers, settingsReady = current.settingsReady)
     val rows = providers.filter { it.id !in saved }.map { engine ->
         SearchCatalogueRow(
             id = engine.id,
@@ -67,7 +67,8 @@ private fun buildCatalogueState(current: SearchCatalogueUiState, search: SearchS
             },
         )
     }
-    return SearchCatalogueUiState.Loaded(rows, providers)
+    return if (current.settingsReady) SearchCatalogueUiState.Loaded(rows, providers)
+    else SearchCatalogueUiState.Loading(rows = rows, providers = providers, settingsReady = false)
 }
 
 class SearchCatalogueViewModel(
@@ -90,6 +91,9 @@ class SearchCatalogueViewModel(
                     stateful.update { SearchCatalogueUiState.Failed(error) }
                     return@launch
                 }
+            stateful.update {
+                buildCatalogueState(SearchCatalogueUiState.Loading(providers = providers, settingsReady = false), settings.state.value)
+            }
             val result = captureResult("Could not load search engines.") { settings.load() }.flatMap { it }
             currentCoroutineContext().ensureActive()
             if (result is Result.Failure) {

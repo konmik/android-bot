@@ -820,7 +820,7 @@ class ProviderModelsClientTest {
             return Result.Success(id)
         }
 
-        suspend fun command(): JsonObject = withContext(Dispatchers.IO) {
+        suspend fun command(): JsonObject = commands.poll() ?: withContext(Dispatchers.IO) {
             checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received." }
         }
 

@@ -33,6 +33,7 @@ class DeviceControlScreenTest {
         val settingsState = MutableStateFlow(VirtualScreenSettingsState(loaded = true, alwaysOn = false))
         val settings = mockk<VirtualScreenSettings> {
             every { state } returns settingsState
+            coEvery { ensureLoaded() } returns Unit
             coEvery { setAlwaysOn(any()) } answers {
                 settingsState.value = settingsState.value.copy(alwaysOn = firstArg())
                 Result.Success(Unit)

@@ -101,6 +101,7 @@ class DeviceCommandRouter(
             deviceControl.finish(owner)
             Result.Success(DeviceResult.Released)
         }
+        is IncomingDeviceOperation.InvalidAuthorized -> Result.Failure(op.error)
     }
 
     private suspend fun listSchedules(): Result<DeviceResult, DeviceError> {
@@ -117,7 +118,11 @@ class DeviceCommandRouter(
     }
 
     private suspend fun addSchedule(requestId: String, op: IncomingDeviceOperation.ScheduleAdd): Result<DeviceResult, DeviceError> {
-        val rawCwd = op.cwd
+        val existing = schedules.tasks().getOrElse { return invalid(it) }
+            .firstOrNull { it.requestId == requestId }
+        if (existing != null) return Result.Success(DeviceResult.ScheduleAdded(toTaskItem(existing)))
+        val args = op.parsed.getOrElse { return Result.Failure(it) }
+        val rawCwd = args.cwd
         if (rawCwd.length > 4096 || !rawCwd.startsWith('/') || '\\' in rawCwd || rawCwd.split('/').any { it == ".." || it == "." }) {
             return invalid("cwd must be an absolute Linux path without dot segments.")
         }
@@ -126,34 +131,34 @@ class DeviceCommandRouter(
         if (listOf("/workspace", "/projects", "/root", "/tmp").none { cwd == it || cwd.startsWith("$it/") }) {
             return invalid("cwd must be inside /workspace, /projects, /root or /tmp.")
         }
-        if ((op.at == null) == (op.cron == null)) return invalid("Choose exactly one of at or cron.")
+        if ((args.at == null) == (args.cron == null)) return invalid("Choose exactly one of at or cron.")
         val now = alarms.currentTime()
         val schedule: TaskSchedule
         val next: Instant
-        if (op.at != null) {
+        if (args.at != null) {
             val time = captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid timestamp.") }) {
-                OffsetDateTime.parse(op.at).toInstant()
+                OffsetDateTime.parse(args.at).toInstant()
             }.getOrElse { return Result.Failure(it) }
             if (time <= now) return invalid("at must be a future timestamp with an offset.")
             schedule = TaskSchedule.At(time.toString())
             next = time
         } else {
             val zone = captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid timezone.") }) {
-                ZoneId.of(op.timezone ?: ZoneId.systemDefault().id)
+                ZoneId.of(args.timezone ?: ZoneId.systemDefault().id)
             }.getOrElse { return Result.Failure(it) }
-            val expr = op.cron!!
+            val expr = args.cron!!
             if (expr.length > 256) return invalid("Cron is too long.")
             next = CronExpression.create(expr).getOrElse { return invalid(it) }.next(now, zone).getOrElse { return invalid(it) }
             schedule = TaskSchedule.Cron(expr, zone.id)
         }
-        when (val action = op.action) {
+        when (val action = args.action) {
             is TaskAction.Pi -> if (action.prompt.isBlank() || action.prompt.length > 32768) return invalid("Invalid ${BuildConfig.APP_NAME} prompt.")
             is TaskAction.Shell -> if (action.command.isBlank() || action.command.length > 32768) return invalid("Invalid shell command.")
             is TaskAction.AndroidIntent -> DeviceActions.validateIntent(action.intent).getOrElse { return Result.Failure(it) }
         }
-        if (op.timeoutSeconds !in 1..3600) return invalid("timeoutSeconds must be between 1 and 3600.")
-        if (op.name != null && op.name.length > 256) return invalid("Task name is too long.")
-        val task = schedules.add(requestId, op.name, schedule, op.action, cwd, op.timeoutSeconds, next).getOrElse { error ->
+        if (args.timeoutSeconds !in 1..3600) return invalid("timeoutSeconds must be between 1 and 3600.")
+        if (args.name != null && args.name.length > 256) return invalid("Task name is too long.")
+        val task = schedules.add(requestId, args.name, schedule, args.action, cwd, args.timeoutSeconds, next).getOrElse { error ->
             return if (error == ScheduleTasks.EXACT_ALARM_REQUIRED) {
                 val access = alarms.access().getOrElse { null }
                 Result.Failure(DeviceError("permission_required", "Enable Alarms & reminders for ${BuildConfig.APP_NAME} before scheduling tasks.", access))

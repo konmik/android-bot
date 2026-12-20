@@ -3,6 +3,8 @@ package com.zoffl.mybot.ui.settings.appinformation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -12,6 +14,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
+    model.ramUpdates.collectAsStateWithLifecycle(initialValue = Unit, minActiveState = Lifecycle.State.RESUMED)
     val ramRows = when (val section = state.ram) {
         is UsageSectionState.Loading -> section.rows
         is UsageSectionState.Loaded -> section.rows

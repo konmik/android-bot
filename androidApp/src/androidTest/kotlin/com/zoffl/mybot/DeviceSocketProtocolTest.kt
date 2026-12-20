@@ -23,6 +23,7 @@ class DeviceSocketProtocolTest {
 
     @Before
     fun startExistingServer() {
+        runBlocking { testDeviceSocketServer().start() }.assertSuccess()
         testDeviceSocketServer().status().assertSuccess()
         owner = testDeviceControl().register(DisplayPolicy.PhysicalAllowed)
     }

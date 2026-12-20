@@ -14,7 +14,10 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
 data class UsageRow(val label: String, val value: String)
@@ -37,13 +40,18 @@ class AppInformationViewModel(
     private val stateful: Stateful<AppInformationUiState> = stateful(
         scope = viewModelScope,
         initial = AppInformationUiState(),
-        reduce = { result ->
-            val snapshot = result.getOrElse { MonitorSnapshot() }
-            copy(ram = UsageSectionState.Loaded(formatRamRows(snapshot)))
-        },
-        combined = monitor.observeRam(waitFirst = false),
+        reduce = { this },
+        combined = emptyFlow<Unit>(),
     )
     val state: StateFlow<AppInformationUiState> = stateful.state
+
+    val ramUpdates: Flow<Unit> = flow {
+        monitor.observeRam(waitFirst = state.value.ram is UsageSectionState.Loaded).collect { result ->
+            val snapshot = result.getOrElse { MonitorSnapshot() }
+            stateful.update { copy(ram = UsageSectionState.Loaded(formatRamRows(snapshot))) }
+            emit(Unit)
+        }
+    }
 
     init {
         viewModelScope.launch {

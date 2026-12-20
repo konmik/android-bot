@@ -255,11 +255,17 @@ class ProviderSessionCoordinator(
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly, context.cwd)
         var connected = false
         try {
-            val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
-            try {
-                host.connect(context.cwd, owner, DisplayPolicy.VirtualOnly).handleFailure { return Result.Failure(it) }
-            } finally {
-                projectLock.releaseProjectChange(reservation)
+            val connectResult = withContext(NonCancellable) {
+                val reservation = projectLock.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
+                try {
+                    host.connect(context.cwd, owner, DisplayPolicy.VirtualOnly)
+                } finally {
+                    projectLock.releaseProjectChange(reservation)
+                }
+            }
+            connectResult.handleFailure {
+                currentCoroutineContext().ensureActive()
+                return Result.Failure(it)
             }
             currentCoroutineContext().ensureActive()
             if (!state.value.available) return Result.Failure("Provider settings are closed.")

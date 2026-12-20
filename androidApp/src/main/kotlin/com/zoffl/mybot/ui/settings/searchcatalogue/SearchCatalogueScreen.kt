@@ -38,7 +38,12 @@ fun SearchCatalogueScreen(
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     val busy = state is SearchCatalogueUiState.Loading
     val message = (state as? SearchCatalogueUiState.Failed)?.message
-    val rows = (state as? SearchCatalogueUiState.Loaded)?.rows.orEmpty().filter { engine ->
+    val visibleRows = when (val current = state) {
+        is SearchCatalogueUiState.Loading -> current.rows
+        is SearchCatalogueUiState.Loaded -> current.rows
+        is SearchCatalogueUiState.Failed -> emptyList()
+    }
+    val rows = visibleRows.filter { engine ->
         engine.displayName.contains(query, ignoreCase = true) || engine.id.contains(query, ignoreCase = true)
     }
     SettingsPage(SettingsDestination.SearchCatalogue()) {

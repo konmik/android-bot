@@ -158,7 +158,7 @@ class DeviceSocketServer(
                 writeResponse(socket, encodeDeviceResponse(id, Result.Failure(it)))
                 return@coroutineScope
             }
-            val request = decodeDeviceRequest(source).getOrElse { wire ->
+            val request = decodeDeviceRequest(source, deferAuthorizedErrors = true).getOrElse { wire ->
                 writeResponse(socket, encodeDeviceResponse(wire.id, Result.Failure(wire.error)))
                 return@coroutineScope
             }

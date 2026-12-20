@@ -30,13 +30,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class BotChatDetails(val workingFolder: String, val instructions: String?)
@@ -56,6 +53,7 @@ data class ChatHistoryState(
     val cwd: String = OPEN_CHAT_CWD,
     val isGeneralChat: Boolean = true,
     val isStarting: Boolean = true,
+    val isResponding: Boolean = false,
     val timeline: ChatTimelineState = ChatTimelineState(),
     val pageRevision: Long = 0,
     val hasOlderMessages: Boolean = false,
@@ -98,27 +96,17 @@ private sealed interface OpenPhase {
 }
 
 private data class ChatSources(
-    val phase: OpenPhase,
     val projects: ProjectChatsState,
     val dictation: DictationState,
     val virtualScreenPreview: VirtualScreenPreviewState,
 )
 
-private class ChatOpenPhase {
-    private val mutableState = MutableStateFlow<OpenPhase>(OpenPhase.Opening)
-    val state: StateFlow<OpenPhase> = mutableState.asStateFlow()
-
-    fun markReady() {
-        mutableState.update { OpenPhase.Ready }
-    }
-
-    fun markFailed(error: String) {
-        mutableState.update { OpenPhase.Failed(error) }
-    }
+private fun openPhaseOf(state: ChatUiState): OpenPhase = when (state) {
+    is ChatUiState.Failed -> OpenPhase.Failed(state.error)
+    is ChatUiState.Conversation -> if (state.opening) OpenPhase.Opening else OpenPhase.Ready
 }
 
-private fun buildChatUiState(cwd: String, sources: ChatSources): ChatUiState {
-    val phase = sources.phase
+private fun buildChatUiState(cwd: String, phase: OpenPhase, sources: ChatSources): ChatUiState {
     if (phase is OpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
     val opening = phase is OpenPhase.Opening
     val projects = sources.projects
@@ -169,6 +157,7 @@ private fun buildChatUiState(cwd: String, sources: ChatSources): ChatUiState {
             cwd = cwd,
             isGeneralChat = cwd == OPEN_CHAT_CWD,
             isStarting = isStarting,
+            isResponding = isResponding,
             timeline = timeline,
             pageRevision = data.historyPageRevision,
             hasOlderMessages = data.hasOlderMessages,
@@ -203,20 +192,19 @@ class ChatViewModel(
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
-    private val openPhase = ChatOpenPhase()
     private val stateful: Stateful<ChatUiState> = stateful(
         scope = viewModelScope,
         initial = buildChatUiState(
             cwd,
+            OpenPhase.Opening,
             ChatSources(
-                phase = openPhase.state.value,
                 projects = projectChats.state.value,
                 dictation = dictation.state.value,
                 virtualScreenPreview = virtualScreenPreview.state.value,
             ),
         ),
-        reduce = { sources -> buildChatUiState(cwd, sources) },
-        combined = combine(openPhase.state, projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources),
+        reduce = { sources -> buildChatUiState(cwd, openPhaseOf(this), sources) },
+        combined = combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources),
     )
     val state: StateFlow<ChatUiState> = stateful.state
 
@@ -226,20 +214,34 @@ class ChatViewModel(
         viewModelScope.launch { openChat() }
     }
 
+    private fun publishOpenPhase(phase: OpenPhase) {
+        stateful.update {
+            buildChatUiState(
+                cwd,
+                phase,
+                ChatSources(
+                    projects = projectChats.state.value,
+                    dictation = dictation.state.value,
+                    virtualScreenPreview = virtualScreenPreview.state.value,
+                ),
+            )
+        }
+    }
+
     private suspend fun openChat() {
         try {
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
-                openPhase.markFailed(error)
+                publishOpenPhase(OpenPhase.Failed(error))
                 return
             }
             currentCoroutineContext().ensureActive()
-            openPhase.markReady()
+            publishOpenPhase(OpenPhase.Ready)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            openPhase.markFailed(error.message ?: "Could not open the project.")
+            publishOpenPhase(OpenPhase.Failed(error.message ?: "Could not open the project."))
         }
     }
 

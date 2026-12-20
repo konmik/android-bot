@@ -73,14 +73,16 @@ sealed interface IncomingDeviceOperation {
     data class DeleteProject(val folder: String) : Authorized
     data object ScheduleStatus : Authorized
     data object ScheduleList : Authorized
-    data class ScheduleAdd(
+    data class ScheduleAddArgs(
         val cwd: String, val at: String?, val cron: String?, val timezone: String?,
         val action: TaskAction, val timeoutSeconds: Long, val name: String?,
-    ) : Authorized
+    )
+    data class ScheduleAdd(val parsed: Result<ScheduleAddArgs, DeviceError>) : Authorized
     data class ScheduleCancel(val reference: String) : Authorized
     data class ScheduleDelete(val reference: String) : Authorized
     data object Status : IncomingDeviceOperation
     data object Release : Authorized
+    data class InvalidAuthorized(val error: DeviceError) : Authorized
     data class Control(val step: ControlStep, val hidden: Boolean?) : IncomingDeviceOperation
     data class Batch(val steps: List<BatchStep>) : IncomingDeviceOperation
 }
@@ -123,7 +125,7 @@ private data class WireDeviceRequest(
 private val wireJson = Json { explicitNulls = false }
 private val knownCommands = setOf("apps", "search-config", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 
-fun decodeDeviceRequest(source: String): Result<IncomingDeviceRequest, DeviceWireError> {
+fun decodeDeviceRequest(source: String, deferAuthorizedErrors: Boolean = false): Result<IncomingDeviceRequest, DeviceWireError> {
     val raw = captureResult({ DeviceWireError("", DeviceError("invalid_request", it.message ?: "Invalid request.")) }) {
         wireJson.decodeFromString<WireDeviceRequest>(source)
     }.getOrElse { return Result.Failure(it) }
@@ -134,7 +136,7 @@ fun decodeDeviceRequest(source: String): Result<IncomingDeviceRequest, DeviceWir
         else -> null
     }
     if (invalid != null) return Result.Failure(DeviceWireError(raw.id, DeviceError("invalid_request", invalid)))
-    val operation = parseOperation(raw.command, raw.args, raw.timeoutMs)
+    val operation = parseOperation(raw.command, raw.args, raw.timeoutMs, deferAuthorizedErrors)
         .getOrElse { return Result.Failure(DeviceWireError(raw.id, it)) }
     return Result.Success(IncomingDeviceRequest(raw.id, raw.owner, raw.timeoutMs, operation))
 }
@@ -157,23 +159,38 @@ fun encodeDeviceResponse(id: String, result: Result<DeviceResult, DeviceError>):
     }
 })
 
-private fun parseOperation(command: String, args: JsonObject, timeoutMs: Long): Result<IncomingDeviceOperation, DeviceError> = when (command) {
-    "apps" -> {
-        val query = optionalString(args, "query").getOrElse { return Result.Failure(it) }
-        val limit = optionalInt(args, "limit", 1, 200).getOrElse { return Result.Failure(it) }
-        Result.Success(IncomingDeviceOperation.Apps(query, limit))
-    }
-    "search-config" -> if (args.isNotEmpty()) invalid("Search settings do not accept arguments.") else Result.Success(IncomingDeviceOperation.SearchConfig)
-    "notification" -> parseNotification(args)
-    "projects" -> parseProjectOp(args)
-    "schedule" -> parseScheduleOp(args)
+private fun authorizedOperation(
+    parsed: Result<IncomingDeviceOperation.Authorized, DeviceError>,
+    deferErrors: Boolean,
+): Result<IncomingDeviceOperation, DeviceError> = when (parsed) {
+    is Result.Success -> Result.Success(parsed.value)
+    is Result.Failure -> if (deferErrors) Result.Success(IncomingDeviceOperation.InvalidAuthorized(parsed.error)) else parsed
+}
+
+private fun parseOperation(
+    command: String,
+    args: JsonObject,
+    timeoutMs: Long,
+    deferAuthorizedErrors: Boolean,
+): Result<IncomingDeviceOperation, DeviceError> = when (command) {
+    "apps" -> authorizedOperation(parseApps(args), deferAuthorizedErrors)
+    "search-config" -> authorizedOperation(if (args.isNotEmpty()) invalid("Search settings do not accept arguments.") else Result.Success(IncomingDeviceOperation.SearchConfig), deferAuthorizedErrors)
+    "notification" -> authorizedOperation(parseNotification(args), deferAuthorizedErrors)
+    "projects" -> authorizedOperation(parseProjectOp(args), deferAuthorizedErrors)
+    "schedule" -> authorizedOperation(parseScheduleOp(args), deferAuthorizedErrors)
     "status" -> Result.Success(IncomingDeviceOperation.Status)
     "release" -> Result.Success(IncomingDeviceOperation.Release)
     "batch" -> parseBatch(args, timeoutMs)
     else -> parseControl(command, args).let { r -> when (r) { is Result.Failure -> r; is Result.Success -> Result.Success(IncomingDeviceOperation.Control(r.value.first, r.value.second)) } }
 }
 
-private fun parseNotification(args: JsonObject): Result<IncomingDeviceOperation, DeviceError> {
+private fun parseApps(args: JsonObject): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val query = optionalString(args, "query").getOrElse { return Result.Failure(it) }
+    val limit = optionalInt(args, "limit", 1, 200).getOrElse { return Result.Failure(it) }
+    return Result.Success(IncomingDeviceOperation.Apps(query, limit))
+}
+
+private fun parseNotification(args: JsonObject): Result<IncomingDeviceOperation.Authorized, DeviceError> {
     fun req(name: String): Result<String, DeviceError> =
         (args[name] as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.let { Result.Success(it.content) }
             ?: Result.Failure(DeviceError("invalid_argument", "$name must be a nonempty string."))
@@ -183,7 +200,7 @@ private fun parseNotification(args: JsonObject): Result<IncomingDeviceOperation,
     return Result.Success(IncomingDeviceOperation.Notification(title, body, bot))
 }
 
-private fun parseProjectOp(args: JsonObject): Result<IncomingDeviceOperation, DeviceError> {
+private fun parseProjectOp(args: JsonObject): Result<IncomingDeviceOperation.Authorized, DeviceError> {
     fun req(key: String) = (args[key] as? JsonPrimitive)?.takeIf { it.isString }?.let { Result.Success(it.content) } ?: invalid("$key must be a string.")
     return when (req("operation").getOrElse { return Result.Failure(it) }) {
         "list" -> Result.Success(IncomingDeviceOperation.ListProjects)
@@ -197,7 +214,7 @@ private fun parseProjectOp(args: JsonObject): Result<IncomingDeviceOperation, De
     }
 }
 
-private fun parseScheduleOp(args: JsonObject): Result<IncomingDeviceOperation, DeviceError> {
+private fun parseScheduleOp(args: JsonObject): Result<IncomingDeviceOperation.Authorized, DeviceError> {
     val op = optionalString(args, "operation").getOrElse { return Result.Failure(it) }
     return when (op) {
         "status" -> Result.Success(IncomingDeviceOperation.ScheduleStatus)
@@ -206,19 +223,24 @@ private fun parseScheduleOp(args: JsonObject): Result<IncomingDeviceOperation, D
             val ref = optionalString(args, "id").getOrElse { return Result.Failure(it) } ?: return invalid("id is required.")
             Result.Success(if (op == "delete") IncomingDeviceOperation.ScheduleDelete(ref) else IncomingDeviceOperation.ScheduleCancel(ref))
         }
-        "add" -> {
-            val cwd = optionalString(args, "cwd").getOrElse { return Result.Failure(it) } ?: return invalid("cwd is required.")
-            val at = optionalString(args, "at").getOrElse { return Result.Failure(it) }
-            val cron = optionalString(args, "cron").getOrElse { return Result.Failure(it) }
-            val tz = optionalString(args, "timezone").getOrElse { return Result.Failure(it) }
-            val name = optionalString(args, "name").getOrElse { return Result.Failure(it) }
-            val timeout = args.primitive("timeoutSeconds")?.longOrNull ?: 300L
-            val rawAction = args["action"] as? JsonObject ?: return invalid("action is required.")
-            val action = parseTaskAction(rawAction).getOrElse { return Result.Failure(it) }
-            Result.Success(IncomingDeviceOperation.ScheduleAdd(cwd, at, cron, tz, action, timeout, name))
-        }
+        "add" -> Result.Success(IncomingDeviceOperation.ScheduleAdd(parseScheduleAdd(args)))
         else -> invalid("Unknown schedule operation.")
     }
+}
+
+private fun parseScheduleAdd(args: JsonObject): Result<IncomingDeviceOperation.ScheduleAddArgs, DeviceError> {
+    val cwd = optionalString(args, "cwd").getOrElse { return Result.Failure(it) } ?: return invalid("cwd is required.")
+    val at = optionalString(args, "at").getOrElse { return Result.Failure(it) }
+    val cron = optionalString(args, "cron").getOrElse { return Result.Failure(it) }
+    val tz = optionalString(args, "timezone").getOrElse { return Result.Failure(it) }
+    val name = optionalString(args, "name").getOrElse { return Result.Failure(it) }
+    val timeout = if ("timeoutSeconds" in args) {
+        (args["timeoutSeconds"] as? JsonPrimitive)?.takeUnless { it.isString }?.longOrNull
+            ?: return invalid("timeoutSeconds must be an integer.")
+    } else 300L
+    val rawAction = args["action"] as? JsonObject ?: return invalid("action is required.")
+    val action = parseTaskAction(rawAction).getOrElse { return Result.Failure(it) }
+    return Result.Success(IncomingDeviceOperation.ScheduleAddArgs(cwd, at, cron, tz, action, timeout, name))
 }
 
 private fun parseTaskAction(obj: JsonObject): Result<TaskAction, DeviceError> = when (obj.primitive("type")?.content) {
@@ -227,7 +249,11 @@ private fun parseTaskAction(obj: JsonObject): Result<TaskAction, DeviceError> = 
     "intent" -> {
         val intentObj = obj["intent"] as? JsonObject ?: return invalid("intent is required.")
         val mode = optionalString(intentObj, "mode").getOrElse { return Result.Failure(it) } ?: "activity"
-        if (mode != "activity") return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
+        when (mode) {
+            "activity" -> {}
+            "broadcast", "service" -> return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
+            else -> return invalid("Intent mode must be activity, broadcast, or service.")
+        }
         val hidden = optionalBool(intentObj, "hidden").getOrElse { return Result.Failure(it) }
         if (hidden == false) return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
         if (listOf("ref", "text", "description", "resourceId", "until").any(intentObj::containsKey)) {
@@ -394,7 +420,10 @@ private fun encodeTask(task: DeviceTaskItem) = buildJsonObject {
     put("action", when (val a = task.action) {
         is TaskAction.Pi -> buildJsonObject { put("type", "pi"); put("prompt", a.prompt) }
         is TaskAction.Shell -> buildJsonObject { put("type", "shell"); put("command", a.command) }
-        is TaskAction.AndroidIntent -> buildJsonObject { put("type", "intent"); put("intent", encodeIntentSpec(a.intent)) }
+        is TaskAction.AndroidIntent -> buildJsonObject {
+            put("type", "intent")
+            put("intent", JsonObject(encodeIntentSpec(a.intent) + ("mode" to JsonPrimitive("activity"))))
+        }
     })
     put("cwd", task.cwd); put("timeoutSeconds", task.timeoutSeconds); put("status", task.status)
     put("nextRunAt", task.nextRunAt)

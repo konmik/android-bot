@@ -2,6 +2,8 @@ package com.zoffl.mybot
 
 import io.mockk.mockk
 import io.mockk.coEvery
+import io.mockk.every
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertTrue
 
 import com.zoffl.mybot.util.Result
@@ -82,6 +84,7 @@ import com.zoffl.mybot.gateway.settings.AuthPrompt
 import android.content.ClipboardManager
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import androidx.compose.material3.MaterialTheme
@@ -1196,8 +1199,13 @@ class SettingsTest {
     @Test
     fun remountingConnectionDiscardsUnsavedEditsAndKeepsLoadedConnection() {
         val original = BackupConnection("saved.example.com", "22", "user", "password", "/backups")
+        val settingsState = MutableStateFlow<BackupSettingsState>(BackupSettingsState.Unloaded)
         val store = mockk<BackupSettings> {
-            coEvery { load() } returns Result.Success(original)
+            every { state } returns settingsState
+            coEvery { load() } answers {
+                settingsState.value = BackupSettingsState.Loaded(original)
+                Result.Success(original)
+            }
             coEvery { save(any()) } returns Result.Success(Unit)
         }
         val restoration = StateRestorationTester(compose)
