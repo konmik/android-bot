@@ -7,7 +7,9 @@ import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -51,11 +53,12 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
     onOpenChat: () -> Unit,
     onSelectProject: (Destination.Chat) -> Unit,
+    onInspectProject: (Destination.ProjectDetails) -> Unit,
     onNewProject: () -> Unit,
     onOpenSettings: () -> Unit,
     onDeviceControlSettings: () -> Unit,
@@ -157,7 +160,10 @@ fun MainScreen(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
                                 headlineContent = { Text(project.name) },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                                modifier = Modifier.clickable { onSelectProject(Destination.Chat(project.folder)) },
+                                modifier = Modifier.combinedClickable(
+                                    onClick = { onSelectProject(Destination.Chat(project.folder)) },
+                                    onLongClick = { onInspectProject(Destination.ProjectDetails(project.folder)) },
+                                ),
                             )
                         }
                     }

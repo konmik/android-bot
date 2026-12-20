@@ -29,7 +29,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbInputLease
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -153,11 +153,11 @@ class DeviceAdbBackendContractTest {
     @Test
     fun inputAcquisitionUsesTheOwnedLeaseDeadlineAndRevokesTheSameToken() = runTest {
         val lease = AdbInputLease("owned-input", 7623)
-        val leases = mockk<AdbInputLeases> {
-            every { begin(any()) } returns lease
-            every { revoke(any(), any()) } returns Unit
+        val inputSession = mockk<AdbInputSession> {
+            every { beginLease(any()) } returns lease
+            every { revokeLease(any(), any()) } returns Unit
         }
-        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), leases = leases)
+        val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), inputSession = inputSession)
         fixture.open()
         fixture.connection.unitReplies.add(Result.Success(Unit))
         fixture.execute("type", """{"value":"Text"}""").assertSuccess()
@@ -165,7 +165,7 @@ class DeviceAdbBackendContractTest {
         assertEquals(fixture.owner, request.owner)
         assertEquals(lease.token, request.leaseToken)
         assertEquals(lease.expiresAt, request.leaseDeadline)
-        verify(exactly = 1) { leases.revoke(fixture.owner, lease.token) }
+        verify(exactly = 1) { inputSession.revokeLease(fixture.owner, lease.token) }
     }
 
     @Test
@@ -352,7 +352,7 @@ class DeviceAdbBackendContractTest {
     private data class TypeCall(val owner: String, val leaseToken: String, val leaseDeadline: Long, val value: String)
 
     private class Fixture(val root: File, dispatcher: CoroutineDispatcher, val policy: DisplayPolicy = DisplayPolicy.VirtualOnly,
-        leases: AdbInputLeases? = null) {
+        inputSession: AdbInputSession? = null) {
         private val app = RuntimeEnvironment.getApplication()
         private val context = spyk(ContextWrapper(app)) {
             every { filesDir } returns root
@@ -368,7 +368,7 @@ class DeviceAdbBackendContractTest {
             every { state } returns MutableStateFlow(AdbSetupState(enabled = true)).asStateFlow()
         }
         val backend = DeviceAdbBackend(context, frames, apps, mockDispatchers(dispatcher))
-        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, leases ?: AdbInputLeases(adbConnection, mockDispatchers(dispatcher)),
+        private val control = AndroidDeviceControl(adbConnection, setup, apps, backend, inputSession ?: AdbInputSession(adbConnection, mockDispatchers(dispatcher)),
             ScreenCredentials(ScreenCredentialStore(context, mockDispatchers(dispatcher)), apps, ScreenStatus(context, mockDispatchers(dispatcher)), mockDispatchers()), DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         val owner = control.register(policy)
 

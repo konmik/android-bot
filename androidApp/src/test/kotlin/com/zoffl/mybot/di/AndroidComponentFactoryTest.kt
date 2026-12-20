@@ -10,13 +10,12 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.IBinder
 import com.zoffl.mybot.MainActivity
-import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.service.SessionService
+import com.zoffl.mybot.service.SystemEventReceiver
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.service.device.PreviewFrameProvider
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.service.schedule.ScheduleService
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -84,11 +83,8 @@ class AndroidComponentFactoryTest {
         assertTrue(firstPreviewProvider is PreviewFrameProvider)
         assertNotSame(firstPreviewProvider, secondPreviewProvider)
         assertTrue(factory.instantiateProvider(loader, PlainTestProvider::class.java.name) is PlainTestProvider)
-        val firstRecovery = KoinPlatform.getKoin().get<DeviceControlRecoveryReceiver>()
-        val secondRecovery = KoinPlatform.getKoin().get<DeviceControlRecoveryReceiver>()
-        assertNotSame(firstRecovery, secondRecovery)
-        val firstSchedule = KoinPlatform.getKoin().get<ScheduleReceiver>()
-        val secondSchedule = KoinPlatform.getKoin().get<ScheduleReceiver>()
-        assertNotSame(firstSchedule, secondSchedule)
+        val firstReceiver = KoinPlatform.getKoin().get<SystemEventReceiver>()
+        val secondReceiver = KoinPlatform.getKoin().get<SystemEventReceiver>()
+        assertNotSame(firstReceiver, secondReceiver)
     }
 }

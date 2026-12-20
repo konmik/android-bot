@@ -8,7 +8,6 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.Process
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.isInputLeasesIdle
@@ -28,7 +27,6 @@ import kotlinx.coroutines.withTimeout
 
 class AdbInputProvider(
     private val inputSession: AdbInputSession,
-    private val inputLeases: AdbInputLeases,
     private val recoveryStore: AdbInputRecoveryStore,
     private val dispatchers: AppDispatchers,
 ) : ContentProvider() {
@@ -66,12 +64,12 @@ class AdbInputProvider(
     }
 
     private suspend fun recoverKeyboard(): Bundle = recoveryLock.withLock {
-        if (!isInputLeasesIdle(inputLeases.state.value)) return@withLock Bundle()
+        if (!isInputLeasesIdle(inputSession.state.value.leases)) return@withLock Bundle()
         val current = recoveryStore.currentDefaultIme().getOrElse { return@withLock failure(it) }
         val saved = recoveryStore.read().getOrElse { return@withLock failure(it) }
-        if (!isInputLeasesIdle(inputLeases.state.value)) return@withLock Bundle()
+        if (!isInputLeasesIdle(inputSession.state.value.leases)) return@withLock Bundle()
         if (current == recoveryStore.expectedImeComponent() && saved.previous.isNotEmpty() && saved.previous != "null") {
-            inputSession.requestRecovery(saved.previous)
+            inputSession.requestRecoveryIfIdle(saved.previous)
         }
         Bundle()
     }

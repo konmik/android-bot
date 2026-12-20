@@ -12,6 +12,15 @@ data class ProviderSessionState(val catalog: ProviderCatalog, val defaultModel: 
 
 data class ProviderSetupState(val catalog: ProviderCatalog? = null, val error: String? = null, val working: Boolean = false)
 
+fun ProviderState.catalog(): ProviderCatalog? = when (this) {
+    is Readiness.Ready -> state.catalog
+    is Readiness.Partial -> state.catalog
+    Readiness.Loading, Readiness.NotSetUp -> null
+}
+
+fun ProviderState.canonicalCatalog(): ProviderCatalog? =
+    catalog()?.copy(refreshing = false, refreshError = null, modelEffort = null, connectedDraftId = null)
+
 fun ProviderCatalog.configuredDefaultModel(): ModelRef? = defaultModel?.takeIf { model ->
     providers.any { it.id == model.provider && it.configured }
 }

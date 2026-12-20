@@ -8,7 +8,6 @@ import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
 import io.mockk.every
@@ -57,14 +56,11 @@ class ScheduleTimingTest {
         }
         var executions = 0
         private val store = ScheduledTaskStore(app, mockDispatchers(Dispatchers.IO))
-        private val session = mockk<ProjectSession> {
-            coEvery { runScheduledTurn("Check calendar") } coAnswers {
+        private val projects = mockk<ProjectChats> {
+            coEvery { runScheduledTurn("/workspace", "Check calendar") } coAnswers {
                 executions++
                 Result.Success("result-$executions")
             }
-        }
-        private val projects = mockk<ProjectChats> {
-            coEvery { sessionForScheduled("/workspace") } returns Result.Success(session)
         }
         val schedules = ScheduleTasks(store, alarms, mockDispatchers())
         private val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))

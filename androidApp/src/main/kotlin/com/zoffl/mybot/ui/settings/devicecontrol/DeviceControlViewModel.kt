@@ -42,6 +42,10 @@ class DeviceControlViewModel(
     )
     val state: StateFlow<DeviceControlUiState> = stateful.state
 
+    init {
+        viewModelScope.launch { virtualScreenSettings.ensureLoaded() }
+    }
+
     fun setVirtualScreenAlwaysOn(enabled: Boolean) {
         viewModelScope.launch { virtualScreenSettings.setAlwaysOn(enabled) }
     }

@@ -9,7 +9,7 @@ import com.zoffl.mybot.gateway.device.LaunchResult
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlLeases
@@ -64,7 +64,7 @@ class DeviceTestOwners(
         AndroidAdbSetup(connection, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockDispatchers(ioDispatcher)),
         hiddenApps,
         backend,
-        AdbInputLeases(connection, mockDispatchers(ioDispatcher)),
+        AdbInputSession(connection, mockDispatchers(ioDispatcher)),
         credentials,
         DeviceControlLeases(mockDispatchers(ioDispatcher)),
         mockDispatchers(ioDispatcher),

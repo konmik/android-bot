@@ -13,6 +13,7 @@ import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.backupConnectionOf
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
@@ -39,11 +40,7 @@ private fun settingsHomeState(
     settings: BackupSettingsState,
     backup: ProjectBackupState,
 ): SettingsHomeUiState {
-    val catalog = when (provider) {
-        is Readiness.Ready -> provider.state.catalog
-        is Readiness.Partial -> provider.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
+    val catalog = provider.catalog()
     val defaultModelSummary = catalog?.defaultModel?.let { ref ->
         "${catalog.displayModels.firstOrNull { modelRefOf(it) == ref }?.name ?: ref.modelId} / " +
             (catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider)

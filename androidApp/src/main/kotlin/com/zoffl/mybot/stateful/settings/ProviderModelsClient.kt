@@ -18,42 +18,40 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class ProviderModelsClient(
     private val coordinator: ProviderSessionCoordinator,
-    private val store: ProviderModelsStore,
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val lock = Any()
     private var activeLoad: Deferred<Result<Unit, String>>? = null
     private val stateful: Stateful<ProviderState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = project(store.state.value),
+        scope = stateScope,
+        initial = project(coordinator.state.value),
         reduce = { current -> project(current) },
-        combined = store.state,
+        combined = coordinator.state,
     )
     val state: StateFlow<ProviderState> = stateful.state
 
     private fun syncState() {
-        val current = store.state.value
+        val current = coordinator.state.value
         stateful.update { project(current) }
     }
 
-    private fun syncFromCoordinator() {
-        store.syncCoordinator(coordinator.state.value)
-        syncState()
-    }
-
-    private fun project(current: ProviderModelsStoreState): ProviderState {
-        if (current.closed || !current.coord.available) return Readiness.NotSetUp
-        val catalog = current.coord.catalog
-        val loadError = if (catalog != null) null else current.loadError
+    private fun project(coord: ProviderCoordinatorState): ProviderState {
+        if (!coord.available) return Readiness.NotSetUp
+        val catalog = coord.catalog
+        val loadError = if (catalog != null) null else coord.loadError
         val error = loadError?.takeIf { it.isNotBlank() } ?: loadError?.let { "Could not load provider settings." }
-        val busy = current.coord.working || current.localOperations > 0 || catalog?.refreshing == true
+        val busy = coord.working || catalog?.refreshing == true
         val defaultModel = catalog?.availableDefaultModel()
         return when {
             catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
@@ -64,40 +62,32 @@ class ProviderModelsClient(
 
     suspend fun load(): Result<Unit, String> {
         val deferred = synchronized(lock) {
-            store.syncCoordinator(coordinator.state.value)
-            val current = store.state.value
-            if (current.closed || !current.coord.available) return Result.Failure("Provider settings are closed.")
-            if (current.coord.catalog != null) return Result.Success(Unit)
+            val current = coordinator.state.value
+            if (!current.available) return Result.Failure("Provider settings are closed.")
+            if (current.catalog != null) return Result.Success(Unit)
             activeLoad?.takeIf { it.isActive }?.let { return@synchronized it }
-            store.beginLocalOperation()
-            syncState()
             scope.async {
                 try {
                     val result = captureResult({ it.message ?: "Could not load provider settings." }) {
                         coordinator.getCatalog()
                     }.flatMap { it }.map { }
-                    store.recordLoadResult(coordinator.state.value, result)
+                    coordinator.recordLoadResult(result)
                     result
                 } finally {
                     synchronized(lock) { activeLoad = null }
-                    store.syncCoordinator(coordinator.state.value)
-                    store.endLocalOperation()
                     syncState()
                 }
             }.also { activeLoad = it }
         }
         return try {
             val res = deferred.await()
-            store.syncCoordinator(coordinator.state.value)
             syncState()
-            val after = store.state.value
-            if (after.closed || !after.coord.available) Result.Failure("Provider settings are closed.")
+            if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
             else res
         } catch (cancelled: CancellationException) {
-            store.syncCoordinator(coordinator.state.value)
+            currentCoroutineContext().ensureActive()
             syncState()
-            val after = store.state.value
-            if (after.closed || !after.coord.available) Result.Failure("Provider settings are closed.")
+            if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
             else throw cancelled
         }
     }
@@ -105,57 +95,37 @@ class ProviderModelsClient(
     suspend fun saveProvider(draftId: String): Result<Unit, String> = try {
         coordinator.saveProvider(draftId).map { }
     } finally {
-        syncFromCoordinator()
+        syncState()
     }
 
     suspend fun discardProvider(draftId: String): Result<Unit, String> = try {
         coordinator.discardProvider(draftId).map { }
     } finally {
-        syncFromCoordinator()
+        syncState()
     }
 
     suspend fun refresh(): Result<Unit, String> = try {
         coordinator.refreshCatalog().map { }
     } finally {
-        syncFromCoordinator()
+        syncState()
     }
 
     suspend fun setDefault(model: ModelRef): Result<Unit, String> = try {
         coordinator.setDefault(model).map { }
     } finally {
-        syncFromCoordinator()
+        syncState()
     }
 
     suspend fun setModelEffort(model: ModelRef, level: String): Result<Unit, String> = try {
         coordinator.setEffort(model, level).map { }
     } finally {
-        syncFromCoordinator()
+        syncState()
     }
 
-    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> {
-        store.syncCoordinator(coordinator.state.value)
-        val current = store.state.value
-        if (current.closed || !current.coord.available) return Result.Failure("Provider settings are closed.")
-        store.beginLocalOperation()
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = try {
+        coordinator.query(query)
+    } finally {
         syncState()
-        return try {
-            val context = coordinator.resolveContext().getOrElse { return Result.Failure(it) }
-            store.syncCoordinator(coordinator.state.value)
-            val projected = when (val visible = state.value) {
-                is Readiness.Ready -> visible.state.catalog
-                is Readiness.Partial -> visible.state.catalog
-                else -> store.state.value.coord.catalog
-            }
-            store.reuseCachedQuery(context, query, projected)?.let { return Result.Success(it) }
-            val reply = coordinator.queryCatalog(context, query).getOrElse { return Result.Failure(it) }
-            store.syncCoordinator(coordinator.state.value)
-            if (!reply.stale) store.cacheQuery(context, query, reply.catalog, reply.catalogVersion)
-            Result.Success(reply.catalog)
-        } finally {
-            store.syncCoordinator(coordinator.state.value)
-            store.endLocalOperation()
-            syncState()
-        }
     }
 
     suspend fun selectProviderDefault(provider: String): Result<Unit, String> {
@@ -167,11 +137,7 @@ class ProviderModelsClient(
                 Readiness.Loading -> false
             }
         }
-        val catalog = when (source) {
-            is Readiness.Ready -> source.state.catalog
-            is Readiness.Partial -> source.state.catalog
-            Readiness.Loading, Readiness.NotSetUp -> null
-        } ?: return Result.Failure("Could not load provider settings.")
+        val catalog = source.catalog() ?: return Result.Failure("Could not load provider settings.")
         if (catalog.availableDefaultModel()?.provider == provider) return Result.Success(Unit)
         val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
         val model = choices.models.firstOrNull { it.provider == provider }
@@ -180,9 +146,17 @@ class ProviderModelsClient(
     }
 
     fun close() {
-        if (!store.markClosed()) return
-        syncState()
+        val wasAvailable = coordinator.state.value.available
         coordinator.beginClose()
-        scope.launch { coordinator.close() }
+        syncState()
+        stateScope.cancel()
+        if (!wasAvailable) return
+        scope.launch {
+            try {
+                coordinator.close()
+            } finally {
+                scope.cancel()
+            }
+        }
     }
 }

@@ -11,8 +11,12 @@ import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
 sealed interface VirtualScreenPreviewState {
@@ -50,7 +54,6 @@ class VirtualScreenPreview(
         combined = connection.state,
     )
     val state: StateFlow<VirtualScreenPreviewState> = stateful.state
-    private val syncSignals = Channel<Unit>(Channel.CONFLATED)
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -58,7 +61,7 @@ class VirtualScreenPreview(
                 val currentConnection = connection.state.value
                 if (currentConnection is AdbConnectionState.Connected && currentConnection.generation == event.connectionGeneration) {
                     stateful.update {
-                        if (this is VirtualScreenPreviewState.Hidden) this
+                        if (this is VirtualScreenPreviewState.Hidden || this is VirtualScreenPreviewState.Disconnected) this
                         else when (event) {
                             is AdbPreviewEvent.Inactive -> VirtualScreenPreviewState.Inactive
                             is AdbPreviewEvent.Active -> VirtualScreenPreviewState.Active(
@@ -72,61 +75,44 @@ class VirtualScreenPreview(
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            connection.state.collect {
-                syncSignals.trySend(Unit)
-            }
-        }
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            previewSurface.changes.collect {
-                syncSignals.trySend(Unit)
-            }
-        }
-        scope.launch {
             var syncedConnectionGeneration: Long? = null
             var syncedSurfaceGeneration: Long? = null
             var syncedEnabled = false
-            for (signal in syncSignals) {
-                while (true) {
-                    val conn = connection.state.value
-                    val surfaceGeneration = previewSurface.currentGeneration()
-                    val hasSurface = previewSurface.currentSurface() != null
-                    val desiredEnabled = state.value !is VirtualScreenPreviewState.Hidden && hasSurface
-                    if (conn !is AdbConnectionState.Connected) {
-                        syncedConnectionGeneration = null
+            combine(
+                state.map { it !is VirtualScreenPreviewState.Hidden }.distinctUntilChanged(),
+                connection.state,
+                previewSurface.changes.onStart { emit(previewSurface.currentGeneration()) },
+            ) { visible, conn, surfaceGeneration ->
+                Triple(visible, conn, surfaceGeneration)
+            }.conflate().collect { (visible, conn, surfaceGeneration) ->
+                if (conn !is AdbConnectionState.Connected) {
+                    syncedConnectionGeneration = null
+                    syncedSurfaceGeneration = null
+                    syncedEnabled = false
+                    return@collect
+                }
+                val desiredEnabled = visible && previewSurface.currentSurface() != null
+                if (desiredEnabled) {
+                    if (syncedConnectionGeneration == conn.generation && syncedEnabled && syncedSurfaceGeneration == surfaceGeneration) {
+                        return@collect
+                    }
+                    if (transport.setPreviewEnabled(true) is Result.Success) {
+                        syncedConnectionGeneration = conn.generation
+                        syncedSurfaceGeneration = surfaceGeneration
+                        syncedEnabled = true
+                    }
+                } else {
+                    if (syncedConnectionGeneration != conn.generation) {
+                        syncedConnectionGeneration = conn.generation
                         syncedSurfaceGeneration = null
                         syncedEnabled = false
-                        break
+                        return@collect
                     }
-                    if (desiredEnabled) {
-                        if (syncedConnectionGeneration == conn.generation && syncedEnabled && syncedSurfaceGeneration == surfaceGeneration) {
-                            break
-                        }
-                        val result = transport.setPreviewEnabled(true)
-                        if (result is Result.Success) {
-                            syncedConnectionGeneration = conn.generation
-                            syncedSurfaceGeneration = surfaceGeneration
-                            syncedEnabled = true
-                        } else {
-                            break
-                        }
-                    } else {
-                        if (syncedConnectionGeneration != conn.generation) {
-                            syncedConnectionGeneration = conn.generation
-                            syncedSurfaceGeneration = null
-                            syncedEnabled = false
-                            break
-                        }
-                        if (!syncedEnabled) {
-                            break
-                        }
-                        val result = transport.setPreviewEnabled(false)
-                        if (result is Result.Success) {
-                            syncedConnectionGeneration = conn.generation
-                            syncedSurfaceGeneration = null
-                            syncedEnabled = false
-                        } else {
-                            break
-                        }
+                    if (!syncedEnabled) return@collect
+                    if (transport.setPreviewEnabled(false) is Result.Success) {
+                        syncedConnectionGeneration = conn.generation
+                        syncedSurfaceGeneration = null
+                        syncedEnabled = false
                     }
                 }
             }
@@ -145,17 +131,14 @@ class VirtualScreenPreview(
         val currentConnection = connection.state.value
         stateful.update {
             if (this is VirtualScreenPreviewState.Hidden) {
-                if (currentConnection is AdbConnectionState.Connected) VirtualScreenPreviewState.Inactive
-                else VirtualScreenPreviewState.Disconnected
+                reconcileVirtualScreenPreview(VirtualScreenPreviewState.Inactive, currentConnection)
             } else {
                 VirtualScreenPreviewState.Hidden
             }
         }
-        syncSignals.trySend(Unit)
     }
 
     fun hide() {
         stateful.update { VirtualScreenPreviewState.Hidden }
-        syncSignals.trySend(Unit)
     }
 }

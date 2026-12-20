@@ -1,6 +1,7 @@
 package com.zoffl.mybot.stateful.backup
 
 import com.zoffl.mybot.gateway.backup.BackupArchive
+import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.validationError
@@ -16,11 +17,14 @@ import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
 sealed interface ProjectBackupState {
     data object Idle : ProjectBackupState
@@ -37,6 +41,7 @@ class ProjectBackup(
     private val sftp: BackupSftp,
     dispatchers: AppDispatchers,
 ) {
+    private val runGate = Mutex()
     private val stateful: Stateful<ProjectBackupState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = ProjectBackupState.Idle,
@@ -46,12 +51,8 @@ class ProjectBackup(
     val state: StateFlow<ProjectBackupState> = stateful.state
 
     suspend fun run(): Result<String, String> {
-        var alreadyRunning = false
-        stateful.update {
-            alreadyRunning = this is ProjectBackupState.Running
-            ProjectBackupState.Running
-        }
-        if (alreadyRunning) return Result.Failure("A backup is already running.")
+        if (!runGate.tryLock()) return Result.Failure("A backup is already running.")
+        stateful.update { ProjectBackupState.Running }
         var attempted: BackupConnection? = null
         return try {
             val result = settings.load().flatMap { connection ->
@@ -73,28 +74,32 @@ class ProjectBackup(
             Result.Failure("Could not complete the backup.")
         } finally {
             stateful.update { if (this is ProjectBackupState.Running) ProjectBackupState.Idle else this }
+            runGate.unlock()
         }
     }
 
     private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
         connection.validationError()?.let { return Result.Failure(it) }
-        val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
-        val artifact = try {
-            val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
-            try {
-                archive.create()
-            } finally {
-                sessions.releaseAllForBackup(sessionsReservation)
-            }
-        } finally {
-            lock.releaseBackup(reservation)
-        }.getOrElse { return Result.Failure(it) }
-        val cleanup: Result<Unit, String>
+        var created: BackupArtifact? = null
+        var cleanup: Result<Unit, String> = Result.Success(Unit)
         val uploaded = try {
-            sftp.upload(connection, artifact)
+            val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
+            val artifact = try {
+                val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
+                try {
+                    archive.create().also { if (it is Result.Success) created = it.value }
+                } finally {
+                    sessions.releaseAllForBackup(sessionsReservation)
+                }
+            } finally {
+                lock.releaseBackup(reservation)
+            }.getOrElse { return Result.Failure(it) }
+            sftp.upload(connection, artifact).map { artifact.name }
         } finally {
-            cleanup = archive.remove(artifact)
+            created?.let { artifact ->
+                cleanup = withContext(NonCancellable) { archive.remove(artifact) }
+            }
         }
-        return uploaded.flatMap { cleanup.map { artifact.name } }
+        return uploaded.flatMap { name -> cleanup.map { name } }
     }
 }

@@ -288,20 +288,20 @@ class ProjectCommandsBehaviorTest {
         }
         private val lock = ProjectLock(mockDispatchers())
         private val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
-        val projects = ProjectChats(store, lock, registry, mockDispatchers(dispatcher))
-        private val router: DeviceCommandRouter
-        private val owner: String
         val cancelledDirectories = mutableListOf<String>()
         var cancelFailure: String? = null
+        private val schedules = mockk<ScheduleTasks> {
+            coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
+                val cwd = firstArg<String>()
+                cancelledDirectories.add(cwd)
+                cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+            }
+        }
+        val projects = ProjectChats(store, lock, registry, schedules, mockDispatchers(dispatcher))
+        private val router: DeviceCommandRouter
+        private val owner: String
 
         init {
-            val schedules = mockk<ScheduleTasks> {
-                coEvery { this@mockk.deleteForDirectory(any()) } coAnswers {
-                    val cwd = firstArg<String>()
-                    cancelledDirectories.add(cwd)
-                    cancelFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
-                }
-            }
             owner = device.register(DisplayPolicy.VirtualOnly)
             router = DeviceCommandRouter(mockk(), mockk(), projects, schedules, mockk(), registry, device, mockk())
         }

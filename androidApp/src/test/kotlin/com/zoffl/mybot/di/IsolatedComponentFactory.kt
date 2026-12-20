@@ -6,7 +6,7 @@ import android.app.AppComponentFactory
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.SystemEventReceiver
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 
@@ -14,7 +14,7 @@ import org.robolectric.annotation.Implements
 class IsolatedComponentFactory {
     @Implementation
     fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver =
-        if (className == ScheduleReceiver::class.java.name) {
+        if (className == SystemEventReceiver::class.java.name) {
             mockk<BroadcastReceiver> {
                 every { onReceive(any<Context>(), any<Intent>()) } returns Unit
             }

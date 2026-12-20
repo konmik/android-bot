@@ -61,19 +61,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs user scheduled prompts, shell commands and Android intents at their requested time." />
         </service>
-        <receiver android:name="com.zoffl.mybot.service.schedule.ScheduleReceiver" android:exported="false" tools:ignore="Instantiatable">
+        <receiver android:name=".service.SystemEventReceiver" android:exported="false" tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
-            </intent-filter>
-        </receiver>
-        <receiver android:name=".service.DeviceControlRecoveryReceiver" android:exported="false" tools:ignore="Instantiatable">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
         <service

@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.settings.ProviderHostEvent
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.AppVisibility
+import com.zoffl.mybot.stateful.AppVisibilityState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
@@ -43,12 +44,20 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
+data class CachedProviderQuery(
+    val context: ProviderContext,
+    val query: ProviderQuery,
+    val catalog: ProviderCatalog,
+)
+
 data class ProviderCoordinatorState(
     val available: Boolean = true,
     val connected: Boolean = false,
     val working: Boolean = false,
     val catalog: ProviderCatalog? = null,
     val catalogVersion: Long = 0L,
+    val loadError: String? = null,
+    val queries: List<CachedProviderQuery> = emptyList(),
     val connectionEpoch: Long = 0L,
     val refreshing: Boolean = false,
     val activityRevision: Long = 0L,
@@ -58,9 +67,13 @@ data class ProviderCoordinatorState(
     val visibilityRevision: Long = 0L,
 )
 
-data class ProviderQueryResult(val context: ProviderContext, val catalog: ProviderCatalog, val catalogVersion: Long, val stale: Boolean)
-
 private data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long, val visibilityRevision: Long)
+
+private fun catalogContentChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
+    previous?.copy(refreshing = false, refreshError = null) != next?.copy(refreshing = false, refreshError = null)
+
+private fun applyVisibility(current: ProviderCoordinatorState, visibility: AppVisibilityState): ProviderCoordinatorState =
+    current.copy(appVisible = visibility.visible, visibilityRevision = visibility.revision)
 
 class ProviderSessionCoordinator(
     private val deviceControl: AndroidDeviceControl,
@@ -71,14 +84,12 @@ class ProviderSessionCoordinator(
     visibility: AppVisibility,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val operations = Mutex()
     private val stateful: Stateful<ProviderCoordinatorState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = ProviderCoordinatorState(
-            appVisible = visibility.state.value.visible,
-            visibilityRevision = visibility.state.value.revision,
-        ),
-        reduce = { vis -> copy(appVisible = vis.visible, visibilityRevision = vis.revision) },
+        scope = stateScope,
+        initial = applyVisibility(ProviderCoordinatorState(), visibility.state.value),
+        reduce = { vis -> applyVisibility(this, vis) },
         combined = visibility.state,
     )
     val state: StateFlow<ProviderCoordinatorState> = stateful.state
@@ -90,10 +101,14 @@ class ProviderSessionCoordinator(
             host.events.collect { event ->
                 when (event) {
                     is ProviderHostEvent.Catalog -> stateful.update {
+                        if (!available) return@update this
                         val nextRevision = if (refreshing || event.value.refreshing) activityRevision + 1 else activityRevision
+                        val clearedQueries = if (catalogContentChanged(catalog, event.value)) emptyList() else queries
                         copy(
                             catalog = event.value,
                             catalogVersion = catalogVersion + 1,
+                            loadError = null,
+                            queries = clearedQueries,
                             refreshing = event.value.refreshing,
                             activityRevision = nextRevision,
                         )
@@ -122,13 +137,6 @@ class ProviderSessionCoordinator(
         }
     }
 
-    suspend fun resolveContext(): Result<ProviderContext, String> = withRequestTracking {
-        operations.withLock {
-            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
-            sessions.providerContext()
-        }
-    }
-
     suspend fun getCatalog(): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.getCatalog(ctx) }
     suspend fun refreshCatalog(): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.refreshCatalog(ctx) }
     suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setDefault(ctx, model) }
@@ -138,17 +146,34 @@ class ProviderSessionCoordinator(
     suspend fun saveProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.saveProvider(ctx, draftId) }
     suspend fun discardProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.discardProvider(ctx, draftId) }
 
-    suspend fun queryCatalog(context: ProviderContext, query: ProviderQuery): Result<ProviderQueryResult, String> = withRequestTracking {
+    fun recordLoadResult(result: Result<Unit, String>) {
+        stateful.update {
+            if (!available) this
+            else when (result) {
+                is Result.Success -> copy(loadError = null)
+                is Result.Failure -> copy(loadError = if (catalog == null) result.error else null)
+            }
+        }
+    }
+
+    suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = withRequestTracking {
         operations.withLock {
             if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
+            val context = sessions.providerContext().getOrElse { return@withLock Result.Failure(it) }
+            currentCoroutineContext().ensureActive()
+            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
+            reuseCachedQuery(context, query)?.let { return@withLock Result.Success(it) }
             val epoch = ensureConnectedLocked(context).getOrElse { return@withLock Result.Failure(it) }
             val startVersion = state.value.catalogVersion
-            val catalog = host.queryCatalog(context, query).getOrElse { return@withLock Result.Failure(it) }
+            val fetched = host.queryCatalog(context, query).getOrElse { return@withLock Result.Failure(it) }
             val now = state.value
             if (!now.available || !now.connected || now.connectionEpoch != epoch) {
                 return@withLock Result.Failure("Provider settings stopped.")
             }
-            Result.Success(ProviderQueryResult(context, catalog, startVersion, stale = now.catalogVersion != startVersion))
+            if (now.catalogVersion == startVersion) {
+                cacheQuery(context, query, fetched, startVersion)
+            }
+            Result.Success(fetched)
         }
     }
 
@@ -165,6 +190,29 @@ class ProviderSessionCoordinator(
             host.close().handleFailure { Log.w("ProviderCoordinator", it) }
         }
         scope.cancel()
+        stateScope.cancel()
+    }
+
+    private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? {
+        val snapshot = state.value
+        val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return null
+        stateful.update {
+            if (cached in queries) copy(queries = queries.filterNot { it == cached } + cached) else this
+        }
+        val latest = snapshot.catalog
+        return cached.catalog.copy(
+            refreshing = latest?.refreshing == true,
+            refreshError = latest?.refreshError,
+        )
+    }
+
+    private fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
+        stateful.update {
+            if (catalogVersion != version) return@update this
+            val next = (queries.filterNot { it.context == context && it.query == query } +
+                CachedProviderQuery(context, query, catalog)).takeLast(32)
+            copy(queries = next)
+        }
     }
 
     private suspend fun runCatalogOperation(action: suspend (ProviderContext) -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> =
@@ -182,10 +230,17 @@ class ProviderSessionCoordinator(
                 }
                 if (now.catalogVersion == startVersion) {
                     stateful.update {
-                        if (connectionEpoch != epoch) this
+                        if (!available || connectionEpoch != epoch || catalogVersion != startVersion) this
                         else {
                             val nextRev = if (refreshing || fetched.refreshing) activityRevision + 1 else activityRevision
-                            copy(catalog = fetched, refreshing = fetched.refreshing, activityRevision = nextRev)
+                            val clearedQueries = if (catalogContentChanged(catalog, fetched)) emptyList() else queries
+                            copy(
+                                catalog = fetched,
+                                loadError = null,
+                                queries = clearedQueries,
+                                refreshing = fetched.refreshing,
+                                activityRevision = nextRev,
+                            )
                         }
                     }
                 }
@@ -209,7 +264,8 @@ class ProviderSessionCoordinator(
             currentCoroutineContext().ensureActive()
             if (!state.value.available) return Result.Failure("Provider settings are closed.")
             stateful.update {
-                copy(connected = true, connectionEpoch = connectionEpoch + 1, refreshing = false, activeOwner = owner)
+                if (!available) this
+                else copy(connected = true, connectionEpoch = connectionEpoch + 1, refreshing = false, activeOwner = owner)
             }
             val snapshot = state.value
             if (!snapshot.available || !snapshot.connected || snapshot.activeOwner != owner) {
@@ -244,12 +300,19 @@ class ProviderSessionCoordinator(
         val owner = state.value.activeOwner
         stateful.update {
             val cat = catalog
+            val nextCatalog = cat?.copy(
+                refreshing = false,
+                refreshError = if (cat.refreshing) message else cat.refreshError,
+                connectedDraftId = null,
+            )
+            val clearedQueries = if (catalogContentChanged(cat, nextCatalog)) emptyList() else queries
             copy(
                 connected = false,
                 connectionEpoch = connectionEpoch + 1,
                 refreshing = false,
                 activeOwner = null,
-                catalog = cat?.copy(refreshing = false, refreshError = if (cat.refreshing) message else cat.refreshError, connectedDraftId = null),
+                catalog = nextCatalog,
+                queries = clearedQueries,
             )
         }
         return owner

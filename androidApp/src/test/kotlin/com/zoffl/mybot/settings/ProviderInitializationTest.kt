@@ -19,7 +19,6 @@ import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.settings.ProviderModelsStore
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
@@ -107,7 +106,7 @@ class ProviderInitializationTest {
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, ProviderModelsStore(coordinator, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
         try {
             assertEquals(Readiness.Loading, client.state.value)
             assertEquals(0, connections)

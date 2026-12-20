@@ -6,11 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
@@ -75,11 +75,7 @@ private fun providerAuthUiState(
     auth: ProviderAuthState,
     flow: ProviderAuthProgress,
 ): ProviderAuthUiState {
-    val catalog = when (source) {
-        is Readiness.Ready -> source.state.catalog
-        is Readiness.Partial -> source.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
+    val catalog = source.catalog()
     val name = catalog?.providers?.firstOrNull { it.id == providerId }?.name ?: if (flow.loaded) providerId else ""
     if (flow.finished) return ProviderAuthUiState.Finished(name, flow)
     val activeAuth = if (flow.active) auth as? ProviderAuthState.Active else null

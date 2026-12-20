@@ -25,6 +25,7 @@ import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
 import com.zoffl.mybot.ui.settings.ProviderRoute
@@ -62,11 +63,7 @@ sealed interface ProviderDialogUiState {
 private fun buildDialogState(providerId: String?, methodId: String?, isSetup: Boolean, source: ProviderState): ProviderDialogUiState {
     val closeLabel = if (isSetup) "Close" else "Cancel"
     if (source == Readiness.Loading) return ProviderDialogUiState.Loading("Provider settings", closeLabel)
-    val catalog = when (source) {
-        is Readiness.Ready -> source.state.catalog
-        is Readiness.Partial -> source.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
+    val catalog = source.catalog()
     if (catalog == null) {
         val error = (source as? Readiness.Partial)?.state?.error.orEmpty()
         return ProviderDialogUiState.Unavailable("Provider settings", error, closeLabel)

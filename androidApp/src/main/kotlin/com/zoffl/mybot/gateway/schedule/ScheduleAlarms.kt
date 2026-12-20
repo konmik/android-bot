@@ -13,15 +13,17 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.withContext
 
-class WakeLockTicket
+data class WakeLockTicket(val id: Long)
 
 class ScheduleWakeLock(private val app: Application) {
+    private val sequence = AtomicLong(0L)
     private val locks = ConcurrentHashMap<WakeLockTicket, PowerManager.WakeLock>()
 
     fun acquire(timeoutMs: Long): WakeLockTicket {
-        val ticket = WakeLockTicket()
+        val ticket = WakeLockTicket(sequence.incrementAndGet())
         val wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "mybot:schedule")
         wake.acquire(timeoutMs)
         locks[ticket] = wake
@@ -77,6 +79,6 @@ class AndroidScheduleAlarms(private val app: Application, private val dispatcher
     }
 
     private fun intent(id: String, generation: String, nextRunAt: String?) = Intent()
-        .setClassName(app, "com.zoffl.mybot.service.schedule.ScheduleReceiver").setAction("com.zoffl.mybot.SCHEDULE_DUE")
+        .setClassName(app, "com.zoffl.mybot.service.SystemEventReceiver").setAction("com.zoffl.mybot.SCHEDULE_DUE")
         .setData("mybot-schedule:$id".toUri()).putExtra("id", id).putExtra("generation", generation).putExtra("due", nextRunAt)
 }

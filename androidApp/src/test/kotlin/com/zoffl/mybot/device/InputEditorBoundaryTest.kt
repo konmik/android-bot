@@ -10,7 +10,6 @@ import android.view.inputmethod.InputConnection
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.service.device.AdbInputMethod
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.util.AppDispatchers
@@ -208,9 +207,8 @@ class InputEditorBoundaryTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val editor = NativeEditor()
-        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
-        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
-        val lease = leases.begin("owner")
+        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
+        val lease = session.beginLease("owner")
         val service = AdbInputMethod(session, AppDispatchers())
         val controller = ServiceController.of(service, Intent()).create()
         try {

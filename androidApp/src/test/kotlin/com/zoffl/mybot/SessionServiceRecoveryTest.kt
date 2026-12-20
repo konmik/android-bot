@@ -5,8 +5,10 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.chatMessageText
-import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
+import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.service.SessionService
+import com.zoffl.mybot.service.SystemEventReceiver
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.util.appJson
@@ -515,7 +517,9 @@ class SessionServiceRecoveryTest {
             coEvery { start() } answers { enabled.value.enabled }
         }
         val app = RuntimeEnvironment.getApplication()
-        val receiver = DeviceControlRecoveryReceiver(setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
+        val installer = mockk<AgentInstaller> { coEvery { refreshTimezones() } returns Result.Success(Unit) }
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
         assertNull(shadowOf(app).nextStartedService)
         enabled.value = AdbSetupState(enabled = true)
@@ -540,7 +544,9 @@ class SessionServiceRecoveryTest {
             every { packageName } returns "com.zoffl.mybot"
             every { startForegroundService(any()) } throws ForegroundServiceStartNotAllowedException("Blocked")
         }
-        val receiver = DeviceControlRecoveryReceiver(setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
+        val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
+        val installer = mockk<AgentInstaller> { coEvery { refreshTimezones() } returns Result.Success(Unit) }
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(UnconfinedTestDispatcher(testScheduler)))
         receiver.onReceive(context, Intent(Intent.ACTION_BOOT_COMPLETED))
         verify(exactly = 1) { context.startForegroundService(any()) }
     }
@@ -579,7 +585,7 @@ class SessionServiceRecoveryTest {
         val lock = ProjectLock(mockDispatchers())
         val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
         val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
-        val chats = ProjectChats(store, lock, registry, mockDispatchers(dispatcher))
+        val chats = ProjectChats(store, lock, registry, mockk(), mockDispatchers(dispatcher))
         val providersState = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val providers = mockk<ProviderModelsClient> {
             every { state } returns providersState

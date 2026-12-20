@@ -64,22 +64,23 @@ fun controlStepCommand(step: ControlStep): String = when (step) {
 }
 
 sealed interface IncomingDeviceOperation {
-    data class Apps(val query: String?, val limit: Int?) : IncomingDeviceOperation
-    data object SearchConfig : IncomingDeviceOperation
-    data class Notification(val title: String, val body: String, val bot: String?) : IncomingDeviceOperation
-    data object ListProjects : IncomingDeviceOperation
-    data class CreateProject(val name: String, val folder: String) : IncomingDeviceOperation
-    data class DeleteProject(val folder: String) : IncomingDeviceOperation
-    data object ScheduleStatus : IncomingDeviceOperation
-    data object ScheduleList : IncomingDeviceOperation
+    sealed interface Authorized : IncomingDeviceOperation
+    data class Apps(val query: String?, val limit: Int?) : Authorized
+    data object SearchConfig : Authorized
+    data class Notification(val title: String, val body: String, val bot: String?) : Authorized
+    data object ListProjects : Authorized
+    data class CreateProject(val name: String, val folder: String) : Authorized
+    data class DeleteProject(val folder: String) : Authorized
+    data object ScheduleStatus : Authorized
+    data object ScheduleList : Authorized
     data class ScheduleAdd(
         val cwd: String, val at: String?, val cron: String?, val timezone: String?,
         val action: TaskAction, val timeoutSeconds: Long, val name: String?,
-    ) : IncomingDeviceOperation
-    data class ScheduleCancel(val reference: String) : IncomingDeviceOperation
-    data class ScheduleDelete(val reference: String) : IncomingDeviceOperation
+    ) : Authorized
+    data class ScheduleCancel(val reference: String) : Authorized
+    data class ScheduleDelete(val reference: String) : Authorized
     data object Status : IncomingDeviceOperation
-    data object Release : IncomingDeviceOperation
+    data object Release : Authorized
     data class Control(val step: ControlStep, val hidden: Boolean?) : IncomingDeviceOperation
     data class Batch(val steps: List<BatchStep>) : IncomingDeviceOperation
 }

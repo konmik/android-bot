@@ -26,6 +26,7 @@ import androidx.savedstate.serialization.SavedStateConfiguration
 import androidx.savedstate.serialization.saved
 import com.zoffl.mybot.ui.chat.ChatScreen
 import com.zoffl.mybot.ui.main.MainScreen
+import com.zoffl.mybot.ui.projectdetails.ProjectDetailsDialog
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.SettingsScreen
@@ -42,6 +43,7 @@ private val navigationStateConfiguration = SavedStateConfiguration {
         polymorphic(NavKey::class) {
             subclass(Destination.Main::class, Destination.Main.serializer())
             subclass(Destination.NewProject::class, Destination.NewProject.serializer())
+            subclass(Destination.ProjectDetails::class, Destination.ProjectDetails.serializer())
             subclass(Destination.Chat::class, Destination.Chat.serializer())
             subclass(Destination.Settings::class, Destination.Settings.serializer())
             subclass(Destination.AdbSetup::class, Destination.AdbSetup.serializer())
@@ -82,7 +84,9 @@ fun App(
     val setup by model.state.collectAsState()
     val setupReady = setup is AppUiState.Ready
     val chatStateHolder = rememberSaveableStateHolder()
-    val hasBlockedRoute = !setupReady && backStack.any { it is Destination.Chat || it is Destination.NewProject }
+    val hasBlockedRoute = !setupReady && backStack.any {
+        it is Destination.Chat || it is Destination.NewProject || it is Destination.ProjectDetails
+    }
     SideEffect {
         if (hasBlockedRoute) {
             backStack.clear()
@@ -103,13 +107,14 @@ fun App(
             transitionSpec = { motion.transition(layoutDirection) },
             popTransitionSpec = { motion.transition(layoutDirection, pop = true) },
             predictivePopTransitionSpec = { motion.transition(layoutDirection, pop = true) },
-            sceneStrategies = listOf(DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
+            sceneStrategies = listOf(overlaySceneStrategy<NavKey>(), DialogSceneStrategy<NavKey>(), SinglePaneSceneStrategy<NavKey>()),
             entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
             entryProvider = entryProvider {
                 entry<Destination.Main> {
                     MainScreen(
                         onOpenChat = { openChat(Destination.Chat()) },
                         onSelectProject = ::openChat,
+                        onInspectProject = { destination -> if (setupReady && destination !in backStack) backStack.add(destination) },
                         onNewProject = { backStack.add(Destination.NewProject()) },
                         onOpenSettings = { backStack.add(Destination.Settings(SettingsDestination.Home())) },
                         onDeviceControlSettings = { backStack.add(Destination.AdbSetup()) },
@@ -134,6 +139,14 @@ fun App(
                                 backStack.removeLastOrNull()
                                 openChat(destination)
                             },
+                        )
+                    }
+                }
+                entry<Destination.ProjectDetails>(metadata = overlayMetadata()) { destination ->
+                    if (setupReady) {
+                        ProjectDetailsDialog(
+                            destination = destination,
+                            onDismiss = { if (backStack.lastOrNull() == destination) backStack.removeLastOrNull() },
                         )
                     }
                 }

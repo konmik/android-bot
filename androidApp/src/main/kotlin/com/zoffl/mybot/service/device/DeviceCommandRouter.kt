@@ -1,9 +1,7 @@
 package com.zoffl.mybot.service.device
 
-import android.util.Log
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.device.ActionDisplay
-import com.zoffl.mybot.gateway.device.BatchStepResult
 import com.zoffl.mybot.gateway.device.ControlStep
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DeviceError
@@ -14,7 +12,6 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
 import com.zoffl.mybot.gateway.device.IncomingDeviceRequest
-import com.zoffl.mybot.gateway.device.controlStepCommand
 import com.zoffl.mybot.gateway.notifications.NotificationFailure
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
@@ -41,10 +38,8 @@ import com.zoffl.mybot.util.map
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.ZoneId
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
 
 class DeviceCommandRouter(
     private val search: StoredWebSearch,
@@ -59,58 +54,59 @@ class DeviceCommandRouter(
     suspend fun execute(request: IncomingDeviceRequest): Result<DeviceResult, DeviceError> {
         currentCoroutineContext().ensureActive()
         return when (val op = request.operation) {
-            is IncomingDeviceOperation.Apps -> deviceControl.ownerContext(request.owner).flatMap { ctx ->
-                hiddenApps.lookup(request.owner, ctx.policy, op.query.orEmpty()).map { apps ->
-                    DeviceResult.Apps(if (op.limit != null) apps.take(op.limit) else apps)
-                }
-            }
-            IncomingDeviceOperation.SearchConfig -> deviceControl.ownerContext(request.owner).flatMap { readSearchSettings() }
-            is IncomingDeviceOperation.Notification -> deviceControl.ownerContext(request.owner).flatMap { postNotification(request.id, op, it.cwd) }
-            IncomingDeviceOperation.ListProjects -> deviceControl.ownerContext(request.owner).map {
-                DeviceResult.Projects(projects.state.value.projects.projects.map(::toProjectItem))
-            }
-            is IncomingDeviceOperation.CreateProject -> deviceControl.ownerContext(request.owner).flatMap {
-                projects.create(op.name, op.folder).let { res ->
-                    when (res) {
-                        is Result.Failure -> Result.Failure(DeviceError("invalid_arguments", res.error))
-                        is Result.Success -> Result.Success(DeviceResult.ProjectCreated(toProjectItem(res.value)))
-                    }
-                }
-            }
-            is IncomingDeviceOperation.DeleteProject -> deviceControl.ownerContext(request.owner).flatMap {
-                deleteProject(op.folder).let { res ->
-                    when (res) {
-                        is Result.Failure -> Result.Failure(DeviceError("invalid_arguments", res.error))
-                        is Result.Success -> Result.Success(DeviceResult.ProjectDeleted(op.folder))
-                    }
-                }
-            }
-            IncomingDeviceOperation.ScheduleStatus -> deviceControl.ownerContext(request.owner).flatMap {
-                alarms.access().let { res ->
-                    when (res) {
-                        is Result.Failure -> Result.Failure(DeviceError("schedule_failed", res.error))
-                        is Result.Success -> Result.Success(DeviceResult.ScheduleAccessResult(res.value))
-                    }
-                }
-            }
-            IncomingDeviceOperation.ScheduleList -> deviceControl.ownerContext(request.owner).flatMap {
-                val tasks = schedules.tasks().getOrElse { return@flatMap Result.Failure(DeviceError("schedule_failed", it)) }
-                val allowed = alarms.canSchedule().getOrElse { return@flatMap Result.Failure(DeviceError("schedule_failed", it)) }
-                Result.Success(DeviceResult.ScheduleListResult(tasks.map(::toTaskItem), allowed))
-            }
-            is IncomingDeviceOperation.ScheduleAdd -> deviceControl.ownerContext(request.owner).flatMap { addSchedule(request.id, op) }
-            is IncomingDeviceOperation.ScheduleCancel -> deviceControl.ownerContext(request.owner).flatMap { removeSchedule(op.reference, delete = false) }
-            is IncomingDeviceOperation.ScheduleDelete -> deviceControl.ownerContext(request.owner).flatMap { removeSchedule(op.reference, delete = true) }
             IncomingDeviceOperation.Status -> deviceControl.ownerStatus(request.owner).map {
                 DeviceResult.Status(it.connected, it.active, it.owned, it.stopped)
             }
-            IncomingDeviceOperation.Release -> deviceControl.ownerContext(request.owner).flatMap {
-                deviceControl.finish(request.owner)
-                Result.Success(DeviceResult.Released)
-            }
             is IncomingDeviceOperation.Control -> runControl(request.owner, op.step, op.hidden, request.timeoutMs)
             is IncomingDeviceOperation.Batch -> runBatch(request.owner, op, request.timeoutMs)
+            is IncomingDeviceOperation.Authorized -> deviceControl.ownerContext(request.owner).flatMap { ctx ->
+                executeAuthorized(request.id, request.owner, ctx.policy, ctx.cwd, op)
+            }
         }
+    }
+
+    private suspend fun executeAuthorized(
+        requestId: String,
+        owner: String,
+        policy: DisplayPolicy,
+        cwd: String?,
+        op: IncomingDeviceOperation.Authorized,
+    ): Result<DeviceResult, DeviceError> = when (op) {
+        is IncomingDeviceOperation.Apps -> hiddenApps.lookup(owner, policy, op.query.orEmpty()).map { apps ->
+            DeviceResult.Apps(if (op.limit != null) apps.take(op.limit) else apps)
+        }
+        IncomingDeviceOperation.SearchConfig -> readSearchSettings()
+        is IncomingDeviceOperation.Notification -> postNotification(requestId, op, cwd)
+        IncomingDeviceOperation.ListProjects -> when (val result = projects.listProjects()) {
+            is Result.Failure -> invalid(result.error)
+            is Result.Success -> Result.Success(DeviceResult.Projects(result.value.map(::toProjectItem)))
+        }
+        is IncomingDeviceOperation.CreateProject -> when (val result = projects.create(op.name, op.folder)) {
+            is Result.Failure -> invalid(result.error)
+            is Result.Success -> Result.Success(DeviceResult.ProjectCreated(toProjectItem(result.value)))
+        }
+        is IncomingDeviceOperation.DeleteProject -> when (val result = projects.delete(op.folder)) {
+            is Result.Failure -> invalid(result.error)
+            is Result.Success -> Result.Success(DeviceResult.ProjectDeleted(op.folder))
+        }
+        IncomingDeviceOperation.ScheduleStatus -> when (val result = alarms.access()) {
+            is Result.Failure -> Result.Failure(DeviceError("schedule_failed", result.error))
+            is Result.Success -> Result.Success(DeviceResult.ScheduleAccessResult(result.value))
+        }
+        IncomingDeviceOperation.ScheduleList -> listSchedules()
+        is IncomingDeviceOperation.ScheduleAdd -> addSchedule(requestId, op)
+        is IncomingDeviceOperation.ScheduleCancel -> removeSchedule(op.reference, delete = false)
+        is IncomingDeviceOperation.ScheduleDelete -> removeSchedule(op.reference, delete = true)
+        IncomingDeviceOperation.Release -> {
+            deviceControl.finish(owner)
+            Result.Success(DeviceResult.Released)
+        }
+    }
+
+    private suspend fun listSchedules(): Result<DeviceResult, DeviceError> {
+        val tasks = schedules.tasks().getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
+        val allowed = alarms.canSchedule().getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
+        return Result.Success(DeviceResult.ScheduleListResult(tasks.map(::toTaskItem), allowed))
     }
 
     private suspend fun removeSchedule(reference: String, delete: Boolean): Result<DeviceResult, DeviceError> {
@@ -211,22 +207,6 @@ class DeviceCommandRouter(
             })
         }
         return Result.Success(DeviceResult.Posted)
-    }
-
-    private suspend fun deleteProject(folder: String): Result<Unit, String> {
-        val project = projects.beginDelete(folder).getOrElse { return Result.Failure(it) }
-        var removed = false
-        return try {
-            schedules.deleteForDirectory(projectCwd(project)).getOrElse { return Result.Failure(it) }
-            projects.completeDelete(project).getOrElse { return Result.Failure(it) }
-            removed = true
-            Result.Success(Unit)
-        } finally {
-            if (!removed) withContext(NonCancellable) {
-                captureResult("Could not restore deleted project.") { projects.cancelDelete(project) }
-                    .handleFailure { Log.w("DeviceCommandRouter", it) }
-            }
-        }
     }
 
     private fun toProjectItem(project: Project) = DeviceProjectItem(project.folder, project.name, project.folder, projectCwd(project))

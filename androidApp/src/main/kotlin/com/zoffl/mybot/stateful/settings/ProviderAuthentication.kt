@@ -22,8 +22,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
@@ -59,8 +59,9 @@ class ProviderAuthentication(
     dispatchers: AppDispatchers,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val stateScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val stateful: Stateful<ProviderAuthState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        scope = stateScope,
         initial = reduceAuthState(ProviderAuthState.Idle, coordinator.state.value),
         reduce = { coord -> reduceAuthState(this, coord) },
         combined = coordinator.state,
@@ -71,6 +72,7 @@ class ProviderAuthentication(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             state.first { it is ProviderAuthState.Closed }
             scope.cancel()
+            stateScope.cancel()
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.authEvents.collect { event ->
@@ -109,9 +111,16 @@ class ProviderAuthentication(
         method: String,
         draftId: String? = null,
         prepared: PreparedAuthAnswer? = null,
+    ): Result<Unit, String> = runSignIn(provider, method, draftId, prepared, Uuid.random().toString())
+
+    private suspend fun runSignIn(
+        provider: String,
+        method: String,
+        draftId: String?,
+        prepared: PreparedAuthAnswer?,
+        token: String,
     ): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        val token = Uuid.random().toString()
         stateful.update {
             if (this is ProviderAuthState.Idle) ProviderAuthState.Active(preparedAnswer = prepared, sessionToken = token) else this
         }
@@ -130,12 +139,15 @@ class ProviderAuthentication(
 
     suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
         val previewId = Uuid.random().toString()
+        val previewToken = Uuid.random().toString()
         val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            coordinator.authEvents.filterIsInstance<ProviderAuthUpdate.Prompt>().first().value
+            state.mapNotNull { current ->
+                (current as? ProviderAuthState.Active)?.takeIf { it.sessionToken == previewToken }?.prompt
+            }.first()
         }
         val attempt = async {
             captureResult({ it.message ?: "Could not load API key setup." }) {
-                signIn(provider, method, previewId)
+                runSignIn(provider, method, previewId, null, previewToken)
             }.flatMap { it }
         }
         val cleanup: Result<Unit, String>
@@ -163,7 +175,8 @@ class ProviderAuthentication(
                 this
             }
         }
-        if ((state.value as? ProviderAuthState.Active)?.submitToken != token) return Result.Success(Unit)
+        val after = state.value
+        if (after !is ProviderAuthState.Active || !after.submitting || after.submitToken != token) return Result.Success(Unit)
         return deliverAnswer(answer)
     }
 
@@ -179,7 +192,8 @@ class ProviderAuthentication(
                 this
             }
         }
-        if ((state.value as? ProviderAuthState.Active)?.submitToken != token) return Result.Success(Unit)
+        val after = state.value
+        if (after !is ProviderAuthState.Active || !after.submitting || after.submitToken != token) return Result.Success(Unit)
         return deliverAnswer(optionId)
     }
 

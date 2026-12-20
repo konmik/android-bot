@@ -7,13 +7,12 @@ import android.content.BroadcastReceiver
 import android.content.ContentProvider
 import android.content.Intent
 import com.zoffl.mybot.MainActivity
-import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.service.SessionService
+import com.zoffl.mybot.service.SystemEventReceiver
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.service.device.AdbInputMethod
 import com.zoffl.mybot.service.device.AdbInputProvider
 import com.zoffl.mybot.service.device.PreviewFrameProvider
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.service.schedule.ScheduleService
 import org.koin.mp.KoinPlatform
 
@@ -38,8 +37,7 @@ class AndroidComponentFactory : AppComponentFactory() {
     }
 
     override fun instantiateReceiver(cl: ClassLoader, className: String, intent: Intent?): BroadcastReceiver = when (className) {
-        DeviceControlRecoveryReceiver::class.java.name -> KoinPlatform.getKoin().get<DeviceControlRecoveryReceiver>()
-        ScheduleReceiver::class.java.name -> KoinPlatform.getKoin().get<ScheduleReceiver>()
+        SystemEventReceiver::class.java.name -> KoinPlatform.getKoin().get<SystemEventReceiver>()
         else -> super.instantiateReceiver(cl, className, intent)
     }
 }

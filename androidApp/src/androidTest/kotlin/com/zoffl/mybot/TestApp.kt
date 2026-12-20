@@ -6,8 +6,10 @@ import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
 
 import android.app.Application
 
+import io.mockk.Runs
 import io.mockk.mockk
 import io.mockk.every
+import io.mockk.just
 import io.mockk.coEvery
 import org.koin.core.module.dsl.viewModel
 import kotlinx.coroutines.flow.map
@@ -46,9 +48,14 @@ import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.ChatImageLoader
 import com.zoffl.mybot.ui.chat.LocalChatImageLoader
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.stateful.schedule.ScheduleState
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.emptyFlow
@@ -132,6 +139,7 @@ private class TestAppActions(
     val cancelAuth: () -> Unit,
     val select: suspend (String?) -> Result<Unit, String>,
     val create: suspend (String, String) -> Result<String, String>,
+    val deleteProject: suspend (String) -> Result<Unit, String>,
     val send: (String) -> Unit,
     val sendImages: (suspend (String, List<ChatImage>) -> Boolean)?,
     val stop: suspend () -> Boolean,
@@ -142,6 +150,8 @@ private class TestAppActions(
     val backup: suspend () -> Result<Unit, String>,
     val monitor: suspend () -> MonitorSnapshot,
     val disk: suspend () -> DiskSnapshot,
+    val projectDisk: suspend (String) -> Result<DiskReading, String>,
+    val scheduledTasks: suspend () -> Result<List<ScheduledTask>, String>,
     val tick: suspend () -> Unit,
     val saveCredential: suspend (CredentialKind, String) -> Result<Unit, String>,
     val removeCredential: suspend () -> Result<Unit, String>,
@@ -172,6 +182,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             val folder = secondArg<String>()
             actions.create(name, folder).map { Project(name, it) }
         }
+        coEvery { delete(any()) } coAnswers { actions.deleteProject(firstArg()) }
         coEvery { select(any()) } coAnswers {
             val projectFolder = firstArg<String?>()
             when (val result = actions.select(projectFolder)) {
@@ -236,9 +247,29 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
             }
         }
         coEvery { disk() } coAnswers { Result.Success(actions.disk()) }
+        coEvery { projectDisk(any()) } coAnswers { actions.projectDisk(firstArg()) }
+    }
+    private val scheduleState = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
+    val schedules = mockk<ScheduleTasks> {
+        every { state } returns scheduleState
+        coEvery { tasks() } coAnswers {
+            actions.scheduledTasks().also { result ->
+                scheduleState.value = when (result) {
+                    is Result.Success -> ScheduleState.Ready(result.value.associateBy { it.id })
+                    is Result.Failure -> ScheduleState.Failed(result.error)
+                }
+            }
+        }
+        coEvery { deleteForDirectory(any()) } returns Result.Success(Unit)
+    }
+    val store = mockk<ProjectStore> {
+        coEvery { sessionIdForCwd(any()) } returns Result.Success(null)
+        coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture-session")
     }
     private fun providerSessions(): ProviderModelsClient = providers
     private fun chatProjects(): ProjectChats = chats
+    private fun projectStore(): ProjectStore = store
+    private fun scheduleTasks(): ScheduleTasks = schedules
     private fun credentialSettings(): ScreenCredentials = credentials
     private fun backupSettings(): BackupSettings = backup
     private fun systemMonitor(): DeviceSystemMonitor = monitor
@@ -284,6 +315,8 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
         singleOf(::providerSessions)
         singleOf(::providerAuthentication)
         singleOf(::chatProjects)
+        singleOf(::projectStore)
+        singleOf(::scheduleTasks)
         singleOf(::credentialSettings)
         singleOf(::backupSettings)
         singleOf(::systemMonitor)
@@ -500,12 +533,15 @@ fun TestApp(
     cancelAuth: () -> Unit = {},
     onSelectProject: suspend (String?) -> Result<Unit, String> = { Result.Success(Unit) },
     onCreateProject: suspend (String, String) -> Result<String, String> = { _, _ -> Result.Failure("No creation fixture.") },
+    onDeleteProject: suspend (String) -> Result<Unit, String> = { Result.Success(Unit) },
     loadBackup: suspend () -> Result<BackupConnection, String> = { Result.Success(BackupConnection()) },
     saveBackup: suspend (BackupConnection) -> Result<Unit, String> = { Result.Failure("No backup saver fixture.") },
     onBackup: suspend () -> Result<Unit, String> = { Result.Failure("No backup transfer fixture.") },
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { awaitCancellation() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
+    loadProjectDisk: suspend (String) -> Result<DiskReading, String> = { Result.Success(DiskReading.Used(0L)) },
+    loadScheduledTasks: suspend () -> Result<List<ScheduledTask>, String> = { Result.Success(emptyList()) },
     saveScreenCredential: suspend (CredentialKind, String) -> Result<Unit, String> = { _, _ -> Result.Failure("No screen credential saver fixture.") },
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },
     onLoadOlder: () -> Unit = {},
@@ -516,9 +552,9 @@ fun TestApp(
     backStack: NavBackStack<NavKey> = rememberAppBackStack(initialDestination),
 ) {
     val actions = TestAppActions(loadProviders, queryProviders, refreshProviders, cancelProviderRefresh,
-        loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject,
-        onSend, onSendImages, onStop, onClear, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage, awaitMonitorTick,
-        saveScreenCredential, removeScreenCredential)
+        loginProvider, setDefaultModel, respondToAuth, cancelAuth, onSelectProject, onCreateProject, onDeleteProject,
+        onSend, onSendImages, onStop, onClear, onLoadOlder, loadBackup, saveBackup, onBackup, loadMonitor, loadDiskUsage,
+        loadProjectDisk, loadScheduledTasks, awaitMonitorTick, saveScreenCredential, removeScreenCredential)
     val context = LocalContext.current
     val dependencies = viewModel<TestAppDependencies> { TestAppDependencies(components, actions, context.applicationContext, search) }
     SideEffect { dependencies.actions = actions; dependencies.authentication.value = providerAuth }

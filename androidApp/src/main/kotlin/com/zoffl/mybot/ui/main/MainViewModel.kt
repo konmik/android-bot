@@ -49,11 +49,12 @@ sealed interface PermissionLaunchDecision {
     data class AppDetails(val permission: AppPermission) : PermissionLaunchDecision
 }
 
-private fun mainState(projects: ProjectChatsState, setup: SetupStatus, permissions: AppPermissionState): MainUiState {
+private fun mainState(projects: ProjectChatsState, setup: SetupStatus): MainUiState {
     if (setup is SetupReady) {
-        return MainUiState.Ready(permissions, loading = false, projects = projects.projects.projects)
+        return MainUiState.Ready(AppPermissionState(), loading = false, projects = projects.projects.projects)
     }
     val partial = setup as SetupPartial
+    val permissions = partial.permissions
     val provider = partial.provider
     val providerSetup = (provider as? Readiness.Partial)?.state
     val catalog = providerSetup?.catalog
@@ -82,9 +83,9 @@ class MainViewModel(
 ) : ViewModel() {
     private val stateful: Stateful<MainUiState> = stateful(
         scope = viewModelScope,
-        initial = mainState(projects.state.value, readiness.state.value, permissions.state.value),
+        initial = mainState(projects.state.value, readiness.state.value),
         reduce = { it },
-        combined = combine(projects.state, readiness.state, permissions.state, ::mainState),
+        combined = combine(projects.state, readiness.state, ::mainState),
     )
     val state: StateFlow<MainUiState> = stateful.state
 

@@ -27,6 +27,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -57,7 +58,7 @@ class AndroidDeviceControl(
     private val setup: AndroidAdbSetup,
     private val hiddenApps: HiddenApps,
     private val backend: DeviceAdbBackend,
-    private val inputLeases: AdbInputLeases,
+    private val inputSession: AdbInputSession,
     private val credentials: ScreenCredentials,
     private val leases: DeviceControlLeases,
     dispatchers: AppDispatchers,
@@ -147,31 +148,31 @@ class AndroidDeviceControl(
         currentCoroutineContext().ensureActive()
         val (held, policy) = acquire(owner).getOrElse { return Result.Failure(it) }
         if (!actionLock.tryLock()) return busy()
-        val operation = scope.async(start = CoroutineStart.LAZY) {
-            withTimeout(timeoutMs.milliseconds) {
-                checkLease(held)
-                steps.map { item ->
-                    val outcome = withTimeout(item.timeoutMs.milliseconds) {
-                        val requestedDisplay = if (item.hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
-                        dispatch(held, policy, item.step, requestedDisplay)
-                    }.getOrElse { return@withTimeout Result.Failure(it) }
-                    BatchStepResult(controlStepCommand(item.step), outcome)
-                }.let { Result.Success(it) }
-            }
-        }
-        synchronized(runtimeLock) {
-            if (leases.state.value.lease != held) {
-                operation.cancel()
-                actionLock.unlock()
-                return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
-            }
-            leases.setActiveOperationLease(held.leaseId)
-            activeOperation = operation
-        }
+        var operation: Deferred<Result<List<BatchStepResult>, DeviceError>>? = null
         try {
+            val pending = scope.async(start = CoroutineStart.LAZY) {
+                withTimeout(timeoutMs.milliseconds) {
+                    checkLease(held)
+                    steps.map { item ->
+                        val outcome = withTimeout(item.timeoutMs.milliseconds) {
+                            val requestedDisplay = if (item.hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
+                            dispatch(held, policy, item.step, requestedDisplay)
+                        }.getOrElse { return@withTimeout Result.Failure(it) }
+                        BatchStepResult(controlStepCommand(item.step), outcome)
+                    }.let { Result.Success(it) }
+                }
+            }
+            operation = pending
+            synchronized(runtimeLock) {
+                if (leases.state.value.lease != held) {
+                    return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+                }
+                leases.setActiveOperationLease(held.leaseId)
+                activeOperation = pending
+            }
             currentCoroutineContext().ensureActive()
-            operation.start()
-            return operation.await()
+            pending.start()
+            return pending.await()
         } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             return Result.Failure(DeviceError("timeout", "The device command timed out."))
@@ -187,7 +188,7 @@ class AndroidDeviceControl(
             throw cancelled
         } finally {
             withContext(NonCancellable) {
-                operation.cancelAndJoin()
+                operation?.cancelAndJoin()
                 synchronized(runtimeLock) {
                     if (activeOperation === operation) activeOperation = null
                 }
@@ -210,13 +211,15 @@ class AndroidDeviceControl(
     private fun invalidate(held: DeviceLeaseState.Held) {
         if (!leases.invalidate(held)) return
         syncState()
-        val op = synchronized(runtimeLock) {
-            if (leases.state.value.activeOperationLeaseId == held.leaseId) activeOperation else null
+        val (op, prevCleanup) = synchronized(runtimeLock) {
+            val matchedOp = if (leases.state.value.activeOperationLeaseId == held.leaseId) activeOperation else null
+            matchedOp to activeCleanup
         }
         op?.cancel()
         val cleanup = scope.launch {
+            prevCleanup?.join()
             op?.join()
-            inputLeases.revoke(held.owner)
+            inputSession.revokeLease(held.owner)
             backend.forget(held.owner)
         }
         synchronized(runtimeLock) { activeCleanup = cleanup }
@@ -236,7 +239,7 @@ class AndroidDeviceControl(
                     prevCleanup?.join()
                     op?.join()
                     hiddenApps.release(owner)
-                    inputLeases.revoke(owner)
+                    inputSession.revokeLease(owner)
                     backend.forget(owner)
                 } finally {
                     leases.finishRelease(target)
@@ -284,11 +287,11 @@ class AndroidDeviceControl(
     }
 
     private suspend fun <T> withInputLease(owner: String, block: suspend (InputLeaseGrant) -> Result<T, DeviceError>): Result<T, DeviceError> {
-        val lease = inputLeases.begin(owner)
+        val lease = inputSession.beginLease(owner)
         return try {
             block(InputLeaseGrant(lease.token, lease.expiresAt))
         } finally {
-            inputLeases.revoke(owner, lease.token)
+            inputSession.revokeLease(owner, lease.token)
         }
     }
 

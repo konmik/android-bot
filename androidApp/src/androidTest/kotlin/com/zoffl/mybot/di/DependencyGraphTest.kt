@@ -23,10 +23,9 @@ import org.koin.mp.KoinPlatform
 import org.koin.android.ext.koin.androidContext
 import org.koin.dsl.koinApplication
 import com.zoffl.mybot.MainActivity
-import com.zoffl.mybot.service.DeviceControlRecoveryReceiver
 import com.zoffl.mybot.service.SessionService
+import com.zoffl.mybot.service.SystemEventReceiver
 import com.zoffl.mybot.service.schedule.ScheduleService
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
 import com.zoffl.mybot.service.adb.AdbPairingService
 
 class DependencyGraphTest {
@@ -69,8 +68,7 @@ class DependencyGraphTest {
             assertTrue(firstPreviewProvider is PreviewFrameProvider)
             assertNotSame(firstPreviewProvider, secondPreviewProvider)
             assertTrue(factory.instantiateService(app.classLoader, ScheduleService::class.java.name, null) is ScheduleService)
-            assertTrue(factory.instantiateReceiver(app.classLoader, DeviceControlRecoveryReceiver::class.java.name, null) is DeviceControlRecoveryReceiver)
-            assertTrue(factory.instantiateReceiver(app.classLoader, ScheduleReceiver::class.java.name, null) is ScheduleReceiver)
+            assertTrue(factory.instantiateReceiver(app.classLoader, SystemEventReceiver::class.java.name, null) is SystemEventReceiver)
         }
     }
 

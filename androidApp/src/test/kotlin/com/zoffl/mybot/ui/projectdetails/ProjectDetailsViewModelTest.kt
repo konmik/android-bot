@@ -1,0 +1,333 @@
+package com.zoffl.mybot.ui.projectdetails
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.stateful.schedule.ScheduleState
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ProjectDetailsViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val store = ViewModelStore()
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @After
+    fun tearDown() {
+        store.clear()
+        Dispatchers.resetMain()
+    }
+
+    private fun task(
+        id: String,
+        cwd: String,
+        nextRunAt: String?,
+        status: String = "scheduled",
+    ) = ScheduledTask(
+        id = id,
+        schedule = TaskSchedule.At(nextRunAt ?: "2026-06-01T10:00:00Z"),
+        action = TaskAction.Pi("ping"),
+        cwd = cwd,
+        generation = "gen-$id",
+        requestId = "req-$id",
+        status = status,
+        nextRunAt = nextRunAt,
+    )
+
+    private fun projectsState(vararg items: Project) = ProjectChatsState(
+        projects = ProjectsState(items.toList()),
+        loaded = true,
+    )
+
+    @Test
+    fun nextScheduledRunSummaryFiltersMatchesAndPicksEarliest() {
+        val zone = ZoneId.of("UTC")
+        val now = Instant.parse("2026-06-10T09:00:00Z")
+        val tasks = listOf(
+            task("other", "/projects/alpha-other", "2026-06-10T09:15:00Z"),
+            task("cancelled", "/projects/alpha", "2026-06-10T09:30:00Z", status = "cancelled"),
+            task("null-next", "/projects/alpha", null),
+            task("bad-time", "/projects/alpha", "not-a-timestamp"),
+            task("later", "/projects/alpha/", "2026-06-10T18:00:00Z"),
+            task("nested-earlier", "/projects/alpha/sub", "2026-06-10T14:30:00Z"),
+        )
+
+        assertEquals("Today, 14:30", nextScheduledRunSummary(tasks, "alpha", now, zone, Locale.US))
+        assertEquals("Not scheduled", nextScheduledRunSummary(tasks, "beta", now, zone, Locale.US))
+    }
+
+    @Test
+    fun nextScheduledRunSummaryFormatsDateRangesWithExplicitLocale() {
+        val zone = ZoneId.of("UTC")
+        val now = Instant.parse("2026-06-10T09:00:00Z")
+
+        val tomorrow = Instant.parse("2026-06-11T08:05:00Z")
+        assertEquals(
+            "Tomorrow, 08:05",
+            nextScheduledRunSummary(listOf(task("1", "/projects/alpha", tomorrow.toString())), "alpha", now, zone, Locale.US),
+        )
+
+        val withinWeek = Instant.parse("2026-06-14T16:45:00Z")
+        assertEquals(
+            "Sun, 16:45",
+            nextScheduledRunSummary(listOf(task("2", "/projects/alpha", withinWeek.toString())), "alpha", now, zone, Locale.US),
+        )
+
+        val sameYear = Instant.parse("2026-08-20T07:15:00Z")
+        assertEquals(
+            "Aug 20, 07:15",
+            nextScheduledRunSummary(listOf(task("3", "/projects/alpha", sameYear.toString())), "alpha", now, zone, Locale.US),
+        )
+
+        val nextYear = Instant.parse("2027-01-05T21:00:00Z")
+        assertEquals(
+            "Jan 5, 2027, 21:00",
+            nextScheduledRunSummary(listOf(task("4", "/projects/alpha", nextYear.toString())), "alpha", now, zone, Locale.US),
+        )
+    }
+
+    @Test
+    fun loadsDiskAndScheduleConcurrentlyAndReactsToProjectAndScheduleUpdates() = runTest(dispatcher) {
+        val projectFlow = MutableStateFlow(projectsState(Project("Alpha", "alpha")))
+        val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
+        val diskGate = CompletableDeferred<Result<DiskReading, String>>()
+        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val monitor = mockk<DeviceSystemMonitor> {
+            coEvery { projectDisk("alpha") } coAnswers { diskGate.await() }
+        }
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns scheduleFlow
+            coEvery { tasks() } coAnswers {
+                scheduleFlow.value = ScheduleState.Ready(emptyMap())
+                Result.Success(emptyList())
+            }
+        }
+        val model = ProjectDetailsViewModel(
+            SavedStateHandle(mapOf("project-folder" to "alpha")),
+            projects,
+            monitor,
+            schedules,
+        )
+        store.put("details", model)
+
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loading,
+                nextScheduledRun = ProjectDetailReading.Loading,
+            ),
+            model.state.value,
+        )
+
+        runCurrent()
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loading,
+                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+            ),
+            model.state.value,
+        )
+
+        diskGate.complete(Result.Success(DiskReading.Used(1572864L)))
+        runCurrent()
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
+                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+            ),
+            model.state.value,
+        )
+
+        val future = Instant.now().plusSeconds(3600)
+        val scheduled = task("t1", "/projects/alpha", future.toString())
+        scheduleFlow.value = ScheduleState.Ready(mapOf(scheduled.id to scheduled))
+        runCurrent()
+        val expected = nextScheduledRunSummary(listOf(scheduled), "alpha", Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
+                nextScheduledRun = ProjectDetailReading.Loaded(expected),
+            ),
+            model.state.value,
+        )
+
+        scheduleFlow.value = ScheduleState.Failed("Schedule error")
+        runCurrent()
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
+                nextScheduledRun = ProjectDetailReading.Loaded("Unavailable"),
+            ),
+            model.state.value,
+        )
+
+        projectFlow.value = projectsState()
+        runCurrent()
+        assertEquals(ProjectDetailsUiState.Missing, model.state.value)
+    }
+
+    @Test
+    fun reportsMissingProjectAndUnavailableDiskOnFailure() = runTest(dispatcher) {
+        val projectFlow = MutableStateFlow(projectsState())
+        val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Ready(emptyMap()))
+        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val monitor = mockk<DeviceSystemMonitor> {
+            coEvery { projectDisk("missing") } returns Result.Failure("Disk error")
+            coEvery { projectDisk("alpha") } returns Result.Failure("Disk error")
+        }
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns scheduleFlow
+            coEvery { tasks() } returns Result.Success(emptyList())
+        }
+        val missingModel = ProjectDetailsViewModel(
+            SavedStateHandle(mapOf("project-folder" to "missing")),
+            projects,
+            monitor,
+            schedules,
+        )
+        store.put("missing", missingModel)
+        runCurrent()
+        assertEquals(ProjectDetailsUiState.Missing, missingModel.state.value)
+
+        projectFlow.value = projectsState(Project("Alpha", "alpha"))
+        val failingModel = ProjectDetailsViewModel(
+            SavedStateHandle(mapOf("project-folder" to "alpha")),
+            projects,
+            monitor,
+            schedules,
+        )
+        store.put("failing", failingModel)
+        runCurrent()
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loaded("Unavailable"),
+                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+            ),
+            failingModel.state.value,
+        )
+    }
+
+    @Test
+    fun clearingViewModelStoreCancelsInFlightDiskLoad() = runTest(dispatcher) {
+        val projectFlow = MutableStateFlow(projectsState(Project("Alpha", "alpha")))
+        val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Ready(emptyMap()))
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Result<DiskReading, String>>()
+        var diskCancelled = false
+        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val monitor = mockk<DeviceSystemMonitor> {
+            coEvery { projectDisk("alpha") } coAnswers {
+                started.complete(Unit)
+                try {
+                    gate.await()
+                } catch (error: CancellationException) {
+                    diskCancelled = true
+                    throw error
+                }
+            }
+        }
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns scheduleFlow
+            coEvery { tasks() } returns Result.Success(emptyList())
+        }
+        val model = ProjectDetailsViewModel(
+            SavedStateHandle(mapOf("project-folder" to "alpha")),
+            projects,
+            monitor,
+            schedules,
+        )
+        store.put("cancel", model)
+        runCurrent()
+        started.await()
+
+        store.clear()
+        runCurrent()
+
+        assertTrue(diskCancelled)
+        assertEquals(
+            ProjectDetailsUiState.Ready(
+                name = "Alpha",
+                folder = "alpha",
+                diskUsage = ProjectDetailReading.Loading,
+                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+            ),
+            model.state.value,
+        )
+    }
+
+    @Test
+    fun deleteDelegatesToProjectChats() = runTest(dispatcher) {
+        val projects = mockk<ProjectChats> {
+            every { state } returns MutableStateFlow(projectsState(Project("Alpha", "alpha")))
+            coEvery { delete("alpha") } returns Result.Success(Unit)
+        }
+        val monitor = mockk<DeviceSystemMonitor> {
+            coEvery { projectDisk("alpha") } returns Result.Success(DiskReading.Used(0L))
+        }
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns MutableStateFlow(ScheduleState.Ready(emptyMap()))
+            coEvery { tasks() } returns Result.Success(emptyList())
+        }
+        val model = ProjectDetailsViewModel(
+            SavedStateHandle(mapOf("project-folder" to "alpha")),
+            projects,
+            monitor,
+            schedules,
+        )
+        store.put("delete", model)
+
+        model.delete().assertSuccess()
+        coVerify(exactly = 1) { projects.delete("alpha") }
+
+        coEvery { projects.delete("alpha") } returns Result.Failure("Unknown project.")
+        assertEquals("Unknown project.", model.delete().assertFailure())
+    }
+}

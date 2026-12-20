@@ -4,14 +4,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
+import com.zoffl.mybot.ui.components.formatDiskReading
+import com.zoffl.mybot.ui.components.formatMibFromKib
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
-import kotlin.math.roundToLong
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -62,7 +62,7 @@ class AppInformationViewModel(
 private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> =
     listOf("App" to snapshot?.app, "Runtime" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
         UsageRow(label, when (reading) {
-            is RamReading.Resident -> formatMib(reading.kibibytes / 102.4)
+            is RamReading.Resident -> formatMibFromKib(reading.kibibytes)
             RamReading.Stopped -> "Stopped"
             RamReading.Unavailable -> "Unavailable"
             null -> ""
@@ -71,14 +71,5 @@ private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> =
 
 private fun formatDiskRows(disk: DiskSnapshot?): List<UsageRow> =
     listOf("Bots" to disk?.bots, "Runtime" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
-        UsageRow(label, when (reading) {
-            is DiskReading.Used -> formatMib(reading.bytes / 104857.6)
-            DiskReading.Unavailable -> "Unavailable"
-            null -> ""
-        })
+        UsageRow(label, reading?.let(::formatDiskReading).orEmpty())
     }
-
-private fun formatMib(tenthsOfMib: Double): String {
-    val tenths = tenthsOfMib.roundToLong()
-    return "${tenths / 10}.${tenths % 10} MiB"
-}

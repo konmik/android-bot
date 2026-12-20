@@ -72,7 +72,7 @@ class UserNotificationContractsTest {
         return DeviceCommandRouter(
             mockk(),
             notifications(dispatcher, service),
-            ProjectChats(store, ProjectLock(mockDispatchers()), registry, mockDispatchers(dispatcher)),
+            ProjectChats(store, ProjectLock(mockDispatchers()), registry, mockk(), mockDispatchers(dispatcher)),
             mockk(),
             mockk(),
             mockk(),

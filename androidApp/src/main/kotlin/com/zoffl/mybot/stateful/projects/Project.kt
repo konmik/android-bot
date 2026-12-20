@@ -7,7 +7,9 @@ data class Project(
     val folder: String,
 )
 
-fun projectCwd(project: Project): String = "/projects/${project.folder}"
+fun projectCwd(folder: String): String = "/projects/$folder"
+
+fun projectCwd(project: Project): String = projectCwd(project.folder)
 
 data class ProjectsState(
     val projects: List<Project> = emptyList(),

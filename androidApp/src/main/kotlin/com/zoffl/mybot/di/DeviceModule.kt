@@ -25,7 +25,6 @@ import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.chat.ChatAttachmentStore
 import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeout
 import com.zoffl.mybot.stateful.device.AdbConnection
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
@@ -44,7 +43,6 @@ fun deviceModule() = module {
     singleOf(::AdbIdentityStore)
     singleOf(::AdbDiscovery)
     singleOf(::AdbInputRecoveryStore)
-    singleOf(::AdbInputLeases)
     singleOf(::AdbInputSession)
     singleOf(::AdbTransport)
     singleOf(::AdbConnection)

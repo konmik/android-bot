@@ -202,7 +202,10 @@ class ScheduleFailureBoundaryTest {
             }
         }
         val projects = mockk<ProjectChats> {
-            coEvery { sessionForScheduled("/workspace") } returns Result.Success(session)
+            coEvery { runScheduledTurn("/workspace", "Read calendar") } coAnswers {
+                executions++
+                runPrompt()
+            }
         }
 
         fun schedules() = ScheduleTasks(ScheduledTaskStore(app, mockDispatchers(dispatcher)), alarms, mockDispatchers())

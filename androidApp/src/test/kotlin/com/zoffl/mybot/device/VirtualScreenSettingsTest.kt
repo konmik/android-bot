@@ -50,6 +50,7 @@ class VirtualScreenSettingsTest {
         }
 
         val settings = VirtualScreenSettings(store, transport, connection, mockDispatchers(dispatcher))
+        settings.ensureLoaded()
         runCurrent()
         assertTrue(settings.state.value.loaded)
         assertTrue(settings.state.value.alwaysOn)
@@ -88,6 +89,7 @@ class VirtualScreenSettingsTest {
         }
 
         val settings = VirtualScreenSettings(store, transport, connection, mockDispatchers(dispatcher))
+        settings.ensureLoaded()
         runCurrent()
         assertFalse(settings.state.value.alwaysOn)
         assertNull(settings.state.value.error)

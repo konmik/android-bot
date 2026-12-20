@@ -7,7 +7,6 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.service.schedule.ScheduleService
-import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
@@ -69,16 +68,13 @@ class ScheduledRunAcceptanceTest {
             fixture.save()
             var sends = 0
             val prompt = (fixture.task.action as TaskAction.Pi).prompt
-            val session = mockk<ProjectSession> {
-                coEvery { runScheduledTurn(prompt) } coAnswers {
+            val projects = mockk<ProjectChats> {
+                coEvery { runScheduledTurn(fixture.task.cwd, prompt) } coAnswers {
                     val run = requireNotNull(fixture.saved().lastRun)
                     assertEquals("running", run.status)
                     sends++
                     Result.Success("Calendar checked")
                 }
-            }
-            val projects = mockk<ProjectChats> {
-                coEvery { sessionForScheduled(fixture.task.cwd) } returns Result.Success(session)
             }
             val schedules = fixture.schedules()
             val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))

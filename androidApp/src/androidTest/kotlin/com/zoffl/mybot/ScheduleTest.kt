@@ -38,7 +38,7 @@ import org.junit.Test
 import org.junit.Rule
 import androidx.test.filters.LargeTest
 import com.zoffl.mybot.service.schedule.ScheduleService
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.SystemEventReceiver
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import android.app.NotificationManager
@@ -248,7 +248,7 @@ class ScheduleTest {
         val id = scheduled.getString("id")
         try {
             val stored = storedTask(id)
-            val delivery = Intent(app, ScheduleReceiver::class.java)
+            val delivery = Intent(app, SystemEventReceiver::class.java)
                 .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:${stored.id}"))
             val pending = PendingIntent.getBroadcast(app, 0, delivery, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             app.getSystemService(AlarmManager::class.java).cancel(requireNotNull(pending))
@@ -268,7 +268,7 @@ class ScheduleTest {
         val id = scheduled.getString("id")
         try {
             val stored = storedTask(id)
-            val intent = Intent(app, ScheduleReceiver::class.java)
+            val intent = Intent(app, SystemEventReceiver::class.java)
                 .setAction("com.zoffl.mybot.SCHEDULE_DUE").setData(Uri.parse("mybot-schedule:${stored.id}"))
             val pending = PendingIntent.getBroadcast(app, 0, intent, PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
             requireNotNull(pending)

@@ -8,7 +8,8 @@ import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.service.schedule.ScheduleReceiver
+import com.zoffl.mybot.service.SystemEventReceiver
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -107,7 +108,8 @@ class AgentTimezoneTest {
     fun timezoneBroadcastUsesCurrentPhoneTimezoneAndRestoresSchedules() = runTest {
         val root = environment("first")
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
-        val receiver = ScheduleReceiver(schedules, installer, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val setup = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 
@@ -130,7 +132,8 @@ class AgentTimezoneTest {
         val root = environment("first")
         File(root, "usr/share/zoneinfo/Europe/Amsterdam").delete()
         val schedules = mockk<ScheduleTasks> { coEvery { restore() } returns Result.Success(Unit) }
-        val receiver = ScheduleReceiver(schedules, installer, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val setup = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
+        val receiver = SystemEventReceiver(schedules, installer, setup, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val pending = mockk<BroadcastReceiver.PendingResult> { every { finish() } returns Unit }
         ReflectionHelpers.setField(receiver, "mPendingResult", pending)
 

@@ -11,7 +11,6 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.gateway.device.InputRecoveryRecord
 import com.zoffl.mybot.service.device.AdbInputProvider
-import com.zoffl.mybot.stateful.device.AdbInputLeases
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -69,12 +68,11 @@ class AdbInputProviderContractTest {
     @Test
     fun unexpectedFailureReturnsAnErrorInsteadOfThrowing() {
         val dispatcher = Dispatchers.Unconfined
-        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
         val session = mockk<AdbInputSession> {
             every { state } throws IllegalStateException("Input unavailable")
         }
         val store = AdbInputRecoveryStore(RuntimeEnvironment.getApplication(), mockDispatchers(dispatcher))
-        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
+        val provider = AdbInputProvider(session, store, mockDispatchers(dispatcher))
         provider.attachInfo(RuntimeEnvironment.getApplication(), ProviderInfo().apply { authority = "test.adb-input" })
         ShadowBinder.setCallingUid(2000)
         assertEquals("Input unavailable", provider.call("generation", null, null).getString("error"))
@@ -102,17 +100,16 @@ class AdbInputProviderContractTest {
     @Test
     fun recoverySkipsRequestWhenLeaseBecomesActiveDuringLookup() {
         val dispatcher = Dispatchers.Unconfined
-        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
-        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
+        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
         val store = mockk<AdbInputRecoveryStore> {
             every { expectedImeComponent() } returns "bot/.Keyboard"
             coEvery { currentDefaultIme() } coAnswers {
-                leases.begin("active-owner")
+                session.beginLease("active-owner")
                 Result.Success("bot/.Keyboard")
             }
             coEvery { read() } returns Result.Success(InputRecoveryRecord("previous/.Keyboard", ""))
         }
-        val provider = AdbInputProvider(session, leases, store, mockDispatchers(dispatcher))
+        val provider = AdbInputProvider(session, store, mockDispatchers(dispatcher))
         ShadowBinder.setCallingUid(Process.myUid())
         assertFalse(provider.call("recover", null, null).containsKey("error"))
         assertNull(session.state.value.recovery)
@@ -132,10 +129,9 @@ class AdbInputProviderContractTest {
     private fun provider(): AdbInputProvider {
         val dispatcher = Dispatchers.Unconfined
         val app = RuntimeEnvironment.getApplication()
-        val leases = AdbInputLeases(mockAdbConnection(), mockDispatchers(dispatcher))
-        val session = AdbInputSession(leases, mockDispatchers(dispatcher))
+        val session = AdbInputSession(mockAdbConnection(), mockDispatchers(dispatcher))
         val store = AdbInputRecoveryStore(app, mockDispatchers(dispatcher))
-        return AdbInputProvider(session, leases, store, mockDispatchers(dispatcher)).apply {
+        return AdbInputProvider(session, store, mockDispatchers(dispatcher)).apply {
             attachInfo(app, ProviderInfo().apply { authority = "test.adb-input" })
         }
     }

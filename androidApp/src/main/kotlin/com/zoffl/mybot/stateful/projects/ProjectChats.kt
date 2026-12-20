@@ -10,14 +10,18 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -63,13 +67,15 @@ class ProjectChats(
     private val store: ProjectStore,
     private val lock: ProjectLock,
     private val registry: ProjectSessionRegistry,
+    private val schedules: ScheduleTasks,
     private val dispatchers: AppDispatchers,
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val gate = Mutex()
     private val selection = Mutex()
 
     private val stateful: Stateful<ProjectChatsState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        scope = scope,
         initial = projectChatsState(ProjectChatsState(), registry.state.value),
         reduce = { reg -> projectChatsState(this, reg) },
         combined = registry.state,
@@ -83,6 +89,11 @@ class ProjectChats(
     }
 
     suspend fun initialize(): Result<Unit, String> = change { ensureLoadedLocked() }
+
+    suspend fun listProjects(): Result<List<Project>, String> = change {
+        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
+        Result.Success(state.value.projects.projects)
+    }
 
     suspend fun hasProject(folder: String): Result<Boolean, String> = change {
         ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
@@ -108,7 +119,23 @@ class ProjectChats(
         }
     }
 
-    suspend fun beginDelete(folder: String): Result<Project, String> {
+    suspend fun delete(folder: String): Result<Unit, String> = scope.async {
+        val project = beginDelete(folder).getOrElse { return@async Result.Failure(it) }
+        var removed = false
+        try {
+            schedules.deleteForDirectory(projectCwd(project)).getOrElse { return@async Result.Failure(it) }
+            completeDelete(project).getOrElse { return@async Result.Failure(it) }
+            removed = true
+            Result.Success(Unit)
+        } finally {
+            if (!removed) withContext(NonCancellable) {
+                captureResult("Could not restore deleted project.") { registry.cancelDeletion(projectCwd(project)) }
+                    .handleFailure { Log.w("ProjectChats", it) }
+            }
+        }
+    }.await()
+
+    private suspend fun beginDelete(folder: String): Result<Project, String> {
         val project = project(folder).getOrElse { return Result.Failure(it) }
         change {
             store.checkProjectDirectory(project.folder).getOrElse { return@change Result.Failure(it) }
@@ -118,7 +145,7 @@ class ProjectChats(
         return Result.Success(project)
     }
 
-    suspend fun completeDelete(project: Project): Result<Unit, String> {
+    private suspend fun completeDelete(project: Project): Result<Unit, String> {
         val cwd = projectCwd(project)
         registry.closeDirectory(cwd).getOrElse { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
@@ -127,8 +154,6 @@ class ProjectChats(
         if (wasSelected) restoreSelected().getOrElse { return Result.Failure(it) }
         return Result.Success(Unit)
     }
-
-    suspend fun cancelDelete(project: Project) = registry.cancelDeletion(projectCwd(project))
 
     suspend fun select(projectFolder: String?): Result<String, String> = selection.withLock {
         val location = selectLocation(projectFolder).getOrElse { setError(it); return@withLock Result.Failure(it) }
@@ -156,9 +181,10 @@ class ProjectChats(
     suspend fun loadOlder(cwd: String): Result<Unit, String> =
         registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.loadOlder() } }
 
-    suspend fun sessionForScheduled(cwd: String): Result<ProjectSession, String> {
+    suspend fun runScheduledTurn(cwd: String, prompt: String): Result<String?, String> {
         val location = forDirectory(cwd).getOrElse { return Result.Failure(it) }
-        return registry.resolve(location)
+        val session = registry.resolve(location).getOrElse { return Result.Failure(it) }
+        return session.runScheduledTurn(prompt)
     }
 
     suspend fun selectedLocation(): Result<SessionLocation, String> = change {

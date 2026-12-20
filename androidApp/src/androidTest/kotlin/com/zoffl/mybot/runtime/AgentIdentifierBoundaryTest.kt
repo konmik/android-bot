@@ -139,8 +139,7 @@ class AgentIdentifierBoundaryTest {
             projects.select(selected).assertSuccess()
             schedules.deleteForDirectory("/projects/$folder").assertSuccess()
             for (created in projects.state.value.projects.projects.filter { it.folder == folder || it.folder == "$folder-extra" }) {
-                val deleting = projects.beginDelete(created.folder).assertSuccess()
-                projects.completeDelete(deleting).assertSuccess()
+                projects.delete(created.folder).assertSuccess()
             }
             File(storage.sessionsDirectory(), session).let { if (it.exists()) assertTrue(it.deleteRecursively()) }
         }

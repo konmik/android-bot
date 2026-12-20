@@ -15,7 +15,6 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
-import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
@@ -75,14 +74,11 @@ class ScheduleResumeTest {
             generation = "generation", requestId = "request", nextRunAt = "2026-01-01T00:01:00Z",
         )
         var executions = 0
-        private val session = mockk<ProjectSession> {
-            coEvery { runScheduledTurn("Check calendar") } coAnswers {
+        private val projects = mockk<ProjectChats> {
+            coEvery { runScheduledTurn(task.cwd, "Check calendar") } coAnswers {
                 executions++
                 Result.Success("checked")
             }
-        }
-        private val projects = mockk<ProjectChats> {
-            coEvery { sessionForScheduled(task.cwd) } returns Result.Success(session)
         }
 
         suspend fun seed(): Fixture {

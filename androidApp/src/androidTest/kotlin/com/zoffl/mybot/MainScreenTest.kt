@@ -7,6 +7,7 @@ import com.zoffl.mybot.util.Result
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.SemanticsMatcher
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -25,10 +27,18 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.schedule.TaskAction
+import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
+import com.zoffl.mybot.ui.projectdetails.nextScheduledRunSummary
 import com.zoffl.mybot.TestApp as App
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -249,5 +259,66 @@ class MainScreenTest {
         compose.onNodeWithText("First project").assertIsDisplayed()
         compose.onNode(hasSetTextAction()).assertIsDisplayed()
         compose.onNodeWithText("Could not open the project.").assertDoesNotExist()
+    }
+
+    @Test
+    fun longPressProjectOpensSheetWithDetailsAndConfirmsDeleteWithoutClosingSheet() {
+        val first = Project("First project", "first")
+        val second = Project("Second project", "second")
+        var projects by mutableStateOf(ProjectsState(listOf(first, second)))
+        val nextRun = Instant.now().plusSeconds(3600)
+        val task = ScheduledTask(
+            id = "task-1",
+            schedule = TaskSchedule.At(nextRun.toString()),
+            action = TaskAction.Pi("Check status"),
+            cwd = "/projects/first",
+            generation = "gen-1",
+            requestId = "req-1",
+            nextRunAt = nextRun.toString(),
+        )
+        val expectedSchedule = nextScheduledRunSummary(listOf(task), "first", Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                onSend = {},
+                loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
+                loadProjectDisk = { folder ->
+                    if (folder == "first") Result.Success(DiskReading.Used(1572864L)) else Result.Success(DiskReading.Used(0L))
+                },
+                loadScheduledTasks = { Result.Success(listOf(task)) },
+                onDeleteProject = { folder ->
+                    projects = projects.copy(projects = projects.projects.filterNot { it.folder == folder })
+                    Result.Success(Unit)
+                },
+            )
+        }
+
+        compose.onNodeWithText("Open chat").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+
+        compose.onNodeWithText("First project").performTouchInput { longClick() }
+        compose.onNodeWithText("first").assertIsDisplayed()
+        compose.onNodeWithText("Disk usage").assertIsDisplayed()
+        compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
+        compose.onNodeWithText("Next scheduled run").assertIsDisplayed()
+        compose.onNodeWithText(expectedSchedule).assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Delete project").performClick()
+        compose.onNodeWithText("Delete First project?").assertIsDisplayed()
+        compose.onNodeWithText("Disk usage").assertIsDisplayed()
+        compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
+
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Delete First project?").assertDoesNotExist()
+        compose.onNodeWithText("Disk usage").assertIsDisplayed()
+        compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Delete project").performClick()
+        compose.onNodeWithText("Delete First project?").assertIsDisplayed()
+        compose.onNodeWithText("Delete").performClick()
+
+        compose.onNodeWithText("Delete First project?").assertDoesNotExist()
+        compose.onNodeWithText("Disk usage").assertDoesNotExist()
+        compose.onNodeWithText("First project").assertDoesNotExist()
+        compose.onNodeWithText("Second project").assertIsDisplayed()
     }
 }

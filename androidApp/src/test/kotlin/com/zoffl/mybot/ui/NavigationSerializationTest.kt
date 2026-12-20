@@ -17,6 +17,7 @@ class NavigationSerializationTest {
         val destinations: List<Destination> = listOf(
             Destination.Main("workspace-main"),
             Destination.NewProject("project-create"),
+            Destination.ProjectDetails("project-alpha"),
             Destination.Chat("project-alpha"),
             Destination.Chat(),
             Destination.AdbSetup("device-pairing"),

@@ -1,12 +1,9 @@
 package com.zoffl.mybot.service.schedule
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
-import android.content.BroadcastReceiver
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
@@ -16,7 +13,6 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
-import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
@@ -35,6 +31,7 @@ import com.zoffl.mybot.util.handleFailure
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -45,38 +42,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-
-class ScheduleReceiver(
-    private val schedules: ScheduleTasks,
-    private val installer: AgentInstaller,
-    private val dispatchers: AppDispatchers,
-) : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
-            try {
-                context.startForegroundService(
-                    Intent().setClassName(context, "com.zoffl.mybot.service.schedule.ScheduleService").putExtras(intent)
-                )
-            } catch (error: ForegroundServiceStartNotAllowedException) {
-                Log.w("ScheduleReceiver", "Could not start schedule service.", error)
-            }
-            return
-        }
-        val pending = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-        scope.launch {
-            try {
-                if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) {
-                    installer.refreshTimezones().handleFailure { Log.w("ScheduleReceiver", it) }
-                }
-                schedules.restore().handleFailure { Log.w("ScheduleReceiver", it) }
-            } finally {
-                pending?.finish()
-                scope.cancel()
-            }
-        }
-    }
-}
 
 private data class ActiveRunKey(val taskId: String, val generation: String, val runId: String)
 
@@ -133,37 +98,50 @@ class ScheduleService(
             return START_NOT_STICKY
         }
         lateinit var work: Job
-        work = scope.launch(dispatchers.io) {
+        work = scope.launch(dispatchers.io, start = CoroutineStart.LAZY) {
             try {
-                val task = schedules.claim(id, generation, due).getOrElse {
-                    Log.w("ScheduleService", it)
-                    return@launch
-                } ?: return@launch
-                val runKey = task.lastRun?.let { ActiveRunKey(task.id, task.generation, it.id) }
-                withContext(dispatchers.mainImmediate) { if (work in running) running[work] = runKey }
-                val ticket = wakeLock.acquire((task.timeoutSeconds + 15) * 1000)
-                try {
-                    val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
-                    when (result) {
-                        is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
-                        is Result.Failure -> schedules.finish(task, "failed", error = result.error)
-                    }.handleFailure { Log.w("ScheduleService", it) }
-                } catch (_: TimeoutCancellationException) {
-                    currentCoroutineContext().ensureActive()
-                    schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")
-                        .handleFailure { Log.w("ScheduleService", it) }
-                } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) {
-                        schedules.finish(task, "interrupted", error = "The task was stopped.")
+                captureResult("Scheduled task failed.") {
+                    val task = schedules.claim(id, generation, due).getOrElse {
+                        Log.w("ScheduleService", it)
+                        return@captureResult
+                    } ?: return@captureResult
+                    val runKey = task.lastRun?.let { ActiveRunKey(task.id, task.generation, it.id) }
+                    val active = withContext(dispatchers.mainImmediate) {
+                        if (work in running) running[work] = runKey
+                        runKey == null || runKey in activeRunKeys(schedules.state.value)
+                    }
+                    if (!active) return@captureResult
+                    val ticket = wakeLock.acquire((task.timeoutSeconds + 15) * 1000)
+                    try {
+                        val result = withTimeout(task.timeoutSeconds.seconds) { execute(task) }
+                        when (result) {
+                            is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
+                            is Result.Failure -> schedules.finish(task, "failed", error = result.error)
+                        }.handleFailure { Log.w("ScheduleService", it) }
+                    } catch (_: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        captureResult("Could not finish timed-out task.") {
+                            schedules.finish(task, "failed", error = "The task exceeded its ${task.timeoutSeconds} second timeout.")
+                                .handleFailure { Log.w("ScheduleService", it) }
+                        }.handleFailure { Log.w("ScheduleService", it) }
+                    } catch (cancelled: CancellationException) {
+                        withContext(NonCancellable) {
+                            captureResult("Could not mark interrupted task.") {
+                                schedules.finish(task, "interrupted", error = "The task was stopped.")
+                                    .handleFailure { Log.w("ScheduleService", it) }
+                            }.handleFailure { Log.w("ScheduleService", it) }
+                        }
+                        throw cancelled
+                    } catch (error: Exception) {
+                        captureResult("Could not record task failure.") {
+                            schedules.finish(task, "failed", error = error.message ?: "The task failed.")
+                                .handleFailure { Log.w("ScheduleService", it) }
+                        }.handleFailure { Log.w("ScheduleService", it) }
+                    } finally {
+                        captureResult("Could not release wake lock.") { wakeLock.release(ticket) }
                             .handleFailure { Log.w("ScheduleService", it) }
                     }
-                    throw cancelled
-                } catch (error: Exception) {
-                    schedules.finish(task, "failed", error = error.message ?: "The task failed.")
-                        .handleFailure { Log.w("ScheduleService", it) }
-                } finally {
-                    wakeLock.release(ticket)
-                }
+                }.handleFailure { Log.w("ScheduleService", it) }
             } finally {
                 withContext(NonCancellable + dispatchers.mainImmediate) {
                     running.remove(work)
@@ -172,6 +150,7 @@ class ScheduleService(
             }
         }
         running[work] = null
+        work.start()
         return START_NOT_STICKY
     }
 
@@ -183,8 +162,7 @@ class ScheduleService(
 
     private suspend fun executePi(task: ScheduledTask, prompt: String): Result<Pair<String, String?>, String> {
         val active = schedules.requireActive(task).getOrElse { return Result.Failure(it) }
-        val session = projects.sessionForScheduled(active.cwd).getOrElse { return Result.Failure(it) }
-        val output = session.runScheduledTurn(prompt).getOrElse { return Result.Failure(it) }
+        val output = projects.runScheduledTurn(active.cwd, prompt).getOrElse { return Result.Failure(it) }
         return Result.Success("completed" to output)
     }
 

@@ -18,7 +18,7 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.AdbInputLease
-import com.zoffl.mybot.stateful.device.AdbInputLeases
+import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.stateful.device.AdbSetupState
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
@@ -467,10 +467,10 @@ class DeviceControlContractTest {
         private val credentials = mockk<ScreenCredentials> {
             coEvery { requireUnlocked(any()) } returns Result.Success(Unit)
         }
-        private val inputLeases = mockk<AdbInputLeases>(relaxUnitFun = true) {
-            every { begin(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
+        private val inputSession = mockk<AdbInputSession>(relaxUnitFun = true) {
+            every { beginLease(any()) } returns AdbInputLease("lease", Long.MAX_VALUE)
         }
-        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputLeases, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        val control = AndroidDeviceControl(connection, setup, hiddenApps, backend, inputSession, credentials, DeviceControlLeases(mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
         private val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, hiddenApps)
 
         suspend fun execute(owner: String, command: String = "screenshot", args: String = "{}") =

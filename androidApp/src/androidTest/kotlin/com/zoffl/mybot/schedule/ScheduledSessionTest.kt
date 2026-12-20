@@ -71,14 +71,11 @@ class ScheduledSessionTest {
         Fixture().use { fixture ->
             fixture.save(fixture.task)
             var calls = 0
-            val session = mockk<ProjectSession> {
-                coEvery { runScheduledTurn("Check calendar") } coAnswers {
+            val projects = mockk<ProjectChats> {
+                coEvery { runScheduledTurn(fixture.task.cwd, "Check calendar") } coAnswers {
                     calls++
                     Result.Success("result-$calls")
                 }
-            }
-            val projects = mockk<ProjectChats> {
-                coEvery { sessionForScheduled(fixture.task.cwd) } returns Result.Success(session)
             }
             val schedules = fixture.schedules()
             fun runner(target: ScheduleTasks) = ScheduleService(
@@ -104,7 +101,7 @@ class ScheduledSessionTest {
             assertEquals("result-1", last.priorRuns.single().output)
             assertEquals("result-2", lastRun.output)
             assertEquals(2, calls)
-            coVerify(exactly = 2) { projects.sessionForScheduled(fixture.task.cwd) }
+            coVerify(exactly = 2) { projects.runScheduledTurn(fixture.task.cwd, "Check calendar") }
         }
     }
 
@@ -127,8 +124,8 @@ class ScheduledSessionTest {
                     coEvery { ensureOpenChatSessionId() } returns Result.Success("open-chat")
                     coEvery { ensureSessionIdForCwd("/projects/calendar") } returns Result.Success("canonical-session")
                 }
-                val projects = ProjectChats(store, ProjectLock(mockDispatchers()), conversations, mockDispatchers(Dispatchers.IO))
                 val schedules = fixture.schedules()
+                val projects = ProjectChats(store, ProjectLock(mockDispatchers()), conversations, schedules, mockDispatchers(Dispatchers.IO))
                 val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
                 val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!).assertSuccess())
                 assertEquals("completed" to "done", runner.execute(claimed).assertSuccess())
@@ -156,12 +153,11 @@ class ScheduledSessionTest {
                 fixture.save(fixture.task)
                 val waiting = CompletableDeferred<Unit>()
                 val release = CompletableDeferred<Unit>()
-                val session = mockk<ProjectSession>()
                 val projects = mockk<ProjectChats> {
-                    coEvery { sessionForScheduled(fixture.task.cwd) } coAnswers {
+                    coEvery { runScheduledTurn(fixture.task.cwd, "Check calendar") } coAnswers {
                         waiting.complete(Unit)
                         release.await()
-                        Result.Success(session)
+                        Result.Success(null)
                     }
                 }
                 val schedules = fixture.schedules()
@@ -177,7 +173,6 @@ class ScheduledSessionTest {
                     var cancelled = false
                     try { execution.await() } catch (_: CancellationException) { cancelled = true }
                     assertTrue(cancelled)
-                    coVerify(exactly = 0) { session.runScheduledTurn(any()) }
                     val saved = fixture.saved()
                     val savedRun = requireNotNull(saved.lastRun)
                     assertEquals("cancelled", savedRun.status)

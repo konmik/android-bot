@@ -44,6 +44,7 @@ class DeviceSystemMonitorTest {
                         splitSourceDirs = emptyArray()
                     }
                 },
+                mockk(),
                 mockDispatchers(dispatcher),
             )
             assertEquals(

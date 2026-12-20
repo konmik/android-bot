@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
@@ -38,14 +38,8 @@ sealed interface ProvidersUiState {
     ) : ProvidersUiState
 }
 
-private fun providerCatalog(source: ProviderState): ProviderCatalog? = when (source) {
-    is Readiness.Ready -> source.state.catalog
-    is Readiness.Partial -> source.state.catalog
-    Readiness.Loading, Readiness.NotSetUp -> null
-}
-
 private fun providersUiState(source: ProviderState): ProvidersUiState {
-    val catalog = providerCatalog(source)
+    val catalog = source.catalog()
     if (catalog == null) {
         val error = (source as? Readiness.Partial)?.state?.error
         return if (error != null) ProvidersUiState.Failed(error) else ProvidersUiState.Loading

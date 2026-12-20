@@ -5,13 +5,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
-import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
@@ -79,11 +79,7 @@ private fun buildEditorState(
     auth: ProviderAuthState,
     local: ProviderEditorLocal,
 ): ProviderEditorUiState {
-    val catalog = when (source) {
-        is Readiness.Ready -> source.state.catalog
-        is Readiness.Partial -> source.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
+    val catalog = source.catalog()
     val provider = catalog?.providers?.firstOrNull { it.id == providerId }
     if (local.loading) return ProviderEditorUiState.Loading(draftId, provider, local)
     if (provider == null || provider.methods.isEmpty()) {
@@ -139,11 +135,7 @@ class ProviderEditorViewModel(
                 updateLocal { it.copy(loading = false, error = error) }
                 return@launch
             }
-            val catalog = when (val s = session.state.value) {
-                is Readiness.Ready -> s.state.catalog
-                is Readiness.Partial -> s.state.catalog
-                else -> null
-            }
+            val catalog = session.state.value.catalog()
             val provider = catalog?.providers?.firstOrNull { it.id == providerId }
             val connected = catalog?.connectedDraftId == draftId
             val keyMethod = provider?.methods?.firstOrNull { it.id == "api_key" && it.interactive }
@@ -174,18 +166,18 @@ class ProviderEditorViewModel(
             else current.copy(connectingKey = true, connectingKeyToken = token, error = null, keyLoadError = null)
         }
         if (state.value.local.connectingKeyToken != token) return Result.Success(Unit)
-        return keyGate.withLock {
-            try {
+        return try {
+            keyGate.withLock {
                 val result = captureResult({ it.message ?: "Sign-in failed." }) {
                     authentication.signIn(providerId, methodId, draftId, prepared)
                 }.flatMap { it }
                 currentCoroutineContext().ensureActive()
                 if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
                 result
-            } finally {
-                updateLocal {
-                    if (it.connectingKeyToken == token) it.copy(connectingKey = false, connectingKeyToken = null) else it
-                }
+            }
+        } finally {
+            updateLocal {
+                if (it.connectingKeyToken == token) it.copy(connectingKey = false, connectingKeyToken = null) else it
             }
         }
     }
