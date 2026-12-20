@@ -2,8 +2,6 @@ package com.zoffl.mybot.device
 
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DeviceError
@@ -32,12 +30,12 @@ class HiddenRepliesTest {
             """{"displayId":-1,"taskId":1}""" to "Android did not create a hidden display.",
             """{"displayId":0}""" to "Android did not return an app task.",
         )) {
-            val error = validateHiddenLaunchReply(Json.parseToJsonElement(source).jsonObject).assertFailure()
+            val error = validateHiddenLaunchReply(source).assertFailure()
             assertEquals(source, DeviceError("hidden_launch_failed", message), error)
         }
         for (source in listOf("""{"displayId":1,"taskId":1,"generation":1}""", """{"displayId":"2","taskId":"3","generation":"1"}""",
             """{"displayId":2147483647,"taskId":0,"generation":1}""", """{"displayId":1,"taskId":-1,"generation":1}""")) {
-            validateHiddenLaunchReply(Json.parseToJsonElement(source).jsonObject).assertSuccess()
+            validateHiddenLaunchReply(source).assertSuccess()
         }
     }
 
@@ -53,7 +51,7 @@ class HiddenRepliesTest {
             """{"displayId":1,"taskId":1,"generation":-1}""",
             """{"displayId":1,"taskId":1,"generation":9223372036854775808}""")) {
             assertEquals(DeviceError("hidden_launch_failed", "Android did not return a hidden display generation."),
-                validateHiddenLaunchReply(Json.parseToJsonElement(source).jsonObject).assertFailure())
+                validateHiddenLaunchReply(source).assertFailure())
         }
     }
 
@@ -62,10 +60,10 @@ class HiddenRepliesTest {
         for (source in listOf("{}", """{"unlocked":null}""", """{"unlocked":false}""", """{"unlocked":1}""",
             """{"unlocked":{}}""", """{"unlocked":[]}""", """{"unlocked":"TRUE"}""")) {
             assertEquals(source, DeviceError("screen_unlock_failed", "Screen unlock was not confirmed."),
-                validateScreenUnlockReply(Json.parseToJsonElement(source).jsonObject).assertFailure())
+                validateScreenUnlockReply(source).assertFailure())
         }
         for (source in listOf("""{"unlocked":true}""", """{"unlocked":"true"}""")) {
-            validateScreenUnlockReply(Json.parseToJsonElement(source).jsonObject).assertSuccess()
+            validateScreenUnlockReply(source).assertSuccess()
         }
     }
 }

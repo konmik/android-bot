@@ -12,10 +12,10 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -149,19 +149,23 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         }
 
         suspend fun collect(outputLimit: Int): Result<CommandOutput, String> = coroutineScope {
-            val stdout = async(dispatcher) { readCommandTail(output, outputLimit, dispatcher) }
-            val stderr = async(dispatcher) { readCommandTail(errors, 16384, dispatcher) }
+            val results = Channel<Pair<Boolean, Result<String, String>>>(2)
+            val stdout = launch(dispatcher) { results.send(true to readCommandTail(output, outputLimit, dispatcher)) }
+            val stderr = launch(dispatcher) { results.send(false to readCommandTail(errors, 16384, dispatcher)) }
             try {
-                select {
-                    stdout.onAwait { it }
-                    stderr.onAwait { it }
-                }.getOrElse { stdout.cancel(); stderr.cancel(); return@coroutineScope Result.Failure(it) }
-                val out = stdout.await().getOrElse { stderr.cancel(); return@coroutineScope Result.Failure(it) }
-                val err = stderr.await().getOrElse { return@coroutineScope Result.Failure(it) }
+                var out: String? = null
+                var err: String? = null
+                repeat(2) {
+                    val (isOut, result) = results.receive()
+                    val value = result.getOrElse { return@coroutineScope Result.Failure(it) }
+                    if (isOut) out = value else err = value
+                }
                 val exit = awaitExit().getOrElse { return@coroutineScope Result.Failure(it) }
-                Result.Success(CommandOutput(exit, out, err))
+                Result.Success(CommandOutput(exit, out.orEmpty(), err.orEmpty()))
             } finally {
-                stdout.cancel(); stderr.cancel()
+                stdout.cancel()
+                stderr.cancel()
+                results.close()
             }
         }
 

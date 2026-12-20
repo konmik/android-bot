@@ -277,10 +277,8 @@ class ToolTimelineTest {
         compose.onAllNodesWithText("Read file").assertCountEquals(3)
     }
 
-    private fun parsedToolCall(id: String, name: String, arguments: String): ChatContent.ToolCall {
-        val parsed = runCatching { Json.parseToJsonElement(arguments) as? JsonObject }.getOrNull()
-        return ChatContent.ToolCall(id, name, arguments, parseToolCallDetails(name, parsed))
-    }
+    private fun parsedToolCall(id: String, name: String, arguments: String): ChatContent.ToolCall =
+        ChatContent.ToolCall(id, name, arguments, parseToolCallDetails(name, arguments))
 
     private fun waitForText(text: String) {
         compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }

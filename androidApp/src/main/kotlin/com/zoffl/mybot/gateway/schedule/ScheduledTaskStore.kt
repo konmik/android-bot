@@ -1,11 +1,13 @@
 package com.zoffl.mybot.gateway.schedule
 
-import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
-import com.zoffl.mybot.gateway.device.decodeIntentSpec
-import com.zoffl.mybot.gateway.device.encodeIntentSpec
+import com.zoffl.mybot.gateway.device.WireIntentSpec
+import com.zoffl.mybot.gateway.device.fromWireIntentSpec
+import com.zoffl.mybot.gateway.device.tagIntentExtrasJson
+import com.zoffl.mybot.gateway.device.toWireIntentSpec
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -17,7 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
 
 @Serializable
 sealed interface TaskSchedule {
@@ -48,7 +49,7 @@ data class ScheduledTask(
 private sealed interface WireTaskAction {
     @Serializable @SerialName("pi") data class Pi(val prompt: String) : WireTaskAction
     @Serializable @SerialName("shell") data class Shell(val command: String) : WireTaskAction
-    @Serializable @SerialName("intent") data class AndroidIntent(val intent: JsonObject) : WireTaskAction
+    @Serializable @SerialName("intent") data class AndroidIntent(val intent: WireIntentSpec) : WireTaskAction
 }
 
 @Serializable
@@ -67,12 +68,13 @@ class ScheduledTaskStore(app: Application, private val dispatchers: AppDispatche
         gate.withLock {
             captureResult({ it.message ?: "Could not read scheduled tasks." }) {
                 if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
-                    appJson.decodeFromString<List<WireScheduledTask>>(it.readBytes().toString(Charsets.UTF_8)).map { wire ->
+                    val text = tagIntentExtrasJson(it.readBytes().toString(Charsets.UTF_8))
+                    appJson.decodeFromString<List<WireScheduledTask>>(text).map { wire ->
                         val action = when (val a = wire.action) {
                             is WireTaskAction.Pi -> TaskAction.Pi(a.prompt)
                             is WireTaskAction.Shell -> TaskAction.Shell(a.command)
                             is WireTaskAction.AndroidIntent -> TaskAction.AndroidIntent(
-                                decodeIntentSpec(a.intent).getOrElse { err -> return@withLock Result.Failure(err.message) }
+                                fromWireIntentSpec(a.intent).getOrElse { err -> return@withLock Result.Failure(err.message) }
                             )
                         }
                         ScheduledTask(
@@ -93,7 +95,7 @@ class ScheduledTaskStore(app: Application, private val dispatchers: AppDispatche
                     val action = when (val a = task.action) {
                         is TaskAction.Pi -> WireTaskAction.Pi(a.prompt)
                         is TaskAction.Shell -> WireTaskAction.Shell(a.command)
-                        is TaskAction.AndroidIntent -> WireTaskAction.AndroidIntent(encodeIntentSpec(a.intent))
+                        is TaskAction.AndroidIntent -> WireTaskAction.AndroidIntent(toWireIntentSpec(a.intent))
                     }
                     WireScheduledTask(
                         task.id, task.name, task.schedule, action,

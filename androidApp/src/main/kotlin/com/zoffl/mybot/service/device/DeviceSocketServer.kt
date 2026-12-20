@@ -7,6 +7,7 @@ import android.os.Process
 import android.system.Os
 import android.util.Log
 import com.zoffl.mybot.gateway.device.DeviceError
+import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.gateway.device.encodeDeviceResponse
 import com.zoffl.mybot.gateway.runtime.AgentStorage
@@ -25,7 +26,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -165,8 +165,9 @@ class DeviceSocketServer(
             id = request.id
             socket.soTimeout = 0
             var peerDisconnected = false
-            val operation = async {
-                try {
+            var outcome: Result<DeviceResult, DeviceError> = Result.Failure(DeviceError("cancelled", "Device control was stopped."))
+            val operation = launch {
+                outcome = try {
                     withTimeout(request.timeoutMs.milliseconds) { router.execute(request) }
                 } catch (_: TimeoutCancellationException) {
                     currentCoroutineContext().ensureActive()
@@ -184,7 +185,8 @@ class DeviceSocketServer(
                 operation.cancel()
             }
             try {
-                writeResponse(socket, encodeDeviceResponse(id, operation.await()))
+                operation.join()
+                writeResponse(socket, encodeDeviceResponse(id, outcome))
             } finally {
                 closeSocket(socket)
                 disconnected.cancel()

@@ -366,7 +366,7 @@ class HiddenAppsConnectionTest {
             coEvery { bindOwner(any(), any()) } coAnswers { nextReply("bind-owner").map {} }
             coEvery { launchHidden(any(), any()) } coAnswers {
                 nextReply("launch").flatMap { obj ->
-                    validateHiddenLaunchReply(obj).map { gen ->
+                    validateHiddenLaunchReply(obj.toString()).map { gen ->
                         val displayId = (obj["displayId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: 1
                         val taskId = (obj["taskId"] as? kotlinx.serialization.json.JsonPrimitive)?.intOrNull ?: -1
                         HiddenDisplayLaunch(HiddenDisplayGeometry(displayId, 0, 100, 200), taskId, true, gen)
@@ -389,7 +389,7 @@ class HiddenAppsConnectionTest {
                 nextReply("display").map { HiddenDisplayGeometry(0, 0, 100, 200) }
             }
             coEvery { unlockScreen(any(), any(), any()) } coAnswers {
-                nextReply("unlock-screen").flatMap(::validateScreenUnlockReply)
+                nextReply("unlock-screen").flatMap { validateScreenUnlockReply(it.toString()) }
             }
             coEvery { disconnect(any()) } answers {
                 val expectedGeneration = firstArg<Long?>()

@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.AtomicFile
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
@@ -47,20 +48,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
-import kotlinx.serialization.json.put
 
 enum class AdbAuthorization { Unknown, Accepted, PairingRequired }
 
@@ -138,7 +131,7 @@ class AdbTransport(
         if (expectedGeneration == null) {
             if (lock.withLock { session != null }) {
                 try {
-                    withTimeout(1_500L) { rpc("", "shutdown") }
+                    withTimeout(1_500L) { rpc("", "shutdown", WireEmptyAdbArgs.serializer(), WireEmptyAdbArgs()) }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -152,18 +145,19 @@ class AdbTransport(
     }
 
     suspend fun bindOwner(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> =
-        rpc(owner, "bind-owner", buildJsonObject { put("policy", policy.name) }).map {}
+        rpc(owner, "bind-owner", WireBindOwnerArgs.serializer(), WireBindOwnerArgs(policy.name)).map {}
 
-    suspend fun clearTarget(owner: String): Result<Unit, DeviceError> = rpc(owner, "clear").map {}
+    suspend fun clearTarget(owner: String): Result<Unit, DeviceError> =
+        rpc(owner, "clear", WireEmptyAdbArgs.serializer(), WireEmptyAdbArgs()).map {}
 
     suspend fun setPreviewEnabled(enabled: Boolean): Result<Unit, DeviceError> =
-        rpc("", "preview", buildJsonObject { put("enabled", enabled) }).map {}
+        rpc("", "preview", WirePreviewArgs.serializer(), WirePreviewArgs(enabled)).map {}
 
     suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, DeviceError> =
-        rpc("", "virtual-screen-policy", buildJsonObject { put("alwaysOn", enabled) }).map {}
+        rpc("", "virtual-screen-policy", WireVirtualScreenPolicyArgs.serializer(), WireVirtualScreenPolicyArgs(enabled)).map {}
 
     suspend fun launchHidden(owner: String, spec: IntentLaunchSpec): Result<HiddenDisplayLaunch, DeviceError> =
-        rpc(owner, "launch", encodeIntentSpec(spec)).let { result ->
+        rpc(owner, "launch", WireIntentSpec.serializer(), toWireIntentSpec(spec)).let { result ->
             when (result) {
                 is Result.Failure -> result
                 is Result.Success -> decodeLaunchReply(result.value)
@@ -171,10 +165,10 @@ class AdbTransport(
         }
 
     suspend fun launchVisible(owner: String, spec: IntentLaunchSpec): Result<Unit, DeviceError> =
-        rpc(owner, "visible-launch", encodeIntentSpec(spec)).map {}
+        rpc(owner, "visible-launch", WireIntentSpec.serializer(), toWireIntentSpec(spec)).map {}
 
     suspend fun displayGeometry(owner: String, targetGeneration: Long? = null): Result<HiddenDisplayGeometry, DeviceError> =
-        rpc(owner, "display", targetArgs(targetGeneration)).let { result ->
+        rpc(owner, "display", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).let { result ->
             when (result) {
                 is Result.Failure -> result
                 is Result.Success -> decodeGeometry(result.value)
@@ -182,7 +176,7 @@ class AdbTransport(
         }
 
     suspend fun capture(owner: String, targetGeneration: Long? = null): Result<HiddenCaptureResult, DeviceError> =
-        rpc(owner, "capture", targetArgs(targetGeneration)).let { result ->
+        rpc(owner, "capture", WireTargetArgs.serializer(), WireTargetArgs(targetGeneration), targetGeneration).let { result ->
             when (result) {
                 is Result.Failure -> result
                 is Result.Success -> decodeCaptureReply(result.value)
@@ -192,32 +186,25 @@ class AdbTransport(
     suspend fun swipe(
         owner: String, operation: String, x: Float, y: Float, x2: Float, y2: Float, durationMs: Int,
         geometry: HiddenDisplayGeometry, targetGeneration: Long? = null,
-    ): Result<Unit, DeviceError> = rpc(owner, operation, buildJsonObject {
-        put("x", x); put("y", y); put("x2", x2); put("y2", y2); put("durationMs", durationMs)
-        put("screenWidth", geometry.screenWidth); put("screenHeight", geometry.screenHeight); put("rotation", geometry.rotation)
-        targetGeneration?.let { put("targetGeneration", it) }
-    }).map {}
+    ): Result<Unit, DeviceError> = rpc(
+        owner,
+        operation,
+        WireSwipeArgs.serializer(),
+        WireSwipeArgs(x, y, x2, y2, durationMs, geometry.screenWidth, geometry.screenHeight, geometry.rotation, targetGeneration),
+        targetGeneration,
+    ).map {}
 
     suspend fun press(owner: String, action: String, targetGeneration: Long? = null): Result<Unit, DeviceError> =
-        rpc(owner, "press", buildJsonObject {
-            put("action", action)
-            targetGeneration?.let { put("targetGeneration", it) }
-        }).map {}
+        rpc(owner, "press", WirePressArgs.serializer(), WirePressArgs(action, targetGeneration), targetGeneration).map {}
 
     suspend fun typeText(owner: String, leaseToken: String, leaseDeadline: Long, value: String, targetGeneration: Long? = null): Result<Unit, DeviceError> =
-        rpc(owner, "type", buildJsonObject {
-            put("value", value); put("inputOwner", owner); put("inputLease", leaseToken); put("inputDeadline", leaseDeadline)
-            targetGeneration?.let { put("targetGeneration", it) }
-        }).map {}
+        rpc(owner, "type", WireTypeArgs.serializer(), WireTypeArgs(value, owner, leaseToken, leaseDeadline, targetGeneration), targetGeneration).map {}
 
     suspend fun editorAction(owner: String, leaseToken: String, leaseDeadline: Long, targetGeneration: Long? = null): Result<Unit, DeviceError> =
-        rpc(owner, "editor-action", buildJsonObject {
-            put("inputOwner", owner); put("inputLease", leaseToken); put("inputDeadline", leaseDeadline)
-            targetGeneration?.let { put("targetGeneration", it) }
-        }).map {}
+        rpc(owner, "editor-action", WireEditorActionArgs.serializer(), WireEditorActionArgs(owner, leaseToken, leaseDeadline, targetGeneration), targetGeneration).map {}
 
     suspend fun apps(owner: String, query: String): Result<List<InstalledApp>, DeviceError> =
-        rpc(owner, "apps", buildJsonObject { if (query.isNotEmpty()) put("query", query) }).let { result ->
+        rpc(owner, "apps", WireAppsArgs.serializer(), WireAppsArgs(query.takeIf { it.isNotEmpty() })).let { result ->
             when (result) {
                 is Result.Failure -> result
                 is Result.Success -> decodeAppsReply(result.value)
@@ -225,10 +212,10 @@ class AdbTransport(
         }
 
     suspend fun unlockScreen(owner: String, kind: CredentialKind, secret: String): Result<Unit, DeviceError> =
-        rpc(owner, "unlock-screen", buildJsonObject { put("kind", kind.name); put("secret", secret) }).let { result ->
+        rpc(owner, "unlock-screen", WireUnlockScreenArgs.serializer(), WireUnlockScreenArgs(kind.name, secret)).let { result ->
             when (result) {
                 is Result.Failure -> result
-                is Result.Success -> validateScreenUnlockReply(result.value)
+                is Result.Success -> validateScreenUnlockEnvelope(result.value)
             }
         }
 
@@ -329,9 +316,9 @@ class AdbTransport(
         val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
             .getOrElse { return Result.Failure(it.message) }
             ?: return Result.Failure("The Android debugging helper stopped.")
-        val event = Json.parseToJsonElement(ready).jsonObject
-        if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") {
-            return Result.Failure(event["message"]?.jsonPrimitive?.contentOrNull ?: "The Android debugging helper did not start.")
+        val event = appJson.decodeFromString<WireHelperReadyEvent>(ready)
+        if (event.event != "ready") {
+            return Result.Failure(event.message ?: "The Android debugging helper did not start.")
         }
         saveHelperEndpoint(event)
         socket.soTimeout = 0
@@ -375,18 +362,25 @@ class AdbTransport(
         return Result.Failure("Pair with Android debugging in Settings to use device control.")
     }
 
-    private suspend fun rpc(owner: String, operation: String, args: JsonObject = buildJsonObject {}): Result<JsonObject, DeviceError> =
+    private suspend fun <T> rpc(
+        owner: String,
+        operation: String,
+        serializer: KSerializer<T>,
+        args: T,
+        targetGeneration: Long? = null,
+    ): Result<String, DeviceError> =
         withContext(dispatchers.io) {
             val id = UUID.randomUUID().toString()
-            val encoded = buildJsonObject {
-                put("id", id); put("owner", owner); put("operation", operation); put("args", args)
-            }.toString().toByteArray(Charsets.UTF_8)
+            val encoded = appJson.encodeToString(
+                WireAdbRequest.serializer(serializer),
+                WireAdbRequest(id, owner, operation, args),
+            ).toByteArray(Charsets.UTF_8)
             if (encoded.size > 1_048_576) return@withContext Result.Failure(DeviceError("invalid_arguments", "Hidden request is too large."))
-            val replies = Channel<Result<JsonObject, DeviceError>>(1)
+            val replies = Channel<Result<String, DeviceError>>(1)
             val active = lock.withLock {
                 val activeSession = session ?: return@withContext Result.Failure(disconnected())
                 if (activeSession.pending.size >= 32) return@withContext Result.Failure(DeviceError("busy", "Too many pending phone commands."))
-                activeSession.pending[id] = Pending(owner, operation, (args["targetGeneration"] as? JsonPrimitive)?.longOrNull, replies, encoded)
+                activeSession.pending[id] = Pending(owner, operation, targetGeneration, replies, encoded)
                 activeSession.outgoing.trySend(Unit)
                 activeSession
             }
@@ -452,27 +446,26 @@ class AdbTransport(
             while (true) {
                 val line = readBoundedLine(active.reader, 16_777_216, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
                     .getOrElse { continue } ?: break
-                val value = try { Json.parseToJsonElement(line) as? JsonObject } catch (_: SerializationException) { null } ?: continue
+                val value = try { appJson.decodeFromString<WireHelperIncomingEvent>(line) } catch (_: SerializationException) { null } ?: continue
                 lock.withLock {
                     if (session !== active) return
-                    when ((value["event"] as? JsonPrimitive)?.contentOrNull) {
+                    when (value.event) {
                         "takeover" -> {
-                            val owner = (value["owner"] as? JsonPrimitive)?.contentOrNull
-                            val generation = (value["generation"] as? JsonPrimitive)?.longOrNull
+                            val owner = value.owner
+                            val generation = value.generation
                             if (owner != null && generation != null) mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(owner, active.generation, generation))
                         }
                         "preview-inactive" -> mutablePreviewEvents.tryEmit(AdbPreviewEvent.Inactive(active.generation))
                         "preview-active" -> {
-                            val width = (value["width"] as? JsonPrimitive)?.intOrNull
-                            val height = (value["height"] as? JsonPrimitive)?.intOrNull
+                            val width = value.width
+                            val height = value.height
                             if (width != null && height != null && width > 0 && height > 0) {
                                 mutablePreviewEvents.tryEmit(AdbPreviewEvent.Active(active.generation, width, height))
                             }
                         }
                         else -> {
-                            val id = (value["id"] as? JsonPrimitive)?.contentOrNull
-                            active.pending.remove(id)?.let { pending ->
-                                val result = decodeAdbReply(value)
+                            active.pending.remove(value.id)?.let { pending ->
+                                val result = decodeAdbReply(line)
                                 if (result is Result.Failure && result.error.code == "user_takeover" && pending.targetGeneration != null) {
                                     mutableEvents.tryEmit(AdbTransportEvent.TargetTakenOver(pending.owner, active.generation, pending.targetGeneration))
                                 }
@@ -498,49 +491,51 @@ class AdbTransport(
 
     private fun disconnected() = DeviceError("adb_disconnected", "Android debugging disconnected.")
 
-    private fun targetArgs(targetGeneration: Long?): JsonObject = buildJsonObject {
-        targetGeneration?.let { put("targetGeneration", it) }
-    }
-
-    private fun decodeGeometry(obj: JsonObject): Result<HiddenDisplayGeometry, DeviceError> {
-        val d = (obj["displayId"] as? JsonPrimitive)?.intOrNull
-        val r = (obj["rotation"] as? JsonPrimitive)?.intOrNull
-        val w = (obj["screenWidth"] as? JsonPrimitive)?.intOrNull
-        val h = (obj["screenHeight"] as? JsonPrimitive)?.intOrNull
+    private fun decodeGeometry(source: String): Result<HiddenDisplayGeometry, DeviceError> {
+        val result = captureResult({ DeviceError("adb_failed", "Android did not return display geometry") }) {
+            appJson.decodeFromString<WireAdbResultEnvelope<WireDisplayGeometryResult>>(source).result
+        }.getOrElse { return Result.Failure(it) }
+        val d = result?.displayId
+        val r = result?.rotation
+        val w = result?.screenWidth
+        val h = result?.screenHeight
         if (d == null || r == null || w == null || h == null) {
             return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
         }
         return Result.Success(HiddenDisplayGeometry(d, r, w, h))
     }
 
-    private fun decodeLaunchReply(obj: JsonObject): Result<HiddenDisplayLaunch, DeviceError> {
-        val generation = validateHiddenLaunchReply(obj).getOrElse { return Result.Failure(it) }
-        val geom = decodeGeometry(obj).getOrElse { return Result.Failure(it) }
-        val taskId = (obj["taskId"] as? JsonPrimitive)?.intOrNull ?: -1
+    private fun decodeLaunchReply(source: String): Result<HiddenDisplayLaunch, DeviceError> {
+        val generation = validateHiddenLaunchEnvelope(source).getOrElse { return Result.Failure(it) }
+        val geom = decodeGeometry(source).getOrElse { return Result.Failure(it) }
+        val taskId = captureResult({ -1 }) {
+            appJson.decodeFromString<WireAdbResultEnvelope<WireLaunchTaskIdResult>>(source).result?.taskId ?: -1
+        }.getOrElse { -1 }
         return Result.Success(HiddenDisplayLaunch(geom, taskId, true, generation))
     }
 
-    private fun decodeCaptureReply(obj: JsonObject): Result<HiddenCaptureResult, DeviceError> {
-        val geom = decodeGeometry(obj).getOrElse { return Result.Failure(it) }
-        val w = (obj["width"] as? JsonPrimitive)?.intOrNull ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
-        val h = (obj["height"] as? JsonPrimitive)?.intOrNull ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
-        val png = (obj["png"] as? JsonPrimitive)?.contentOrNull ?: return Result.Failure(DeviceError("screenshot_failed", "Unreadable screenshot"))
+    private fun decodeCaptureReply(source: String): Result<HiddenCaptureResult, DeviceError> {
+        val geom = decodeGeometry(source).getOrElse { return Result.Failure(it) }
+        val result = captureResult({ DeviceError("adb_failed", "Android did not return display geometry") }) {
+            appJson.decodeFromString<WireAdbResultEnvelope<WireCaptureResult>>(source).result
+        }.getOrElse { return Result.Failure(it) }
+        val w = result?.width ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
+        val h = result.height ?: return Result.Failure(DeviceError("adb_failed", "Android did not return display geometry"))
+        val png = result.png ?: return Result.Failure(DeviceError("screenshot_failed", "Unreadable screenshot"))
         return Result.Success(HiddenCaptureResult(geom, w, h, png))
     }
 
-    private fun decodeAppsReply(obj: JsonObject): Result<List<InstalledApp>, DeviceError> = captureResult({ DeviceError("apps_failed", it.message ?: "Could not read installed apps.") }) {
-        obj["apps"]?.jsonArray.orEmpty().map { item ->
-            val a = item.jsonObject
-            InstalledApp(
-                a["name"]?.jsonPrimitive?.content.orEmpty(),
-                a["package"]?.jsonPrimitive?.content.orEmpty(),
-                a["launchers"]?.jsonArray.orEmpty().map { l ->
-                    val lo = l.jsonObject
-                    InstalledAppLauncher(lo["name"]?.jsonPrimitive?.content.orEmpty(), lo["component"]?.jsonPrimitive?.content.orEmpty())
-                },
-            )
+    private fun decodeAppsReply(source: String): Result<List<InstalledApp>, DeviceError> =
+        captureResult({ DeviceError("apps_failed", it.message ?: "Could not read installed apps.") }) {
+            val result = appJson.decodeFromString<WireAdbResultEnvelope<WireAppsResult>>(source).result
+            result?.apps.orEmpty().map { app ->
+                InstalledApp(
+                    app.name,
+                    app.packageName,
+                    app.launchers.map { InstalledAppLauncher(it.name, it.component) },
+                )
+            }
         }
-    }
 
     private suspend fun reconnectSavedHelper(connecting: Attempt, endpoint: HelperReconnectEndpoint): Session? {
         val connected = connectSavedEndpoint(endpoint, connectTimeoutMs = 2_000, readTimeoutMs = 10_000, owner = connecting)
@@ -551,7 +546,7 @@ class AdbTransport(
         val (socket, reader, event) = connected
         var succeeded = false
         try {
-            val readySourceDir = event["sourceDir"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val readySourceDir = event.sourceDir.orEmpty()
             val expectedSourceDir = currentSourceDir()
             if (expectedSourceDir.isNotEmpty() && readySourceDir.isNotEmpty() && readySourceDir != expectedSourceDir) {
                 requestHelperShutdown(socket, reader)
@@ -583,7 +578,7 @@ class AdbTransport(
         connectTimeoutMs: Int,
         readTimeoutMs: Int,
         owner: Attempt?,
-    ): Triple<Socket, BufferedReader, JsonObject>? {
+    ): Triple<Socket, BufferedReader, WireHelperReadyEvent>? {
         val socket = Socket()
         var handedOff = false
         try {
@@ -594,8 +589,8 @@ class AdbTransport(
             val reader = socket.getInputStream().bufferedReader(Charsets.UTF_8)
             val ready = readBoundedLine(reader, 1_048_576, DeviceError("adb_failed", "Android debugging response is too large."), dispatchers.io)
                 .getOrElse { return null } ?: return null
-            val event = Json.parseToJsonElement(ready).jsonObject
-            if (event["event"]?.jsonPrimitive?.contentOrNull != "ready") return null
+            val event = appJson.decodeFromString<WireHelperReadyEvent>(ready)
+            if (event.event != "ready") return null
             handedOff = true
             return Triple(socket, reader, event)
         } catch (cancelled: CancellationException) {
@@ -613,12 +608,10 @@ class AdbTransport(
     private suspend fun requestHelperShutdown(socket: Socket, reader: BufferedReader) {
         try {
             socket.soTimeout = 1_500
-            val frame = buildJsonObject {
-                put("id", UUID.randomUUID().toString())
-                put("owner", "")
-                put("operation", "shutdown")
-                put("args", buildJsonObject {})
-            }.toString().toByteArray(Charsets.UTF_8)
+            val frame = appJson.encodeToString(
+                WireAdbRequest.serializer(WireEmptyAdbArgs.serializer()),
+                WireAdbRequest(UUID.randomUUID().toString(), "", "shutdown", WireEmptyAdbArgs()),
+            ).toByteArray(Charsets.UTF_8)
             runInterruptible {
                 val out = socket.getOutputStream()
                 out.write(frame)
@@ -646,23 +639,18 @@ class AdbTransport(
             val atomic = AtomicFile(file)
             if (!atomic.baseFile.exists()) return null
             val text = atomic.openRead().use { it.readBytes().toString(Charsets.UTF_8) }
-            val obj = Json.parseToJsonElement(text).jsonObject
-            val port = obj["port"]?.jsonPrimitive?.intOrNull ?: return null
-            val secret = obj["secret"]?.jsonPrimitive?.contentOrNull ?: return null
-            if (port !in 1..65535 || secret.length != 64) return null
-            HelperReconnectEndpoint(port, secret)
+            val endpoint = appJson.decodeFromString<HelperReconnectEndpoint>(text)
+            if (endpoint.port !in 1..65535 || endpoint.secret.length != 64) return null
+            endpoint
         }.getOrElse { null }
     }
 
-    private fun saveHelperEndpoint(event: JsonObject) {
-        val port = event["reconnectPort"]?.jsonPrimitive?.intOrNull ?: return
-        val secret = event["reconnectSecret"]?.jsonPrimitive?.contentOrNull ?: return
+    private fun saveHelperEndpoint(event: WireHelperReadyEvent) {
+        val port = event.reconnectPort ?: return
+        val secret = event.reconnectSecret ?: return
         if (port !in 1..65535 || secret.length != 64) return
         val file = helperEndpointFile() ?: return
-        val payload = buildJsonObject {
-            put("port", port)
-            put("secret", secret)
-        }.toString().toByteArray(Charsets.UTF_8)
+        val payload = appJson.encodeToString(HelperReconnectEndpoint(port, secret)).toByteArray(Charsets.UTF_8)
         AtomicFile(file).writeAtomically({ it.message ?: "Could not save helper endpoint." }) { output ->
             output.write(payload)
         }.handleFailure { }
@@ -673,11 +661,131 @@ class AdbTransport(
         captureResult({}) { AtomicFile(file).delete() }.handleFailure { }
     }
 
+    @Serializable
     private data class HelperReconnectEndpoint(val port: Int, val secret: String)
+
+    @Serializable
+    private data class WireAdbRequest<T>(val id: String, val owner: String, val operation: String, val args: T)
+
+    @Serializable
+    private data class WireCancelAdbRequest(val id: String, val operation: String = "cancel")
+
+    @Serializable
+    private data class WireEmptyAdbArgs(val unused: Unit? = null)
+
+    @Serializable
+    private data class WireBindOwnerArgs(val policy: String)
+
+    @Serializable
+    private data class WirePreviewArgs(val enabled: Boolean)
+
+    @Serializable
+    private data class WireVirtualScreenPolicyArgs(val alwaysOn: Boolean)
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WireTargetArgs(@EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null)
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WireSwipeArgs(
+        val x: Float,
+        val y: Float,
+        val x2: Float,
+        val y2: Float,
+        val durationMs: Int,
+        val screenWidth: Int,
+        val screenHeight: Int,
+        val rotation: Int,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WirePressArgs(
+        val action: String,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WireTypeArgs(
+        val value: String,
+        val inputOwner: String,
+        val inputLease: String,
+        val inputDeadline: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WireEditorActionArgs(
+        val inputOwner: String,
+        val inputLease: String,
+        val inputDeadline: Long,
+        @EncodeDefault(EncodeDefault.Mode.NEVER) val targetGeneration: Long? = null,
+    )
+
+    @OptIn(ExperimentalSerializationApi::class)
+    @Serializable
+    private data class WireAppsArgs(@EncodeDefault(EncodeDefault.Mode.NEVER) val query: String? = null)
+
+    @Serializable
+    private data class WireUnlockScreenArgs(val kind: String, val secret: String)
+
+    @Serializable
+    private data class WireHelperReadyEvent(
+        val event: String? = null,
+        val message: String? = null,
+        val sourceDir: String? = null,
+        val reconnectPort: Int? = null,
+        val reconnectSecret: String? = null,
+    )
+
+    @Serializable
+    private data class WireHelperIncomingEvent(
+        val event: String? = null,
+        val owner: String? = null,
+        val generation: Long? = null,
+        val width: Int? = null,
+        val height: Int? = null,
+        val id: String? = null,
+    )
+
+    @Serializable
+    private data class WireDisplayGeometryResult(
+        val displayId: Int? = null,
+        val rotation: Int? = null,
+        val screenWidth: Int? = null,
+        val screenHeight: Int? = null,
+    )
+
+    @Serializable
+    private data class WireLaunchTaskIdResult(val taskId: Int? = null)
+
+    @Serializable
+    private data class WireCaptureResult(
+        val width: Int? = null,
+        val height: Int? = null,
+        val png: String? = null,
+    )
+
+    @Serializable
+    private data class WireAppLauncher(val name: String = "", val component: String = "")
+
+    @Serializable
+    private data class WireInstalledApp(
+        val name: String = "",
+        @SerialName("package") val packageName: String = "",
+        val launchers: List<WireAppLauncher> = emptyList(),
+    )
+
+    @Serializable
+    private data class WireAppsResult(val apps: List<WireInstalledApp> = emptyList())
 
     private class Pending(
         val owner: String, val operation: String, val targetGeneration: Long?,
-        val replies: Channel<Result<JsonObject, DeviceError>>, var frame: ByteArray?,
+        val replies: Channel<Result<String, DeviceError>>, var frame: ByteArray?,
     )
 
     private class Session(val socket: Socket, val reader: BufferedReader) : Closeable {
@@ -689,7 +797,7 @@ class AdbTransport(
         fun nextFrame(): ByteArray? {
             cancelled.firstOrNull()?.let { id ->
                 cancelled.remove(id)
-                return buildJsonObject { put("id", id); put("operation", "cancel") }.toString().toByteArray(Charsets.UTF_8)
+                return appJson.encodeToString(WireCancelAdbRequest(id)).toByteArray(Charsets.UTF_8)
             }
             return pending.values.firstNotNullOfOrNull { request -> request.frame?.also { request.frame = null } }
         }

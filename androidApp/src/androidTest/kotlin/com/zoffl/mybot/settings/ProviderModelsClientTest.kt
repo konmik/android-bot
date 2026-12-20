@@ -7,7 +7,10 @@ import java.io.Closeable
 import java.util.concurrent.atomic.AtomicLong
 
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import io.mockk.coEvery
 import io.mockk.mockk
 import io.mockk.spyk
@@ -803,9 +806,9 @@ class ProviderModelsClientTest {
         var onCommand: (JsonObject) -> Unit = {}
         fun connection(host: AgentHostGateway, owner: String): Result<HostSessionKey, String> {
             val id = HostSessionKey(nextKey.incrementAndGet())
-            every { host.events(id) } returns events.receiveAsFlow().map { Result.Success(it) }
+            every { host.events(id) } returns events.receiveAsFlow().map { Result.Success(hostEventEnvelope(it)) }
             every { host.send(id, any()) } answers {
-                val command = secondArg<JsonObject>()
+                val command = secondArg<HostCommand<*>>().toJsonObject()
                 if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
                 commands.add(command)
                 onCommand(command)

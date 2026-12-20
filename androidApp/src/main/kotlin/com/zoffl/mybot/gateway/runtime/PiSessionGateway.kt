@@ -18,7 +18,6 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.JsonObject
 
 class PiSessionGateway(private val host: AgentHostGateway, dispatcher: CoroutineDispatcher) {
     private val scope = CoroutineScope(Job() + dispatcher)
@@ -70,7 +69,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
                 session = opened
             }
             host.events(opened).collect { frame ->
-                val decoded = frame.flatMap(::decodeSessionWireEvent)
+                val decoded = frame.flatMap(::decodeSessionHostEvent)
                 val outgoing = synchronized(lock) {
                     if (closing) return@synchronized null
                     when (decoded) {
@@ -122,7 +121,7 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         enqueue("clear", "The chat control request timed out.") { encodeSessionCommand(it, "clear") }
     }
 
-    private fun enqueue(type: String, timeout: String? = null, build: (String) -> JsonObject): Result<Unit, String> {
+    private fun enqueue(type: String, timeout: String? = null, build: (String) -> HostCommand<*>): Result<Unit, String> {
         val active = session ?: return Result.Failure("The session is closed.")
         val id = (++sequence).toString()
         val expected = PendingRequest(type)

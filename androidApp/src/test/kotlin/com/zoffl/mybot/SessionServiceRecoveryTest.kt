@@ -2,8 +2,11 @@ package com.zoffl.mybot
 
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.fixtures.mockDispatchers
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.service.SessionService
@@ -43,6 +46,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.settings.AvailableModel
@@ -65,6 +69,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -583,7 +588,7 @@ class SessionServiceRecoveryTest {
                 check(events.trySend(Result.Success(snapshot)).isSuccess)
                 Result.Success(id)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().map { it.map(::hostEventEnvelope) } }
             every { closeSession(any()) } answers { workers.getValue(firstArg()).close().let {} }
             coEvery { awaitClosed(any()) } coAnswers {
                 owners.remove(firstArg<HostSessionKey>())
@@ -685,10 +690,10 @@ class SessionServiceRecoveryTest {
                 check(events.trySend(Result.Success(snapshot())).isSuccess)
                 Result.Success(id)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().map { it.map(::hostEventEnvelope) } }
             every { send(any(), any()) } answers {
                 val worker = firstArg<HostSessionKey>()
-                val command = secondArg<JsonObject>()
+                val command = secondArg<HostCommand<*>>().toJsonObject()
                 val type = command.getValue("type").jsonPrimitive.content
                 val events = workers.getValue(worker)
                 val reply = buildJsonObject {

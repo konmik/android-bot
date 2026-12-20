@@ -10,10 +10,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -25,8 +25,8 @@ class HiddenShell(private val ioDispatcher: CoroutineDispatcher) {
         try {
             withTimeout(timeout) {
                 coroutineScope {
-                    val output = async {
-                        val result = StringBuilder()
+                    val result = StringBuilder()
+                    val output = launch {
                         BufferedReader(InputStreamReader(process.inputStream, StandardCharsets.UTF_8)).use { reader ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
@@ -34,10 +34,10 @@ class HiddenShell(private val ioDispatcher: CoroutineDispatcher) {
                                 if (result.length < 65536) result.append(line).append('\n')
                             }
                         }
-                        result.toString()
                     }
                     val code = process.waitFor()
-                    val text = output.await()
+                    output.join()
+                    val text = result.toString()
                     if (code != 0) Result.Failure(DeviceError("adb_failed", text)) else Result.Success(text)
                 }
             }

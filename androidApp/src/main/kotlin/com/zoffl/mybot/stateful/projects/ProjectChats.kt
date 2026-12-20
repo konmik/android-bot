@@ -22,11 +22,11 @@ import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -120,21 +120,28 @@ class ProjectChats(
         }
     }
 
-    suspend fun delete(folder: String): Result<Unit, String> = scope.async {
-        val project = beginDelete(folder).getOrElse { return@async Result.Failure(it) }
+    suspend fun delete(folder: String): Result<Unit, String> {
+        var result: Result<Unit, String> = Result.Failure("Project deletion was cancelled.")
+        val job = scope.launch { result = deleteOnScope(folder) }
+        job.join()
+        return result
+    }
+
+    private suspend fun deleteOnScope(folder: String): Result<Unit, String> {
+        val project = beginDelete(folder).getOrElse { return Result.Failure(it) }
         var removed = false
         try {
-            schedules.deleteForDirectory(projectCwd(project)).getOrElse { return@async Result.Failure(it) }
-            completeDelete(project).getOrElse { return@async Result.Failure(it) }
+            schedules.deleteForDirectory(projectCwd(project)).getOrElse { return Result.Failure(it) }
+            completeDelete(project).getOrElse { return Result.Failure(it) }
             removed = true
-            Result.Success(Unit)
+            return Result.Success(Unit)
         } finally {
             if (!removed) withContext(NonCancellable) {
                 captureResult("Could not restore deleted project.") { registry.cancelDeletion(projectCwd(project)) }
                     .handleFailure { Log.w("ProjectChats", it) }
             }
         }
-    }.await()
+    }
 
     private suspend fun beginDelete(folder: String): Result<Project, String> {
         val project = project(folder).getOrElse { return Result.Failure(it) }

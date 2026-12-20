@@ -4,6 +4,7 @@ def sourceChecks = [
     checkScreenBoundaries: ['check_screen_boundaries.py', 'Keeps screen state and operations in their owning screen.'],
     checkComposition: ['check_composition.py', 'Requires final or sealed project classes and composition instead of open class inheritance.'],
     checkDataClasses: ['check_data_classes.py', 'Requires Kotlin data classes to contain only primary-constructor data fields.'],
+    checkComponentArchitecture: ['check_component_architecture.py', 'Checks coroutine result types, IO dispatcher access, and typed JSON serialization in Android source.'],
     checkDependencyInjection: ['check_dependency_injection.py', 'Requires constructor injection and Compose default parameter dependency access.'],
     checkViewModels: ['check_viewmodels.py', 'Requires Koin ViewModel declarations and lifecycle resolution.'],
     checkStateFlows: ['check_state_flows.py', 'Requires one read-only StateFlow of immutable component state.'],

@@ -1,9 +1,11 @@
 package com.zoffl.mybot.gateway.settings
 
-import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.WireHostEventEnvelope
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -35,11 +37,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.encodeToJsonElement
-import kotlinx.serialization.json.jsonObject
 
 sealed interface ProviderHostEvent {
     data class Catalog(val value: ProviderCatalog) : ProviderHostEvent
@@ -56,17 +53,17 @@ private sealed interface DecodedHostEvent {
 }
 
 @Serializable
-private data class WireHostFrame(
+private data class WireHostHeader(
     val type: String? = null,
     val id: String? = null,
     val success: Boolean? = null,
     val error: String? = null,
-    val data: JsonElement? = null,
     val requestId: String? = null,
     val promptId: String? = null,
-    val prompt: JsonElement? = null,
-    val event: JsonElement? = null,
 )
+
+@Serializable
+private data class WireCatalogFrame(val data: ProviderCatalog? = null)
 
 @Serializable
 private data class WireAuthOption(
@@ -84,6 +81,9 @@ private data class WireAuthPromptPayload(
 )
 
 @Serializable
+private data class WireAuthPromptFrame(val prompt: WireAuthPromptPayload? = null)
+
+@Serializable
 private data class WireAuthLink(
     val url: String? = null,
 )
@@ -98,6 +98,9 @@ private data class WireAuthProgressEvent(
     val type: String? = null,
     val userCode: String? = null,
 )
+
+@Serializable
+private data class WireAuthProgressFrame(val event: WireAuthProgressEvent? = null)
 
 @Serializable
 private data class WireProviderCommand(
@@ -171,32 +174,34 @@ private data class WireCancelAuthCommand(
     val requestId: String,
 )
 
-private fun decodeHostEvent(frame: JsonObject): Result<DecodedHostEvent?, String> = captureResult("Invalid provider settings event.") {
-    val wire = appJson.decodeFromJsonElement<WireHostFrame>(frame)
+private fun decodeHostEvent(frame: String): Result<DecodedHostEvent?, String> = captureResult("Invalid provider settings event.") {
+    val wire = appJson.decodeFromString<WireHostEventEnvelope<WireHostHeader>>(frame).event
     when (wire.type) {
         "fatal" -> return Result.Failure(wire.error ?: "Provider settings stopped.")
         "catalog" -> {
-            val data = wire.data ?: return Result.Failure("Invalid provider settings event.")
-            DecodedHostEvent.Catalog(appJson.decodeFromJsonElement<ProviderCatalog>(data))
+            val data = appJson.decodeFromString<WireHostEventEnvelope<WireCatalogFrame>>(frame).event.data
+                ?: return Result.Failure("Invalid provider settings event.")
+            DecodedHostEvent.Catalog(data)
         }
-        "response" -> decodeResponse(wire)
-        "auth_prompt" -> decodeAuthPrompt(wire)
+        "response" -> decodeResponse(wire, frame)
+        "auth_prompt" -> decodeAuthPrompt(wire, frame)
         "auth_prompt_closed" -> {
             val request = wire.requestId ?: return@captureResult null
             val promptId = wire.promptId ?: return Result.Failure("Invalid provider settings event.")
             DecodedHostEvent.PromptClosed(request, promptId)
         }
-        "auth_event" -> return decodeAuthProgress(wire)
+        "auth_event" -> return decodeAuthProgress(wire, frame)
         else -> null
     }
 }
 
-private fun decodeResponse(wire: WireHostFrame): DecodedHostEvent.Reply? {
+private fun decodeResponse(wire: WireHostHeader, frame: String): DecodedHostEvent.Reply? {
     val id = wire.id ?: return null
     val result = if (wire.success == true) {
-        val data = wire.data ?: return DecodedHostEvent.Reply(id, Result.Failure("Provider operation failed."))
         captureResult("Provider operation failed.") {
-            appJson.decodeFromJsonElement<ProviderCatalog>(data)
+            appJson.decodeFromString<WireHostEventEnvelope<WireCatalogFrame>>(frame).event.data
+        }.flatMap { catalog ->
+            if (catalog != null) Result.Success(catalog) else Result.Failure("Provider operation failed.")
         }
     } else {
         Result.Failure(wire.error ?: "Provider operation failed.")
@@ -204,10 +209,11 @@ private fun decodeResponse(wire: WireHostFrame): DecodedHostEvent.Reply? {
     return DecodedHostEvent.Reply(id, result)
 }
 
-private fun decodeAuthPrompt(wire: WireHostFrame): DecodedHostEvent.Prompt? {
+private fun decodeAuthPrompt(wire: WireHostHeader, frame: String): DecodedHostEvent.Prompt? {
     val request = wire.requestId ?: return null
-    val rawPrompt = wire.prompt as? JsonObject ?: return null
-    val prompt = appJson.decodeFromJsonElement<WireAuthPromptPayload>(rawPrompt)
+    val prompt = captureResult("Invalid provider settings event.") {
+        appJson.decodeFromString<WireHostEventEnvelope<WireAuthPromptFrame>>(frame).event.prompt
+    }.getOrElse { return null } ?: return null
     val id = prompt.id ?: return null
     val kind = prompt.type ?: return null
     val message = prompt.message ?: return null
@@ -219,11 +225,11 @@ private fun decodeAuthPrompt(wire: WireHostFrame): DecodedHostEvent.Prompt? {
     return DecodedHostEvent.Prompt(request, id, AuthPrompt(kind, message, prompt.placeholder, options))
 }
 
-private fun decodeAuthProgress(wire: WireHostFrame): Result<DecodedHostEvent?, String> {
+private fun decodeAuthProgress(wire: WireHostHeader, frame: String): Result<DecodedHostEvent?, String> {
     val request = wire.requestId ?: return Result.Success(null)
-    val rawEvent = wire.event as? JsonObject ?: return Result.Failure("Invalid provider settings event.")
     return captureResult("Invalid provider settings event.") {
-        val event = appJson.decodeFromJsonElement<WireAuthProgressEvent>(rawEvent)
+        val event = appJson.decodeFromString<WireHostEventEnvelope<WireAuthProgressFrame>>(frame).event.event
+            ?: return Result.Failure("Invalid provider settings event.")
         DecodedHostEvent.Progress(
             request,
             ProviderAuthUpdate.Progress(
@@ -308,40 +314,39 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     suspend fun getCatalog(context: ProviderContext) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireProviderCommand(id, "get_catalog", context)).jsonObject
+        HostCommand(WireProviderCommand.serializer(), WireProviderCommand(id, "get_catalog", context))
     }
 
     suspend fun queryCatalog(context: ProviderContext, query: ProviderQuery) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireQueryCatalogCommand(id, "query_catalog", context, query)).jsonObject
+        HostCommand(WireQueryCatalogCommand.serializer(), WireQueryCatalogCommand(id, "query_catalog", context, query))
     }
 
     suspend fun refreshCatalog(context: ProviderContext) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireProviderCommand(id, "refresh_catalog", context)).jsonObject
+        HostCommand(WireProviderCommand.serializer(), WireProviderCommand(id, "refresh_catalog", context))
     }
 
     suspend fun setDefault(context: ProviderContext, model: ModelRef) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireSetDefaultCommand(id, "set_default", context, model)).jsonObject
+        HostCommand(WireSetDefaultCommand.serializer(), WireSetDefaultCommand(id, "set_default", context, model))
     }
 
     suspend fun setEffort(context: ProviderContext, model: ModelRef, level: String) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireSetEffortCommand(id, "set_model_effort", context, model, level)).jsonObject
+        HostCommand(WireSetEffortCommand.serializer(), WireSetEffortCommand(id, "set_model_effort", context, model, level))
     }
 
     suspend fun login(context: ProviderContext, provider: String, method: String, draftId: String?) = sendRequest(login = true) { id ->
-        val element = if (draftId == null) {
-            appJson.encodeToJsonElement(WireLoginCommand(id, "login", context, provider, method))
+        if (draftId == null) {
+            HostCommand(WireLoginCommand.serializer(), WireLoginCommand(id, "login", context, provider, method))
         } else {
-            appJson.encodeToJsonElement(WireLoginDraftCommand(id, "login", context, provider, method, draftId))
+            HostCommand(WireLoginDraftCommand.serializer(), WireLoginDraftCommand(id, "login", context, provider, method, draftId))
         }
-        element.jsonObject
     }
 
     suspend fun saveProvider(context: ProviderContext, draftId: String) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireDraftCommand(id, "save_provider", context, draftId)).jsonObject
+        HostCommand(WireDraftCommand.serializer(), WireDraftCommand(id, "save_provider", context, draftId))
     }
 
     suspend fun discardProvider(context: ProviderContext, draftId: String) = sendRequest(login = false) { id ->
-        appJson.encodeToJsonElement(WireDraftCommand(id, "discard_provider", context, draftId)).jsonObject
+        HostCommand(WireDraftCommand.serializer(), WireDraftCommand(id, "discard_provider", context, draftId))
     }
 
     fun answerAuthentication(answer: String): Result<Unit, String> {
@@ -350,13 +355,13 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         val target = promptId ?: return Result.Failure("No active authentication prompt.")
         return host.send(
             session.key,
-            appJson.encodeToJsonElement(WireAuthResponseCommand("auth_response", target, answer)).jsonObject,
+            HostCommand(WireAuthResponseCommand.serializer(), WireAuthResponseCommand("auth_response", target, answer)),
         )
     }
 
     private suspend fun sendRequest(
         login: Boolean,
-        buildPayload: (String) -> JsonObject,
+        buildPayload: (String) -> HostCommand<*>,
     ): Result<ProviderCatalog, String> = requests.withLock {
         val requestId = Uuid.random().toString()
         val reply = Channel<Result<ProviderCatalog, String>>(1)
@@ -388,7 +393,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
             }
         } finally {
             if (sentLogin && !succeeded) {
-                val cancelPayload = appJson.encodeToJsonElement(WireCancelAuthCommand("cancel_auth", requestId)).jsonObject
+                val cancelPayload = HostCommand(WireCancelAuthCommand.serializer(), WireCancelAuthCommand("cancel_auth", requestId))
                 host.send(current.key, cancelPayload).handleFailure { }
             }
             synchronized(lock) {

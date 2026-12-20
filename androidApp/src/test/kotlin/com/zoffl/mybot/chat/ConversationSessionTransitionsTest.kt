@@ -4,7 +4,10 @@ import android.app.Application
 import com.zoffl.mybot.fixtures.conversationSession
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -14,6 +17,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -29,6 +33,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -155,9 +160,9 @@ class ConversationSessionTransitionsTest {
         private val worker = HostSessionKey(1L)
         private val host = mockk<AgentHostGateway> {
             coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns events.receiveAsFlow()
+            every { events(worker) } returns events.receiveAsFlow().map { it.map(::hostEventEnvelope) }
             every { send(worker, any()) } answers {
-                sent.add(secondArg())
+                sent.add(secondArg<HostCommand<*>>().toJsonObject())
                 Result.Success(Unit)
             }
             every { closeSession(worker) } answers { events.close(); Unit }

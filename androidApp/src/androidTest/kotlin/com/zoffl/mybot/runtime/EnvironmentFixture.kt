@@ -10,7 +10,7 @@ import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.SessionSnapshot
-import com.zoffl.mybot.gateway.runtime.decodeSessionWireEvent
+import com.zoffl.mybot.gateway.runtime.decodeSessionHostEvent
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import kotlinx.coroutines.Dispatchers
@@ -24,8 +24,8 @@ fun agentEnvironment(app: Application): AgentHostGateway =
     AgentHostGateway(linuxProcesses(app), AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))
 
 suspend fun awaitWorkerSnapshot(host: AgentHostGateway, worker: HostSessionKey): SessionSnapshot = withTimeout(30_000) {
-    val snapshot = host.events(worker).first { decodeSessionWireEvent(it.assertSuccess()).assertSuccess() is DecodedWireEvent.Snapshot }.assertSuccess()
-    (decodeSessionWireEvent(snapshot).assertSuccess() as DecodedWireEvent.Snapshot).snapshot
+    val snapshot = host.events(worker).first { decodeSessionHostEvent(it.assertSuccess()).assertSuccess() is DecodedWireEvent.Snapshot }.assertSuccess()
+    (decodeSessionHostEvent(snapshot).assertSuccess() as DecodedWireEvent.Snapshot).snapshot
 }
 
 fun linuxProcesses(app: Application): LinuxProcesses {

@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.encodeSessionCommand
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatPhase
@@ -40,7 +41,7 @@ class PromptTest {
     @Test
     fun promptsPreserveNewlinesAndQuotes() {
         val text = "Say \"hello\"\nthen continue"
-        val command = encodeSessionCommand("chat-1", "prompt", message = text)
+        val command = encodeSessionCommand("chat-1", "prompt", message = text).toJsonObject()
         assertEquals("chat-1", command.getValue("id").jsonPrimitive.content)
         assertEquals("prompt", command.getValue("type").jsonPrimitive.content)
         assertEquals(text, command.getValue("message").jsonPrimitive.content)

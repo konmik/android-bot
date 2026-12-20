@@ -8,19 +8,6 @@ import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.JsonTransformingSerializer
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.decodeFromJsonElement
-import kotlinx.serialization.json.floatOrNull
-import kotlinx.serialization.json.jsonObject
 
 sealed interface DecodedWireEvent {
     data class Snapshot(val snapshot: SessionSnapshot, val error: String? = null) : DecodedWireEvent
@@ -28,6 +15,8 @@ sealed interface DecodedWireEvent {
     data class Fatal(val error: String) : DecodedWireEvent
     data object Ignored : DecodedWireEvent
 }
+
+private const val ABSENT_HISTORY_CURSOR = "\u0000absent"
 
 @Serializable
 private data class WireModelRef(val provider: String, val modelId: String)
@@ -37,101 +26,164 @@ private data class WireCompletedAssistantMessage(val durableId: String, val mess
 
 @Serializable
 private data class WireSessionEvent(
-    val id: String? = null, val type: String = "", val command: String = "", val success: Boolean = false,
-    val error: String? = null, val data: WireSessionData? = null, val reason: String? = null,
-    val attempt: Int = 0, val maxAttempts: Int? = null, val delayMs: Long = 0, val pollAt: Long? = null, val toolName: String? = null,
+    val id: String? = null,
+    val type: String = "",
+    val command: String = "",
+    val success: Boolean? = null,
+    val error: String? = null,
+    val data: WireSessionData? = null,
+    val reason: String? = null,
+    val attempt: Int? = null,
+    val maxAttempts: Int? = null,
+    val delayMs: Long? = null,
+    val pollAt: Long? = null,
+    val toolName: String? = null,
 )
 
 @Serializable
 private data class WireSessionData(
-    val model: WireModelRef? = null, val messages: List<WireSessionMessage> = emptyList(), val disposition: String? = null,
-    val thinkingLevel: String? = null, val isStreaming: Boolean = false, val isBusy: Boolean = false,
-    val activity: String? = null, val activityMessage: String? = null, val historyCursor: String? = null,
-    val hasOlderMessages: Boolean = false, val completedAssistantMessage: WireCompletedAssistantMessage? = null, val modelName: String? = null,
+    val model: WireModelRef? = null,
+    val messages: List<WireSessionMessage>? = null,
+    val disposition: String? = null,
+    val thinkingLevel: String? = null,
+    val isStreaming: Boolean? = null,
+    val isBusy: Boolean? = null,
+    val activity: String? = null,
+    val activityMessage: String? = null,
+    val historyCursor: String? = ABSENT_HISTORY_CURSOR,
+    val hasOlderMessages: Boolean? = null,
+    val completedAssistantMessage: WireCompletedAssistantMessage? = null,
+    val modelName: String? = null,
 )
 
 @Serializable
 private data class WireSessionMessage(
-    val role: String, @Serializable(with = WireContentSerializer::class) val content: List<WireSessionContent>,
-    val errorMessage: String? = null, val toolCallId: String? = null, val id: String? = null, val toolName: String? = null, val isError: Boolean = false,
+    val role: String,
+    val content: List<WireSessionContent>,
+    val errorMessage: String? = null,
+    val toolCallId: String? = null,
+    val id: String? = null,
+    val toolName: String? = null,
+    val isError: Boolean = false,
 )
 
 @Serializable
 private data class WireSessionContent(
-    val type: String, val text: String? = null, val id: String? = null, val path: String? = null,
-    val mimeType: String? = null, val name: String? = null, val arguments: JsonObject? = null,
+    val type: String,
+    val text: String? = null,
+    val id: String? = null,
+    val path: String? = null,
+    val mimeType: String? = null,
+    val name: String? = null,
+    val arguments: String? = null,
 )
 
 @Serializable
-private data class WireSessionCommand(
-    val id: String, val type: String, val message: String? = null, val before: String? = null, val images: List<WireSessionImage> = emptyList(),
+data class WireSessionCommand(
+    val id: String,
+    val type: String,
+    val message: String? = null,
+    val before: String? = null,
+    val images: List<WireSessionImage> = emptyList(),
 )
 
 @Serializable
-private data class WireSessionImage(val path: String, val mimeType: String)
+data class WireSessionImage(val path: String, val mimeType: String)
 
-private object WireContentSerializer : JsonTransformingSerializer<List<WireSessionContent>>(ListSerializer(WireSessionContent.serializer())) {
-    override fun transformDeserialize(element: JsonElement): JsonElement = when (element) {
-        is JsonPrimitive -> {
-            if (!element.isString) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-            JsonArray(listOf(Json.encodeToJsonElement(WireSessionContent.serializer(), WireSessionContent("text", element.content))))
-        }
-        is JsonArray -> {
-            if (element.any { it !is JsonObject }) throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-            element
-        }
-        else -> throw SerializationException("${BuildConfig.APP_NAME} supplied unsupported message content.")
-    }
-}
+@Serializable
+private data class WireScreenshotMetrics(val width: Float? = null, val height: Float? = null)
 
-fun decodeSessionWireEvent(element: JsonObject): Result<DecodedWireEvent, String> {
+@Serializable
+private data class WireScreenshotEntry(val command: String? = null, val result: WireScreenshotMetrics? = null)
+
+@Serializable
+private data class WireScreenshotOutput(val results: List<WireScreenshotEntry> = emptyList())
+
+@Serializable
+private data class WireEmptyObject(val unused: Unit? = null)
+
+@Serializable
+private data class WirePhoneAction(
+    val command: String? = null,
+    val x: Double? = null,
+    val y: Double? = null,
+    val action: String? = null,
+)
+
+@Serializable
+private data class WirePhoneToolArguments(
+    val apps: WireEmptyObject? = null,
+    val actions: List<WirePhoneAction?> = emptyList(),
+    val screenshot: Boolean? = null,
+)
+
+@Serializable
+private data class WireCommandToolArguments(
+    val path: String? = null,
+    val command: String? = null,
+    val pattern: String? = null,
+)
+
+fun decodeSessionHostEvent(line: String): Result<DecodedWireEvent, String> {
     val event = captureResult({ it.message ?: "Could not read the session event." }) {
-        appJson.decodeFromJsonElement<WireSessionEvent>(element)
+        val normalized = normalizeSessionSnapshotJson(line)
+        appJson.decodeFromString<WireHostEventEnvelope<WireSessionEvent>>(normalized).event
     }.getOrElse { return Result.Failure(it) }
-    return when (event.type) {
-        "fatal" -> Result.Success(DecodedWireEvent.Fatal(event.error ?: "The agent session stopped."))
-        "response" -> {
-            val id = event.id?.takeIf { it.isNotBlank() } ?: return Result.Failure("${BuildConfig.APP_NAME} response is missing its request ID.")
-            if (event.command.isBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its command.")
-            if ("success" !in element) return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
-            Result.Success(DecodedWireEvent.Response(id, event.command, event.success, event.error))
-        }
-        "snapshot" -> decodeSnapshot(element, event)
-        else -> Result.Success(DecodedWireEvent.Ignored)
-    }
+    return interpretSessionEvent(event)
 }
 
-private fun decodeSnapshot(element: JsonObject, event: WireSessionEvent): Result<DecodedWireEvent, String> {
-    val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
-    val data = element["data"] as? JsonObject ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
-    for (field in listOf("messages", "historyCursor", "hasOlderMessages", "isStreaming", "isBusy", "thinkingLevel", "activity", "activityMessage")) {
-        if (field !in data || field != "historyCursor" && data[field] == JsonNull) {
-            return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing $field.")
-        }
+fun decodeSessionWireEvent(source: String): Result<DecodedWireEvent, String> {
+    val event = captureResult({ it.message ?: "Could not read the session event." }) {
+        val normalized = normalizeSessionSnapshotJson(source)
+        appJson.decodeFromString<WireSessionEvent>(normalized)
+    }.getOrElse { return Result.Failure(it) }
+    return interpretSessionEvent(event)
+}
+
+private fun interpretSessionEvent(event: WireSessionEvent): Result<DecodedWireEvent, String> = when (event.type) {
+    "fatal" -> Result.Success(DecodedWireEvent.Fatal(event.error ?: "The agent session stopped."))
+    "response" -> {
+        val id = event.id?.takeIf { it.isNotBlank() } ?: return Result.Failure("${BuildConfig.APP_NAME} response is missing its request ID.")
+        if (event.command.isBlank()) return Result.Failure("${BuildConfig.APP_NAME} response is missing its command.")
+        val success = event.success ?: return Result.Failure("${BuildConfig.APP_NAME} response is missing its result.")
+        Result.Success(DecodedWireEvent.Response(id, event.command, success, event.error))
     }
-    if (state.messages.any { m -> m.content.any { it.type == "toolCall" && it.id == null } }) {
+    "snapshot" -> decodeSnapshot(event)
+    else -> Result.Success(DecodedWireEvent.Ignored)
+}
+
+private fun decodeSnapshot(event: WireSessionEvent): Result<DecodedWireEvent, String> {
+    val state = event.data ?: return Result.Failure("${BuildConfig.APP_NAME} did not supply conversation state.")
+    val messages = state.messages ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing messages.")
+    if (state.historyCursor === ABSENT_HISTORY_CURSOR) return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing historyCursor.")
+    val hasOlderMessages = state.hasOlderMessages ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing hasOlderMessages.")
+    val isStreaming = state.isStreaming ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing isStreaming.")
+    val isBusy = state.isBusy ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing isBusy.")
+    val thinkingLevel = state.thinkingLevel ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing thinkingLevel.")
+    val activityName = state.activity ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing activity.")
+    val activityMessage = state.activityMessage ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing activityMessage.")
+    if (messages.any { m -> m.content.any { it.type == "toolCall" && it.id == null } }) {
         return Result.Failure("${BuildConfig.APP_NAME} supplied a tool call without an ID.")
     }
-    val level = parseThinkingLevel(state.thinkingLevel) ?: return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported thinking level.")
-    val activity = parseActivity(element, event, state.activity).getOrElse { return Result.Failure(it) }
-    val activityMessage = state.activityMessage ?: return Result.Failure("${BuildConfig.APP_NAME} conversation state is missing activityMessage.")
+    val level = parseThinkingLevel(thinkingLevel) ?: return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported thinking level.")
+    val activity = parseActivity(event, activityName).getOrElse { return Result.Failure(it) }
     val snapshot = SessionSnapshot(
         model = state.model?.let { ModelRef(it.provider, it.modelId) },
         modelName = state.modelName,
-        messages = state.messages.mapNotNull(::toChatMessage),
+        messages = messages.mapNotNull(::toChatMessage),
         thinkingLevel = level,
-        isStreaming = state.isStreaming,
-        isBusy = state.isBusy,
+        isStreaming = isStreaming,
+        isBusy = isBusy,
         activity = activity,
         activityMessage = activityMessage,
         historyCursor = state.historyCursor,
-        hasOlderMessages = state.hasOlderMessages,
+        hasOlderMessages = hasOlderMessages,
         completedAssistantMessage = state.completedAssistantMessage?.let { CompletedAssistantMessage(it.durableId, it.messageId) },
     )
     return Result.Success(DecodedWireEvent.Snapshot(snapshot, event.error))
 }
 
-private fun parseActivity(element: JsonObject, event: WireSessionEvent, value: String?): Result<PiActivity, String> = when (value) {
+private fun parseActivity(event: WireSessionEvent, value: String): Result<PiActivity, String> = when (value) {
     "idle" -> Result.Success(PiActivity.Idle)
     "working" -> Result.Success(PiActivity.Working)
     "waiting" -> {
@@ -147,12 +199,13 @@ private fun parseActivity(element: JsonObject, event: WireSessionEvent, value: S
         Result.Success(PiActivity.Compacting(reason))
     }
     "retrying" -> {
-        if ("attempt" !in element || "delayMs" !in element) return Result.Failure("${BuildConfig.APP_NAME} retry state is incomplete.")
-        if (event.attempt <= 0 || event.delayMs < 0 || event.maxAttempts != null && event.maxAttempts <= 0) {
+        val attempt = event.attempt ?: return Result.Failure("${BuildConfig.APP_NAME} retry state is incomplete.")
+        val delayMs = event.delayMs ?: return Result.Failure("${BuildConfig.APP_NAME} retry state is incomplete.")
+        if (attempt <= 0 || delayMs < 0 || event.maxAttempts != null && event.maxAttempts <= 0) {
             return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported retry state.")
         }
         val reason = event.reason?.let { parseCompactionReason(it) ?: return Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported compaction reason.") }
-        Result.Success(PiActivity.Retrying(event.attempt, event.maxAttempts, event.delayMs, reason))
+        Result.Success(PiActivity.Retrying(attempt, event.maxAttempts, delayMs, reason))
     }
     else -> Result.Failure("${BuildConfig.APP_NAME} supplied an unsupported conversation activity.")
 }
@@ -170,7 +223,7 @@ private fun toChatMessage(message: WireSessionMessage): ChatMessage? {
             "image" -> block.path?.let { p -> block.mimeType?.let { ChatContent.Image(ChatImage(p, it)) } }
             "toolCall" -> block.id?.let { id ->
                 val name = block.name.orEmpty()
-                ChatContent.ToolCall(id, name, block.arguments?.toString().orEmpty(), parseToolCallDetails(name, block.arguments))
+                ChatContent.ToolCall(id, name, block.arguments.orEmpty(), parseToolCallDetails(name, block.arguments))
             }
             else -> null
         }
@@ -183,19 +236,24 @@ private fun toChatMessage(message: WireSessionMessage): ChatMessage? {
     return ChatMessage(role, content, message.toolCallId?.takeIf { it.isNotBlank() }, message.id, message.toolName, message.isError, screenshotSize)
 }
 
-fun parseToolCallDetails(name: String, arguments: JsonObject?): ChatToolCallDetails? {
-    if (arguments == null) return null
+fun parseToolCallDetails(name: String, arguments: String?): ChatToolCallDetails? {
+    if (arguments.isNullOrBlank()) return null
     if (name == "phone") {
-        if ("apps" in arguments) return ChatToolCallDetails.PhoneApps
-        val actions = (arguments["actions"] as? JsonArray).orEmpty().filterIsInstance<JsonObject>().map(::parsePhoneToolAction)
-        val includesScreenshot = (arguments["screenshot"] as? JsonPrimitive)?.booleanOrNull != false
-        return ChatToolCallDetails.Phone(actions, includesScreenshot)
+        val parsed = captureResult("Invalid phone arguments.") {
+            appJson.decodeFromString<WirePhoneToolArguments>(arguments)
+        }.getOrElse { return null }
+        if (parsed.apps != null) return ChatToolCallDetails.PhoneApps
+        val actions = parsed.actions.filterNotNull().map(::parsePhoneToolAction)
+        return ChatToolCallDetails.Phone(actions, parsed.screenshot != false)
     }
+    val parsed = captureResult("Invalid tool arguments.") {
+        appJson.decodeFromString<WireCommandToolArguments>(arguments)
+    }.getOrElse { return null }
     val target = when (name) {
-        "read", "write", "edit" -> arguments.primitiveText("path")?.substringAfterLast('/')?.substringAfterLast('\\')
-        "bash" -> arguments.primitiveText("command")
-        "find", "grep" -> arguments.primitiveText("pattern")
-        "ls" -> arguments.primitiveText("path")
+        "read", "write", "edit" -> parsed.path?.substringAfterLast('/')?.substringAfterLast('\\')
+        "bash" -> parsed.command
+        "find", "grep" -> parsed.pattern
+        "ls" -> parsed.path
         else -> null
     }?.takeIf { it.isNotBlank() }
     return target?.let(ChatToolCallDetails::Command)
@@ -203,33 +261,38 @@ fun parseToolCallDetails(name: String, arguments: JsonObject?): ChatToolCallDeta
 
 fun parseScreenshotSize(output: String?): ScreenshotSize? {
     if (output.isNullOrBlank()) return null
-    val parsed = captureResult("Invalid tool details.") { Json.parseToJsonElement(output) as? JsonObject }.getOrElse { null } ?: return null
-    val screenshot = (parsed["results"] as? JsonArray)?.filterIsInstance<JsonObject>()
-        ?.lastOrNull { it.primitiveText("command") == "screenshot" }?.get("result") as? JsonObject ?: return null
-    val width = (screenshot["width"] as? JsonPrimitive)?.floatOrNull ?: return null
-    val height = (screenshot["height"] as? JsonPrimitive)?.floatOrNull ?: return null
+    val parsed = captureResult("Invalid tool details.") {
+        appJson.decodeFromString<WireScreenshotOutput>(output)
+    }.getOrElse { null } ?: return null
+    val screenshot = parsed.results.lastOrNull { it.command == "screenshot" }?.result ?: return null
+    val width = screenshot.width ?: return null
+    val height = screenshot.height ?: return null
     return if (width > 0f && height > 0f) ScreenshotSize(width, height) else null
 }
 
-private fun parsePhoneToolAction(action: JsonObject): PhoneToolAction = when (val command = action.primitiveText("command")) {
+private fun parsePhoneToolAction(action: WirePhoneAction): PhoneToolAction = when (val command = action.command) {
     "tap" -> {
-        val xp = action["x"] as? JsonPrimitive
-        val yp = action["y"] as? JsonPrimitive
-        val x = xp?.floatOrNull
-        val y = yp?.floatOrNull
-        PhoneToolAction.Tap(if (x != null && y != null) PhoneTapLocation(x, y, xp.content, yp.content) else null)
+        val x = action.x
+        val y = action.y
+        PhoneToolAction.Tap(
+            if (x != null && y != null && x.isFinite() && y.isFinite()) {
+                PhoneTapLocation(x.toFloat(), y.toFloat(), formatPhoneCoord(x), formatPhoneCoord(y))
+            } else null,
+        )
     }
     "long-press" -> PhoneToolAction.LongPress
     "swipe" -> PhoneToolAction.Swipe
     "type" -> PhoneToolAction.Type
     "editor-action" -> PhoneToolAction.EditorAction
-    "press" -> PhoneToolAction.Press(action.primitiveText("action").orEmpty())
+    "press" -> PhoneToolAction.Press(action.action.orEmpty())
     "intent" -> PhoneToolAction.OpenApp
     "wait" -> PhoneToolAction.Wait
     else -> PhoneToolAction.Other(command)
 }
 
-private fun JsonObject.primitiveText(key: String): String? = (get(key) as? JsonPrimitive)?.content
+private fun formatPhoneCoord(value: Double): String =
+    if (value % 1.0 == 0.0 && value in Long.MIN_VALUE.toDouble()..Long.MAX_VALUE.toDouble()) value.toLong().toString()
+    else value.toString()
 
 fun parseThinkingLevel(value: String?): ThinkingLevel? = ThinkingLevel.entries.firstOrNull { it.name.lowercase() == value }
 
@@ -240,5 +303,131 @@ private fun parseCompactionReason(value: String?): CompactionReason? = when (val
     else -> null
 }
 
-fun encodeSessionCommand(id: String, type: String, message: String? = null, before: String? = null, images: List<ChatImage> = emptyList()): JsonObject =
-    appJson.encodeToJsonElement(WireSessionCommand.serializer(), WireSessionCommand(id, type, message, before, images.map { WireSessionImage(it.path, it.mimeType) })) as JsonObject
+fun encodeSessionCommand(
+    id: String,
+    type: String,
+    message: String? = null,
+    before: String? = null,
+    images: List<ChatImage> = emptyList(),
+): HostCommand<WireSessionCommand> = HostCommand(
+    WireSessionCommand.serializer(),
+    WireSessionCommand(id, type, message, before, images.map { WireSessionImage(it.path, it.mimeType) }),
+)
+
+private class JsonFrame(val isObject: Boolean, var expectKey: Boolean = isObject, var activeKey: String? = null)
+
+private fun normalizeSessionSnapshotJson(source: String): String {
+    if (!source.contains("\"content\"") && !source.contains("\"arguments\"")) return source
+    val out = StringBuilder(source.length + 64)
+    val stack = ArrayDeque<JsonFrame>()
+    var i = 0
+    while (i < source.length) {
+        val ch = source[i]
+        when {
+            ch.isWhitespace() -> {
+                out.append(ch)
+                i++
+            }
+            ch == '{' -> {
+                val frame = stack.lastOrNull()
+                if (frame != null && frame.isObject && !frame.expectKey && frame.activeKey == "arguments") {
+                    val end = scanBalancedValue(source, i)
+                    if (end > i) {
+                        out.append(appJson.encodeToString(source.substring(i, end)))
+                        i = end
+                        frame.activeKey = null
+                    } else {
+                        out.append(ch)
+                        i++
+                    }
+                } else {
+                    stack.addLast(JsonFrame(isObject = true))
+                    out.append(ch)
+                    i++
+                }
+            }
+            ch == '[' -> {
+                stack.addLast(JsonFrame(isObject = false))
+                out.append(ch)
+                i++
+            }
+            ch == '}' || ch == ']' -> {
+                if (stack.isNotEmpty()) stack.removeLast()
+                out.append(ch)
+                i++
+            }
+            ch == ':' -> {
+                stack.lastOrNull()?.let { if (it.isObject) it.expectKey = false }
+                out.append(ch)
+                i++
+            }
+            ch == ',' -> {
+                stack.lastOrNull()?.let {
+                    if (it.isObject) {
+                        it.expectKey = true
+                        it.activeKey = null
+                    }
+                }
+                out.append(ch)
+                i++
+            }
+            ch == '"' -> {
+                val end = scanStringEnd(source, i)
+                if (end < 0) return source
+                val token = source.substring(i, end)
+                val frame = stack.lastOrNull()
+                if (frame != null && frame.isObject && frame.expectKey) {
+                    frame.activeKey = if (token == "\"content\"") "content" else if (token == "\"arguments\"") "arguments" else null
+                    out.append(token)
+                } else if (frame != null && frame.isObject && !frame.expectKey && frame.activeKey == "content") {
+                    out.append("""[{"type":"text","text":""").append(token).append("}]")
+                    frame.activeKey = null
+                } else {
+                    out.append(token)
+                }
+                i = end
+            }
+            else -> {
+                out.append(ch)
+                i++
+            }
+        }
+    }
+    return out.toString()
+}
+
+private fun scanStringEnd(source: String, start: Int): Int {
+    var i = start + 1
+    while (i < source.length) {
+        val c = source[i]
+        if (c == '\\') i += 2
+        else if (c == '"') return i + 1
+        else i++
+    }
+    return -1
+}
+
+private fun scanBalancedValue(source: String, start: Int): Int {
+    var depth = 0
+    var i = start
+    while (i < source.length) {
+        when (source[i]) {
+            '"' -> {
+                val end = scanStringEnd(source, i)
+                if (end < 0) return -1
+                i = end
+            }
+            '{', '[' -> {
+                depth++
+                i++
+            }
+            '}', ']' -> {
+                depth--
+                i++
+                if (depth == 0) return i
+            }
+            else -> i++
+        }
+    }
+    return -1
+}

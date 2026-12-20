@@ -3,7 +3,10 @@ package com.zoffl.mybot.settings
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
@@ -225,13 +228,13 @@ class ProviderProtocolFailureTest {
                 owner = thirdArg()
                 val worker = HostSessionKey(++nextKey)
                 every { events(worker) } returns flow {
-                    for (event in events) emit(Result.Success(appJson.parseToJsonElement(event).jsonObject))
+                    for (event in events) emit(Result.Success(hostEventEnvelope(event)))
                     readerFailure?.let { throw it }
                 }
                 every { send(worker, any()) } answers {
                     if (writeFailure != null) Result.Failure(writeFailure?.message ?: "Provider settings stopped.")
                     else {
-                        check(commands.trySend(secondArg()).isSuccess)
+                        check(commands.trySend(secondArg<HostCommand<*>>().toJsonObject()).isSuccess)
                         Result.Success(Unit)
                     }
                 }

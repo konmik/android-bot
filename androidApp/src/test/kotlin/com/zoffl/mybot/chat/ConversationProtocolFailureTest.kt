@@ -10,7 +10,9 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,6 +27,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -147,7 +150,7 @@ class ConversationProtocolFailureTest {
                 owner = thirdArg()
                 Result.Success(worker)
             }
-            every { events(worker) } returns events
+            every { events(worker) } returns events.map { it.map(::hostEventEnvelope) }
             every { closeSession(worker) } returns Unit
             coEvery { awaitClosed(worker) } coAnswers {
                 closureFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)

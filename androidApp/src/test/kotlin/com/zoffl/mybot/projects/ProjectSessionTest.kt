@@ -11,7 +11,10 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatContent
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.chatMessageText
@@ -25,6 +28,7 @@ import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -39,6 +43,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -637,9 +642,9 @@ class ProjectSessionTest {
                 if (finishStartupAutomatically) event(snapshot(), worker)
                 Result.Success(worker)
             }
-            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().map { it.map(::hostEventEnvelope) } }
             every { send(any(), any()) } answers {
-                val command = secondArg<JsonObject>()
+                val command = secondArg<HostCommand<*>>().toJsonObject()
                 val type = command.getValue("type").jsonPrimitive.content
                 requests.add(command)
                 if (type == failedCommand) return@answers Result.Failure("Could not send $type")

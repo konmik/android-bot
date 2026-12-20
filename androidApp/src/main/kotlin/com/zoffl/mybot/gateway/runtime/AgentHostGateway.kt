@@ -1,7 +1,7 @@
 package com.zoffl.mybot.gateway.runtime
 
-import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -23,19 +23,51 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 data class HostSessionKey(val value: Long)
 data class HostRetentionId(val value: Long)
 
-private enum class SessionPhase { Running, Closing, Closed }
+class HostCommand<T>(val serializer: KSerializer<T>, val value: T) {
+    fun encodePayload(): String = appJson.encodeToString(serializer, value)
+
+    fun encodeEnvelope(sessionId: String): String = appJson.encodeToString(
+        WireHostCommandEnvelope.serializer(serializer),
+        WireHostCommandEnvelope(sessionId = sessionId, command = value),
+    )
+}
 
 @Serializable
-private data class HostEnvelope(val sessionId: String, val event: JsonObject)
+data class WireHostEventEnvelope<T>(val sessionId: String = "", val event: T)
+
+@Serializable
+private data class WireHostEventHeader(val type: String? = null, val error: String? = null)
+
+@Serializable
+private data class WireHostOpenCommand(
+    val type: String = "open",
+    val sessionId: String,
+    val cwd: String,
+    val settings: Boolean,
+    val deviceOwner: String,
+    val displayPolicy: String,
+)
+
+@Serializable
+private data class WireHostCloseCommand(
+    val type: String = "close",
+    val sessionId: String,
+)
+
+@Serializable
+private data class WireHostCommandEnvelope<T>(
+    val type: String = "command",
+    val sessionId: String,
+    val command: T,
+)
+
+private enum class SessionPhase { Running, Closing, Closed }
 
 class AgentHostGateway(
     private val processes: LinuxProcesses,
@@ -44,7 +76,7 @@ class AgentHostGateway(
 ) {
     private class Host(val process: LinuxProcessId, dispatcher: CoroutineDispatcher) {
         val pumps = CoroutineScope(Job() + dispatcher)
-        val commands = Channel<JsonObject>(Channel.UNLIMITED)
+        val commands = Channel<String>(Channel.UNLIMITED)
         var queued = 0
         var diagnostics = ""
         var stopping = false
@@ -53,7 +85,7 @@ class AgentHostGateway(
     }
 
     private class Session(val key: HostSessionKey, val host: Host, val sessionId: String, val settings: Boolean) {
-        val events = Channel<JsonObject>(64)
+        val events = Channel<String>(64)
         var collectorBound = false
         var closedAwaited = false
         var phase = SessionPhase.Running
@@ -102,10 +134,15 @@ class AgentHostGateway(
         settings: Boolean = false,
     ): Result<HostSessionKey, String> {
         storage.prepareSession(sessionId, cwd).getOrElse { return Result.Failure(it) }
-        val command = buildJsonObject {
-            put("type", "open"); put("sessionId", sessionId); put("cwd", cwd)
-            put("settings", settings); put("deviceOwner", owner); put("displayPolicy", displayPolicy.name)
-        }
+        val command = appJson.encodeToString(
+            WireHostOpenCommand(
+                sessionId = sessionId,
+                cwd = cwd,
+                settings = settings,
+                deviceOwner = owner,
+                displayPolicy = displayPolicy.name,
+            ),
+        )
         while (true) {
             val booking = admit { host ->
                 val previous = reservations[sessionId]
@@ -136,18 +173,16 @@ class AgentHostGateway(
         }
     }
 
-    fun send(key: HostSessionKey, command: JsonObject): Result<Unit, String> = synchronized(lock) {
+    fun send(key: HostSessionKey, command: HostCommand<*>): Result<Unit, String> = synchronized(lock) {
         val session = sessions[key]
         if (session == null || session.phase != SessionPhase.Running || session.host.stopping) {
             return Result.Failure("The session is closed.")
         }
-        val queued = enqueue(session.host, buildJsonObject {
-            put("type", "command"); put("sessionId", session.sessionId); put("command", command)
-        })
+        val queued = enqueue(session.host, command.encodeEnvelope(session.sessionId))
         if (queued) Result.Success(Unit) else Result.Failure("The agent host command queue is full.")
     }
 
-    private fun enqueue(host: Host, command: JsonObject, closingSession: Boolean = false): Boolean {
+    private fun enqueue(host: Host, command: String, closingSession: Boolean = false): Boolean {
         if (!closingSession && host.queued >= 64) return false
         host.queued++
         if (host.commands.trySend(command).isSuccess) return true
@@ -155,7 +190,7 @@ class AgentHostGateway(
         return false
     }
 
-    fun events(key: HostSessionKey): Flow<Result<JsonObject, String>> {
+    fun events(key: HostSessionKey): Flow<Result<String, String>> {
         val session = synchronized(lock) {
             val found = sessions[key] ?: return flowOf(Result.Failure("The session is closed."))
             if (found.collectorBound) return flowOf(Result.Failure("The session event stream is already collected."))
@@ -262,7 +297,7 @@ class AgentHostGateway(
             try {
                 for (command in host.commands) {
                     synchronized(lock) { host.queued-- }
-                    processes.send(host.process, command.toString() + "\n").getOrElse { reason = it; return@launch }
+                    processes.send(host.process, command + "\n").getOrElse { reason = it; return@launch }
                 }
             } finally {
                 if (reason != null) synchronized(lock) { stopHost(host, reason) }
@@ -285,11 +320,13 @@ class AgentHostGateway(
                 while (true) {
                     val line = processes.nextLine(host.process).getOrElse { reason = it; return@launch }
                     if (line == null) { reason = "The agent host stopped."; return@launch }
-                    val frame = captureResult("Invalid agent host response.") { appJson.decodeFromString<HostEnvelope>(line) }
-                        .getOrElse { reason = it; return@launch }
+                    val frame = captureResult("Invalid agent host response.") {
+                        appJson.decodeFromString<WireHostEventEnvelope<WireHostEventHeader>>(line)
+                    }.getOrElse { reason = it; return@launch }
+                    if (frame.sessionId.isEmpty()) { reason = "Invalid agent host response."; return@launch }
                     synchronized(lock) {
                         val session = reservations[frame.sessionId]
-                        if (session != null && session.host === host && !host.stopping) receive(session, frame.event)
+                        if (session != null && session.host === host && !host.stopping) receive(session, frame.event, line)
                     }
                 }
             } finally {
@@ -298,18 +335,18 @@ class AgentHostGateway(
         }
     }
 
-    private fun receive(session: Session, event: JsonObject) {
+    private fun receive(session: Session, header: WireHostEventHeader, line: String) {
         if (session.phase == SessionPhase.Closed) return
-        when ((event["type"] as? JsonPrimitive)?.content) {
+        when (header.type) {
             "ready" -> Unit
             "closed" -> completeClose(session)
             "fatal" -> {
-                val message = (event["error"] as? JsonPrimitive)?.content
+                val message = header.error
                     ?: if (session.settings) "Provider settings stopped." else "The agent session stopped."
                 reportFailure(session, message)
                 beginClose(session)
             }
-            else -> if (session.phase == SessionPhase.Running && session.events.trySend(event).isFailure) {
+            else -> if (session.phase == SessionPhase.Running && session.events.trySend(line).isFailure) {
                 reportFailure(session, "The session event queue is full.")
                 beginClose(session)
             }
@@ -332,7 +369,7 @@ class AgentHostGateway(
                 if (session.phase == SessionPhase.Closing) stopHost(session.host, "The agent session did not close in time.")
             }
         }
-        val command = buildJsonObject { put("type", "close"); put("sessionId", session.sessionId) }
+        val command = appJson.encodeToString(WireHostCloseCommand(sessionId = session.sessionId))
         if (!enqueue(session.host, command, closingSession = true)) stopHost(session.host, "Could not close the session.")
     }
 

@@ -15,9 +15,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 
 data class PreparedAuthAnswer(val prompt: AuthPrompt, val answer: String)
@@ -140,24 +139,25 @@ class ProviderAuthentication(
     suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
         val previewId = Uuid.random().toString()
         val previewToken = Uuid.random().toString()
-        val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            state.mapNotNull { current ->
+        val outcomes = Channel<Result<AuthPrompt?, String>>(2)
+        val prompt = launch(start = CoroutineStart.UNDISPATCHED) {
+            val next = state.mapNotNull { current ->
                 (current as? ProviderAuthState.Active)?.takeIf { it.sessionToken == previewToken }?.prompt
             }.first()
+            outcomes.trySend(Result.Success(next))
         }
-        val attempt = async {
-            captureResult({ it.message ?: "Could not load API key setup." }) {
+        val attempt = launch {
+            val result = captureResult({ it.message ?: "Could not load API key setup." }) {
                 runSignIn(provider, method, previewId, null, previewToken)
             }.flatMap { it }
+            outcomes.trySend(result.map { null })
         }
         val cleanup: Result<Unit, String>
         val prepared: Result<AuthPrompt?, String> = try {
-            select {
-                prompt.onAwait { Result.Success(it) }
-                attempt.onAwait { it.map { null } }
-            }
+            outcomes.receive()
         } finally {
             prompt.cancel()
+            outcomes.close()
             cleanup = withContext(NonCancellable) {
                 attempt.cancelAndJoin()
                 coordinator.discardProvider(previewId).map { }

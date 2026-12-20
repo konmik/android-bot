@@ -61,13 +61,10 @@ class ToolTimelineDetailsTest {
         }
     }
 
-    private fun parsedTool(tool: ChatTool): ChatTool {
-        val arguments = runCatching { Json.parseToJsonElement(tool.arguments) as? JsonObject }.getOrNull()
-        return tool.copy(
-            details = parseToolCallDetails(tool.name, arguments),
-            screenshotSize = parseScreenshotSize(tool.output),
-        )
-    }
+    private fun parsedTool(tool: ChatTool): ChatTool = tool.copy(
+        details = parseToolCallDetails(tool.name, tool.arguments),
+        screenshotSize = parseScreenshotSize(tool.output),
+    )
 
     @Test
     fun appLookupShowsItsTextDetailsWithoutAScreenshotStep() {

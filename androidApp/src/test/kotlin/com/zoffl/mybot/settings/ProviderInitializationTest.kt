@@ -2,7 +2,10 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -24,6 +27,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -37,6 +41,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -866,9 +871,9 @@ class ProviderInitializationTest {
                     connections.incrementAndGet()
                     var resourceClosed = false
                     val worker = HostSessionKey(++nextKey)
-                    every { events(worker) } returns events.receiveAsFlow()
+                    every { events(worker) } returns events.receiveAsFlow().map { it.map(::hostEventEnvelope) }
                     every { send(worker, any()) } answers {
-                        val frame = secondArg<JsonObject>()
+                        val frame = secondArg<HostCommand<*>>().toJsonObject()
                         val type = frame["type"]?.jsonPrimitive?.content
                         if (type == "login") loginId = frame.getValue("id").jsonPrimitive.content
                         check(commands.trySend(frame).isSuccess)

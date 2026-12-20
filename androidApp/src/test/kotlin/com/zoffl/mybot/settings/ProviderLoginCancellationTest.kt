@@ -2,7 +2,10 @@ package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
@@ -10,6 +13,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -21,6 +25,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -123,9 +128,9 @@ class ProviderLoginCancellationTest {
         private val worker = HostSessionKey(1L)
         private val agentHost = mockk<AgentHostGateway> {
             coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Success(worker)
-            every { events(worker) } returns events.receiveAsFlow()
+            every { events(worker) } returns events.receiveAsFlow().map { it.map(::hostEventEnvelope) }
             every { send(worker, any()) } answers {
-                check(commands.trySend(secondArg()).isSuccess)
+                check(commands.trySend(secondArg<HostCommand<*>>().toJsonObject()).isSuccess)
                 Result.Success(Unit)
             }
             every { closeSession(worker) } answers {

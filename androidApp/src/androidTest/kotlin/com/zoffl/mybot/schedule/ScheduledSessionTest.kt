@@ -6,7 +6,10 @@ import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -27,6 +30,7 @@ import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -45,6 +49,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
@@ -233,10 +238,10 @@ class ScheduledSessionTest {
                     check(events.trySend(Result.Success(snapshot())).isSuccess)
                     Result.Success(key)
                 }
-                every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+                every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow().map { it.map(::hostEventEnvelope) } }
                 every { send(any(), any()) } answers {
                     val key = firstArg<HostSessionKey>()
-                    val command = secondArg<JsonObject>()
+                    val command = secondArg<HostCommand<*>>().toJsonObject()
                     val type = command.getValue("type").jsonPrimitive.content
                     val events = workers.getValue(key)
                     val reply = buildJsonObject {

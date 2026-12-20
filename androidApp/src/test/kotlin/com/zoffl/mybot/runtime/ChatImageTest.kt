@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
 import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.encodeSessionCommand
+import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatRow
@@ -39,7 +40,7 @@ class ChatImageTest {
 
     @Test
     fun imagePromptContainsFileReferenceWithoutImageBytes() {
-        val command = encodeSessionCommand("image-1", "prompt", message = "", images = listOf(image))
+        val command = encodeSessionCommand("image-1", "prompt", message = "", images = listOf(image)).toJsonObject()
         val attachment = command.getValue("images").jsonArray[0].jsonObject
         assertEquals("", command.getValue("message").jsonPrimitive.content)
         assertEquals(image.path, attachment.getValue("path").jsonPrimitive.content)

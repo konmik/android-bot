@@ -6,7 +6,7 @@ import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
-import com.zoffl.mybot.gateway.runtime.decodeSessionWireEvent
+import com.zoffl.mybot.gateway.runtime.decodeSessionHostEvent
 import com.zoffl.mybot.gateway.runtime.encodeSessionCommand
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.result.assertFailure
@@ -64,8 +64,8 @@ class AgentEnvironmentStartupTest {
                 val abort = encodeSessionCommand(request, "abort")
                 host.send(second.first, abort).assertSuccess()
                 val reply = host.events(second.first)
-                    .first { (decodeSessionWireEvent(it.assertSuccess()).assertSuccess() as? DecodedWireEvent.Response)?.id == request }.assertSuccess()
-                assertTrue((decodeSessionWireEvent(reply).assertSuccess() as DecodedWireEvent.Response).success)
+                    .first { (decodeSessionHostEvent(it.assertSuccess()).assertSuccess() as? DecodedWireEvent.Response)?.id == request }.assertSuccess()
+                assertTrue((decodeSessionHostEvent(reply).assertSuccess() as DecodedWireEvent.Response).success)
 
                 val next = replacement.await()
                 assertNotEquals(first.first, next.first)

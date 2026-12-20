@@ -15,10 +15,11 @@ import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -31,8 +32,13 @@ class ProviderModelsClient(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val stateScope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private class ActiveLoad(val job: Job) {
+        @Volatile var result: Result<Unit, String>? = null
+        @Volatile var cancelled: CancellationException? = null
+    }
+
     private val lock = Any()
-    private var activeLoad: Deferred<Result<Unit, String>>? = null
+    private var activeLoad: ActiveLoad? = null
     private val stateful: Stateful<ProviderState> = stateful(
         scope = stateScope,
         initial = project(coordinator.state.value),
@@ -61,29 +67,47 @@ class ProviderModelsClient(
     }
 
     suspend fun load(): Result<Unit, String> {
-        val deferred = synchronized(lock) {
+        val pending = synchronized(lock) {
             val current = coordinator.state.value
             if (!current.available) return Result.Failure("Provider settings are closed.")
             if (current.catalog != null) return Result.Success(Unit)
-            activeLoad?.takeIf { it.isActive }?.let { return@synchronized it }
-            scope.async {
+            activeLoad?.takeIf { it.job.isActive }?.let { return@synchronized it }
+            lateinit var load: ActiveLoad
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
                     val result = captureResult({ it.message ?: "Could not load provider settings." }) {
                         coordinator.getCatalog()
                     }.flatMap { it }.map { }
                     coordinator.recordLoadResult(result)
-                    result
+                    load.result = result
+                } catch (cancelled: CancellationException) {
+                    load.cancelled = cancelled
+                    throw cancelled
                 } finally {
-                    synchronized(lock) { activeLoad = null }
+                    synchronized(lock) {
+                        if (activeLoad === load) activeLoad = null
+                    }
                     syncState()
                 }
-            }.also { activeLoad = it }
+            }
+            load = ActiveLoad(job)
+            activeLoad = load
+            load
         }
+        pending.job.start()
         return try {
-            val res = deferred.await()
+            coroutineScope {
+                pending.job.join()
+                if (coordinator.state.value.available) {
+                    pending.cancelled?.let { cause ->
+                        cancel(cause)
+                        ensureActive()
+                    }
+                }
+            }
             syncState()
             if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
-            else res
+            else pending.result ?: Result.Failure("Provider settings are closed.")
         } catch (cancelled: CancellationException) {
             currentCoroutineContext().ensureActive()
             syncState()

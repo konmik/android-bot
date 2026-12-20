@@ -27,12 +27,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -148,18 +146,25 @@ class AndroidDeviceControl(
         currentCoroutineContext().ensureActive()
         val (held, policy) = acquire(owner).getOrElse { return Result.Failure(it) }
         if (!actionLock.tryLock()) return busy()
-        var operation: Deferred<Result<List<BatchStepResult>, DeviceError>>? = null
+        var operation: Job? = null
+        var batchResult: Result<List<BatchStepResult>, DeviceError>? = null
+        var timedOut = false
         try {
-            val pending = scope.async(start = CoroutineStart.LAZY) {
-                withTimeout(timeoutMs.milliseconds) {
-                    checkLease(held)
-                    steps.map { item ->
-                        val outcome = withTimeout(item.timeoutMs.milliseconds) {
-                            val requestedDisplay = if (item.hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
-                            dispatch(held, policy, item.step, requestedDisplay)
-                        }.getOrElse { return@withTimeout Result.Failure(it) }
-                        BatchStepResult(controlStepCommand(item.step), outcome)
-                    }.let { Result.Success(it) }
+            val pending = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    batchResult = withTimeout(timeoutMs.milliseconds) {
+                        checkLease(held)
+                        steps.map { item ->
+                            val outcome = withTimeout(item.timeoutMs.milliseconds) {
+                                val requestedDisplay = if (item.hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
+                                dispatch(held, policy, item.step, requestedDisplay)
+                            }.getOrElse { return@withTimeout Result.Failure(it) }
+                            BatchStepResult(controlStepCommand(item.step), outcome)
+                        }.let { Result.Success(it) }
+                    }
+                } catch (_: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    timedOut = true
                 }
             }
             operation = pending
@@ -172,7 +177,15 @@ class AndroidDeviceControl(
             }
             currentCoroutineContext().ensureActive()
             pending.start()
-            return pending.await()
+            pending.join()
+            currentCoroutineContext().ensureActive()
+            if (timedOut) return Result.Failure(DeviceError("timeout", "The device command timed out."))
+            batchResult?.let { return it }
+            val transport = connection.state.value
+            if (transport !is AdbConnectionState.Connected || transport.generation != held.generation) {
+                return Result.Failure(DeviceError("adb_disconnected", "Android debugging disconnected."))
+            }
+            return Result.Failure(DeviceError("cancelled", "Device control was stopped."))
         } catch (_: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             return Result.Failure(DeviceError("timeout", "The device command timed out."))

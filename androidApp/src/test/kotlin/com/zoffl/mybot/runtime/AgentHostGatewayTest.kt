@@ -4,6 +4,7 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.LinuxProcessId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
@@ -48,8 +49,8 @@ class AgentHostGatewayTest {
         val provider = host.open("provider", settings = true)
         runCurrent()
         host.gateway.openSession("chat", "/workspace", "duplicate", DisplayPolicy.VirtualOnly).assertFailure()
-        val command = buildJsonObject { put("id", "history"); put("type", "get_state") }
-        val cancel = buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") }
+        val command = HostCommand(JsonObject.serializer(), buildJsonObject { put("id", "history"); put("type", "get_state") })
+        val cancel = HostCommand(JsonObject.serializer(), buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") })
         host.gateway.send(chat, command).assertSuccess()
         host.gateway.send(provider, cancel).assertSuccess()
         host.gateway.events(HostSessionKey(999L)).first().assertFailure()
@@ -65,8 +66,8 @@ class AgentHostGatewayTest {
             put("success", true)
         }
         host.event("provider", "response") { put("id", "query"); put("success", false) }
-        assertEquals("history", host.gateway.events(chat).first().assertSuccess().getValue("id").jsonPrimitive.content)
-        assertEquals("query", host.gateway.events(provider).first().assertSuccess().getValue("id").jsonPrimitive.content)
+        assertEquals("history", appJson.parseToJsonElement(host.gateway.events(chat).first().assertSuccess()).jsonObject.getValue("event").jsonObject.getValue("id").jsonPrimitive.content)
+        assertEquals("query", appJson.parseToJsonElement(host.gateway.events(provider).first().assertSuccess()).jsonObject.getValue("event").jsonObject.getValue("id").jsonPrimitive.content)
 
         host.gateway.closeSession(chat)
         host.gateway.closeSession(chat)
@@ -114,7 +115,7 @@ class AgentHostGatewayTest {
         }
         val chat = host.open("chat")
         runCurrent()
-        val command = buildJsonObject { put("id", "request"); put("type", "get_state") }
+        val command = HostCommand(JsonObject.serializer(), buildJsonObject { put("id", "request"); put("type", "get_state") })
         repeat(64) { host.gateway.send(chat, command).assertSuccess() }
         host.gateway.send(chat, command).assertFailure()
         host.gateway.openSession("second", "/workspace", "second", DisplayPolicy.VirtualOnly).assertFailure()
@@ -157,7 +158,7 @@ class AgentHostGatewayTest {
         runCurrent()
         val overflow = host.gateway.events(chat).toList().last().assertFailure()
         assertTrue(overflow.isNotBlank())
-        host.gateway.send(provider, buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") }).assertSuccess()
+        host.gateway.send(provider, HostCommand(JsonObject.serializer(), buildJsonObject { put("type", "cancel_auth"); put("requestId", "login") })).assertSuccess()
         host.event("provider", "fatal")
         host.event("provider", "fatal") { put("error", "second failure") }
         host.event("provider", "ignored")
@@ -247,7 +248,7 @@ class AgentHostGatewayTest {
             when (stream) {
                 "command" -> {
                     coEvery { host.processes.send(host.process, any(), false) } returns Result.Failure(failure)
-                    host.gateway.send(chat, buildJsonObject { put("id", "history"); put("type", "get_state") }).assertSuccess()
+                    host.gateway.send(chat, HostCommand(JsonObject.serializer(), buildJsonObject { put("id", "history"); put("type", "get_state") })).assertSuccess()
                 }
                 "output" -> host.output.send(Result.Failure(failure))
                 else -> host.diagnostics.send(Result.Failure(failure))
