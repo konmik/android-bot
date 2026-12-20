@@ -4,6 +4,9 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.fixtures.mockScheduledConversations
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentStorage
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
@@ -13,11 +16,15 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.stateful.projects.SessionLocation
+import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -35,10 +42,20 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.supervisorScope
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -177,6 +194,100 @@ class ScheduledSessionTest {
                     val savedRun = requireNotNull(saved.lastRun)
                     assertEquals("cancelled", savedRun.status)
                 } finally { release.complete(Unit) }
+            }
+        }
+    }
+
+    @Test
+    fun scheduledPiTaskRunsAfterSessionUnloadSuspendsTheRegistry() = runBlocking {
+        Fixture().use { fixture ->
+            fixture.save(fixture.task)
+            val workers = mutableMapOf<HostSessionKey, Channel<Result<JsonObject, String>>>()
+            fun snapshot(
+                messages: List<JsonObject> = emptyList(),
+                isBusy: Boolean = false,
+                activity: String = "idle",
+            ) = buildJsonObject {
+                put("type", "snapshot")
+                putJsonObject("data") {
+                    put("messages", JsonArray(messages))
+                    put("historyCursor", JsonNull)
+                    put("hasOlderMessages", false)
+                    put("isStreaming", false)
+                    put("isBusy", isBusy)
+                    put("thinkingLevel", "off")
+                    put("activity", activity)
+                    put("activityMessage", "")
+                }
+            }
+            fun textMessage(role: String, text: String, id: String? = null) = buildJsonObject {
+                put("role", role)
+                if (id != null) put("id", id)
+                putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+            }
+            val host = mockk<AgentHostGateway> {
+                coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
+                    val key = HostSessionKey(workers.size.toLong() + 1L)
+                    val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+                    workers[key] = events
+                    check(events.trySend(Result.Success(snapshot())).isSuccess)
+                    Result.Success(key)
+                }
+                every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+                every { send(any(), any()) } answers {
+                    val key = firstArg<HostSessionKey>()
+                    val command = secondArg<JsonObject>()
+                    val type = command.getValue("type").jsonPrimitive.content
+                    val events = workers.getValue(key)
+                    val reply = buildJsonObject {
+                        put("id", command.getValue("id").jsonPrimitive.content)
+                        put("type", "response")
+                        put("command", type)
+                        put("success", true)
+                    }
+                    when (type) {
+                        "clear" -> {
+                            check(events.trySend(Result.Success(snapshot())).isSuccess)
+                            check(events.trySend(Result.Success(reply)).isSuccess)
+                        }
+                        "prompt" -> {
+                            val prompt = command.getValue("message").jsonPrimitive.content
+                            val id = command.getValue("id").jsonPrimitive.content
+                            check(events.trySend(Result.Success(reply)).isSuccess)
+                            check(events.trySend(Result.Success(snapshot(isBusy = true, activity = "working"))).isSuccess)
+                            check(events.trySend(Result.Success(snapshot(listOf(
+                                textMessage("user", prompt, "user-$id"),
+                                textMessage("assistant", "Calendar checked", "assistant-$id"),
+                            )))).isSuccess)
+                        }
+                    }
+                    Result.Success(Unit)
+                }
+                every { closeSession(any()) } answers { workers.getValue(firstArg()).close().let {} }
+                coEvery { awaitClosed(any()) } returns Result.Success(Unit)
+            }
+            val device = mockk<AndroidDeviceControl> {
+                every { state } returns MutableStateFlow<DeviceState>(Readiness.NotSetUp)
+                every { register(any(), any()) } returns "owner"
+                every { resume(any(), any()) } returns Unit
+                coEvery { finish(any()) } returns Unit
+                coEvery { unregister(any()) } returns Unit
+            }
+            val dispatchers = mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate)
+            val storage = AgentStorage(fixture.app, dispatchers)
+            val store = ProjectStore(fixture.app, storage, dispatchers)
+            val lock = ProjectLock(dispatchers)
+            val registry = ProjectSessionRegistry(host, device, store, dispatchers, lock)
+            val schedules = fixture.schedules()
+            val projects = ProjectChats(store, lock, registry, schedules, dispatchers)
+            try {
+                projects.restoreSelected().assertSuccess()
+                projects.unload().assertSuccess()
+                val runner = ScheduleService(schedules, mockk(), projects, mockk(), device, lock, mockk(), dispatchers)
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
+                assertEquals("completed" to "Calendar checked", runner.execute(claimed).assertSuccess())
+            } finally {
+                projects.unload()
             }
         }
     }

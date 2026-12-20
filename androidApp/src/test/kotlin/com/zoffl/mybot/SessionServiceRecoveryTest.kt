@@ -47,8 +47,15 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -576,7 +583,7 @@ class SessionServiceRecoveryTest {
                 Result.Success(id)
             }
             every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
-            every { closeSession(any()) } answers { workers.getValue(firstArg()).close(); Unit }
+            every { closeSession(any()) } answers { workers.getValue(firstArg()).close().let {} }
             coEvery { awaitClosed(any()) } coAnswers {
                 owners.remove(firstArg<HostSessionKey>())
                 Result.Success(Unit)
@@ -629,6 +636,129 @@ class SessionServiceRecoveryTest {
         } finally {
             if (!originalDestroyed) original.destroy()
             recreated?.destroy()
+            runCurrent()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun scheduledTurnAndSelectionRunAfterSessionServiceDestructionWithoutRecreation() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val app = RuntimeEnvironment.getApplication()
+        val storage = AgentStorage(app, mockDispatchers(dispatcher))
+        val workers = mutableMapOf<HostSessionKey, Channel<Result<JsonObject, String>>>()
+        val owners = mutableMapOf<HostSessionKey, String>()
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        fun snapshot(
+            messages: List<JsonObject> = emptyList(),
+            isBusy: Boolean = false,
+            activity: String = "idle",
+        ) = buildJsonObject {
+            put("type", "snapshot")
+            putJsonObject("data") {
+                put("messages", JsonArray(messages))
+                put("historyCursor", JsonNull)
+                put("hasOlderMessages", false)
+                put("isStreaming", false)
+                put("isBusy", isBusy)
+                put("thinkingLevel", "off")
+                put("activity", activity)
+                put("activityMessage", "")
+            }
+        }
+        fun textMessage(role: String, text: String, id: String? = null) = buildJsonObject {
+            put("role", role)
+            if (id != null) put("id", id)
+            putJsonArray("content") { add(buildJsonObject { put("type", "text"); put("text", text) }) }
+        }
+        val retention = HostRetentionId(1L)
+        val host = mockk<AgentHostGateway> {
+            coEvery { retain() } returns Result.Success(retention)
+            every { release(any()) } returns Unit
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
+                val id = HostSessionKey(workers.size.toLong() + 1L)
+                val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
+                workers[id] = events
+                owners[id] = thirdArg()
+                check(events.trySend(Result.Success(snapshot())).isSuccess)
+                Result.Success(id)
+            }
+            every { events(any()) } answers { workers.getValue(firstArg()).receiveAsFlow() }
+            every { send(any(), any()) } answers {
+                val worker = firstArg<HostSessionKey>()
+                val command = secondArg<JsonObject>()
+                val type = command.getValue("type").jsonPrimitive.content
+                val events = workers.getValue(worker)
+                val reply = buildJsonObject {
+                    put("id", command.getValue("id").jsonPrimitive.content)
+                    put("type", "response")
+                    put("command", type)
+                    put("success", true)
+                }
+                when (type) {
+                    "clear" -> {
+                        check(events.trySend(Result.Success(snapshot())).isSuccess)
+                        check(events.trySend(Result.Success(reply)).isSuccess)
+                    }
+                    "prompt" -> {
+                        val prompt = command.getValue("message").jsonPrimitive.content
+                        val id = command.getValue("id").jsonPrimitive.content
+                        check(events.trySend(Result.Success(reply)).isSuccess)
+                        check(events.trySend(Result.Success(snapshot(isBusy = true, activity = "working"))).isSuccess)
+                        check(events.trySend(Result.Success(snapshot(listOf(
+                            textMessage("user", prompt, "user-$id"),
+                            textMessage("assistant", "Done: $prompt", "assistant-$id"),
+                        )))).isSuccess)
+                    }
+                }
+                Result.Success(Unit)
+            }
+            every { closeSession(any()) } answers { workers.getValue(firstArg()).close().let {} }
+            coEvery { awaitClosed(any()) } coAnswers {
+                owners.remove(firstArg<HostSessionKey>())
+                Result.Success(Unit)
+            }
+        }
+        val lock = ProjectLock(mockDispatchers())
+        val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
+        val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)
+        val chats = ProjectChats(store, lock, registry, mockk(), mockDispatchers(dispatcher))
+        val providers = mockk<ProviderModelsClient> {
+            every { state } returns MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+            coEvery { load() } returns Result.Success(Unit)
+        }
+        val credentials = mockk<ScreenCredentials> { coEvery { initialize() } returns Unit }
+        val setup = mockk<AndroidAdbSetup> {
+            every { state } returns MutableStateFlow(AdbSetupState())
+            coEvery { start() } returns false
+        }
+        val virtualScreenSettings = mockk<VirtualScreenSettings> {
+            every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+            coEvery { ensureLoaded() } returns Unit
+        }
+        val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+        val service = ServiceController.of(
+            SessionService(chats, providers, credentials, device, setup, virtualScreenSettings, host, socketServer, mockDispatchers(dispatcher, Dispatchers.Main.immediate), AppVisibility(mockDispatchers())),
+            Intent(),
+        )
+        var destroyed = false
+        try {
+            service.create()
+            runCurrent()
+            val selectedCwd = chats.state.value.chat.data.cwd!!
+            service.destroy()
+            destroyed = true
+            runCurrent()
+
+            assertEquals("Done: Check calendar", chats.runScheduledTurn("/projects/calendar", "Check calendar").assertSuccess())
+            assertEquals("Done: Check workspace", chats.runScheduledTurn(selectedCwd, "Check workspace").assertSuccess())
+
+            chats.unload().assertSuccess()
+            assertEquals(selectedCwd, chats.select(null).assertSuccess())
+        } finally {
+            if (!destroyed) service.destroy()
+            chats.unload()
             runCurrent()
             Dispatchers.resetMain()
         }

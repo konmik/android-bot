@@ -156,6 +156,7 @@ class ProjectChats(
     }
 
     suspend fun select(projectFolder: String?): Result<String, String> = selection.withLock {
+        registry.activate().getOrElse { setError(it); return@withLock Result.Failure(it) }
         val location = selectLocation(projectFolder).getOrElse { setError(it); return@withLock Result.Failure(it) }
         open(location)
     }
@@ -182,6 +183,7 @@ class ProjectChats(
         registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.loadOlder() } }
 
     suspend fun runScheduledTurn(cwd: String, prompt: String): Result<String?, String> {
+        registry.activate().getOrElse { return Result.Failure(it) }
         val location = forDirectory(cwd).getOrElse { return Result.Failure(it) }
         val session = registry.resolve(location).getOrElse { return Result.Failure(it) }
         return session.runScheduledTurn(prompt)
