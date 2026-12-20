@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
+import android.annotation.SuppressLint
 import android.companion.CompanionDeviceManager
 import android.companion.virtual.VirtualDeviceManager
 import android.content.ComponentName
@@ -532,6 +533,7 @@ class HiddenDisplayController(
         }
     }
 
+    @SuppressLint("WrongConstant")
     private suspend fun createDisplayLocked(): Result<Target, DeviceError> {
         return try {
             val defaultDisplay = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)

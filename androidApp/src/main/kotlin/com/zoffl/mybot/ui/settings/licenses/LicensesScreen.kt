@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.licenses
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -130,7 +129,7 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
-    var openGroups by rememberSaveable(stateSaver = stringSetSaver()) { mutableStateOf(emptySet<String>()) }
+    var openGroups by rememberSaveable(stateSaver = stringSetSaver()) { mutableStateOf(emptySet()) }
     var hasCustomExpansion by rememberSaveable { mutableStateOf(false) }
     var expandedComponentId by rememberSaveable { mutableStateOf<String?>(null) }
     var dialogFamilyId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -300,7 +299,6 @@ private fun LicenseAccordionCard(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LicenseComponentCard(
     component: LicensedComponent,
