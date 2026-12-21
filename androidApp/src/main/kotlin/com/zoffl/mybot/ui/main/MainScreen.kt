@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.main
 
+import android.app.Activity
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -53,6 +54,56 @@ import com.zoffl.mybot.ui.components.LoadingLayer
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
+private fun nextMissingPermission(
+    candidates: List<AppPermission>,
+    missing: Collection<AppPermission>,
+): AppPermission? = candidates.firstOrNull { it in missing }
+
+private fun remainingAfter(
+    candidates: List<AppPermission>,
+    current: AppPermission,
+): List<AppPermission> = candidates.dropWhile { it != current }.drop(1)
+
+private fun shouldShowPermissionRationale(
+    activity: Activity,
+    permission: AppPermission,
+): Boolean {
+    val request = permission.request
+    if (request !is PermissionRequest.Runtime) return false
+    return activity.shouldShowRequestPermissionRationale(request.name)
+}
+
+private fun launchRuntimePermission(
+    name: String,
+    runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
+) {
+    runtimeLauncher?.launch(name)
+}
+
+private fun launchSettingsAction(
+    activity: Activity,
+    action: String,
+    settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
+) {
+    settingsLauncher?.launch(Intent(action, "package:${activity.packageName}".toUri()))
+}
+
+private fun executePermissionDecision(
+    activity: Activity,
+    decision: PermissionLaunchDecision,
+    runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
+    settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
+) {
+    if (decision is PermissionLaunchDecision.Runtime) {
+        launchRuntimePermission(decision.name, runtimeLauncher)
+    } else {
+        launchSettingsAction(activity, settingsActionForDecision(decision), settingsLauncher)
+    }
+}
+
+private fun settingsActionForDecision(decision: PermissionLaunchDecision): String =
+    if (decision is PermissionLaunchDecision.Settings) decision.action else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
@@ -75,26 +126,27 @@ fun MainScreen(
     var runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>? = null
     var settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>? = null
 
-    fun launchNext(candidates: List<AppPermission>) {
-        val currentActivity = activity
+    fun launchNextForActivity(currentActivity: Activity, candidates: List<AppPermission>) {
         val currentState = model.state.value.permissions
-        val next = candidates.firstOrNull { it in currentState.missing }
-        if (currentActivity == null || next == null) {
+        val next = nextMissingPermission(candidates, currentState.missing)
+        if (next == null) {
             remainingPermissions = null
             return
         }
-        remainingPermissions = candidates.dropWhile { it != next }.drop(1)
+        remainingPermissions = remainingAfter(candidates, next)
         model.markPermissionRequested(next)
-        val rationale = (next.request as? PermissionRequest.Runtime)?.let { currentActivity.shouldShowRequestPermissionRationale(it.name) } ?: false
-        when (val decision = model.decidePermissionLaunch(next, currentState, rationale)) {
-            is PermissionLaunchDecision.Runtime -> runtimeLauncher?.launch(decision.name)
-            is PermissionLaunchDecision.Settings -> settingsLauncher?.launch(
-                Intent(decision.action, "package:${currentActivity.packageName}".toUri())
-            )
-            is PermissionLaunchDecision.AppDetails -> settingsLauncher?.launch(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:${currentActivity.packageName}".toUri())
-            )
+        val rationale = shouldShowPermissionRationale(currentActivity, next)
+        val decision = model.decidePermissionLaunch(next, currentState, rationale)
+        executePermissionDecision(currentActivity, decision, runtimeLauncher, settingsLauncher)
+    }
+
+    fun launchNext(candidates: List<AppPermission>) {
+        val currentActivity = activity
+        if (currentActivity == null) {
+            remainingPermissions = null
+            return
         }
+        launchNextForActivity(currentActivity, candidates)
     }
 
     fun onPermissionResult() {

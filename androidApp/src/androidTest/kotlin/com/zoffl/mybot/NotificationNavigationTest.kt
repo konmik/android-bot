@@ -36,6 +36,8 @@ import com.zoffl.mybot.gateway.device.decodeDeviceRequest
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import androidx.navigation3.runtime.NavBackStack
@@ -75,6 +77,7 @@ class NotificationNavigationTest {
     private val context = instrumentation.targetContext
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val router = KoinPlatform.getKoin().get<DeviceCommandRouter>()
+    private val projectChats = KoinPlatform.getKoin().get<ProjectChats>()
     private val tags = mutableListOf<String>()
     private val first = Project("First bot", "first")
     private val second = Project("Second bot", "second")
@@ -89,12 +92,22 @@ class NotificationNavigationTest {
         previousItems = preferences.getString("items", null)
         previousSelected = preferences.getString("selected-folder", null)
         preferences.edit().remove("selected-folder").commit()
-        saveBots(bots)
+        runBlocking {
+            for (bot in bots) {
+                if (projectChats.hasProject(bot.folder).assertSuccess()) projectChats.delete(bot.folder)
+                projectChats.create(bot.name, bot.folder).assertSuccess()
+            }
+        }
     }
 
     @After
     fun tearDown() {
         tags.forEach { manager.cancel(it, 0) }
+        runBlocking {
+            for (bot in bots) {
+                if (projectChats.hasProject(bot.folder).assertSuccess()) projectChats.delete(bot.folder)
+            }
+        }
         preferences.edit().putString("items", previousItems).putString("selected-folder", previousSelected).commit()
     }
 
@@ -133,6 +146,8 @@ class NotificationNavigationTest {
                     .filterIsInstance<MainActivity>().distinct().forEach { it.finish() }
             }
             context.stopService(Intent(context, SessionService::class.java))
+            instrumentation.waitForIdleSync()
+            runBlocking { KoinPlatform.getKoin().get<ProjectSessionRegistry>().activate() }
         }
     }
 

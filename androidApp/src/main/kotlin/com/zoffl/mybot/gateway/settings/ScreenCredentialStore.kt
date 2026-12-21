@@ -119,49 +119,101 @@ class ScreenCredentialStore(
     }
 
     private fun validateChars(kind: CredentialKind, secret: CharArray): Result<Unit, String> {
-        when (kind) {
-            CredentialKind.None -> return if (secret.isEmpty()) Result.Success(Unit) else Result.Failure("No screen credential is needed.")
-            CredentialKind.Pin -> {
-                if (secret.size !in 4..64) return Result.Failure("Enter 4 to 64 characters.")
-                if (secret.any { it !in '0'..'9' }) return Result.Failure("A PIN contains only digits.")
-            }
-            CredentialKind.Password -> {
-                if (secret.size !in 4..64) return Result.Failure("Enter 4 to 64 characters.")
-                if (secret.any { it.code !in 0x20..0x7E }) return Result.Failure("The screen password contains unsupported characters.")
-            }
+        if (kind == CredentialKind.None) return validateNoCredential(secret)
+        val formatError = validateSecretFormat(kind, secret)
+        if (formatError != null) return Result.Failure(formatError)
+        return validateVirtualKeyboardSupport(secret)
+    }
+
+    private fun validateNoCredential(secret: CharArray): Result<Unit, String> =
+        if (secret.isEmpty()) Result.Success(Unit) else Result.Failure("No screen credential is needed.")
+
+    private fun validateSecretFormat(kind: CredentialKind, secret: CharArray): String? {
+        if (secret.size !in 4..64) return "Enter 4 to 64 characters."
+        return if (kind == CredentialKind.Pin) validatePinDigits(secret) else validatePasswordAscii(secret)
+    }
+
+    private fun validatePinDigits(secret: CharArray): String? {
+        for (ch in secret) {
+            if (ch !in '0'..'9') return "A PIN contains only digits."
         }
+        return null
+    }
+
+    private fun validatePasswordAscii(secret: CharArray): String? {
+        for (ch in secret) {
+            if (ch.code !in 0x20..0x7E) return "The screen password contains unsupported characters."
+        }
+        return null
+    }
+
+    private fun validateVirtualKeyboardSupport(secret: CharArray): Result<Unit, String> {
         val supported = captureResult("The screen password contains unsupported characters.") {
             KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(secret) != null
-        }.getOrElse { return Result.Failure(it) }
-        return if (supported) Result.Success(Unit) else Result.Failure("The screen password contains unsupported characters.")
+        }
+        if (supported is Result.Failure) return supported
+        return if ((supported as Result.Success).value) Result.Success(Unit)
+        else Result.Failure("The screen password contains unsupported characters.")
     }
 
     private fun readLocked(): Result<StoredRecord?, String> {
+        val encryptedResult = readEncryptedBytes()
+        if (encryptedResult is Result.Failure) return encryptedResult
+        val encrypted = (encryptedResult as Result.Success).value ?: return Result.Success(null)
+        val plainResult = decryptPayload(encrypted)
+        if (plainResult is Result.Failure) return plainResult
+        return decodePlainRecord((plainResult as Result.Success).value)
+    }
+
+    private fun readEncryptedBytes(): Result<ByteArray?, String> {
         if (!file.baseFile.exists()) return Result.Success(null)
         val encrypted = captureResult("Could not read the screen credential.") { file.readFully() }
-            .getOrElse { return Result.Failure(it) }
-        if (encrypted.size !in 44..1024) return Result.Failure("The screen credential is damaged.")
-        val secretKey = key(create = false).getOrElse { return Result.Failure(it) }
-        val plain = captureResult("Could not decrypt the screen credential.") {
+        if (encrypted is Result.Failure) return encrypted
+        val bytes = (encrypted as Result.Success).value
+        if (bytes.size !in 44..1024) return damagedCredential()
+        return Result.Success(bytes)
+    }
+
+    private fun decryptPayload(encrypted: ByteArray): Result<ByteArray, String> {
+        val secretKey = key(create = false)
+        if (secretKey is Result.Failure) return secretKey
+        return captureResult("Could not decrypt the screen credential.") {
             Cipher.getInstance("AES/GCM/NoPadding").run {
-                init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, encrypted.copyOfRange(0, 12)))
+                init(Cipher.DECRYPT_MODE, (secretKey as Result.Success).value, GCMParameterSpec(128, encrypted.copyOfRange(0, 12)))
                 updateAAD(alias.toByteArray())
                 doFinal(encrypted, 12, encrypted.size - 12)
             }
-        }.getOrElse { return Result.Failure(it) }
-        return try {
-            captureResult("The screen credential is damaged.") {
-                DataInputStream(ByteArrayInputStream(plain)).use { data ->
-                    if (data.readInt() != 1) return Result.Failure("The screen credential is damaged.")
-                    val kind = CredentialKind.entries.getOrNull(data.readInt()) ?: return Result.Failure("The screen credential is damaged.")
-                    val attempt = ScreenCredentialAttempt.entries.getOrNull(data.readInt()) ?: return Result.Failure("The screen credential is damaged.")
-                    val size = data.readInt()
-                    if (if (kind == CredentialKind.None) size != 0 else size !in 4..64) return Result.Failure("The screen credential is damaged.")
-                    StoredRecord(kind, CharArray(size) { data.readChar() }, attempt)
-                }
-            }
-        } finally { plain.fill(0) }
+        }
     }
+
+    private fun decodePlainRecord(plain: ByteArray): Result<StoredRecord?, String> = try {
+        captureResult("The screen credential is damaged.") { parsePlainRecord(plain) }.getOrElse { Result.Failure(it) }
+    } finally {
+        plain.fill(0)
+    }
+
+    private fun parsePlainRecord(plain: ByteArray): Result<StoredRecord, String> =
+        DataInputStream(ByteArrayInputStream(plain)).use { data ->
+            if (data.readInt() != 1) return damagedCredential()
+            readRecordFields(data)
+        }
+
+    private fun readRecordFields(data: DataInputStream): Result<StoredRecord, String> {
+        val kind = CredentialKind.entries.getOrNull(data.readInt()) ?: return damagedCredential()
+        val attempt = ScreenCredentialAttempt.entries.getOrNull(data.readInt()) ?: return damagedCredential()
+        val size = data.readInt()
+        if (!isValidStoredSize(kind, size)) return damagedCredential()
+        return Result.Success(StoredRecord(kind, readSecretChars(data, size), attempt))
+    }
+
+    private fun isValidStoredSize(kind: CredentialKind, size: Int): Boolean {
+        if (kind == CredentialKind.None) return size == 0
+        return size in 4..64
+    }
+
+    private fun readSecretChars(data: DataInputStream, size: Int): CharArray = CharArray(size) { data.readChar() }
+
+    private fun damagedCredential(): Result.Failure<String> = Result.Failure("The screen credential is damaged.")
 
     private fun writeLocked(kind: CredentialKind, secret: CharArray, attempt: ScreenCredentialAttempt): Result<Unit, String> {
         val plain = ByteBuffer.allocate(16 + secret.size * 2).apply {

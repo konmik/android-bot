@@ -12,13 +12,16 @@ import com.zoffl.mybot.gateway.runtime.CompletedAssistantMessage
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import com.zoffl.mybot.stateful.chat.ChatAttachmentStore
+import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
+import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.projectCwd
 import com.zoffl.mybot.stateful.speech.Dictation
@@ -107,81 +110,225 @@ private fun openPhaseOf(state: ChatUiState): OpenPhase = when (state) {
     is ChatUiState.Conversation -> if (state.opening) OpenPhase.Opening else OpenPhase.Ready
 }
 
-private fun buildChatUiState(cwd: String, phase: OpenPhase, sources: ChatSources): ChatUiState {
-    if (phase is OpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
-    val opening = phase is OpenPhase.Opening
+private data class ChatActionAvailability(
+    val routeReady: Boolean,
+    val isResponding: Boolean,
+    val isStarting: Boolean,
+    val isFailed: Boolean,
+    val canSend: Boolean,
+    val canSteer: Boolean,
+    val canStop: Boolean,
+    val canClear: Boolean,
+    val canAttach: Boolean,
+    val canDictate: Boolean,
+    val visibleDictation: DictationState,
+)
+
+private fun findProject(projects: ProjectChatsState, cwd: String): Project? =
+    projects.projects.projects.find { projectCwd(it) == cwd }
+
+private fun isPromptIdleChat(chat: ChatState): Boolean =
+    chat is ChatState.NotStarted || chat is ChatState.Starting || chat is ChatState.Ready
+
+private fun isClearableChat(chat: ChatState): Boolean =
+    chat is ChatState.NotStarted || chat is ChatState.Ready
+
+private fun isStoppingChat(chat: ChatState): Boolean =
+    chat is ChatState.Responding && chat.stopping
+
+private fun hasPendingControl(chat: ChatState): Boolean =
+    isStoppingChat(chat) || chat is ChatState.Clearing
+
+private fun isRouteReady(opening: Boolean, session: ProjectSessionState?, activeCwd: String?, cwd: String): Boolean =
+    !opening && session != null && activeCwd == cwd
+
+private fun isSessionOpen(session: ProjectSessionState?): Boolean =
+    session?.availability == SessionAvailability.Open
+
+private fun isControlReady(routeReady: Boolean, session: ProjectSessionState?, pendingControl: Boolean): Boolean =
+    routeReady && !pendingControl && isSessionOpen(session)
+
+private fun canDictateInChat(routeReady: Boolean, chat: ChatState): Boolean =
+    routeReady && chat !is ChatState.Failed && chat !is ChatState.Clearing
+
+private fun visibleDictationState(dictation: DictationState, canDictate: Boolean): DictationState {
+    if (canDictate || dictation !is DictationState.Idle) return dictation
+    return if (dictation.transcript != null) dictation.copy(transcript = null) else dictation
+}
+
+private fun hasDictationTranscript(dictation: DictationState): Boolean =
+    dictation is DictationState.Idle && dictation.transcript != null
+
+private fun isDictationInProgress(dictation: DictationState): Boolean =
+    dictation !is DictationState.Idle || dictation.transcript != null
+
+private fun isDictationEnabled(canDictate: Boolean, visibleDictation: DictationState): Boolean =
+    canDictate && !hasDictationTranscript(visibleDictation)
+
+private fun isSessionUnscheduled(session: ProjectSessionState?): Boolean =
+    session != null && session.scheduled == 0
+
+private fun isSessionReadyToSend(session: ProjectSessionState?): Boolean =
+    session != null && session.scheduled == 0 && !session.pending
+
+private fun canSendPrompt(
+    controlReady: Boolean,
+    session: ProjectSessionState?,
+    chat: ChatState,
+    dictationInProgress: Boolean,
+): Boolean {
+    if (!controlReady || dictationInProgress) return false
+    return isSessionReadyToSend(session) && isPromptIdleChat(chat)
+}
+
+private fun canSteerPrompt(
+    controlReady: Boolean,
+    chat: ChatState,
+    dictationInProgress: Boolean,
+): Boolean {
+    if (!controlReady || dictationInProgress) return false
+    return chat is ChatState.Responding && chat.data.agentBusy
+}
+
+private fun canStopChat(controlReady: Boolean, chat: ChatState): Boolean =
+    controlReady && chat is ChatState.Responding
+
+private fun isClearableIdleChat(chat: ChatState): Boolean =
+    isClearableChat(chat) && !chat.data.agentBusy && !chat.data.loadingHistory
+
+private fun canClearChat(
+    controlReady: Boolean,
+    session: ProjectSessionState?,
+    chat: ChatState,
+    dictationInProgress: Boolean,
+): Boolean {
+    if (!controlReady || dictationInProgress) return false
+    return isSessionUnscheduled(session) && isClearableIdleChat(chat)
+}
+
+private fun canAttachImage(
+    opening: Boolean,
+    session: ProjectSessionState?,
+    pendingControl: Boolean,
+    chat: ChatState,
+): Boolean {
+    if (opening || session == null) return false
+    return !pendingControl && isPromptIdleChat(chat)
+}
+
+private fun botDetailsFor(project: Project?, session: ProjectSessionState?): BotChatDetails? {
+    if (project == null || session == null || !session.hasConfirmedEmptyHistory) return null
+    return BotChatDetails(projectCwd(project), session.botInstructions)
+}
+
+private fun projectTitle(project: Project?): String = project?.name ?: "Chat"
+
+private fun scheduledCount(session: ProjectSessionState?): Int = session?.scheduled ?: 0
+
+private fun chatAvailability(
+    opening: Boolean,
+    session: ProjectSessionState?,
+    activeCwd: String?,
+    cwd: String,
+    chat: ChatState,
+    dictation: DictationState,
+): ChatActionAvailability {
+    val routeReady = isRouteReady(opening, session, activeCwd, cwd)
+    val pendingControl = hasPendingControl(chat)
+    val controlReady = isControlReady(routeReady, session, pendingControl)
+    val canDictate = canDictateInChat(routeReady, chat)
+    val visibleDictation = visibleDictationState(dictation, canDictate)
+    val dictationInProgress = isDictationInProgress(visibleDictation)
+    return ChatActionAvailability(
+        routeReady = routeReady,
+        isResponding = chat is ChatState.Responding,
+        isStarting = chat is ChatState.Starting,
+        isFailed = chat is ChatState.Failed,
+        canSend = canSendPrompt(controlReady, session, chat, dictationInProgress),
+        canSteer = canSteerPrompt(controlReady, chat, dictationInProgress),
+        canStop = canStopChat(controlReady, chat),
+        canClear = canClearChat(controlReady, session, chat, dictationInProgress),
+        canAttach = canAttachImage(opening, session, pendingControl, chat),
+        canDictate = canDictate,
+        visibleDictation = visibleDictation,
+    )
+}
+
+private fun buildTopBarState(
+    project: Project?,
+    data: ChatConversationData,
+    availability: ChatActionAvailability,
+    session: ProjectSessionState?,
+    virtualScreenPreview: VirtualScreenPreviewState,
+): ChatTopBarState = ChatTopBarState(
+    title = projectTitle(project),
+    modelName = data.modelName,
+    thinkingLevel = data.thinkingLevel,
+    showStop = availability.isResponding,
+    stopEnabled = availability.canStop,
+    clearEnabled = availability.canClear,
+    scheduledRuns = scheduledCount(session),
+    previewVisible = virtualScreenPreview !is VirtualScreenPreviewState.Hidden,
+)
+
+private fun buildHistoryState(
+    cwd: String,
+    project: Project?,
+    session: ProjectSessionState?,
+    data: ChatConversationData,
+    availability: ChatActionAvailability,
+): ChatHistoryState = ChatHistoryState(
+    cwd = cwd,
+    isGeneralChat = cwd == OPEN_CHAT_CWD,
+    isStarting = availability.isStarting,
+    isResponding = availability.isResponding,
+    timeline = if (session != null) chatTimeline(data.messages) else ChatTimelineState(),
+    pageRevision = data.historyPageRevision,
+    hasOlderMessages = data.hasOlderMessages,
+    loadingHistory = data.loadingHistory,
+    historyError = data.historyError,
+    completedAssistantMessage = data.completedAssistantMessage,
+    botDetails = botDetailsFor(project, session),
+)
+
+private fun buildComposerState(
+    opening: Boolean,
+    data: ChatConversationData,
+    availability: ChatActionAvailability,
+): ChatComposerState = ChatComposerState(
+    activity = data.activity,
+    activityMessage = data.activityMessage,
+    thinkingLevel = data.thinkingLevel,
+    inputEnabled = !opening && !availability.isFailed,
+    sendEnabled = availability.canSend,
+    showSteer = availability.isResponding,
+    steerEnabled = availability.canSteer,
+    attachEnabled = availability.canAttach,
+    dictation = availability.visibleDictation,
+    dictationEnabled = isDictationEnabled(availability.canDictate, availability.visibleDictation),
+    chatError = data.error,
+)
+
+private fun buildConversationState(cwd: String, opening: Boolean, sources: ChatSources): ChatUiState.Conversation {
     val projects = sources.projects
-    val dictation = sources.dictation
-    val virtualScreenPreview = sources.virtualScreenPreview
     val session = projects.sessions[cwd]
-    val project = projects.projects.projects.find { projectCwd(it) == cwd }
+    val project = findProject(projects, cwd)
     val chat = session?.chat ?: ChatState.Starting()
     val data = chat.data
-    val routeReady = !opening && session != null && projects.chat.data.cwd == cwd
-    val isResponding = chat is ChatState.Responding
-    val isClearing = chat is ChatState.Clearing
-    val isStopping = (chat as? ChatState.Responding)?.stopping == true
-    val isFailed = chat is ChatState.Failed
-    val isStarting = chat is ChatState.Starting
-    val isOpen = session?.availability == SessionAvailability.Open
-    val pendingControl = isStopping || isClearing
-    val canDictate = routeReady && !isFailed && !isClearing
-    val visibleDictation = if (dictation is DictationState.Idle && dictation.transcript != null && !canDictate) {
-        dictation.copy(transcript = null)
-    } else dictation
-    val dictationInProgress = visibleDictation !is DictationState.Idle || visibleDictation.transcript != null
-    val canSend = routeReady && isOpen && !pendingControl && session.scheduled == 0 && !session.pending &&
-        (chat is ChatState.NotStarted || chat is ChatState.Starting || chat is ChatState.Ready) && !dictationInProgress
-    val canSteer = routeReady && isOpen && !pendingControl && isResponding && data.agentBusy && !dictationInProgress
-    val canStop = routeReady && isOpen && !pendingControl && isResponding
-    val canClear = routeReady && isOpen && !pendingControl && (chat is ChatState.NotStarted || chat is ChatState.Ready) &&
-        !data.agentBusy && !data.loadingHistory && session.scheduled == 0 && !dictationInProgress
-    val canAttach = !opening && session != null && !pendingControl &&
-        (chat is ChatState.NotStarted || chat is ChatState.Starting || chat is ChatState.Ready)
-    val botDetails = project?.takeIf { session?.hasConfirmedEmptyHistory == true }
-        ?.let { BotChatDetails(projectCwd(it), session?.botInstructions) }
-    val timeline = if (session != null) chatTimeline(data.messages) else ChatTimelineState()
+    val availability = chatAvailability(opening, session, projects.chat.data.cwd, cwd, chat, sources.dictation)
     return ChatUiState.Conversation(
         opening = opening,
-        routeReady = routeReady,
-        topBar = ChatTopBarState(
-            title = project?.name ?: "Chat",
-            modelName = data.modelName,
-            thinkingLevel = data.thinkingLevel,
-            showStop = isResponding,
-            stopEnabled = canStop,
-            clearEnabled = canClear,
-            scheduledRuns = session?.scheduled ?: 0,
-            previewVisible = virtualScreenPreview !is VirtualScreenPreviewState.Hidden,
-        ),
-        history = ChatHistoryState(
-            cwd = cwd,
-            isGeneralChat = cwd == OPEN_CHAT_CWD,
-            isStarting = isStarting,
-            isResponding = isResponding,
-            timeline = timeline,
-            pageRevision = data.historyPageRevision,
-            hasOlderMessages = data.hasOlderMessages,
-            loadingHistory = data.loadingHistory,
-            historyError = data.historyError,
-            completedAssistantMessage = data.completedAssistantMessage,
-            botDetails = botDetails,
-        ),
-        composer = ChatComposerState(
-            activity = data.activity,
-            activityMessage = data.activityMessage,
-            thinkingLevel = data.thinkingLevel,
-            inputEnabled = !opening && !isFailed,
-            sendEnabled = canSend,
-            showSteer = isResponding,
-            steerEnabled = canSteer,
-            attachEnabled = canAttach,
-            dictation = visibleDictation,
-            dictationEnabled = canDictate && (visibleDictation as? DictationState.Idle)?.transcript == null,
-            chatError = data.error,
-        ),
-        virtualScreenPreview = virtualScreenPreview,
+        routeReady = availability.routeReady,
+        topBar = buildTopBarState(project, data, availability, session, sources.virtualScreenPreview),
+        history = buildHistoryState(cwd, project, session, data, availability),
+        composer = buildComposerState(opening, data, availability),
+        virtualScreenPreview = sources.virtualScreenPreview,
     )
+}
+
+private fun buildChatUiState(cwd: String, phase: OpenPhase, sources: ChatSources): ChatUiState {
+    if (phase is OpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
+    return buildConversationState(cwd, phase is OpenPhase.Opening, sources)
 }
 
 class ChatViewModel(

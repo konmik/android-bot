@@ -21,6 +21,7 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.TaskReference
 import java.io.File
@@ -56,6 +57,7 @@ class ScheduleTest {
     private val router get() = KoinPlatform.getKoin().get<DeviceCommandRouter>()
     private val deviceControl get() = KoinPlatform.getKoin().get<AndroidDeviceControl>()
     private fun command(args: JSONObject, requestId: String = UUID.randomUUID().toString()): JSONObject = runBlocking {
+        KoinPlatform.getKoin().get<ProjectSessionRegistry>().activate().assertSuccess()
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
         try {
             val wire = JSONObject().put("id", requestId).put("owner", owner).put("command", "schedule").put("args", args).toString()

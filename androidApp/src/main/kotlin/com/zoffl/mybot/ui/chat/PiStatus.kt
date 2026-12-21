@@ -24,6 +24,9 @@ import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 
 private const val SpinnerFrames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
 
+private val DarkThinkingColors = listOf(0xFF6C767B, 0xFF68808D, 0xFF5489A4, 0xFF6185CC, 0xFF9776E5, 0xFFDE54C1, 0xFFFE5462)
+private val LightThinkingColors = listOf(0xFFC2C8CA, 0xFFB5C4CB, 0xFF9FC2D5, 0xFFA2B7E0, 0xFFB5A5E8, 0xFFE585CD, 0xFFFE7479)
+
 @Composable
 fun PiStatus(
     activity: PiActivity,
@@ -32,30 +35,9 @@ fun PiStatus(
     dark: Boolean = isSystemInDarkTheme(),
     activityMessage: String? = null,
 ) {
-    val label = activityMessage?.takeIf { it.isNotEmpty() } ?: return
-    val frame = key(activity) {
-        val transition = rememberInfiniteTransition(label = "pi-status")
-        val progress by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = SpinnerFrames.length.toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = SpinnerFrames.length * 80, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "pi-status-frame",
-        )
-        progress.toInt().coerceIn(0, SpinnerFrames.lastIndex)
-    }
-    val thinkingColors = if (dark) {
-        listOf(0xFF6C767B, 0xFF68808D, 0xFF5489A4, 0xFF6185CC, 0xFF9776E5, 0xFFDE54C1, 0xFFFE5462)
-    } else {
-        listOf(0xFFC2C8CA, 0xFFB5C4CB, 0xFF9FC2D5, 0xFFA2B7E0, 0xFFB5A5E8, 0xFFE585CD, 0xFFFE7479)
-    }
-    val thinkingColor = Color(thinkingColors[thinkingLevel.ordinal])
-    val spinnerColor = when (activity) {
-        is PiActivity.Retrying -> Color(if (dark) 0xFFCD9A22 else 0xFF8F6802)
-        else -> thinkingColor
-    }
+    val label = nonEmptyLabel(activityMessage) ?: return
+    val frame = rememberSpinnerFrame(activity)
+    val spinnerColor = spinnerColor(activity, thinkingLevel, dark)
     Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = "${BuildConfig.APP_NAME} status: $label" }) {
         val dots = SpinnerFrames[frame].code - 0x2800
         repeat(6) { dot ->
@@ -68,4 +50,38 @@ fun PiStatus(
             }
         }
     }
+}
+
+private fun nonEmptyLabel(message: String?): String? {
+    if (message == null) return null
+    return nonEmptyText(message)
+}
+
+private fun nonEmptyText(message: String): String? =
+    if (message.isEmpty()) null else message
+
+@Composable
+private fun rememberSpinnerFrame(activity: PiActivity): Int = key(activity) {
+    val transition = rememberInfiniteTransition(label = "pi-status")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = SpinnerFrames.length.toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = SpinnerFrames.length * 80, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "pi-status-frame",
+    )
+    progress.toInt().coerceIn(0, SpinnerFrames.lastIndex)
+}
+
+private fun spinnerColor(activity: PiActivity, thinkingLevel: ThinkingLevel, dark: Boolean): Color =
+    if (activity is PiActivity.Retrying) retryingColor(dark) else thinkingColor(thinkingLevel, dark)
+
+private fun retryingColor(dark: Boolean): Color =
+    Color(if (dark) 0xFFCD9A22 else 0xFF8F6802)
+
+private fun thinkingColor(thinkingLevel: ThinkingLevel, dark: Boolean): Color {
+    val palette = if (dark) DarkThinkingColors else LightThinkingColors
+    return Color(palette[thinkingLevel.ordinal])
 }

@@ -66,11 +66,33 @@ private val screenLockChoices = listOf(
     ScreenLockChoice(CredentialKind.None, "there is no PIN or password", "Wake the screen without a credential"),
 )
 
-private fun defaultCredentialKind(status: ScreenCredentialUiState): CredentialKind = when (status) {
-    is ScreenCredentialUiState.Saved -> status.kind
-    is ScreenCredentialUiState.NeedsAttention -> status.kind ?: CredentialKind.Pin
-    ScreenCredentialUiState.Loading, ScreenCredentialUiState.NotSetUp -> CredentialKind.Pin
+private fun defaultCredentialKind(status: ScreenCredentialUiState): CredentialKind =
+    if (status is ScreenCredentialUiState.Saved) status.kind else fallbackCredentialKind(status)
+
+private fun fallbackCredentialKind(status: ScreenCredentialUiState): CredentialKind =
+    if (status is ScreenCredentialUiState.NeedsAttention) needsAttentionCredentialKind(status) else CredentialKind.Pin
+
+private fun needsAttentionCredentialKind(status: ScreenCredentialUiState.NeedsAttention): CredentialKind =
+    status.kind ?: CredentialKind.Pin
+
+private fun savedCredentialMessage(kind: CredentialKind): String = when (kind) {
+    CredentialKind.Pin -> "PIN saved."
+    CredentialKind.Password -> "Password saved."
+    CredentialKind.None -> "No PIN or password needed."
 }
+
+private fun credentialStatusMessage(status: ScreenCredentialUiState): String = when (status) {
+    ScreenCredentialUiState.Loading -> ""
+    ScreenCredentialUiState.NotSetUp -> "No screen unlock method saved."
+    is ScreenCredentialUiState.Saved -> savedCredentialMessage(status.kind)
+    is ScreenCredentialUiState.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
+}
+
+private fun isCredentialInputValid(kind: CredentialKind, inputLength: Int): Boolean =
+    kind == CredentialKind.None || (inputLength >= 4 && inputLength <= 64)
+
+private fun canSaveCredential(busy: Boolean, kind: CredentialKind, inputLength: Int): Boolean =
+    !busy && isCredentialInputValid(kind, inputLength)
 
 @Composable
 fun ScreenCredentialScreen(
@@ -113,150 +135,232 @@ fun ScreenCredentialScreen(
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Column {
-                    Text(
-                        "Choose the screen lock already set on your phone. ${BuildConfig.APP_NAME} uses it when waking the screen.",
-                        modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ScreenLockIntroHeader()
+                    ScreenLockChoiceList(
+                        kind = kind,
+                        busy = busy,
+                        onSelect = { nextKind ->
+                            selectedKind = nextKind
+                            clear()
+                        },
                     )
-                    Text(
-                        "Screen lock",
-                        modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Column(Modifier.selectableGroup()) {
-                        screenLockChoices.forEach { choice ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)
-                                    .selectable(
-                                        selected = kind == choice.kind,
-                                        enabled = !busy,
-                                        role = Role.RadioButton,
-                                        onClick = { selectedKind = choice.kind; clear() },
-                                    )
-                                    .padding(horizontal = 24.dp, vertical = 12.dp),
-                                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = kind == choice.kind, onClick = null, enabled = !busy)
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(choice.title, style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        choice.summary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
                     HorizontalDivider(
                         Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                         color = MaterialTheme.colorScheme.outlineVariant,
                     )
-                    if (kind == CredentialKind.None) {
-                        Row(
-                            Modifier.padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 24.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        ) {
-                            Icon(
-                                Icons.Outlined.Info,
-                                contentDescription = null,
-                                modifier = Modifier.size(20.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                "Your phone can be woken without entering a PIN or password.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    } else {
-                        Column(
-                            Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Surface(
-                                shape = MaterialTheme.shapes.extraSmall,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            ) {
-                                CompositionLocalProvider(LocalAutofillManager provides null) {
-                                    BasicSecureTextField(
-                                        state = input,
-                                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(16.dp)
-                                            .testTag("screen-credential-input")
-                                            .onFocusChanged { if (it.isFocused && selectedKind == null) selectedKind = kind },
-                                        enabled = !busy,
-                                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                                        keyboardOptions = KeyboardOptions(
-                                            autoCorrectEnabled = false,
-                                            keyboardType = if (kind == CredentialKind.Pin) KeyboardType.NumberPassword else KeyboardType.Password,
-                                        ),
-                                        textObfuscationMode = TextObfuscationMode.Hidden,
-                                    )
-                                }
-                            }
-                            Text(
-                                "Enter 4 to 64 characters.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    ScreenCredentialInputSection(
+                        kind = kind,
+                        input = input,
+                        busy = busy,
+                        onFocusSelected = { if (selectedKind == null) selectedKind = kind },
+                    )
                 }
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Column(Modifier.bringIntoViewRequester(feedback), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(
-                            when (val current = status) {
-                                ScreenCredentialUiState.Loading -> ""
-                                ScreenCredentialUiState.NotSetUp -> "No screen unlock method saved."
-                                is ScreenCredentialUiState.Saved -> when (current.kind) {
-                                    CredentialKind.Pin -> "PIN saved."
-                                    CredentialKind.Password -> "Password saved."
-                                    CredentialKind.None -> "No PIN or password needed."
-                                }
-                                is ScreenCredentialUiState.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        message?.let { feedbackMessage ->
-                            Text(feedbackMessage, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
-                            AppOutlinedButton(
-                                enabled = !busy,
-                                onClick = { runCredentialAction { model.remove() } },
-                            ) { Text("Remove") }
-                        }
-                        Button(
-                            modifier = Modifier.heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(28.dp),
-                            enabled = !busy && (kind == CredentialKind.None || input.text.length in 4..64),
-                            onClick = {
-                                val secret = input.text.toString()
-                                runCredentialAction { model.save(kind, secret) }
-                            },
-                        ) { Text("Save") }
-                    }
-                }
+                ScreenCredentialFooter(
+                    status = status,
+                    kind = kind,
+                    inputLength = input.text.length,
+                    busy = busy,
+                    message = message,
+                    feedback = feedback,
+                    onRemove = { runCredentialAction { model.remove() } },
+                    onSave = {
+                        val secret = input.text.toString()
+                        runCredentialAction { model.save(kind, secret) }
+                    },
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun ScreenLockIntroHeader() {
+    Text(
+        "Choose the screen lock already set on your phone. ${BuildConfig.APP_NAME} uses it when waking the screen.",
+        modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Text(
+        "Screen lock",
+        modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
+        style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary,
+    )
+}
+
+@Composable
+private fun ScreenLockChoiceList(
+    kind: CredentialKind,
+    busy: Boolean,
+    onSelect: (CredentialKind) -> Unit,
+) {
+    Column(Modifier.selectableGroup()) {
+        for (choice in screenLockChoices) {
+            ScreenLockChoiceRow(
+                choice = choice,
+                selected = kind == choice.kind,
+                enabled = !busy,
+                onSelect = { onSelect(choice.kind) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScreenLockChoiceRow(
+    choice: ScreenLockChoice,
+    selected: Boolean,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 76.dp)
+            .selectable(
+                selected = selected,
+                enabled = enabled,
+                role = Role.RadioButton,
+                onClick = onSelect,
+            )
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null, enabled = enabled)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(choice.title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                choice.summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScreenCredentialInputSection(
+    kind: CredentialKind,
+    input: TextFieldState,
+    busy: Boolean,
+    onFocusSelected: () -> Unit,
+) {
+    if (kind == CredentialKind.None) {
+        NoCredentialNotice()
+    } else {
+        CredentialSecretField(
+            kind = kind,
+            input = input,
+            busy = busy,
+            onFocusSelected = onFocusSelected,
+        )
+    }
+}
+
+@Composable
+private fun NoCredentialNotice() {
+    Row(
+        Modifier.padding(horizontal = 24.dp).padding(top = 8.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Icon(
+            Icons.Outlined.Info,
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            "Your phone can be woken without entering a PIN or password.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun CredentialSecretField(
+    kind: CredentialKind,
+    input: TextFieldState,
+    busy: Boolean,
+    onFocusSelected: () -> Unit,
+) {
+    Column(
+        Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = MaterialTheme.shapes.extraSmall,
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        ) {
+            CompositionLocalProvider(LocalAutofillManager provides null) {
+                BasicSecureTextField(
+                    state = input,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(16.dp)
+                        .testTag("screen-credential-input")
+                        .onFocusChanged { if (it.isFocused) onFocusSelected() },
+                    enabled = !busy,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = if (kind == CredentialKind.Pin) KeyboardType.NumberPassword else KeyboardType.Password,
+                    ),
+                    textObfuscationMode = TextObfuscationMode.Hidden,
+                )
+            }
+        }
+        Text(
+            "Enter 4 to 64 characters.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ScreenCredentialFooter(
+    status: ScreenCredentialUiState,
+    kind: CredentialKind,
+    inputLength: Int,
+    busy: Boolean,
+    message: String?,
+    feedback: BringIntoViewRequester,
+    onRemove: () -> Unit,
+    onSave: () -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Column(Modifier.bringIntoViewRequester(feedback), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(
+                credentialStatusMessage(status),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            message?.let { feedbackMessage ->
+                Text(feedbackMessage, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
+                AppOutlinedButton(enabled = !busy, onClick = onRemove) { Text("Remove") }
+            }
+            Button(
+                modifier = Modifier.heightIn(min = 48.dp),
+                shape = RoundedCornerShape(28.dp),
+                enabled = canSaveCredential(busy, kind, inputLength),
+                onClick = onSave,
+            ) { Text("Save") }
         }
     }
 }

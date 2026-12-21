@@ -79,27 +79,46 @@ class ProjectBackup(
     }
 
     private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
-        connection.validationError()?.let { return Result.Failure(it) }
+        val validationError = connection.validationError()
+        if (validationError != null) return Result.Failure(validationError)
+        return runBackupWithCleanup(connection)
+    }
+
+    private suspend fun runBackupWithCleanup(connection: BackupConnection): Result<String, String> {
         var created: BackupArtifact? = null
         var cleanup: Result<Unit, String> = Result.Success(Unit)
         val uploaded = try {
-            val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
-            val artifact = try {
-                val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
-                try {
-                    archive.create().also { if (it is Result.Success) created = it.value }
-                } finally {
-                    sessions.releaseAllForBackup(sessionsReservation)
-                }
-            } finally {
-                lock.releaseBackup(reservation)
-            }.getOrElse { return Result.Failure(it) }
+            val artifact = createArchiveUnderLocks { created = it }.getOrElse { return Result.Failure(it) }
             sftp.upload(connection, artifact).map { artifact.name }
         } finally {
-            created?.let { artifact ->
-                cleanup = withContext(NonCancellable) { archive.remove(artifact) }
+            val artifactToRemove = created
+            if (artifactToRemove != null) {
+                cleanup = withContext(NonCancellable) { archive.remove(artifactToRemove) }
             }
         }
-        return uploaded.flatMap { name -> cleanup.map { name } }
+        return combineUploadAndCleanup(uploaded, cleanup)
     }
+
+    private suspend fun createArchiveUnderLocks(onCreated: (BackupArtifact) -> Unit): Result<BackupArtifact, String> {
+        val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
+        return try {
+            createArchiveWithSessionsLocked(onCreated)
+        } finally {
+            lock.releaseBackup(reservation)
+        }
+    }
+
+    private suspend fun createArchiveWithSessionsLocked(onCreated: (BackupArtifact) -> Unit): Result<BackupArtifact, String> {
+        val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
+        return try {
+            val result = archive.create()
+            if (result is Result.Success) onCreated(result.value)
+            result
+        } finally {
+            sessions.releaseAllForBackup(sessionsReservation)
+        }
+    }
+
+    private fun combineUploadAndCleanup(uploaded: Result<String, String>, cleanup: Result<Unit, String>): Result<String, String> =
+        uploaded.flatMap { name -> cleanup.map { name } }
 }

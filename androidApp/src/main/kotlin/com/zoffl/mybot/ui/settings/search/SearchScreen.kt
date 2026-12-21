@@ -36,23 +36,47 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     SettingsPage(SettingsDestination.Search()) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
-            if (preferences != null || loading) item {
-                Box(Modifier.fillMaxWidth()) {
-                    if (preferences != null) SettingsCategory("Your engines") {
-                        if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
-                        preferences.engines.forEach { engine ->
-                            SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
-                        }
-                        SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
-                    }
-                    ContentReloadProgress(loading)
-                }
+            if (message != null) item { Text(message, color = MaterialTheme.colorScheme.error) }
+            if (showSearchEnginesCard(preferences, loading)) item {
+                SearchEnginesCard(preferences, loading, engineIcon, onAdd, onEdit)
             }
-            if (preferences != null && preferences.engines.isNotEmpty()) item {
-                Text(if (preferences.defaultEngine == null) "Select a default engine to use web search." else "Only the default engine is used for web searches.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            if (hasConfiguredSearchEngines(preferences)) item {
+                SearchDefaultEngineNote(preferences)
             }
         }
     }
+}
+
+private fun showSearchEnginesCard(preferences: SearchScreenState.Loaded?, loading: Boolean): Boolean =
+    if (preferences != null) true else loading
+
+private fun hasConfiguredSearchEngines(preferences: SearchScreenState.Loaded?): Boolean =
+    if (preferences != null) preferences.engines.isNotEmpty() else false
+
+@Composable
+private fun SearchEnginesCard(
+    preferences: SearchScreenState.Loaded?,
+    loading: Boolean,
+    engineIcon: ImageVector,
+    onAdd: () -> Unit,
+    onEdit: (SettingsDestination.SearchEditor) -> Unit,
+) {
+    Box(Modifier.fillMaxWidth()) {
+        if (preferences != null) SettingsCategory("Your engines") {
+            if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+            preferences.engines.forEach { engine ->
+                SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
+            }
+            SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
+        }
+        ContentReloadProgress(loading)
+    }
+}
+
+@Composable
+private fun SearchDefaultEngineNote(preferences: SearchScreenState.Loaded?) {
+    if (preferences == null) return
+    val text = if (preferences.defaultEngine == null) "Select a default engine to use web search."
+        else "Only the default engine is used for web searches."
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }

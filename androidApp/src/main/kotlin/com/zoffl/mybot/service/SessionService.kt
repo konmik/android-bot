@@ -110,15 +110,22 @@ class SessionService(
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") deviceControl.stop()
+        handleStopAction(intent)
         val enabled = adbSetup.state.value.enabled
-        if (!enabled && (intent == null || intent.action == RECOVER_DEVICE_CONTROL)) {
+        if (shouldStopService(enabled, intent)) {
             hideForeground()
             stopSelf(startId)
             return START_NOT_STICKY
         }
         return if (enabled) START_STICKY else START_NOT_STICKY
     }
+
+    private fun handleStopAction(intent: Intent?) {
+        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") deviceControl.stop()
+    }
+
+    private fun shouldStopService(enabled: Boolean, intent: Intent?): Boolean =
+        !enabled && (intent == null || intent.action == RECOVER_DEVICE_CONTROL)
 
     override fun onBind(intent: Intent): IBinder? = null
 

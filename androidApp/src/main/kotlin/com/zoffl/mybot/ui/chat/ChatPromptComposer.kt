@@ -171,13 +171,20 @@ fun ChatPromptComposer(
 
 data class ChatDraftPrompt(val text: String = "", val selection: TextRange = TextRange.Zero)
 
+private fun canJoinAfter(char: Char?): Boolean =
+    char != null && !char.isWhitespace() && char !in "([{"
+
+private fun canJoinBefore(char: Char?): Boolean =
+    char != null && !char.isWhitespace() && char !in ".,!?;:)]}"
+
+private fun needsDictationSpace(left: Char?, right: Char?): Boolean =
+    canJoinAfter(left) && canJoinBefore(right)
+
 fun ChatDraftPrompt.insertDictation(transcript: String): ChatDraftPrompt {
     val before = text.substring(0, selection.min)
     val after = text.substring(selection.max)
-    fun needsSpace(left: Char?, right: Char?): Boolean = left != null && right != null &&
-        !left.isWhitespace() && !right.isWhitespace() && left !in "([{" && right !in ".,!?;:)]}"
-    val leading = if (needsSpace(before.lastOrNull(), transcript.firstOrNull())) " " else ""
-    val trailing = if (needsSpace(transcript.lastOrNull(), after.firstOrNull())) " " else ""
+    val leading = if (needsDictationSpace(before.lastOrNull(), transcript.firstOrNull())) " " else ""
+    val trailing = if (needsDictationSpace(transcript.lastOrNull(), after.firstOrNull())) " " else ""
     return ChatDraftPrompt(
         text = before + leading + transcript + trailing + after,
         selection = TextRange(before.length + leading.length + transcript.length),

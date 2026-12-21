@@ -7,13 +7,16 @@ import android.system.OsConstants
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import java.io.Closeable
 import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -59,11 +62,21 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         child(id)?.collect(outputLimit) ?: Result.Failure("The Linux process is closed.")
 
     override suspend fun release(id: LinuxProcessId): Result<Unit, String> = withContext(NonCancellable) {
-        val child = synchronized(children) { children[id]?.also { it.stopping = true } }
-            ?: return@withContext Result.Success(Unit)
+        releaseChild(id)
+    }
+
+    private suspend fun releaseChild(id: LinuxProcessId): Result<Unit, String> {
+        val child = takeChildForRelease(id) ?: return Result.Success(Unit)
         val result = child.release()
+        removeReleasedChild(id, child, result)
+        return result
+    }
+
+    private fun takeChildForRelease(id: LinuxProcessId): Child? =
+        synchronized(children) { children[id]?.also { it.stopping = true } }
+
+    private fun removeReleasedChild(id: LinuxProcessId, child: Child, result: Result<Unit, String>) {
         if (result is Result.Success) synchronized(children) { children.remove(id, child) }
-        result
     }
 
     suspend fun open(arguments: List<String>, environment: Map<String, String>, startImmediately: Boolean): Result<LinuxProcessId, String> {
@@ -90,15 +103,24 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
             return Result.Success(id)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {
-                pending?.release()?.getOrElse { cancelled.addSuppressed(IOException(it)) }
+                releasePendingOnCancel(pending, cancelled)
             }
             throw cancelled
         }
     }
 
+    private suspend fun releasePendingOnCancel(pending: Child?, cancelled: CancellationException) {
+        if (pending != null) suppressReleaseFailure(pending.release(), cancelled)
+    }
+
+    private fun suppressReleaseFailure(result: Result<Unit, String>, cancelled: CancellationException) {
+        if (result is Result.Failure) cancelled.addSuppressed(IOException(result.error))
+    }
+
     private class Child(private val process: Process, private val dispatcher: CoroutineDispatcher) {
         var stopping = false
         private var started = false
+        private val io = CoroutineScope(SupervisorJob() + dispatcher)
         private val writeLock = Mutex()
         private val output = process.inputStream.bufferedReader()
         private val errors = process.errorStream.reader()
@@ -106,11 +128,27 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
         private var group: Int? = null
         private var released = false
 
+        private class FailureTracker(var first: String? = null)
+
         suspend fun claim(): Result<Unit, String> {
-            val identity = withTimeoutOrNull(5_000) { nextLine() } ?: return Result.Failure("Linux process startup timed out.")
-            group = identity.getOrElse { return Result.Failure(it) }?.toIntOrNull()?.takeIf { it > 1 }
-                ?: return Result.Failure("The Linux process did not establish its process group.")
+            val identity = withTimeoutOrNull(5_000) { nextLine() }
+                ?: return Result.Failure("Linux process startup timed out.")
+            val parsed = parseClaimedGroup(identity)
+            if (parsed is Result.Failure) return parsed
+            group = (parsed as Result.Success).value
             return Result.Success(Unit)
+        }
+
+        private fun parseClaimedGroup(identity: Result<String?, String>): Result<Int, String> {
+            if (identity is Result.Failure) return identity
+            val id = parseProcessGroupId((identity as Result.Success).value)
+                ?: return Result.Failure("The Linux process did not establish its process group.")
+            return Result.Success(id)
+        }
+
+        private fun parseProcessGroupId(line: String?): Int? {
+            val id = line?.toIntOrNull() ?: return null
+            return if (id > 1) id else null
         }
 
         suspend fun start(closeInput: Boolean): Result<Unit, String> = withContext(dispatcher) {
@@ -148,20 +186,12 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
             captureResult({ it.message ?: "Could not await the Linux process." }) { process.waitFor() }
         }
 
-        suspend fun collect(outputLimit: Int): Result<CommandOutput, String> = coroutineScope {
+        suspend fun collect(outputLimit: Int): Result<CommandOutput, String> {
             val results = Channel<Pair<Boolean, Result<String, String>>>(2)
-            val stdout = launch(dispatcher) { results.send(true to readCommandTail(output, outputLimit, dispatcher)) }
-            val stderr = launch(dispatcher) { results.send(false to readCommandTail(errors, 16384, dispatcher)) }
-            try {
-                var out: String? = null
-                var err: String? = null
-                repeat(2) {
-                    val (isOut, result) = results.receive()
-                    val value = result.getOrElse { return@coroutineScope Result.Failure(it) }
-                    if (isOut) out = value else err = value
-                }
-                val exit = awaitExit().getOrElse { return@coroutineScope Result.Failure(it) }
-                Result.Success(CommandOutput(exit, out.orEmpty(), err.orEmpty()))
+            val stdout = io.launch { results.trySend(true to readCommandTail(output, outputLimit, dispatcher)) }
+            val stderr = io.launch { results.trySend(false to readCommandTail(errors, 16384, dispatcher)) }
+            return try {
+                awaitCollectedOutput(results)
             } finally {
                 stdout.cancel()
                 stderr.cancel()
@@ -169,46 +199,147 @@ class AndroidProcessGroups(private val dispatchers: AppDispatchers) : LinuxProce
             }
         }
 
+        private suspend fun awaitCollectedOutput(
+            results: Channel<Pair<Boolean, Result<String, String>>>,
+        ): Result<CommandOutput, String> = when (val streams = receiveStreams(results)) {
+            is Result.Failure -> streams
+            is Result.Success -> finishCommandOutput(streams.value.first, streams.value.second)
+        }
+
+        private suspend fun receiveStreams(
+            results: Channel<Pair<Boolean, Result<String, String>>>,
+        ): Result<Pair<String, String>, String> {
+            val first = results.receive()
+            val firstResult = first.second
+            if (firstResult is Result.Failure) return firstResult
+            val second = results.receive()
+            return pairStreamValues(first.first, (firstResult as Result.Success).value, second.second)
+        }
+
+        private fun pairStreamValues(
+            firstIsOut: Boolean,
+            firstValue: String,
+            secondResult: Result<String, String>,
+        ): Result<Pair<String, String>, String> {
+            if (secondResult is Result.Failure) return secondResult
+            val secondValue = (secondResult as Result.Success).value
+            return Result.Success(if (firstIsOut) firstValue to secondValue else secondValue to firstValue)
+        }
+
+        private suspend fun finishCommandOutput(out: String, err: String): Result<CommandOutput, String> =
+            when (val exit = awaitExit()) {
+                is Result.Failure -> exit
+                is Result.Success -> Result.Success(CommandOutput(exit.value, out, err))
+            }
+
         suspend fun release(): Result<Unit, String> = withContext(NonCancellable + dispatcher) {
-            releaseLock.withLock {
-                if (released) return@withLock Result.Success(Unit)
-                var firstFailure: String? = null
-                fun record(message: String) { if (firstFailure == null) firstFailure = message }
-                captureResult({ it.message ?: "Could not release the Linux process." }) {
-                    val id = group
-                    if (id != null) {
-                        val term = signal(id, OsConstants.SIGTERM)
-                        if (term is Result.Failure) record(term.error)
-                    } else if (process.isAlive) process.destroy()
-                    val stopped = awaitStopped(id, 500)
-                    if (stopped is Result.Failure) record(stopped.error)
-                    if (stopped !is Result.Success || !stopped.value) {
-                        if (id != null) {
-                            val kill = signal(id, OsConstants.SIGKILL)
-                            if (kill is Result.Failure) record(kill.error)
-                        }
-                        if (process.isAlive) process.destroyForcibly()
-                        val killed = awaitStopped(id, 5_000)
-                        if (killed is Result.Failure) record(killed.error)
-                        else if (killed is Result.Success && !killed.value) record("The Linux process group did not stop.")
-                    }
-                    if (firstFailure == null) group = null
-                }.let { if (it is Result.Failure) record(it.error) }
-                for (stream in listOf(process.outputStream, process.inputStream, process.errorStream)) {
-                    try { stream.close() } catch (error: IOException) { record(error.message ?: "Could not close the Linux process streams.") }
-                }
-                if (firstFailure == null) released = true
-                firstFailure?.let { Result.Failure(it) } ?: Result.Success(Unit)
+            releaseLocked()
+        }
+
+        private suspend fun releaseLocked(): Result<Unit, String> = releaseLock.withLock {
+            performReleaseLocked()
+        }
+
+        private suspend fun performReleaseLocked(): Result<Unit, String> {
+            if (released) return Result.Success(Unit)
+            val tracker = FailureTracker()
+            stopProcessAndGroup(tracker)
+            closeProcessStreams(tracker)
+            io.cancel()
+            return finishReleaseState(tracker)
+        }
+
+        private fun finishReleaseState(tracker: FailureTracker): Result<Unit, String> {
+            val error = tracker.first
+            if (error != null) return Result.Failure(error)
+            released = true
+            return Result.Success(Unit)
+        }
+
+        private suspend fun stopProcessAndGroup(tracker: FailureTracker) {
+            val result = captureResult(::releaseProcessError) { terminateGroupAndProcess(tracker) }
+            recordResultFailure(tracker, result)
+        }
+
+        private fun releaseProcessError(error: Exception): String =
+            error.message ?: "Could not release the Linux process."
+
+        private suspend fun terminateGroupAndProcess(tracker: FailureTracker) {
+            val id = group
+            sendTermSignal(id, tracker)
+            val stopped = awaitStopped(id, 500)
+            recordResultFailure(tracker, stopped)
+            if (!isConfirmedStopped(stopped)) forceKillGroupAndProcess(id, tracker)
+            if (tracker.first == null) group = null
+        }
+
+        private fun sendTermSignal(id: Int?, tracker: FailureTracker) {
+            if (id != null) {
+                recordResultFailure(tracker, signal(id, OsConstants.SIGTERM))
+            } else if (process.isAlive) {
+                process.destroy()
             }
         }
 
+        private suspend fun forceKillGroupAndProcess(id: Int?, tracker: FailureTracker) {
+            if (id != null) recordResultFailure(tracker, signal(id, OsConstants.SIGKILL))
+            if (process.isAlive) process.destroyForcibly()
+            recordKillOutcome(awaitStopped(id, 5_000), tracker)
+        }
+
+        private fun recordKillOutcome(killed: Result<Boolean, String>, tracker: FailureTracker) {
+            if (killed is Result.Failure) {
+                recordFailure(tracker, killed.error)
+            } else if (!isConfirmedStopped(killed)) {
+                recordFailure(tracker, "The Linux process group did not stop.")
+            }
+        }
+
+        private fun isConfirmedStopped(result: Result<Boolean, String>): Boolean =
+            result is Result.Success && result.value
+
+        private fun closeProcessStreams(tracker: FailureTracker) {
+            for (stream in listOf(process.outputStream, process.inputStream, process.errorStream)) {
+                closeStream(stream, tracker)
+            }
+        }
+
+        private fun closeStream(stream: Closeable, tracker: FailureTracker) {
+            try {
+                stream.close()
+            } catch (error: IOException) {
+                recordFailure(tracker, error.message ?: "Could not close the Linux process streams.")
+            }
+        }
+
+        private fun recordResultFailure(tracker: FailureTracker, result: Result<*, String>) {
+            if (result is Result.Failure) recordFailure(tracker, result.error)
+        }
+
+        private fun recordFailure(tracker: FailureTracker, message: String) {
+            if (tracker.first == null) tracker.first = message
+        }
+
         private suspend fun awaitStopped(id: Int?, timeout: Long): Result<Boolean, String> =
-            withTimeoutOrNull(timeout) {
-                while (process.isAlive || (id != null && signal(id, 0).getOrElse {
-                        return@withTimeoutOrNull Result.Failure(it)
-                    })) delay(20)
-                Result.Success(true)
-            } ?: Result.Success(false)
+            withTimeoutOrNull(timeout) { pollUntilStopped(id) } ?: Result.Success(false)
+
+        private suspend fun pollUntilStopped(id: Int?): Result<Boolean, String> {
+            while (true) {
+                stopCheckResult(id)?.let { return it }
+                delay(20)
+            }
+        }
+
+        private fun stopCheckResult(id: Int?): Result<Boolean, String>? {
+            if (process.isAlive) return null
+            if (id == null) return Result.Success(true)
+            return checkGroupSignal(id)
+        }
+
+        private fun checkGroupSignal(id: Int): Result<Boolean, String>? = when (val active = signal(id, 0)) {
+            is Result.Failure -> active
+            is Result.Success -> if (active.value) null else Result.Success(true)
+        }
 
         private fun signal(id: Int, signal: Int): Result<Boolean, String> = try {
             Os.kill(-id, signal)

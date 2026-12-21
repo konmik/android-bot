@@ -174,25 +174,35 @@ private data class WireCancelAuthCommand(
     val requestId: String,
 )
 
-private fun decodeHostEvent(frame: String): Result<DecodedHostEvent?, String> = captureResult("Invalid provider settings event.") {
-    val wire = appJson.decodeFromString<WireHostEventEnvelope<WireHostHeader>>(frame).event
-    when (wire.type) {
-        "fatal" -> return Result.Failure(wire.error ?: "Provider settings stopped.")
-        "catalog" -> {
-            val data = appJson.decodeFromString<WireHostEventEnvelope<WireCatalogFrame>>(frame).event.data
-                ?: return Result.Failure("Invalid provider settings event.")
-            DecodedHostEvent.Catalog(data)
-        }
-        "response" -> decodeResponse(wire, frame)
-        "auth_prompt" -> decodeAuthPrompt(wire, frame)
-        "auth_prompt_closed" -> {
-            val request = wire.requestId ?: return@captureResult null
-            val promptId = wire.promptId ?: return Result.Failure("Invalid provider settings event.")
-            DecodedHostEvent.PromptClosed(request, promptId)
-        }
-        "auth_event" -> return decodeAuthProgress(wire, frame)
-        else -> null
-    }
+private fun hostEventDecoders(): Map<String, (WireHostHeader, String) -> Result<DecodedHostEvent?, String>> = mapOf(
+    "fatal" to ::decodeFatalHostEvent,
+    "catalog" to ::decodeCatalogHostEvent,
+    "response" to { wire, frame -> Result.Success(decodeResponse(wire, frame)) },
+    "auth_prompt" to { wire, frame -> Result.Success(decodeAuthPrompt(wire, frame)) },
+    "auth_prompt_closed" to ::decodeAuthPromptClosed,
+    "auth_event" to ::decodeAuthProgress,
+)
+
+private fun decodeHostEvent(frame: String): Result<DecodedHostEvent?, String> =
+    captureResult("Invalid provider settings event.") {
+        val wire = appJson.decodeFromString<WireHostEventEnvelope<WireHostHeader>>(frame).event
+        val decoder = hostEventDecoders()[wire.type] ?: return@captureResult Result.Success(null)
+        decoder(wire, frame)
+    }.flatMap { it }
+
+private fun decodeFatalHostEvent(wire: WireHostHeader, frame: String): Result<DecodedHostEvent?, String> =
+    Result.Failure(wire.error ?: "Provider settings stopped.")
+
+private fun decodeCatalogHostEvent(wire: WireHostHeader, frame: String): Result<DecodedHostEvent?, String> {
+    val data = appJson.decodeFromString<WireHostEventEnvelope<WireCatalogFrame>>(frame).event.data
+        ?: return Result.Failure("Invalid provider settings event.")
+    return Result.Success(DecodedHostEvent.Catalog(data))
+}
+
+private fun decodeAuthPromptClosed(wire: WireHostHeader, frame: String): Result<DecodedHostEvent?, String> {
+    val request = wire.requestId ?: return Result.Success(null)
+    val promptId = wire.promptId ?: return Result.Failure("Invalid provider settings event.")
+    return Result.Success(DecodedHostEvent.PromptClosed(request, promptId))
 }
 
 private fun decodeResponse(wire: WireHostHeader, frame: String): DecodedHostEvent.Reply? {
@@ -211,40 +221,76 @@ private fun decodeResponse(wire: WireHostHeader, frame: String): DecodedHostEven
 
 private fun decodeAuthPrompt(wire: WireHostHeader, frame: String): DecodedHostEvent.Prompt? {
     val request = wire.requestId ?: return null
-    val prompt = captureResult("Invalid provider settings event.") {
+    val prompt = decodePromptPayload(frame) ?: return null
+    return buildAuthPrompt(request, prompt)
+}
+
+private fun decodePromptPayload(frame: String): WireAuthPromptPayload? {
+    val decoded = captureResult("Invalid provider settings event.") {
         appJson.decodeFromString<WireHostEventEnvelope<WireAuthPromptFrame>>(frame).event.prompt
-    }.getOrElse { return null } ?: return null
+    }
+    return if (decoded is Result.Success) decoded.value else null
+}
+
+private fun buildAuthPrompt(request: String, prompt: WireAuthPromptPayload): DecodedHostEvent.Prompt? {
     val id = prompt.id ?: return null
     val kind = prompt.type ?: return null
     val message = prompt.message ?: return null
-    val options = prompt.options.mapNotNull { option ->
-        val optionId = option.id ?: return@mapNotNull null
-        val label = option.label ?: return@mapNotNull null
-        AuthOption(optionId, label)
-    }
+    val options = parseAuthOptions(prompt.options)
     return DecodedHostEvent.Prompt(request, id, AuthPrompt(kind, message, prompt.placeholder, options))
+}
+
+private fun parseAuthOptions(rawOptions: List<WireAuthOption>): List<AuthOption> {
+    val options = mutableListOf<AuthOption>()
+    for (option in rawOptions) {
+        toAuthOption(option)?.let(options::add)
+    }
+    return options
+}
+
+private fun toAuthOption(option: WireAuthOption): AuthOption? {
+    val optionId = option.id ?: return null
+    val label = option.label ?: return null
+    return AuthOption(optionId, label)
 }
 
 private fun decodeAuthProgress(wire: WireHostHeader, frame: String): Result<DecodedHostEvent?, String> {
     val request = wire.requestId ?: return Result.Success(null)
     return captureResult("Invalid provider settings event.") {
-        val event = appJson.decodeFromString<WireHostEventEnvelope<WireAuthProgressFrame>>(frame).event.event
-            ?: return Result.Failure("Invalid provider settings event.")
-        DecodedHostEvent.Progress(
-            request,
-            ProviderAuthUpdate.Progress(
-                event.message ?: event.instructions,
-                event.url ?: event.verificationUri ?: event.links.firstOrNull()?.url,
-                event.type,
-                event.userCode,
-            ),
-        )
-    }
+        buildAuthProgress(request, frame)
+    }.flatMap { it }
 }
+
+private fun buildAuthProgress(request: String, frame: String): Result<DecodedHostEvent?, String> {
+    val event = appJson.decodeFromString<WireHostEventEnvelope<WireAuthProgressFrame>>(frame).event.event
+        ?: return Result.Failure("Invalid provider settings event.")
+    val update = ProviderAuthUpdate.Progress(
+        event.message ?: event.instructions,
+        resolveProgressUrl(event),
+        event.type,
+        event.userCode,
+    )
+    return Result.Success(DecodedHostEvent.Progress(request, update))
+}
+
+private fun resolveProgressUrl(event: WireAuthProgressEvent): String? =
+    event.url ?: event.verificationUri ?: firstLinkUrl(event.links)
+
+private fun firstLinkUrl(links: List<WireAuthLink>): String? =
+    if (links.isEmpty()) null else links[0].url
 
 @OptIn(ExperimentalUuidApi::class)
 class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDispatchers) {
     private class ActiveSession(val key: HostSessionKey, val reader: Job)
+
+    private class RequestAttempt(
+        val requestId: String,
+        val session: ActiveSession,
+        val reply: Channel<Result<ProviderCatalog, String>>,
+        val login: Boolean,
+        var sentLogin: Boolean = false,
+        var succeeded: Boolean = false,
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val requests = Mutex()
@@ -261,43 +307,95 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     fun isConnected(): Boolean = synchronized(lock) { active != null }
 
     suspend fun connect(cwd: String, owner: String, displayPolicy: DisplayPolicy): Result<Unit, String> {
-        synchronized(lock) { if (active != null) return Result.Success(Unit) }
-        val key = host.openSession(Uuid.random().toString(), cwd, owner, displayPolicy, settings = true).getOrElse { return Result.Failure(it) }
-        var installed = false
-        try {
-            currentCoroutineContext().ensureActive()
-            var created: ActiveSession? = null
-            val reader = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                try {
-                    host.events(key).collect { frame ->
-                        val session = created ?: return@collect
-                        when (val decoded = frame.flatMap(::decodeHostEvent)) {
-                            is Result.Failure -> handleDisconnect(session, decoded.error)
-                            is Result.Success -> decoded.value?.let { handleEvent(session, it) }
-                        }
-                    }
-                    created?.let { handleDisconnect(it, "Provider settings stopped.") }
-                } catch (cancelled: CancellationException) {
-                    created?.let { handleDisconnect(it, "Provider settings stopped.") }
-                    throw cancelled
-                } catch (error: Exception) {
-                    created?.let { handleDisconnect(it, error.message ?: "Provider settings stopped.") }
-                }
-            }
-            val session = ActiveSession(key, reader)
-            created = session
-            synchronized(lock) {
-                if (active != null) return Result.Failure("Provider settings already connected.")
-                active = session
-                installed = true
-            }
-            return Result.Success(Unit)
+        if (isConnected()) return Result.Success(Unit)
+        return openAndInstallSession(cwd, owner, displayPolicy)
+    }
+
+    private suspend fun openAndInstallSession(
+        cwd: String,
+        owner: String,
+        displayPolicy: DisplayPolicy,
+    ): Result<Unit, String> {
+        val key = host.openSession(Uuid.random().toString(), cwd, owner, displayPolicy, settings = true)
+            .getOrElse { return Result.Failure(it) }
+        return installOpenedSession(key)
+    }
+
+    private suspend fun installOpenedSession(key: HostSessionKey): Result<Unit, String> {
+        var result: Result<Unit, String>? = null
+        return try {
+            result = createAndRegisterSession(key)
+            result
         } finally {
-            if (!installed) withContext(NonCancellable) {
-                host.closeSession(key)
-                withTimeoutOrNull(5_000) { host.awaitClosed(key) }
-            }
+            closeSessionIfNotInstalled(result, key)
         }
+    }
+
+    private suspend fun closeSessionIfNotInstalled(result: Result<Unit, String>?, key: HostSessionKey) {
+        if (result !is Result.Success) closeSessionNonCancellable(key)
+    }
+
+    private suspend fun closeSessionNonCancellable(key: HostSessionKey) {
+        withContext(NonCancellable) {
+            host.closeSession(key)
+            withTimeoutOrNull(5_000) { host.awaitClosed(key) }
+        }
+    }
+
+    private suspend fun createAndRegisterSession(key: HostSessionKey): Result<Unit, String> {
+        currentCoroutineContext().ensureActive()
+        val session = startSessionReader(key)
+        return registerActiveSession(session)
+    }
+
+    private fun startSessionReader(key: HostSessionKey): ActiveSession {
+        var created: ActiveSession? = null
+        val reader = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runSessionReader(key) { created }
+        }
+        val session = ActiveSession(key, reader)
+        created = session
+        return session
+    }
+
+    private suspend fun runSessionReader(key: HostSessionKey, currentSession: () -> ActiveSession?) {
+        try {
+            host.events(key).collect { frame ->
+                currentSession()?.let { handleIncomingFrame(it, frame) }
+            }
+            disconnectIfCreated(currentSession(), "Provider settings stopped.")
+        } catch (cancelled: CancellationException) {
+            disconnectIfCreated(currentSession(), "Provider settings stopped.")
+            throw cancelled
+        } catch (error: Exception) {
+            disconnectIfCreated(currentSession(), providerStoppedMessage(error))
+        }
+    }
+
+    private fun handleIncomingFrame(session: ActiveSession, frame: Result<String, String>) {
+        val decoded = frame.flatMap(::decodeHostEvent)
+        if (decoded is Result.Failure) {
+            handleDisconnect(session, decoded.error)
+            return
+        }
+        handleDecodedEvent(session, (decoded as Result.Success).value)
+    }
+
+    private fun handleDecodedEvent(session: ActiveSession, event: DecodedHostEvent?) {
+        if (event != null) handleEvent(session, event)
+    }
+
+    private fun disconnectIfCreated(session: ActiveSession?, message: String) {
+        if (session != null) handleDisconnect(session, message)
+    }
+
+    private fun providerStoppedMessage(error: Exception): String =
+        error.message ?: "Provider settings stopped."
+
+    private fun registerActiveSession(session: ActiveSession): Result<Unit, String> = synchronized(lock) {
+        if (active != null) return Result.Failure("Provider settings already connected.")
+        active = session
+        Result.Success(Unit)
     }
 
     suspend fun disconnect(): Result<Unit, String> {
@@ -363,46 +461,87 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         login: Boolean,
         buildPayload: (String) -> HostCommand<*>,
     ): Result<ProviderCatalog, String> = requests.withLock {
+        executeRequestLocked(login, buildPayload)
+    }
+
+    private suspend fun executeRequestLocked(
+        login: Boolean,
+        buildPayload: (String) -> HostCommand<*>,
+    ): Result<ProviderCatalog, String> {
+        val attempt = beginRequest(login) ?: return Result.Failure("Provider settings stopped.")
+        return try {
+            runRequestAttempt(attempt, buildPayload)
+        } finally {
+            finishRequest(attempt)
+        }
+    }
+
+    private fun beginRequest(login: Boolean): RequestAttempt? {
         val requestId = Uuid.random().toString()
         val reply = Channel<Result<ProviderCatalog, String>>(1)
-        val current = synchronized(lock) {
-            val session = active ?: return@withLock Result.Failure("Provider settings stopped.")
-            activeRequestId = requestId
-            activeLoginId = if (login) requestId else null
-            activePromptId = null
-            replyChannel = reply
-            session
+        val session = synchronized(lock) { registerRequestLocked(requestId, login, reply) } ?: return null
+        return RequestAttempt(requestId, session, reply, login)
+    }
+
+    private fun registerRequestLocked(
+        requestId: String,
+        login: Boolean,
+        reply: Channel<Result<ProviderCatalog, String>>,
+    ): ActiveSession? {
+        val session = active ?: return null
+        activeRequestId = requestId
+        activeLoginId = if (login) requestId else null
+        activePromptId = null
+        replyChannel = reply
+        return session
+    }
+
+    private suspend fun runRequestAttempt(
+        attempt: RequestAttempt,
+        buildPayload: (String) -> HostCommand<*>,
+    ): Result<ProviderCatalog, String> {
+        currentCoroutineContext().ensureActive()
+        val sent = host.send(attempt.session.key, buildPayload(attempt.requestId))
+        if (sent is Result.Failure) return sent
+        attempt.sentLogin = attempt.login
+        val response = awaitRequestReply(attempt)
+        return finalizeRequestResponse(attempt, response)
+    }
+
+    private suspend fun awaitRequestReply(attempt: RequestAttempt): Result<ProviderCatalog, String> = try {
+        withTimeout(requestTimeoutMs(attempt.login).milliseconds) { attempt.reply.receive() }
+    } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        Result.Failure("Provider operation timed out.")
+    }
+
+    private fun requestTimeoutMs(login: Boolean): Long = if (login) 600_000L else 60_000L
+
+    private fun finalizeRequestResponse(
+        attempt: RequestAttempt,
+        response: Result<ProviderCatalog, String>,
+    ): Result<ProviderCatalog, String> = synchronized(lock) {
+        if (response is Result.Failure) return response
+        if (active !== attempt.session) return Result.Failure("Provider settings stopped.")
+        attempt.succeeded = true
+        response
+    }
+
+    private fun finishRequest(attempt: RequestAttempt) {
+        if (attempt.sentLogin && !attempt.succeeded) {
+            val cancelPayload = HostCommand(WireCancelAuthCommand.serializer(), WireCancelAuthCommand("cancel_auth", attempt.requestId))
+            host.send(attempt.session.key, cancelPayload).handleFailure { }
         }
-        var sentLogin = false
-        var succeeded = false
-        try {
-            currentCoroutineContext().ensureActive()
-            host.send(current.key, buildPayload(requestId)).handleFailure { return@withLock Result.Failure(it) }
-            sentLogin = login
-            val response = try {
-                withTimeout((if (login) 600_000 else 60_000).milliseconds) { reply.receive() }
-            } catch (_: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                return@withLock Result.Failure("Provider operation timed out.")
-            }
-            synchronized(lock) {
-                if (response is Result.Failure) return@withLock response
-                if (active !== current) return@withLock Result.Failure("Provider settings stopped.")
-                succeeded = true
-                response
-            }
-        } finally {
-            if (sentLogin && !succeeded) {
-                val cancelPayload = HostCommand(WireCancelAuthCommand.serializer(), WireCancelAuthCommand("cancel_auth", requestId))
-                host.send(current.key, cancelPayload).handleFailure { }
-            }
-            synchronized(lock) {
-                if (activeRequestId == requestId) {
-                    activeRequestId = null
-                    activeLoginId = null
-                    activePromptId = null
-                    replyChannel = null
-                }
+        clearRequestState(attempt.requestId)
+    }
+
+    private fun clearRequestState(requestId: String) {
+        synchronized(lock) {
+            if (activeRequestId == requestId) {
+                activeRequestId = null
+                activeLoginId = null
+                activePromptId = null
+                replyChannel = null
             }
         }
     }
@@ -410,22 +549,47 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     private fun handleEvent(session: ActiveSession, event: DecodedHostEvent) {
         synchronized(lock) {
             if (active !== session) return
-            when (event) {
-                is DecodedHostEvent.Catalog -> eventStream.tryEmit(ProviderHostEvent.Catalog(event.value))
-                is DecodedHostEvent.Reply -> if (event.id == activeRequestId) replyChannel?.trySend(event.result)
-                is DecodedHostEvent.Prompt -> if (event.requestId == activeLoginId) {
-                    activePromptId = event.promptId
-                    eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.Prompt(event.value)))
-                }
-                is DecodedHostEvent.PromptClosed -> if (event.requestId == activeLoginId && activePromptId == event.promptId) {
-                    activePromptId = null
-                    eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.PromptClosed))
-                }
-                is DecodedHostEvent.Progress -> if (event.requestId == activeLoginId) {
-                    eventStream.tryEmit(ProviderHostEvent.Auth(event.update))
-                }
-            }
+            dispatchDecodedEventLocked(event)
         }
+    }
+
+    private fun dispatchDecodedEventLocked(event: DecodedHostEvent) {
+        if (event is DecodedHostEvent.Catalog) {
+            eventStream.tryEmit(ProviderHostEvent.Catalog(event.value))
+        } else if (event is DecodedHostEvent.Reply) {
+            handleReplyEventLocked(event)
+        } else {
+            dispatchAuthEventLocked(event)
+        }
+    }
+
+    private fun handleReplyEventLocked(event: DecodedHostEvent.Reply) {
+        if (event.id == activeRequestId) replyChannel?.trySend(event.result)
+    }
+
+    private fun dispatchAuthEventLocked(event: DecodedHostEvent) {
+        when (event) {
+            is DecodedHostEvent.Prompt -> handlePromptEventLocked(event)
+            is DecodedHostEvent.PromptClosed -> handlePromptClosedEventLocked(event)
+            is DecodedHostEvent.Progress -> handleProgressEventLocked(event)
+            else -> Unit
+        }
+    }
+
+    private fun handlePromptEventLocked(event: DecodedHostEvent.Prompt) {
+        if (event.requestId != activeLoginId) return
+        activePromptId = event.promptId
+        eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.Prompt(event.value)))
+    }
+
+    private fun handlePromptClosedEventLocked(event: DecodedHostEvent.PromptClosed) {
+        if (event.requestId != activeLoginId || activePromptId != event.promptId) return
+        activePromptId = null
+        eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.PromptClosed))
+    }
+
+    private fun handleProgressEventLocked(event: DecodedHostEvent.Progress) {
+        if (event.requestId == activeLoginId) eventStream.tryEmit(ProviderHostEvent.Auth(event.update))
     }
 
     private fun handleDisconnect(session: ActiveSession, message: String) {

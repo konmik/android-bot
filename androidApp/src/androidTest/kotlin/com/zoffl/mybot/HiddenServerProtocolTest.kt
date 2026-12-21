@@ -318,6 +318,7 @@ class HiddenServerProtocolTest {
             ).assertSuccess()
             assertEquals(launch.geometry.displayId, relaunch.geometry.displayId)
         } finally {
+            transport.setVirtualScreenAlwaysOn(false)
             previewSurface.detach(surface)
             surface.release()
             surfaceTexture.release()

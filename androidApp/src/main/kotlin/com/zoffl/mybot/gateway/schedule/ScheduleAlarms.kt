@@ -64,12 +64,18 @@ class AndroidScheduleAlarms(private val app: Application, private val dispatcher
     }
 
     suspend fun arm(id: String, generation: String, nextRunAt: String?, now: Instant): Result<Unit, String> = withContext(dispatchers.io) {
-        val due = nextRunAt ?: return@withContext Result.Failure("The scheduled occurrence is missing.")
-        captureResult({ it.message ?: "Could not schedule the task." }) {
+        armOnIo(id, generation, nextRunAt, now)
+    }
+
+    private fun armOnIo(id: String, generation: String, nextRunAt: String?, now: Instant): Result<Unit, String> {
+        val due = nextRunAt ?: return Result.Failure("The scheduled occurrence is missing.")
+        return captureResult(::scheduleTaskError) {
             val pending = PendingIntent.getBroadcast(app, 0, intent(id, generation, nextRunAt), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
             manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, maxOf(Instant.parse(due).toEpochMilli(), now.toEpochMilli() + 100), pending)
         }
     }
+
+    private fun scheduleTaskError(error: Exception): String = error.message ?: "Could not schedule the task."
 
     suspend fun cancel(id: String, generation: String, nextRunAt: String?): Result<Unit, String> = withContext(dispatchers.io) {
         captureResult({ it.message ?: "Could not cancel the task alarm." }) {

@@ -82,6 +82,38 @@ val AdbSetupUiState.timeoutDisabled: Boolean
         is AdbSetupUiState.Disconnected -> timeoutDisabled
     }
 
+private fun missingPairingPermission(missing: List<AppPermission>): AdbPairingPermission? = when {
+    AppPermission.Notifications in missing -> AdbPairingPermission.Notifications
+    AppPermission.LocalNetwork in missing -> AdbPairingPermission.LocalNetwork
+    else -> null
+}
+
+private fun isDeviceConnected(device: DeviceState): Boolean =
+    device is Readiness.Ready && device.state.connected
+
+private fun connectedAdbState(
+    status: String,
+    kind: AdbSetupStatusKind,
+    timeoutDisabled: Boolean,
+): AdbSetupUiState = if (timeoutDisabled) {
+    AdbSetupUiState.Connected(status, kind)
+} else {
+    AdbSetupUiState.TimeoutRequired(status, kind)
+}
+
+private fun disconnectedAdbState(
+    device: DeviceState,
+    setup: AdbSetupState,
+    status: String,
+    kind: AdbSetupStatusKind,
+    timeoutDisabled: Boolean,
+    blocker: AdbPairingPermission?,
+): AdbSetupUiState = if (device is Readiness.Ready || setup.enabled) {
+    AdbSetupUiState.Waiting(status, kind, timeoutDisabled, blocker)
+} else {
+    AdbSetupUiState.Disconnected(status, kind, timeoutDisabled, blocker)
+}
+
 private fun adbSetupPresentation(
     device: DeviceState,
     setup: AdbSetupState,
@@ -89,18 +121,12 @@ private fun adbSetupPresentation(
     timeout: AdbAuthorizationTimeoutState,
     permissions: AppPermissionState,
 ): AdbSetupUiState {
-    val connected = device is Readiness.Ready && device.state.connected
     val status = if (pairing.showOnScreen) pairing.message else ""
-    val blocker = when {
-        AppPermission.Notifications in permissions.missing -> AdbPairingPermission.Notifications
-        AppPermission.LocalNetwork in permissions.missing -> AdbPairingPermission.LocalNetwork
-        else -> null
-    }
-    return when {
-        connected && timeout.disabled -> AdbSetupUiState.Connected(status, pairing.kind)
-        connected -> AdbSetupUiState.TimeoutRequired(status, pairing.kind)
-        device is Readiness.Ready || setup.enabled -> AdbSetupUiState.Waiting(status, pairing.kind, timeout.disabled, blocker)
-        else -> AdbSetupUiState.Disconnected(status, pairing.kind, timeout.disabled, blocker)
+    val blocker = missingPairingPermission(permissions.missing)
+    return if (isDeviceConnected(device)) {
+        connectedAdbState(status, pairing.kind, timeout.disabled)
+    } else {
+        disconnectedAdbState(device, setup, status, pairing.kind, timeout.disabled, blocker)
     }
 }
 
@@ -126,12 +152,7 @@ class AdbSetupViewModel(
 
     suspend fun requestPairing(): Result<Unit, AdbPairingPermission> {
         permissions.refresh()
-        val missing = permissions.state.value.missing
-        val blocker = when {
-            AppPermission.Notifications in missing -> AdbPairingPermission.Notifications
-            AppPermission.LocalNetwork in missing -> AdbPairingPermission.LocalNetwork
-            else -> null
-        }
+        val blocker = missingPairingPermission(permissions.state.value.missing)
         if (blocker != null) return Result.Failure(blocker)
         pairingLauncher.start()
         return Result.Success(Unit)

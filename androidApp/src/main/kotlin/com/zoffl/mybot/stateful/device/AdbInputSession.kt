@@ -42,11 +42,10 @@ sealed interface AdbInputReply {
 }
 
 val AdbInputReply.generation: Long
-    get() = when (this) {
-        is AdbInputReply.Session -> generation
-        is AdbInputReply.Performed -> generation
-        is AdbInputReply.Failed -> generation
-    }
+    get() = if (this is AdbInputReply.Session) generation else nonSessionGeneration(this)
+
+private fun nonSessionGeneration(reply: AdbInputReply): Long =
+    if (reply is AdbInputReply.Performed) reply.generation else (reply as AdbInputReply.Failed).generation
 
 sealed interface ActiveInputOperation {
     data class SessionLookup(
@@ -77,6 +76,18 @@ sealed interface ActiveInputOperation {
         val expectedSession: Long,
     ) : ActiveInputOperation
 }
+
+private fun activeOperationOwner(operation: ActiveInputOperation): String =
+    if (operation is ActiveInputOperation.SessionLookup) operation.owner else nonLookupOperationOwner(operation)
+
+private fun nonLookupOperationOwner(operation: ActiveInputOperation): String =
+    if (operation is ActiveInputOperation.TextEntry) operation.owner else (operation as ActiveInputOperation.EditorAction).owner
+
+private fun activeOperationToken(operation: ActiveInputOperation): String =
+    if (operation is ActiveInputOperation.SessionLookup) operation.token else nonLookupOperationToken(operation)
+
+private fun nonLookupOperationToken(operation: ActiveInputOperation): String =
+    if (operation is ActiveInputOperation.TextEntry) operation.token else (operation as ActiveInputOperation.EditorAction).token
 
 fun activeOperationId(operation: ActiveInputOperation): Long = when (operation) {
     is ActiveInputOperation.SessionLookup -> operation.id
@@ -155,19 +166,30 @@ class AdbInputSession(
     private fun cancelIfLeaseInvalid() {
         val current = state.value
         val operation = current.activeOperation ?: return
+        cancelOperationIfLeaseInvalid(operation, current)
+    }
+
+    private fun cancelOperationIfLeaseInvalid(operation: ActiveInputOperation, current: AdbInputMethodState) {
         if (!hasValidLease(operation, current.leases)) {
-            val cancelled = synchronized(replyLock) {
-                if (state.value.activeOperation?.let(::activeOperationId) == activeOperationId(operation)) pendingReply else null
-            }
-            cancelled?.trySend(AdbInputReply.Failed("cancelled", current.generation))
+            sendReplyIfActive(activeOperationId(operation), AdbInputReply.Failed("cancelled", current.generation))
         }
     }
 
-    private fun hasValidLease(operation: ActiveInputOperation, leases: AdbInputLeasesState): Boolean = when (operation) {
-        is ActiveInputOperation.SessionLookup -> isInputLeaseValid(leases, operation.owner, operation.token)
-        is ActiveInputOperation.TextEntry -> isInputLeaseValid(leases, operation.owner, operation.token)
-        is ActiveInputOperation.EditorAction -> isInputLeaseValid(leases, operation.owner, operation.token)
+    private fun sendReplyIfActive(operationId: Long, reply: AdbInputReply) {
+        val channel = synchronized(replyLock) { pendingReplyIfActive(operationId) }
+        if (channel != null) channel.trySend(reply)
     }
+
+    private fun pendingReplyIfActive(operationId: Long): Channel<AdbInputReply>? {
+        val active = state.value.activeOperation ?: return null
+        return pendingReplyForMatchingId(activeOperationId(active), operationId)
+    }
+
+    private fun pendingReplyForMatchingId(activeId: Long, expectedId: Long): Channel<AdbInputReply>? =
+        if (activeId == expectedId) pendingReply else null
+
+    private fun hasValidLease(operation: ActiveInputOperation, leases: AdbInputLeasesState): Boolean =
+        isInputLeaseValid(leases, activeOperationOwner(operation), activeOperationToken(operation))
 
     fun setAttached(attached: Boolean) {
         stateful.update { copy(editorAttached = attached) }
@@ -248,9 +270,7 @@ class AdbInputSession(
         detachedError: String,
         createOperation: (Long) -> ActiveInputOperation,
     ): AdbInputReply = operations.withLock {
-        val current = state.value
-        if (!isInputLeaseValid(current.leases, owner, token)) return@withLock AdbInputReply.Failed("cancelled", current.generation)
-        if (!current.editorAttached) return@withLock AdbInputReply.Failed(detachedError, current.generation)
+        validateOperationState(state.value, owner, token, detachedError)?.let { return@withLock it }
         val channel = Channel<AdbInputReply>(1)
         synchronized(replyLock) { pendingReply = channel }
         stateful.update {
@@ -258,16 +278,34 @@ class AdbInputSession(
             copy(sequence = next, activeOperation = createOperation(next))
         }
         val active = state.value.activeOperation ?: return@withLock AdbInputReply.Failed("cancelled", state.value.generation)
-        val id = activeOperationId(active)
-        try {
-            val after = state.value
-            if (!isInputLeaseValid(after.leases, owner, token)) return@withLock AdbInputReply.Failed("cancelled", after.generation)
-            if (!after.editorAttached) return@withLock AdbInputReply.Failed("stale_input", after.generation)
-            channel.receive()
-        } finally {
-            stateful.update { if (activeOperation?.let(::activeOperationId) == id) copy(activeOperation = null) else this }
-            synchronized(replyLock) { if (pendingReply === channel) pendingReply = null }
-            channel.close()
-        }
+        awaitOperationReply(activeOperationId(active), owner, token, channel)
+    }
+
+    private fun validateOperationState(
+        current: AdbInputMethodState,
+        owner: String,
+        token: String,
+        detachedError: String,
+    ): AdbInputReply.Failed? = when {
+        !isInputLeaseValid(current.leases, owner, token) -> AdbInputReply.Failed("cancelled", current.generation)
+        !current.editorAttached -> AdbInputReply.Failed(detachedError, current.generation)
+        else -> null
+    }
+
+    private suspend fun awaitOperationReply(
+        id: Long,
+        owner: String,
+        token: String,
+        channel: Channel<AdbInputReply>,
+    ): AdbInputReply = try {
+        validateOperationState(state.value, owner, token, "stale_input") ?: channel.receive()
+    } finally {
+        clearPendingOperation(id, channel)
+    }
+
+    private fun clearPendingOperation(id: Long, channel: Channel<AdbInputReply>) {
+        stateful.update { if (activeOperation?.let(::activeOperationId) == id) copy(activeOperation = null) else this }
+        synchronized(replyLock) { if (pendingReply === channel) pendingReply = null }
+        channel.close()
     }
 }

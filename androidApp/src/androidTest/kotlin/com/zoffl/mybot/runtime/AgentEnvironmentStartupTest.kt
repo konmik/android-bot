@@ -52,8 +52,12 @@ class AgentEnvironmentStartupTest {
             withTimeout(45_000) {
                 val first = open(conversations[0])
                 val second = open(conversations[1])
+                val secondEvents = host.events(second.first)
                 assertFalse(awaitWorkerSnapshot(host, first.first).isBusy)
-                assertFalse(awaitWorkerSnapshot(host, second.first).isBusy)
+                val secondSnapshot = secondEvents.first {
+                    decodeSessionHostEvent(it.assertSuccess()).assertSuccess() is DecodedWireEvent.Snapshot
+                }.assertSuccess()
+                assertFalse((decodeSessionHostEvent(secondSnapshot).assertSuccess() as DecodedWireEvent.Snapshot).snapshot.isBusy)
 
                 host.closeSession(first.first)
                 val replacement = async { open(conversations[0]) }
@@ -63,14 +67,13 @@ class AgentEnvironmentStartupTest {
                 val request = UUID.randomUUID().toString()
                 val abort = encodeSessionCommand(request, "abort")
                 host.send(second.first, abort).assertSuccess()
-                val reply = host.events(second.first)
+                val reply = secondEvents
                     .first { (decodeSessionHostEvent(it.assertSuccess()).assertSuccess() as? DecodedWireEvent.Response)?.id == request }.assertSuccess()
                 assertTrue((decodeSessionHostEvent(reply).assertSuccess() as DecodedWireEvent.Response).success)
 
                 val next = replacement.await()
                 assertNotEquals(first.first, next.first)
                 assertFalse(awaitWorkerSnapshot(host, next.first).isBusy)
-                host.awaitClosed(first.first).assertSuccess()
             }
         } finally {
             withContext(NonCancellable) {

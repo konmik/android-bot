@@ -3,7 +3,9 @@ package com.zoffl.mybot.ui.settings.providers
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.ModelEffort
+import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -38,40 +40,67 @@ sealed interface ProvidersUiState {
     ) : ProvidersUiState
 }
 
+private fun unavailableProvidersState(source: ProviderState): ProvidersUiState {
+    val error = if (source is Readiness.Partial) source.state.error else null
+    return if (error != null) ProvidersUiState.Failed(error) else ProvidersUiState.Loading
+}
+
+private fun defaultModelNameOf(catalog: ProviderCatalog, selected: ModelRef?): String {
+    if (selected == null) return "No default model"
+    for (model in catalog.displayModels) {
+        if (modelRefOf(model) == selected) return model.name
+    }
+    return selected.modelId
+}
+
+private fun defaultProviderNameOf(catalog: ProviderCatalog, selected: ModelRef?): String {
+    if (selected == null) return ""
+    for (provider in catalog.providers) {
+        if (provider.id == selected.provider) return provider.name
+    }
+    return selected.provider
+}
+
+private fun activeModelEffortOf(catalog: ProviderCatalog, selected: ModelRef?): ModelEffort? {
+    val effort = catalog.modelEffort ?: return null
+    if (effort.model == selected && effort.supportedLevels.isNotEmpty()) return effort
+    return null
+}
+
+private fun providerDestinationOf(provider: ModelProvider): ProviderRoute {
+    val method = provider.methods.singleOrNull() ?: return ProviderRoute.ProviderMethods(provider.id)
+    return if (method.interactive) {
+        ProviderRoute.Authentication(provider.id, method.id)
+    } else {
+        ProviderRoute.Setup(provider.id, method.id)
+    }
+}
+
+private fun configuredProviderRowOf(provider: ModelProvider, refreshing: Boolean): ConfiguredProviderRow =
+    ConfiguredProviderRow(
+        id = provider.id,
+        name = provider.name,
+        status = provider.status.orEmpty(),
+        enabled = !refreshing && provider.methods.isNotEmpty(),
+        destination = providerDestinationOf(provider),
+    )
+
+private fun configuredProviderRowsOf(catalog: ProviderCatalog): List<ConfiguredProviderRow> {
+    val rows = ArrayList<ConfiguredProviderRow>()
+    for (provider in catalog.providers) {
+        if (provider.configured) rows.add(configuredProviderRowOf(provider, catalog.refreshing))
+    }
+    return rows
+}
+
 private fun providersUiState(source: ProviderState): ProvidersUiState {
-    val catalog = source.catalog()
-    if (catalog == null) {
-        val error = (source as? Readiness.Partial)?.state?.error
-        return if (error != null) ProvidersUiState.Failed(error) else ProvidersUiState.Loading
-    }
+    val catalog = source.catalog() ?: return unavailableProvidersState(source)
     val selected = catalog.defaultModel
-    val defaultModelName = selected?.let { ref ->
-        catalog.displayModels.firstOrNull { modelRefOf(it) == ref }?.name ?: ref.modelId
-    } ?: "No default model"
-    val defaultProviderName = selected?.let { ref ->
-        catalog.providers.firstOrNull { it.id == ref.provider }?.name ?: ref.provider
-    }.orEmpty()
-    val effort = catalog.modelEffort?.takeIf { it.model == selected && it.supportedLevels.isNotEmpty() }
-    val configured = catalog.providers.filter { it.configured }.map { provider ->
-        val method = provider.methods.singleOrNull()
-        val dest = when {
-            method == null -> ProviderRoute.ProviderMethods(provider.id)
-            method.interactive -> ProviderRoute.Authentication(provider.id, method.id)
-            else -> ProviderRoute.Setup(provider.id, method.id)
-        }
-        ConfiguredProviderRow(
-            id = provider.id,
-            name = provider.name,
-            status = provider.status.orEmpty(),
-            enabled = !catalog.refreshing && provider.methods.isNotEmpty(),
-            destination = dest,
-        )
-    }
     return ProvidersUiState.Loaded(
-        defaultModelName = defaultModelName,
-        defaultProviderName = defaultProviderName,
-        effort = effort,
-        configuredProviders = configured,
+        defaultModelName = defaultModelNameOf(catalog, selected),
+        defaultProviderName = defaultProviderNameOf(catalog, selected),
+        effort = activeModelEffortOf(catalog, selected),
+        configuredProviders = configuredProviderRowsOf(catalog),
         refreshing = catalog.refreshing,
         selectionError = catalog.selectionError,
     )

@@ -65,93 +65,229 @@ sealed interface ChatState {
 }
 
 val ChatState.data: ChatConversationData
-    get() = when (this) {
-        is ChatState.NotStarted -> data
-        is ChatState.Starting -> data
-        is ChatState.Ready -> data
-        is ChatState.Responding -> data
-        is ChatState.Clearing -> data
-        is ChatState.Finishing -> data
-        is ChatState.Failed -> data
-    }
+    get() = activeDataOrNull(this) ?: inactiveData(this)
 
-fun ChatState.withData(next: ChatConversationData): ChatState = when (this) {
-    is ChatState.NotStarted -> copy(data = next)
-    is ChatState.Starting -> copy(data = next)
-    is ChatState.Ready -> copy(data = next)
-    is ChatState.Responding -> copy(data = next)
-    is ChatState.Clearing -> copy(data = next)
-    is ChatState.Finishing -> copy(data = next)
-    is ChatState.Failed -> copy(data = next)
+private fun activeDataOrNull(state: ChatState): ChatConversationData? = when (state) {
+    is ChatState.Ready -> state.data
+    is ChatState.Responding -> state.data
+    is ChatState.Clearing -> state.data
+    else -> null
 }
 
-fun chatPhaseOf(state: ChatState): ChatPhase = when (state) {
-    is ChatState.NotStarted -> ChatPhase.NotStarted
-    is ChatState.Starting -> ChatPhase.Starting
+private fun inactiveData(state: ChatState): ChatConversationData = when (state) {
+    is ChatState.NotStarted -> state.data
+    is ChatState.Starting -> state.data
+    is ChatState.Finishing -> state.data
+    is ChatState.Failed -> state.data
+    else -> ChatConversationData()
+}
+
+fun ChatState.withData(next: ChatConversationData): ChatState =
+    withActiveData(this, next) ?: withInactiveData(this, next)
+
+private fun withActiveData(state: ChatState, next: ChatConversationData): ChatState? = when (state) {
+    is ChatState.Ready -> state.copy(data = next)
+    is ChatState.Responding -> state.copy(data = next)
+    is ChatState.Clearing -> state.copy(data = next)
+    else -> null
+}
+
+private fun withInactiveData(state: ChatState, next: ChatConversationData): ChatState = when (state) {
+    is ChatState.NotStarted -> state.copy(data = next)
+    is ChatState.Starting -> state.copy(data = next)
+    is ChatState.Finishing -> state.copy(data = next)
+    is ChatState.Failed -> state.copy(data = next)
+    else -> state
+}
+
+fun chatPhaseOf(state: ChatState): ChatPhase =
+    activeChatPhase(state) ?: otherChatPhase(state)
+
+private fun activeChatPhase(state: ChatState): ChatPhase? = when (state) {
     is ChatState.Ready -> ChatPhase.Ready
     is ChatState.Responding, is ChatState.Clearing -> ChatPhase.Responding
-    is ChatState.Finishing -> ChatPhase.Finishing
-    is ChatState.Failed -> ChatPhase.Failed
+    else -> null
 }
 
-fun List<ChatMessage>.toChatItems(): List<ChatItem> = buildList {
-    val messages = this@toChatItems
-    val calls = messages.flatMap { it.content.filterIsInstance<ChatContent.ToolCall>() }.associateBy { it.id }
-    val results = messages.filter { it.role == ChatRole.Tool && it.toolCallId != null }.associateBy { it.toolCallId }
-    val shown = mutableSetOf<String>()
-    fun tool(call: ChatContent.ToolCall?, result: ChatMessage?, key: String) {
-        val id = call?.id ?: result?.toolCallId ?: key
-        if (!shown.add(id)) return
-        val entry = ChatTool(
-            id = id,
-            name = call?.name?.takeIf { it.isNotBlank() } ?: result?.toolName.orEmpty(),
-            arguments = call?.arguments.orEmpty(),
-            output = result?.let(::chatMessageText),
-            images = result?.content?.filterIsInstance<ChatContent.Image>()?.map { it.image }.orEmpty(),
-            status = when {
-                result == null -> ChatToolStatus.Running
-                result.isError -> ChatToolStatus.Failed
-                else -> ChatToolStatus.Complete
-            },
-            details = call?.details,
-            screenshotSize = result?.screenshotSize,
-        )
-        val last = lastOrNull()
-        val tools = last?.row as? ChatRow.Tools
-        if (last != null && tools != null) this[lastIndex] = last.copy(row = tools.copy(tools = tools.tools + entry))
-        else add(ChatItem(key, ChatRow.Tools(listOf(entry))))
+private fun otherChatPhase(state: ChatState): ChatPhase = when (state) {
+    is ChatState.NotStarted -> ChatPhase.NotStarted
+    is ChatState.Starting -> ChatPhase.Starting
+    is ChatState.Finishing -> ChatPhase.Finishing
+    else -> ChatPhase.Failed
+}
+
+fun List<ChatMessage>.toChatItems(): List<ChatItem> {
+    val accumulator = ChatItemAccumulator(indexToolCalls(this), indexToolResults(this))
+    for (index in indices) {
+        accumulator.addMessage(index, this[index])
     }
-    for ((messageIndex, message) in messages.withIndex()) {
-        val messageKey = message.id?.let { "message:$it" } ?: "local:$messageIndex"
-        if (message.role == ChatRole.Tool) {
-            if (message.toolCallId !in calls) tool(null, results[message.toolCallId] ?: message, "$messageKey:tool:0")
-            continue
+    return accumulator.items
+}
+
+private fun indexToolCalls(messages: List<ChatMessage>): Map<String, ChatContent.ToolCall> {
+    val calls = LinkedHashMap<String, ChatContent.ToolCall>()
+    for (message in messages) {
+        indexMessageToolCalls(message.content, calls)
+    }
+    return calls
+}
+
+private fun indexMessageToolCalls(content: List<ChatContent>, target: MutableMap<String, ChatContent.ToolCall>) {
+    for (block in content) {
+        if (block is ChatContent.ToolCall) target[block.id] = block
+    }
+}
+
+private fun indexToolResults(messages: List<ChatMessage>): Map<String?, ChatMessage> {
+    val results = LinkedHashMap<String?, ChatMessage>()
+    for (message in messages) {
+        if (message.role == ChatRole.Tool && message.toolCallId != null) {
+            results[message.toolCallId] = message
         }
+    }
+    return results
+}
+
+private fun messageKeyOf(message: ChatMessage, index: Int): String =
+    if (message.id != null) "message:${message.id}" else "local:$index"
+
+private fun toolId(call: ChatContent.ToolCall?, result: ChatMessage?, key: String): String {
+    if (call != null) return call.id
+    return if (result != null && result.toolCallId != null) result.toolCallId else key
+}
+
+private fun nonBlankOrNull(value: String?): String? =
+    if (value != null && value.isNotBlank()) value else null
+
+private fun resultToolName(result: ChatMessage?): String {
+    val name = if (result != null) result.toolName else null
+    return name ?: ""
+}
+
+private fun toolName(call: ChatContent.ToolCall?, result: ChatMessage?): String {
+    val fromCall = nonBlankOrNull(if (call != null) call.name else null)
+    if (fromCall != null) return fromCall
+    return resultToolName(result)
+}
+
+private fun callArguments(call: ChatContent.ToolCall?): String = if (call != null) call.arguments else ""
+
+private fun callDetails(call: ChatContent.ToolCall?): ChatToolCallDetails? = if (call != null) call.details else null
+
+private fun resultOutput(result: ChatMessage?): String? = if (result != null) chatMessageText(result) else null
+
+private fun resultScreenshotSize(result: ChatMessage?): ScreenshotSize? = if (result != null) result.screenshotSize else null
+
+private fun toolImages(result: ChatMessage?): List<ChatImage> {
+    if (result == null) return emptyList()
+    val images = mutableListOf<ChatImage>()
+    for (block in result.content) {
+        if (block is ChatContent.Image) images.add(block.image)
+    }
+    return images
+}
+
+private fun toolStatus(result: ChatMessage?): ChatToolStatus = when {
+    result == null -> ChatToolStatus.Running
+    result.isError -> ChatToolStatus.Failed
+    else -> ChatToolStatus.Complete
+}
+
+private fun buildChatTool(id: String, call: ChatContent.ToolCall?, result: ChatMessage?): ChatTool = ChatTool(
+    id = id,
+    name = toolName(call, result),
+    arguments = callArguments(call),
+    output = resultOutput(result),
+    images = toolImages(result),
+    status = toolStatus(result),
+    details = callDetails(call),
+    screenshotSize = resultScreenshotSize(result),
+)
+
+private fun appendToolItem(items: MutableList<ChatItem>, key: String, entry: ChatTool) {
+    val last = items.lastOrNull()
+    if (last != null && last.row is ChatRow.Tools) {
+        items[items.lastIndex] = last.copy(row = last.row.copy(tools = last.row.tools + entry))
+    } else {
+        items.add(ChatItem(key, ChatRow.Tools(listOf(entry))))
+    }
+}
+
+private class ChatItemAccumulator(
+    private val calls: Map<String, ChatContent.ToolCall>,
+    private val results: Map<String?, ChatMessage>,
+) {
+    val items = mutableListOf<ChatItem>()
+    private val shown = mutableSetOf<String>()
+
+    fun addMessage(messageIndex: Int, message: ChatMessage) {
+        val messageKey = messageKeyOf(message, messageIndex)
+        if (message.role == ChatRole.Tool) {
+            addStandaloneTool(message, messageKey)
+            return
+        }
+        addContentBlocks(message, messageKey)
+    }
+
+    private fun addStandaloneTool(message: ChatMessage, messageKey: String) {
+        if (message.toolCallId !in calls) {
+            addTool(null, results[message.toolCallId] ?: message, "$messageKey:tool:0")
+        }
+    }
+
+    private fun addContentBlocks(message: ChatMessage, messageKey: String) {
         val text = mutableListOf<String>()
         var textIndex = 0
-        fun flushText() {
-            val body = text.joinToString("\n")
-            if (text.isNotEmpty() && (message.role != ChatRole.Assistant || body.isNotBlank())) {
-                add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(message.role, body)))
-            }
-            text.clear()
+        for (blockIndex in message.content.indices) {
+            textIndex = addContentBlock(message, messageKey, blockIndex, message.content[blockIndex], text, textIndex)
         }
-        for ((blockIndex, block) in message.content.withIndex()) {
-            when (block) {
-                is ChatContent.Text -> {
-                    if (text.isEmpty()) textIndex = blockIndex
-                    text.add(block.text)
-                }
-                is ChatContent.Image -> {
-                    flushText()
-                    add(ChatItem("$messageKey:image:$blockIndex", ChatRow.Image(message.role, block.image)))
-                }
-                is ChatContent.ToolCall -> {
-                    flushText()
-                    tool(calls[block.id], results[block.id], "$messageKey:tool:$blockIndex")
-                }
-            }
+        flushText(message.role, messageKey, textIndex, text)
+    }
+
+    private fun addContentBlock(
+        message: ChatMessage,
+        messageKey: String,
+        blockIndex: Int,
+        block: ChatContent,
+        text: MutableList<String>,
+        textIndex: Int,
+    ): Int = when (block) {
+        is ChatContent.Text -> appendTextBlock(block, blockIndex, text, textIndex)
+        is ChatContent.Image -> {
+            flushText(message.role, messageKey, textIndex, text)
+            items.add(ChatItem("$messageKey:image:$blockIndex", ChatRow.Image(message.role, block.image)))
+            textIndex
         }
-        if (text.isNotEmpty()) flushText()
+        is ChatContent.ToolCall -> {
+            flushText(message.role, messageKey, textIndex, text)
+            addTool(calls[block.id], results[block.id], "$messageKey:tool:$blockIndex")
+            textIndex
+        }
+    }
+
+    private fun appendTextBlock(
+        block: ChatContent.Text,
+        blockIndex: Int,
+        text: MutableList<String>,
+        textIndex: Int,
+    ): Int {
+        val nextIndex = if (text.isEmpty()) blockIndex else textIndex
+        text.add(block.text)
+        return nextIndex
+    }
+
+    private fun flushText(role: ChatRole, messageKey: String, textIndex: Int, text: MutableList<String>) {
+        if (text.isEmpty()) return
+        val body = text.joinToString("\n")
+        if (role != ChatRole.Assistant || body.isNotBlank()) {
+            items.add(ChatItem("$messageKey:text:$textIndex", ChatRow.Message(role, body)))
+        }
+        text.clear()
+    }
+
+    private fun addTool(call: ChatContent.ToolCall?, result: ChatMessage?, key: String) {
+        val id = toolId(call, result, key)
+        if (!shown.add(id)) return
+        appendToolItem(items, key, buildChatTool(id, call, result))
     }
 }

@@ -44,41 +44,53 @@ private fun readUnlockFlag(boolDecode: () -> Boolean?, textDecode: () -> String?
     return captureResult({}) { boolDecode() == true }.getOrElse { false }
 }
 
-fun validateHiddenLaunchReply(source: String): Result<Long, DeviceError> {
-    val displayId = readFlexibleInt(
-        { appJson.decodeFromString<WireDisplayIdInt>(source).displayId },
-        { appJson.decodeFromString<WireDisplayIdText>(source).displayId },
-    ) ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return a hidden display."))
-    readFlexibleInt(
-        { appJson.decodeFromString<WireTaskIdInt>(source).taskId },
-        { appJson.decodeFromString<WireTaskIdText>(source).taskId },
-    ) ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return an app task."))
-    if (displayId <= 0) return Result.Failure(DeviceError("hidden_launch_failed", "Android did not create a hidden display."))
-    val generation = readFlexibleLong(
-        { appJson.decodeFromString<WireGenerationLong>(source).generation },
-        { appJson.decodeFromString<WireGenerationText>(source).generation },
-    )?.takeIf { it > 0 }
-        ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return a hidden display generation."))
-    return Result.Success(generation)
+private fun hiddenLaunchFailure(message: String): Result.Failure<DeviceError> =
+    Result.Failure(DeviceError("hidden_launch_failed", message))
+
+private fun validateHiddenLaunchValues(
+    displayId: Int?,
+    taskId: Int?,
+    generation: Long?,
+): Result<Long, DeviceError> {
+    if (displayId == null) return hiddenLaunchFailure("Android did not return a hidden display.")
+    if (taskId == null) return hiddenLaunchFailure("Android did not return an app task.")
+    if (displayId <= 0) return hiddenLaunchFailure("Android did not create a hidden display.")
+    return validateHiddenGeneration(generation)
 }
 
-fun validateHiddenLaunchEnvelope(source: String): Result<Long, DeviceError> {
-    val displayId = readFlexibleInt(
+private fun validateHiddenGeneration(generation: Long?): Result<Long, DeviceError> =
+    if (generation != null && generation > 0) Result.Success(generation)
+    else hiddenLaunchFailure("Android did not return a hidden display generation.")
+
+fun validateHiddenLaunchReply(source: String): Result<Long, DeviceError> = validateHiddenLaunchValues(
+    displayId = readFlexibleInt(
+        { appJson.decodeFromString<WireDisplayIdInt>(source).displayId },
+        { appJson.decodeFromString<WireDisplayIdText>(source).displayId },
+    ),
+    taskId = readFlexibleInt(
+        { appJson.decodeFromString<WireTaskIdInt>(source).taskId },
+        { appJson.decodeFromString<WireTaskIdText>(source).taskId },
+    ),
+    generation = readFlexibleLong(
+        { appJson.decodeFromString<WireGenerationLong>(source).generation },
+        { appJson.decodeFromString<WireGenerationText>(source).generation },
+    ),
+)
+
+fun validateHiddenLaunchEnvelope(source: String): Result<Long, DeviceError> = validateHiddenLaunchValues(
+    displayId = readFlexibleInt(
         { appJson.decodeFromString<WireAdbResultEnvelope<WireDisplayIdInt>>(source).result?.displayId },
         { appJson.decodeFromString<WireAdbResultEnvelope<WireDisplayIdText>>(source).result?.displayId },
-    ) ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return a hidden display."))
-    readFlexibleInt(
+    ),
+    taskId = readFlexibleInt(
         { appJson.decodeFromString<WireAdbResultEnvelope<WireTaskIdInt>>(source).result?.taskId },
         { appJson.decodeFromString<WireAdbResultEnvelope<WireTaskIdText>>(source).result?.taskId },
-    ) ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return an app task."))
-    if (displayId <= 0) return Result.Failure(DeviceError("hidden_launch_failed", "Android did not create a hidden display."))
-    val generation = readFlexibleLong(
+    ),
+    generation = readFlexibleLong(
         { appJson.decodeFromString<WireAdbResultEnvelope<WireGenerationLong>>(source).result?.generation },
         { appJson.decodeFromString<WireAdbResultEnvelope<WireGenerationText>>(source).result?.generation },
-    )?.takeIf { it > 0 }
-        ?: return Result.Failure(DeviceError("hidden_launch_failed", "Android did not return a hidden display generation."))
-    return Result.Success(generation)
-}
+    ),
+)
 
 fun validateScreenUnlockReply(source: String): Result<Unit, DeviceError> {
     if (!readUnlockFlag(

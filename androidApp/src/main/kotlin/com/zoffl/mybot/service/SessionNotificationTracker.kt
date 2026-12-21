@@ -101,13 +101,7 @@ class SessionNotificationTracker(
             .collectLatest { revision ->
                 if (revision == null) return@collectLatest
                 delay(5.minutes)
-                stateful.update {
-                    if (this is SessionNotification.Visible && phase == SessionNotificationPhase.BackgroundIdle && visibilityRevision == revision) {
-                        SessionNotification.Hidden(phase, visibilityRevision)
-                    } else {
-                        this
-                    }
-                }
+                stateful.update { dismissIdleNotification(this, revision) }
             }
     }
 }
@@ -115,28 +109,29 @@ class SessionNotificationTracker(
 private fun reduceNotification(current: SessionNotification?, snapshot: SessionNotificationSnapshot): SessionNotification =
     when (snapshot.phase) {
         SessionNotificationPhase.AppVisible -> SessionNotification.Hidden(snapshot.phase, snapshot.visibilityRevision)
-        SessionNotificationPhase.BackgroundWorking -> SessionNotification.Visible(
-            snapshot.textResource,
-            snapshot.deviceActive,
-            snapshot.phase,
-            snapshot.visibilityRevision,
-        )
-        SessionNotificationPhase.BackgroundIdle -> {
-            if (current is SessionNotification.Hidden &&
-                current.phase == SessionNotificationPhase.BackgroundIdle &&
-                current.visibilityRevision == snapshot.visibilityRevision
-            ) {
-                SessionNotification.Hidden(snapshot.phase, snapshot.visibilityRevision)
-            } else {
-                SessionNotification.Visible(
-                    snapshot.textResource,
-                    snapshot.deviceActive,
-                    snapshot.phase,
-                    snapshot.visibilityRevision,
-                )
-            }
-        }
+        SessionNotificationPhase.BackgroundWorking -> visibleNotification(snapshot)
+        SessionNotificationPhase.BackgroundIdle -> reduceIdleNotification(current, snapshot)
     }
+
+private fun reduceIdleNotification(current: SessionNotification?, snapshot: SessionNotificationSnapshot): SessionNotification =
+    if (isDismissedIdle(current, snapshot.visibilityRevision)) {
+        SessionNotification.Hidden(snapshot.phase, snapshot.visibilityRevision)
+    } else {
+        visibleNotification(snapshot)
+    }
+
+private fun isDismissedIdle(current: SessionNotification?, revision: Long): Boolean =
+    current is SessionNotification.Hidden &&
+        current.phase == SessionNotificationPhase.BackgroundIdle &&
+        current.visibilityRevision == revision
+
+private fun visibleNotification(snapshot: SessionNotificationSnapshot): SessionNotification.Visible =
+    SessionNotification.Visible(
+        snapshot.textResource,
+        snapshot.deviceActive,
+        snapshot.phase,
+        snapshot.visibilityRevision,
+    )
 
 private fun sessionNotificationSnapshot(
     projects: ProjectChatsState,
@@ -144,26 +139,56 @@ private fun sessionNotificationSnapshot(
     device: DeviceState,
     app: AppVisibilityState,
 ): SessionNotificationSnapshot {
-    val deviceActive = when (device) {
-        is Readiness.Ready -> device.state.active
-        is Readiness.Partial -> device.state.active
-        Readiness.Loading, Readiness.NotSetUp -> false
-    }
-    val providersWorking = when (providers) {
-        is Readiness.Ready -> providers.state.working
-        is Readiness.Partial -> providers.state.working
-        Readiness.Loading -> true
-        Readiness.NotSetUp -> false
-    }
-    val sessionsWorking = projects.lifecycle == ChatPhase.Starting ||
-        projects.lifecycle == ChatPhase.Responding ||
-        projects.lifecycle == ChatPhase.Finishing
-    val working = deviceActive || sessionsWorking || providersWorking
+    val deviceActive = isDeviceActive(device)
+    val working = isSessionWorking(deviceActive, projects, providers)
     val textResource = if (working) R.string.session_working else R.string.session_idle
-    val phase = when {
-        app.visible -> SessionNotificationPhase.AppVisible
-        working -> SessionNotificationPhase.BackgroundWorking
-        else -> SessionNotificationPhase.BackgroundIdle
-    }
+    val phase = notificationPhase(app.visible, working)
     return SessionNotificationSnapshot(textResource, deviceActive, phase, app.revision)
 }
+
+private fun isDeviceActive(device: DeviceState): Boolean = when (device) {
+    is Readiness.Ready -> device.state.active
+    is Readiness.Partial -> device.state.active
+    else -> false
+}
+
+private fun isProvidersWorking(providers: ProviderState): Boolean = when (providers) {
+    is Readiness.Ready -> providers.state.working
+    is Readiness.Partial -> providers.state.working
+    Readiness.Loading -> true
+    else -> false
+}
+
+private fun isProjectsWorking(projects: ProjectChatsState): Boolean =
+    projects.lifecycle == ChatPhase.Starting ||
+        projects.lifecycle == ChatPhase.Responding ||
+        projects.lifecycle == ChatPhase.Finishing
+
+private fun isSessionWorking(deviceActive: Boolean, projects: ProjectChatsState, providers: ProviderState): Boolean =
+    deviceActive || isProjectsWorking(projects) || isProvidersWorking(providers)
+
+private fun notificationPhase(appVisible: Boolean, working: Boolean): SessionNotificationPhase = when {
+    appVisible -> SessionNotificationPhase.AppVisible
+    working -> SessionNotificationPhase.BackgroundWorking
+    else -> SessionNotificationPhase.BackgroundIdle
+}
+
+private fun dismissIdleNotification(current: SessionNotification, revision: Long): SessionNotification =
+    if (shouldDismissIdleNotification(current, revision)) {
+        SessionNotification.Hidden(current.phase, current.visibilityRevision)
+    } else {
+        current
+    }
+
+private fun shouldDismissIdleNotification(current: SessionNotification, revision: Long): Boolean {
+    if (current !is SessionNotification.Visible) return false
+    return matchesIdleRevision(current, revision)
+}
+
+private fun matchesIdleRevision(current: SessionNotification.Visible, revision: Long): Boolean {
+    if (current.phase != SessionNotificationPhase.BackgroundIdle) return false
+    return isMatchingRevision(current.visibilityRevision, revision)
+}
+
+private fun isMatchingRevision(actual: Long, expected: Long): Boolean =
+    actual == expected

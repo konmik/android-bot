@@ -92,14 +92,25 @@ class AndroidPermissions(private val app: Application, private val dispatchers: 
         awaitClose { captureResult({}) { appOps.stopWatchingMode(listener) } }
     }.conflate()
 
-    private fun isGranted(permission: AppPermission): Boolean = when (permission) {
-        AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
-        AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
-        AppPermission.Notifications -> isRuntimeGranted(Manifest.permission.POST_NOTIFICATIONS) &&
+    private val grantChecks: Map<AppPermission, () -> Boolean> = mapOf(
+        AppPermission.ExactAlarms to ::isExactAlarmsGranted,
+        AppPermission.AllFilesAccess to Environment::isExternalStorageManager,
+        AppPermission.Notifications to ::isNotificationsGranted,
+        AppPermission.Microphone to ::isMicrophoneGranted,
+        AppPermission.LocalNetwork to ::isLocalNetworkGranted,
+    )
+
+    private fun isGranted(permission: AppPermission): Boolean = grantChecks[permission]?.invoke() == true
+
+    private fun isExactAlarmsGranted(): Boolean = app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+    private fun isNotificationsGranted(): Boolean =
+        isRuntimeGranted(Manifest.permission.POST_NOTIFICATIONS) &&
             app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-        AppPermission.Microphone -> isRuntimeGranted(Manifest.permission.RECORD_AUDIO)
-        AppPermission.LocalNetwork -> isRuntimeGranted(LOCAL_NETWORK_PERMISSION)
-    }
+
+    private fun isMicrophoneGranted(): Boolean = isRuntimeGranted(Manifest.permission.RECORD_AUDIO)
+
+    private fun isLocalNetworkGranted(): Boolean = isRuntimeGranted(LOCAL_NETWORK_PERMISSION)
 
     private fun isRuntimeGranted(permission: String): Boolean =
         app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

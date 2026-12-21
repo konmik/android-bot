@@ -3,7 +3,6 @@ package com.zoffl.mybot.gateway.runtime
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
-import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -59,47 +58,81 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     private suspend fun serve(savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy) {
         var acquired: HostSessionKey? = null
         try {
-            val opened = host.openSession(savedId, cwd, owner, displayPolicy).getOrElse {
-                synchronized(lock) { stop(it) }
+            val opened = host.openSession(savedId, cwd, owner, displayPolicy)
+            if (opened is Result.Failure) {
+                synchronized(lock) { stop(opened.error) }
                 return
             }
-            acquired = opened
-            synchronized(lock) {
-                if (closing) return
-                session = opened
-            }
-            host.events(opened).collect { frame ->
-                val decoded = frame.flatMap(::decodeSessionHostEvent)
-                val outgoing = synchronized(lock) {
-                    if (closing) return@synchronized null
-                    when (decoded) {
-                        is Result.Failure -> { stop(decoded.error); null }
-                        is Result.Success -> receive(decoded.value)
-                    }
-                }
-                if (outgoing != null) received.send(outgoing)
-            }
+            val key = (opened as Result.Success).value
+            acquired = key
+            if (!installOpenedSession(key)) return
+            collectSessionEvents(key)
             synchronized(lock) { stop("The agent session stopped.") }
         } catch (cancelled: CancellationException) {
-            synchronized(lock) { if (!closing) stop(cancelled.message ?: "The session was cancelled.") }
+            stopOnCancel(cancelled)
             throw cancelled
         } catch (error: Exception) {
-            synchronized(lock) { stop(error.message ?: "Could not start the session.") }
+            stopOnError(error)
         } finally {
-            if (acquired != null) withContext(NonCancellable) {
-                val result = try {
-                    host.closeSession(acquired)
-                    withTimeoutOrNull(5_000) { host.awaitClosed(acquired) }
-                        ?: Result.Failure("Closing the agent session timed out.")
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (error: Exception) {
-                    Result.Failure(error.message ?: "Could not close the agent session.")
-                }
-                synchronized(lock) { closure = result }
-            }
+            closeAcquiredSession(acquired)
         }
     }
+
+    private fun installOpenedSession(opened: HostSessionKey): Boolean = synchronized(lock) {
+        if (closing) return false
+        session = opened
+        true
+    }
+
+    private suspend fun collectSessionEvents(opened: HostSessionKey) {
+        host.events(opened).collect { frame -> handleHostFrame(frame) }
+    }
+
+    private suspend fun handleHostFrame(frame: Result<String, String>) {
+        val outgoing = processDecodedFrame(frame.flatMap(::decodeSessionHostEvent))
+        if (outgoing != null) received.send(outgoing)
+    }
+
+    private fun processDecodedFrame(decoded: Result<DecodedWireEvent, String>): PiSessionEvent? = synchronized(lock) {
+        if (closing) return null
+        when (decoded) {
+            is Result.Failure -> { stop(decoded.error); null }
+            is Result.Success -> receive(decoded.value)
+        }
+    }
+
+    private fun stopOnCancel(cancelled: CancellationException) {
+        synchronized(lock) { if (!closing) stop(cancelled.message ?: "The session was cancelled.") }
+    }
+
+    private fun stopOnError(error: Exception) {
+        synchronized(lock) { stop(error.message ?: "Could not start the session.") }
+    }
+
+    private suspend fun closeAcquiredSession(acquired: HostSessionKey?) {
+        if (acquired == null) return
+        withContext(NonCancellable) { recordSessionClosure(acquired) }
+    }
+
+    private suspend fun recordSessionClosure(acquired: HostSessionKey) {
+        val result = try {
+            closeSessionWithTimeout(acquired)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.Failure(closureErrorMessage(error))
+        }
+        synchronized(lock) { closure = result }
+    }
+
+    private suspend fun closeSessionWithTimeout(acquired: HostSessionKey): Result<Unit, String> {
+        host.closeSession(acquired)
+        return withTimeoutOrNull(5_000) { host.awaitClosed(acquired) }
+            ?: Result.Failure("Closing the agent session timed out.")
+    }
+
+    private fun closureErrorMessage(error: Exception): String =
+        error.message ?: "Could not close the agent session."
 
     fun prompt(prompt: ChatPrompt): Result<Unit, String> = synchronized(lock) {
         enqueue("prompt") { encodeSessionCommand(it, "prompt", message = prompt.text, images = prompt.images) }
@@ -126,45 +159,80 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         val id = (++sequence).toString()
         val expected = PendingRequest(type)
         pending[id] = expected
-        if (timeout != null) expected.deadline = scope.launch {
-            delay(60_000)
-            synchronized(lock) { if (pending[id] === expected) stop(timeout) }
-        }
-        host.send(active, build(id)).getOrElse {
-            pending.remove(id)?.deadline?.cancel()
-            return Result.Failure(it)
-        }
-        if (closing) return Result.Failure("The session is closed.")
-        return Result.Success(Unit)
+        scheduleRequestDeadline(id, expected, timeout)
+        return sendEnqueuedCommand(active, id, build(id))
     }
+
+    private fun scheduleRequestDeadline(id: String, expected: PendingRequest, timeout: String?) {
+        if (timeout == null) return
+        expected.deadline = scope.launch {
+            delay(60_000)
+            expirePendingRequest(id, expected, timeout)
+        }
+    }
+
+    private fun expirePendingRequest(id: String, expected: PendingRequest, timeout: String) {
+        synchronized(lock) {
+            if (pending[id] === expected) stop(timeout)
+        }
+    }
+
+    private fun sendEnqueuedCommand(active: HostSessionKey, id: String, command: HostCommand<*>): Result<Unit, String> =
+        when (val sent = host.send(active, command)) {
+            is Result.Failure -> {
+                clearPendingRequest(id)
+                sent
+            }
+            is Result.Success -> checkNotClosing()
+        }
+
+    private fun checkNotClosing(): Result<Unit, String> =
+        if (closing) Result.Failure("The session is closed.") else Result.Success(Unit)
 
     private fun receive(event: DecodedWireEvent): PiSessionEvent? = when (event) {
         DecodedWireEvent.Ignored -> null
-        is DecodedWireEvent.Fatal -> { stop(event.error); null }
-        is DecodedWireEvent.Snapshot -> {
-            startupDeadline?.cancel()
-            startupDeadline = null
-            PiSessionEvent.Snapshot(event.snapshot, event.error)
+        is DecodedWireEvent.Fatal -> receiveFatal(event)
+        is DecodedWireEvent.Snapshot -> receiveSnapshot(event)
+        is DecodedWireEvent.Response -> receiveResponse(event)
+    }
+
+    private fun receiveFatal(event: DecodedWireEvent.Fatal): PiSessionEvent? {
+        stop(event.error)
+        return null
+    }
+
+    private fun receiveSnapshot(event: DecodedWireEvent.Snapshot): PiSessionEvent {
+        startupDeadline?.cancel()
+        startupDeadline = null
+        return PiSessionEvent.Snapshot(event.snapshot, event.error)
+    }
+
+    private fun receiveResponse(event: DecodedWireEvent.Response): PiSessionEvent? {
+        if (!matchesPendingCommand(event.id, event.command)) return null
+        clearPendingRequest(event.id)
+        maybeCancelTurnRequests(event)
+        return replyFactories[event.command]?.invoke(event.success, event.error)
+    }
+
+    private fun matchesPendingCommand(id: String, command: String): Boolean {
+        val request = pending[id] ?: return false
+        return request.command == command
+    }
+
+    private fun clearPendingRequest(id: String) {
+        pending.remove(id)?.deadline?.cancel()
+    }
+
+    private fun maybeCancelTurnRequests(event: DecodedWireEvent.Response) {
+        if (event.success && event.command in CONTROL_COMMANDS) {
+            pending.values.removeAll(::cancelIfTurnRequest)
         }
-        is DecodedWireEvent.Response -> {
-            if (pending[event.id]?.command != event.command) null
-            else {
-                pending.remove(event.id)?.deadline?.cancel()
-                if (event.success && event.command in setOf("abort", "clear")) {
-                    pending.values.removeAll { req ->
-                        (req.command in setOf("prompt", "steer", "load_history")).also { if (it) req.deadline?.cancel() }
-                    }
-                }
-                when (event.command) {
-                    "prompt" -> PiSessionEvent.PromptReply(event.success, event.error)
-                    "steer" -> PiSessionEvent.SteerReply(event.success, event.error)
-                    "load_history" -> PiSessionEvent.HistoryReply(event.success, event.error)
-                    "abort" -> PiSessionEvent.StopReply(event.success, event.error)
-                    "clear" -> PiSessionEvent.ClearReply(event.success, event.error)
-                    else -> null
-                }
-            }
-        }
+    }
+
+    private fun cancelIfTurnRequest(request: PendingRequest): Boolean {
+        if (request.command !in TURN_COMMANDS) return false
+        request.deadline?.cancel()
+        return true
     }
 
     private fun stop(error: String?) {
@@ -172,13 +240,35 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         closing = true
         val active = session
         session = null
-        startupDeadline?.cancel()
-        startupDeadline = null
-        pending.values.forEach { it.deadline?.cancel() }
-        pending.clear()
+        cancelStartupDeadline()
+        cancelAllPendingRequests()
         failure = error
         received.close()
+        closeHostSession(active)
+        cancelRunJob()
+    }
+
+    private fun cancelStartupDeadline() {
+        startupDeadline?.cancel()
+        startupDeadline = null
+    }
+
+    private fun cancelAllPendingRequests() {
+        for (request in pending.values) {
+            cancelRequestDeadline(request)
+        }
+        pending.clear()
+    }
+
+    private fun cancelRequestDeadline(request: PendingRequest) {
+        request.deadline?.cancel()
+    }
+
+    private fun closeHostSession(active: HostSessionKey?) {
         active?.let(host::closeSession)
+    }
+
+    private fun cancelRunJob() {
         run?.cancel()
     }
 
@@ -191,5 +281,18 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         active?.join()
         scope.cancel()
         return synchronized(lock) { closure }
+    }
+
+    private val replyFactories: Map<String, (Boolean, String?) -> PiSessionEvent> = mapOf(
+        "prompt" to { ok, err -> PiSessionEvent.PromptReply(ok, err) },
+        "steer" to { ok, err -> PiSessionEvent.SteerReply(ok, err) },
+        "load_history" to { ok, err -> PiSessionEvent.HistoryReply(ok, err) },
+        "abort" to { ok, err -> PiSessionEvent.StopReply(ok, err) },
+        "clear" to { ok, err -> PiSessionEvent.ClearReply(ok, err) },
+    )
+
+    private companion object {
+        val CONTROL_COMMANDS = setOf("abort", "clear")
+        val TURN_COMMANDS = setOf("prompt", "steer", "load_history")
     }
 }

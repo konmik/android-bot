@@ -11,13 +11,29 @@ fun chatTurns(items: List<ChatTimelineItem>, userMessageKeys: Set<String>): List
     var previousUserMessageKey: String? = null
     for (item in items) {
         val messageKey = chatMessageKey(item)
-        if (messageKey in userMessageKeys && messageKey != previousUserMessageKey) {
-            if (rows.isNotEmpty()) turns.add(ChatTurn(rows.first().key, rows))
+        if (startsNewChatTurn(messageKey, userMessageKeys, previousUserMessageKey)) {
+            flushChatTurn(turns, rows)
             rows = mutableListOf()
             previousUserMessageKey = messageKey
         }
         rows.add(item)
     }
-    if (rows.isNotEmpty()) turns.add(ChatTurn(rows.first().key, rows))
+    flushChatTurn(turns, rows)
     return turns
+}
+
+private fun startsNewChatTurn(
+    messageKey: String,
+    userMessageKeys: Set<String>,
+    previousUserMessageKey: String?,
+): Boolean {
+    if (messageKey !in userMessageKeys) return false
+    return isDifferentKey(messageKey, previousUserMessageKey)
+}
+
+private fun isDifferentKey(messageKey: String, previousUserMessageKey: String?): Boolean =
+    messageKey != previousUserMessageKey
+
+private fun flushChatTurn(turns: MutableList<ChatTurn>, rows: List<ChatTimelineItem>) {
+    if (rows.isNotEmpty()) turns.add(ChatTurn(rows.first().key, rows))
 }

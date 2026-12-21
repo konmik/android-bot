@@ -9,6 +9,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
+import java.net.InetAddress
 import java.net.NetworkInterface
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
@@ -38,6 +39,30 @@ class AdbDiscovery(
             active = false
             launch { send(Result.Failure(message)); close() }
         }
+        fun updateEndpoint(
+            identity: String,
+            callback: NsdManager.ServiceInfoCallback,
+            port: Int,
+            hosts: List<InetAddress>,
+            local: Set<InetAddress>,
+        ) {
+            if (!active || callbacks[identity] !== callback) return
+            if (isLocalEndpoint(port, hosts, local)) endpoints[identity] = AdbEndpoint(identity, port)
+            else endpoints.remove(identity)
+            publish()
+        }
+        fun applyEndpointResult(
+            identity: String,
+            callback: NsdManager.ServiceInfoCallback,
+            port: Int,
+            hosts: List<InetAddress>,
+            result: Result<Set<InetAddress>, String>,
+        ) {
+            when (result) {
+                is Result.Failure -> failed(result.error)
+                is Result.Success -> updateEndpoint(identity, callback, port, hosts, result.value)
+            }
+        }
         val listener = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) = Unit
             override fun onDiscoveryStopped(type: String) = Unit
@@ -59,15 +84,7 @@ class AdbDiscovery(
                         val hosts = service.hostAddresses.toList()
                         val self = this
                         launch {
-                            val local = withContext(dispatchers.io) {
-                                captureResult("Wireless debugging discovery failed.") {
-                                    NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }.toSet()
-                                }
-                            }.getOrElse { failed(it); return@launch }
-                            if (!active || callbacks[identity] !== self) return@launch
-                            if (port in 1..65535 && hosts.any { it in local }) endpoints[identity] = AdbEndpoint(identity, port)
-                            else endpoints.remove(identity)
-                            publish()
+                            applyEndpointResult(identity, self, port, hosts, localAddresses())
                         }
                     }
                     override fun onServiceLost() {
@@ -103,6 +120,20 @@ class AdbDiscovery(
     }.buffer(1, BufferOverflow.DROP_OLDEST).distinctUntilChanged().flowOn(dispatchers.mainImmediate)
 
     suspend fun awaitEndpoint(type: String): Result<AdbEndpoint, String> = endpoints(type).awaitAdbEndpoint()
+
+    private suspend fun localAddresses(): Result<Set<InetAddress>, String> = withContext(dispatchers.io) {
+        readLocalAddresses()
+    }
+
+    private fun readLocalAddresses(): Result<Set<InetAddress>, String> =
+        captureResult("Wireless debugging discovery failed.") {
+            NetworkInterface.getNetworkInterfaces().toList().flatMap { it.inetAddresses.toList() }.toSet()
+        }
+
+    private fun isValidPort(port: Int): Boolean = port in 1..65535
+
+    private fun isLocalEndpoint(port: Int, hosts: List<InetAddress>, local: Set<InetAddress>): Boolean =
+        isValidPort(port) && hosts.any { it in local }
 }
 
 suspend fun Flow<Result<List<AdbEndpoint>, String>>.awaitAdbEndpoint(): Result<AdbEndpoint, String> {

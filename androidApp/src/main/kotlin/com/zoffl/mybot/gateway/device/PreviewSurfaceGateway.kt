@@ -51,30 +51,50 @@ class PreviewSurfaceGateway {
     }
 
     fun renderHardwareBuffer(buffer: HardwareBuffer): Boolean = synchronized(lock) {
-        val surface = current?.takeIf { it.isValid } ?: return false
-        val hwBitmap = try {
-            Bitmap.wrapHardwareBuffer(buffer, null)
-        } catch (_: IllegalArgumentException) {
-            null
-        } catch (_: IllegalStateException) {
-            null
-        } ?: return false
+        val surface = validSurfaceLocked() ?: return false
+        drawHardwareBufferToSurface(surface, buffer)
+    }
+
+    private fun validSurfaceLocked(): Surface? {
+        val surface = current ?: return null
+        return takeValidSurface(surface)
+    }
+
+    private fun takeValidSurface(surface: Surface): Surface? =
+        if (surface.isValid) surface else null
+
+    private fun drawHardwareBufferToSurface(surface: Surface, buffer: HardwareBuffer): Boolean {
+        val hwBitmap = wrapHardwareBufferOrNull(buffer) ?: return false
+        return drawAndRecycleBitmap(surface, hwBitmap)
+    }
+
+    private fun wrapHardwareBufferOrNull(buffer: HardwareBuffer): Bitmap? = try {
+        Bitmap.wrapHardwareBuffer(buffer, null)
+    } catch (_: IllegalArgumentException) {
+        null
+    } catch (_: IllegalStateException) {
+        null
+    }
+
+    private fun drawAndRecycleBitmap(surface: Surface, hwBitmap: Bitmap): Boolean = try {
+        drawBitmapOnSurface(surface, hwBitmap)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: IllegalStateException) {
+        false
+    } catch (_: Surface.OutOfResourcesException) {
+        false
+    } finally {
+        hwBitmap.recycle()
+    }
+
+    private fun drawBitmapOnSurface(surface: Surface, hwBitmap: Bitmap) {
+        val canvas = surface.lockHardwareCanvas()
         try {
-            val canvas = surface.lockHardwareCanvas()
-            try {
-                canvas.drawBitmap(hwBitmap, null, Rect(0, 0, canvas.width, canvas.height), renderPaint)
-            } finally {
-                surface.unlockCanvasAndPost(canvas)
-            }
-            true
-        } catch (_: IllegalArgumentException) {
-            false
-        } catch (_: IllegalStateException) {
-            false
-        } catch (_: Surface.OutOfResourcesException) {
-            false
+            canvas.drawBitmap(hwBitmap, null, Rect(0, 0, canvas.width, canvas.height), renderPaint)
         } finally {
-            hwBitmap.recycle()
+            surface.unlockCanvasAndPost(canvas)
         }
     }
 }

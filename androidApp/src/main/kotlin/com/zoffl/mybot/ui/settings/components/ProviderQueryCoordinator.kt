@@ -95,30 +95,51 @@ class ProviderQueryCoordinator(
         replaced?.cancel()
     }
 
+    private fun queryErrorMessage(error: Exception): String =
+        error.message ?: fallbackError
+
+    private suspend fun runQuery(query: ProviderQuery): Result<ProviderCatalog, String> =
+        captureResult(::queryErrorMessage) {
+            session.query(query)
+        }.flatMap { it }
+
+    private fun reduceQueryResult(
+        current: ProviderQueryState,
+        requestGeneration: Long,
+        result: Result<ProviderCatalog, String>,
+    ): ProviderQueryState {
+        if (current.generation != requestGeneration) return current
+        return when (result) {
+            is Result.Success -> current.copy(
+                catalog = result.value,
+                error = null,
+                querying = false,
+            )
+            is Result.Failure -> current.copy(
+                error = result.error,
+                querying = false,
+            )
+        }
+    }
+
+    private fun applyQueryResult(requestGeneration: Long, result: Result<ProviderCatalog, String>) {
+        mutableState.update { current -> reduceQueryResult(current, requestGeneration, result) }
+    }
+
+    private fun clearQueryingState(current: ProviderQueryState, requestGeneration: Long): ProviderQueryState =
+        if (current.generation == requestGeneration && current.querying) current.copy(querying = false) else current
+
+    private fun clearQuerying(requestGeneration: Long) {
+        mutableState.update { current -> clearQueryingState(current, requestGeneration) }
+    }
+
     private suspend fun execute(query: ProviderQuery, requestGeneration: Long) {
         try {
-            val result = captureResult({ it.message ?: fallbackError }) {
-                session.query(query)
-            }.flatMap { it }
+            val result = runQuery(query)
             currentCoroutineContext().ensureActive()
-            mutableState.update { current ->
-                if (current.generation != requestGeneration) current
-                else when (result) {
-                    is Result.Success -> current.copy(
-                        catalog = result.value,
-                        error = null,
-                        querying = false,
-                    )
-                    is Result.Failure -> current.copy(
-                        error = result.error,
-                        querying = false,
-                    )
-                }
-            }
+            applyQueryResult(requestGeneration, result)
         } finally {
-            mutableState.update { current ->
-                if (current.generation == requestGeneration && current.querying) current.copy(querying = false) else current
-            }
+            clearQuerying(requestGeneration)
         }
     }
 }

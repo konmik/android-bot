@@ -8,6 +8,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
+import kotlin.reflect.KClass
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
@@ -41,17 +42,19 @@ sealed interface ControlStep {
     data class Wait(val quietMs: Int) : ControlStep
 }
 
-fun controlStepCommand(step: ControlStep): String = when (step) {
-    is ControlStep.LaunchIntent -> "intent"
-    ControlStep.Screenshot -> "screenshot"
-    is ControlStep.Tap -> "tap"
-    is ControlStep.LongPress -> "long-press"
-    is ControlStep.Swipe -> "swipe"
-    is ControlStep.TypeText -> "type"
-    ControlStep.EditorAction -> "editor-action"
-    is ControlStep.Press -> "press"
-    is ControlStep.Wait -> "wait"
-}
+private val controlStepCommands: Map<KClass<out ControlStep>, String> = mapOf(
+    ControlStep.LaunchIntent::class to "intent",
+    ControlStep.Screenshot::class to "screenshot",
+    ControlStep.Tap::class to "tap",
+    ControlStep.LongPress::class to "long-press",
+    ControlStep.Swipe::class to "swipe",
+    ControlStep.TypeText::class to "type",
+    ControlStep.EditorAction::class to "editor-action",
+    ControlStep.Press::class to "press",
+    ControlStep.Wait::class to "wait",
+)
+
+fun controlStepCommand(step: ControlStep): String = controlStepCommands[step::class] ?: ""
 
 sealed interface IncomingDeviceOperation {
     sealed interface Authorized : IncomingDeviceOperation
@@ -491,54 +494,108 @@ private data class WireBatchResults(val results: List<WireBatchStepEntry>) : Wir
 
 private object WireDeviceResultSerializer : KSerializer<WireDeviceResult> {
     override val descriptor = PrimitiveSerialDescriptor("WireDeviceResult", PrimitiveKind.STRING)
-    override fun serialize(encoder: Encoder, value: WireDeviceResult) = when (value) {
-        is WireAppsResult -> encoder.encodeSerializableValue(WireAppsResult.serializer(), value)
-        is WireSearchConfigResult -> encoder.encodeSerializableValue(WireSearchConfigResult.serializer(), value)
-        is WirePostedResult -> encoder.encodeSerializableValue(WirePostedResult.serializer(), value)
-        is WireProjectsResult -> encoder.encodeSerializableValue(WireProjectsResult.serializer(), value)
-        is WireProjectCreatedResult -> encoder.encodeSerializableValue(WireProjectCreatedResult.serializer(), value)
-        is WireProjectDeletedResult -> encoder.encodeSerializableValue(WireProjectDeletedResult.serializer(), value)
-        is WireScheduleAccess -> encoder.encodeSerializableValue(WireScheduleAccess.serializer(), value)
-        is WireScheduleListResult -> encoder.encodeSerializableValue(WireScheduleListResult.serializer(), value)
-        is WireScheduleAddedResult -> encoder.encodeSerializableValue(WireScheduleAddedResult.serializer(), value)
-        is WireScheduleDeletedResult -> encoder.encodeSerializableValue(WireScheduleDeletedResult.serializer(), value)
-        is WireScheduleCancelledResult -> encoder.encodeSerializableValue(WireScheduleCancelledResult.serializer(), value)
-        is WireStatusResult -> encoder.encodeSerializableValue(WireStatusResult.serializer(), value)
-        is WireReleasedResult -> encoder.encodeSerializableValue(WireReleasedResult.serializer(), value)
-        is WireLaunchedResult -> encoder.encodeSerializableValue(WireLaunchedResult.serializer(), value)
-        is WireCapturedResult -> encoder.encodeSerializableValue(WireCapturedResult.serializer(), value)
-        is WireWaitIdleResult -> encoder.encodeSerializableValue(WireWaitIdleResult.serializer(), value)
-        is WireCompletedResult -> encoder.encodeSerializableValue(WireCompletedResult.serializer(), value)
-        is WireBatchResults -> encoder.encodeSerializableValue(WireBatchResults.serializer(), value)
+
+    private fun encoders(): Map<KClass<out WireDeviceResult>, (Encoder, WireDeviceResult) -> Unit> = mapOf(
+        WireAppsResult::class to { e, v -> e.encodeSerializableValue(WireAppsResult.serializer(), v as WireAppsResult) },
+        WireSearchConfigResult::class to { e, v -> e.encodeSerializableValue(WireSearchConfigResult.serializer(), v as WireSearchConfigResult) },
+        WirePostedResult::class to { e, v -> e.encodeSerializableValue(WirePostedResult.serializer(), v as WirePostedResult) },
+        WireProjectsResult::class to { e, v -> e.encodeSerializableValue(WireProjectsResult.serializer(), v as WireProjectsResult) },
+        WireProjectCreatedResult::class to { e, v -> e.encodeSerializableValue(WireProjectCreatedResult.serializer(), v as WireProjectCreatedResult) },
+        WireProjectDeletedResult::class to { e, v -> e.encodeSerializableValue(WireProjectDeletedResult.serializer(), v as WireProjectDeletedResult) },
+        WireScheduleAccess::class to { e, v -> e.encodeSerializableValue(WireScheduleAccess.serializer(), v as WireScheduleAccess) },
+        WireScheduleListResult::class to { e, v -> e.encodeSerializableValue(WireScheduleListResult.serializer(), v as WireScheduleListResult) },
+        WireScheduleAddedResult::class to { e, v -> e.encodeSerializableValue(WireScheduleAddedResult.serializer(), v as WireScheduleAddedResult) },
+        WireScheduleDeletedResult::class to { e, v -> e.encodeSerializableValue(WireScheduleDeletedResult.serializer(), v as WireScheduleDeletedResult) },
+        WireScheduleCancelledResult::class to { e, v -> e.encodeSerializableValue(WireScheduleCancelledResult.serializer(), v as WireScheduleCancelledResult) },
+        WireStatusResult::class to { e, v -> e.encodeSerializableValue(WireStatusResult.serializer(), v as WireStatusResult) },
+        WireReleasedResult::class to { e, v -> e.encodeSerializableValue(WireReleasedResult.serializer(), v as WireReleasedResult) },
+        WireLaunchedResult::class to { e, v -> e.encodeSerializableValue(WireLaunchedResult.serializer(), v as WireLaunchedResult) },
+        WireCapturedResult::class to { e, v -> e.encodeSerializableValue(WireCapturedResult.serializer(), v as WireCapturedResult) },
+        WireWaitIdleResult::class to { e, v -> e.encodeSerializableValue(WireWaitIdleResult.serializer(), v as WireWaitIdleResult) },
+        WireCompletedResult::class to { e, v -> e.encodeSerializableValue(WireCompletedResult.serializer(), v as WireCompletedResult) },
+        WireBatchResults::class to { e, v -> e.encodeSerializableValue(WireBatchResults.serializer(), v as WireBatchResults) },
+    )
+
+    override fun serialize(encoder: Encoder, value: WireDeviceResult) {
+        encoders()[value::class]?.invoke(encoder, value)
     }
+
     override fun deserialize(decoder: Decoder): WireDeviceResult = WireCompletedResult()
 }
 
 private val knownCommands = setOf("apps", "search-config", "batch", "projects", "schedule", "notification", "status", "type", "editor-action", "tap", "long-press", "swipe", "press", "intent", "wait", "screenshot", "release")
 private val selectorFields = setOf("ref", "text", "description", "resourceId", "until")
 
+private data class ValidatedRequestHeader(
+    val id: String,
+    val owner: String,
+    val command: String,
+    val argsJson: String,
+    val timeoutMs: Long,
+)
+
+private data class ParsedBatchActionHeader(
+    val command: String,
+    val subArgs: String,
+    val timeoutMs: Long,
+)
+
 fun decodeDeviceRequest(source: String, deferAuthorizedErrors: Boolean = false): Result<IncomingDeviceRequest, DeviceWireError> {
-    val raw = captureResult({ DeviceWireError("", DeviceError("invalid_request", it.message ?: "Invalid request.")) }) {
+    val header = decodeValidatedRequestHeader(source).getOrElse { return Result.Failure(it) }
+    val operation = parseOperation(header.command, header.argsJson, header.timeoutMs, deferAuthorizedErrors)
+        .getOrElse { return Result.Failure(DeviceWireError(header.id, it)) }
+    return Result.Success(IncomingDeviceRequest(header.id, header.owner, header.timeoutMs, operation))
+}
+
+private fun decodeValidatedRequestHeader(source: String): Result<ValidatedRequestHeader, DeviceWireError> {
+    val raw = decodeRequestHeader(source).getOrElse { return Result.Failure(it) }
+    val argsJson = extractRequestArgsJson(source).getOrElse { return Result.Failure(it) }
+    return buildValidatedRequestHeader(source, raw, argsJson)
+}
+
+private fun buildValidatedRequestHeader(
+    source: String,
+    raw: WireDeviceRequestHeader,
+    argsJson: String,
+): Result<ValidatedRequestHeader, DeviceWireError> {
+    val timeoutMs = resolveRequestTimeout(source, raw).getOrElse { return Result.Failure(it) }
+    val invalid = validateRequestHeaderMessage(raw, timeoutMs)
+    if (invalid != null) return Result.Failure(DeviceWireError(raw.id, DeviceError("invalid_request", invalid)))
+    return Result.Success(ValidatedRequestHeader(raw.id, raw.owner, raw.command, argsJson, timeoutMs))
+}
+
+private fun decodeRequestHeader(source: String): Result<WireDeviceRequestHeader, DeviceWireError> =
+    captureResult({ DeviceWireError("", DeviceError("invalid_request", it.message ?: "Invalid request.")) }) {
         appJson.decodeFromString<WireDeviceRequestHeader>(source)
-    }.getOrElse { return Result.Failure(it) }
+    }
+
+private fun extractRequestArgsJson(source: String): Result<String, DeviceWireError> {
     val argsJson = extractTopLevelJsonField(source, "args") ?: "{}"
     if (topLevelJsonKeys(argsJson) == null) {
         return Result.Failure(DeviceWireError("", DeviceError("invalid_request", "Invalid request.")))
     }
-    if (extractTopLevelJsonField(source, "timeoutMs")?.startsWith('"') == true) {
+    return Result.Success(argsJson)
+}
+
+private fun resolveRequestTimeout(source: String, raw: WireDeviceRequestHeader): Result<Long, DeviceWireError> {
+    if (isQuotedJsonField(source, "timeoutMs")) {
         return Result.Failure(DeviceWireError(raw.id, DeviceError("invalid_request", "timeoutMs must be an integer.")))
     }
-    val timeoutMs = raw.timeoutMs.orNull() ?: 10_000L
-    val invalid = when {
-        raw.id.length !in 1..128 || raw.owner.length !in 1..128 -> "Invalid request identity."
-        timeoutMs !in 1..120_000 -> "timeoutMs must be between 1 and 120000."
-        raw.command !in knownCommands -> "Unknown device command."
-        else -> null
-    }
-    if (invalid != null) return Result.Failure(DeviceWireError(raw.id, DeviceError("invalid_request", invalid)))
-    val operation = parseOperation(raw.command, argsJson, timeoutMs, deferAuthorizedErrors)
-        .getOrElse { return Result.Failure(DeviceWireError(raw.id, it)) }
-    return Result.Success(IncomingDeviceRequest(raw.id, raw.owner, timeoutMs, operation))
+    return Result.Success(raw.timeoutMs.orNull() ?: 10_000L)
+}
+
+private fun isValidIdentityLength(value: String): Boolean = value.length in 1..128
+
+private fun hasValidRequestIdentity(raw: WireDeviceRequestHeader): Boolean =
+    isValidIdentityLength(raw.id) && isValidIdentityLength(raw.owner)
+
+private fun isValidRequestTimeout(timeoutMs: Long): Boolean = timeoutMs in 1..120_000
+
+private fun validateRequestHeaderMessage(raw: WireDeviceRequestHeader, timeoutMs: Long): String? {
+    if (!hasValidRequestIdentity(raw)) return "Invalid request identity."
+    if (!isValidRequestTimeout(timeoutMs)) return "timeoutMs must be between 1 and 120000."
+    if (raw.command !in knownCommands) return "Unknown device command."
+    return null
 }
 
 fun encodeDeviceResponse(id: String, result: Result<DeviceResult, DeviceError>): String = when (result) {
@@ -563,84 +620,159 @@ private fun authorizedOperation(
     is Result.Failure -> if (deferErrors) Result.Success(IncomingDeviceOperation.InvalidAuthorized(parsed.error)) else parsed
 }
 
+private fun authorizedParsers(): Map<String, (String) -> Result<IncomingDeviceOperation.Authorized, DeviceError>> = mapOf(
+    "apps" to ::parseApps,
+    "search-config" to ::parseSearchConfig,
+    "notification" to ::parseNotification,
+    "projects" to ::parseProjectOp,
+    "schedule" to ::parseScheduleOp,
+)
+
+private fun parseSearchConfig(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> =
+    if (topLevelJsonKeys(argsJson).orEmpty().isNotEmpty()) invalid("Search settings do not accept arguments.")
+    else Result.Success(IncomingDeviceOperation.SearchConfig)
+
 private fun parseOperation(
     command: String,
     argsJson: String,
     timeoutMs: Long,
     deferAuthorizedErrors: Boolean,
-): Result<IncomingDeviceOperation, DeviceError> = when (command) {
-    "apps" -> authorizedOperation(parseApps(argsJson), deferAuthorizedErrors)
-    "search-config" -> authorizedOperation(
-        if (topLevelJsonKeys(argsJson).orEmpty().isNotEmpty()) invalid("Search settings do not accept arguments.")
-        else Result.Success(IncomingDeviceOperation.SearchConfig),
-        deferAuthorizedErrors,
-    )
-    "notification" -> authorizedOperation(parseNotification(argsJson), deferAuthorizedErrors)
-    "projects" -> authorizedOperation(parseProjectOp(argsJson), deferAuthorizedErrors)
-    "schedule" -> authorizedOperation(parseScheduleOp(argsJson), deferAuthorizedErrors)
-    "status" -> Result.Success(IncomingDeviceOperation.Status)
-    "release" -> Result.Success(IncomingDeviceOperation.Release)
-    "batch" -> parseBatch(argsJson, timeoutMs)
-    else -> parseControl(command, argsJson).let { r ->
-        when (r) {
-            is Result.Failure -> r
-            is Result.Success -> Result.Success(IncomingDeviceOperation.Control(r.value.first, r.value.second))
-        }
-    }
+): Result<IncomingDeviceOperation, DeviceError> {
+    val authorizedParser = authorizedParsers()[command]
+    if (authorizedParser != null) return authorizedOperation(authorizedParser(argsJson), deferAuthorizedErrors)
+    return parseStandardOperation(command, argsJson, timeoutMs)
 }
+
+private fun parseStandardOperation(
+    command: String,
+    argsJson: String,
+    timeoutMs: Long,
+): Result<IncomingDeviceOperation, DeviceError> {
+    if (command == "status") return Result.Success(IncomingDeviceOperation.Status)
+    if (command == "release") return Result.Success(IncomingDeviceOperation.Release)
+    if (command == "batch") return parseBatch(argsJson, timeoutMs)
+    return parseControlOperation(command, argsJson)
+}
+
+private fun parseControlOperation(command: String, argsJson: String): Result<IncomingDeviceOperation, DeviceError> =
+    when (val r = parseControl(command, argsJson)) {
+        is Result.Failure -> r
+        is Result.Success -> Result.Success(IncomingDeviceOperation.Control(r.value.first, r.value.second))
+    }
 
 private fun parseApps(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> {
     rejectQuotedField(argsJson, "limit").getOrElse { return Result.Failure(it) }
-    val args = captureResult({ DeviceError("invalid_arguments", "Invalid apps arguments.") }) {
-        appJson.decodeFromString<WireAppsRequestArgs>(argsJson)
-    }.getOrElse { return Result.Failure(it) }
-    val limit = args.limit.orNull()
-    if (limit != null && limit !in 1..200) return invalid("Invalid limit")
+    val args = decodeAppsArgs(argsJson).getOrElse { return Result.Failure(it) }
+    val limit = parseOptionalAppsLimit(args.limit.orNull()).getOrElse { return Result.Failure(it) }
     return Result.Success(IncomingDeviceOperation.Apps(args.query.orNull(), limit))
 }
 
+private fun decodeAppsArgs(argsJson: String): Result<WireAppsRequestArgs, DeviceError> =
+    captureResult({ DeviceError("invalid_arguments", "Invalid apps arguments.") }) {
+        appJson.decodeFromString<WireAppsRequestArgs>(argsJson)
+    }
+
+private fun parseOptionalAppsLimit(limit: Int?): Result<Int?, DeviceError> {
+    if (limit == null) return Result.Success(null)
+    return validateAppsLimit(limit)
+}
+
+private fun validateAppsLimit(limit: Int): Result<Int?, DeviceError> =
+    if (isValidAppsLimit(limit)) Result.Success(limit) else invalid("Invalid limit")
+
+private fun isValidAppsLimit(limit: Int): Boolean {
+    if (limit < 1) return false
+    return isAtMostMaxAppsLimit(limit)
+}
+
+private fun isAtMostMaxAppsLimit(limit: Int): Boolean = limit <= 200
+
 private fun parseNotification(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> {
-    val args = captureResult({ DeviceError("invalid_argument", "Notification arguments must be nonempty strings.") }) {
+    val args = decodeNotificationArgs(argsJson).getOrElse { return Result.Failure(it) }
+    val bot = parseOptionalNotificationBot(argsJson, args).getOrElse { return Result.Failure(it) }
+    return buildNotificationOperation(args, bot)
+}
+
+private fun decodeNotificationArgs(argsJson: String): Result<WireNotificationRequestArgs, DeviceError> =
+    captureResult({ DeviceError("invalid_argument", "Notification arguments must be nonempty strings.") }) {
         appJson.decodeFromString<WireNotificationRequestArgs>(argsJson)
-    }.getOrElse { return Result.Failure(it) }
-    val bot = if ("bot" in topLevelJsonKeys(argsJson).orEmpty()) {
-        args.bot.orNull()?.takeIf { it.isNotBlank() } ?: return Result.Failure(DeviceError("invalid_argument", "bot must be a nonempty string."))
-    } else null
-    val title = args.title.orNull()?.takeIf { it.isNotBlank() } ?: return Result.Failure(DeviceError("invalid_argument", "title must be a nonempty string."))
-    val body = args.body.orNull()?.takeIf { it.isNotBlank() } ?: return Result.Failure(DeviceError("invalid_argument", "body must be a nonempty string."))
+    }
+
+private fun parseOptionalNotificationBot(argsJson: String, args: WireNotificationRequestArgs): Result<String?, DeviceError> {
+    if ("bot" !in topLevelJsonKeys(argsJson).orEmpty()) return Result.Success(null)
+    return requireNonBlankArg(args.bot.orNull(), "bot")
+}
+
+private fun buildNotificationOperation(
+    args: WireNotificationRequestArgs,
+    bot: String?,
+): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val title = requireNonBlankArg(args.title.orNull(), "title").getOrElse { return Result.Failure(it) }
+    val body = requireNonBlankArg(args.body.orNull(), "body").getOrElse { return Result.Failure(it) }
     return Result.Success(IncomingDeviceOperation.Notification(title, body, bot))
 }
 
+private fun requireNonBlankArg(value: String?, field: String): Result<String, DeviceError> =
+    if (value != null && value.isNotBlank()) Result.Success(value)
+    else Result.Failure(DeviceError("invalid_argument", "$field must be a nonempty string."))
+
+private fun projectOpParsers(): Map<String, (WireProjectRequestArgs) -> Result<IncomingDeviceOperation.Authorized, DeviceError>> = mapOf(
+    "list" to { Result.Success(IncomingDeviceOperation.ListProjects) },
+    "create" to ::parseCreateProjectOp,
+    "delete" to ::parseDeleteProjectOp,
+)
+
 private fun parseProjectOp(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> {
-    val args = captureResult({ DeviceError("invalid_arguments", "Invalid project arguments.") }) {
-        appJson.decodeFromString<WireProjectRequestArgs>(argsJson)
-    }.getOrElse { return Result.Failure(it) }
-    return when (args.operation.orNull() ?: return invalid("operation must be a string.")) {
-        "list" -> Result.Success(IncomingDeviceOperation.ListProjects)
-        "create" -> {
-            val name = args.name.orNull() ?: return invalid("name must be a string.")
-            val folder = args.folder.orNull() ?: return invalid("folder must be a string.")
-            Result.Success(IncomingDeviceOperation.CreateProject(name, folder))
-        }
-        "delete" -> Result.Success(IncomingDeviceOperation.DeleteProject(args.id.orNull() ?: return invalid("id must be a string.")))
-        else -> invalid("Unknown project operation.")
-    }
+    val args = decodeProjectArgs(argsJson).getOrElse { return Result.Failure(it) }
+    val op = args.operation.orNull() ?: return invalid("operation must be a string.")
+    val parser = projectOpParsers()[op] ?: return invalid("Unknown project operation.")
+    return parser(args)
 }
 
-private fun parseScheduleOp(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> {
-    val args = captureResult({ DeviceError("invalid_arguments", "Invalid schedule arguments.") }) {
-        appJson.decodeFromString<WireScheduleOpArgs>(argsJson)
-    }.getOrElse { return Result.Failure(it) }
-    return when (val op = args.operation.orNull()) {
-        "status" -> Result.Success(IncomingDeviceOperation.ScheduleStatus)
-        "list" -> Result.Success(IncomingDeviceOperation.ScheduleList)
-        "cancel", "delete" -> {
-            val ref = args.id.orNull() ?: return invalid("id is required.")
-            Result.Success(if (op == "delete") IncomingDeviceOperation.ScheduleDelete(ref) else IncomingDeviceOperation.ScheduleCancel(ref))
-        }
-        "add" -> Result.Success(IncomingDeviceOperation.ScheduleAdd(parseScheduleAdd(argsJson)))
-        else -> invalid("Unknown schedule operation.")
+private fun decodeProjectArgs(argsJson: String): Result<WireProjectRequestArgs, DeviceError> =
+    captureResult({ DeviceError("invalid_arguments", "Invalid project arguments.") }) {
+        appJson.decodeFromString<WireProjectRequestArgs>(argsJson)
     }
+
+private fun parseCreateProjectOp(args: WireProjectRequestArgs): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val name = args.name.orNull() ?: return invalid("name must be a string.")
+    val folder = args.folder.orNull() ?: return invalid("folder must be a string.")
+    return Result.Success(IncomingDeviceOperation.CreateProject(name, folder))
+}
+
+private fun parseDeleteProjectOp(args: WireProjectRequestArgs): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val id = args.id.orNull() ?: return invalid("id must be a string.")
+    return Result.Success(IncomingDeviceOperation.DeleteProject(id))
+}
+
+private fun scheduleOpParsers(): Map<String, (WireScheduleOpArgs, String) -> Result<IncomingDeviceOperation.Authorized, DeviceError>> = mapOf(
+    "status" to { _, _ -> Result.Success(IncomingDeviceOperation.ScheduleStatus) },
+    "list" to { _, _ -> Result.Success(IncomingDeviceOperation.ScheduleList) },
+    "cancel" to { args, _ -> parseScheduleCancelOp(args) },
+    "delete" to { args, _ -> parseScheduleDeleteOp(args) },
+    "add" to { _, argsJson -> Result.Success(IncomingDeviceOperation.ScheduleAdd(parseScheduleAdd(argsJson))) },
+)
+
+private fun parseScheduleOp(argsJson: String): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val args = decodeScheduleOpArgs(argsJson).getOrElse { return Result.Failure(it) }
+    val op = args.operation.orNull() ?: return invalid("Unknown schedule operation.")
+    val parser = scheduleOpParsers()[op] ?: return invalid("Unknown schedule operation.")
+    return parser(args, argsJson)
+}
+
+private fun decodeScheduleOpArgs(argsJson: String): Result<WireScheduleOpArgs, DeviceError> =
+    captureResult({ DeviceError("invalid_arguments", "Invalid schedule arguments.") }) {
+        appJson.decodeFromString<WireScheduleOpArgs>(argsJson)
+    }
+
+private fun parseScheduleCancelOp(args: WireScheduleOpArgs): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val ref = args.id.orNull() ?: return invalid("id is required.")
+    return Result.Success(IncomingDeviceOperation.ScheduleCancel(ref))
+}
+
+private fun parseScheduleDeleteOp(args: WireScheduleOpArgs): Result<IncomingDeviceOperation.Authorized, DeviceError> {
+    val ref = args.id.orNull() ?: return invalid("id is required.")
+    return Result.Success(IncomingDeviceOperation.ScheduleDelete(ref))
 }
 
 private fun parseScheduleAdd(argsJson: String): Result<IncomingDeviceOperation.ScheduleAddArgs, DeviceError> {
@@ -656,91 +788,231 @@ private fun parseScheduleAdd(argsJson: String): Result<IncomingDeviceOperation.S
     return Result.Success(IncomingDeviceOperation.ScheduleAddArgs(cwd, args.at.orNull(), args.cron.orNull(), args.timezone.orNull(), action, timeout, args.name.orNull()))
 }
 
+private fun taskActionParsers(): Map<String, (WireTaskActionHeader, String) -> Result<TaskAction, DeviceError>> = mapOf(
+    "pi" to { header, _ -> parsePiTaskAction(header) },
+    "shell" to { header, _ -> parseShellTaskAction(header) },
+    "intent" to { _, actionJson -> parseIntentTaskAction(actionJson) },
+)
+
 private fun parseTaskAction(actionJson: String): Result<TaskAction, DeviceError> {
-    val header = captureResult({ DeviceError("invalid_arguments", "Invalid schedule action.") }) {
+    val header = decodeTaskActionHeader(actionJson).getOrElse { return Result.Failure(it) }
+    val type = header.type.orNull() ?: return invalid("Invalid schedule action.")
+    val parser = taskActionParsers()[type] ?: return invalid("Invalid schedule action.")
+    return parser(header, actionJson)
+}
+
+private fun decodeTaskActionHeader(actionJson: String): Result<WireTaskActionHeader, DeviceError> =
+    captureResult({ DeviceError("invalid_arguments", "Invalid schedule action.") }) {
         appJson.decodeFromString<WireTaskActionHeader>(actionJson)
-    }.getOrElse { return Result.Failure(it) }
-    return when (header.type.orNull()) {
-        "pi" -> header.prompt.orNull()?.let { Result.Success(TaskAction.Pi(it)) } ?: invalid("prompt is required.")
-        "shell" -> header.command.orNull()?.let { Result.Success(TaskAction.Shell(it)) } ?: invalid("command is required.")
-        "intent" -> {
-            val intentJson = extractTopLevelJsonField(actionJson, "intent") ?: return invalid("intent is required.")
-            val intentKeys = topLevelJsonKeys(intentJson) ?: return invalid("intent is required.")
-            rejectQuotedField(intentJson, "hidden").getOrElse { return Result.Failure(it) }
-            val meta = captureResult({ DeviceError("invalid_arguments", "Invalid intent arguments.") }) {
-                appJson.decodeFromString<WireScheduleIntentMeta>(intentJson)
-            }.getOrElse { return Result.Failure(it) }
-            when (meta.mode.orNull() ?: "activity") {
-                "activity" -> {}
-                "broadcast", "service" -> return Result.Failure(DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."))
-                else -> return invalid("Intent mode must be activity, broadcast, or service.")
-            }
-            if (meta.hidden.orNull() == false) return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
-            if (selectorFields.any(intentKeys::contains)) {
-                return Result.Failure(DeviceError("disabled", "Selectors are disabled. Use the phone screenshot tool."))
-            }
-            val spec = decodeIntentSpecJson(intentJson).getOrElse { return Result.Failure(it) }
-            Result.Success(TaskAction.AndroidIntent(spec))
-        }
-        else -> invalid("Invalid schedule action.")
+    }
+
+private fun parsePiTaskAction(header: WireTaskActionHeader): Result<TaskAction, DeviceError> {
+    val prompt = header.prompt.orNull() ?: return invalid("prompt is required.")
+    return Result.Success(TaskAction.Pi(prompt))
+}
+
+private fun parseShellTaskAction(header: WireTaskActionHeader): Result<TaskAction, DeviceError> {
+    val command = header.command.orNull() ?: return invalid("command is required.")
+    return Result.Success(TaskAction.Shell(command))
+}
+
+private fun parseIntentTaskAction(actionJson: String): Result<TaskAction, DeviceError> {
+    val intentJson = extractScheduledIntentJson(actionJson).getOrElse { return Result.Failure(it) }
+    val spec = decodeIntentSpecJson(intentJson).getOrElse { return Result.Failure(it) }
+    return Result.Success(TaskAction.AndroidIntent(spec))
+}
+
+private fun extractScheduledIntentJson(actionJson: String): Result<String, DeviceError> {
+    val intentJson = extractTopLevelJsonField(actionJson, "intent") ?: return invalid("intent is required.")
+    val intentKeys = topLevelJsonKeys(intentJson) ?: return invalid("intent is required.")
+    validateScheduledIntentMeta(intentJson, intentKeys).getOrElse { return Result.Failure(it) }
+    return Result.Success(intentJson)
+}
+
+private fun validateScheduledIntentMeta(intentJson: String, intentKeys: Set<String>): Result<Unit, DeviceError> {
+    val meta = decodeScheduledIntentMeta(intentJson).getOrElse { return Result.Failure(it) }
+    validateScheduledIntentPolicy(meta).getOrElse { return Result.Failure(it) }
+    return rejectSelectorFields(intentKeys)
+}
+
+private fun decodeScheduledIntentMeta(intentJson: String): Result<WireScheduleIntentMeta, DeviceError> {
+    rejectQuotedField(intentJson, "hidden").getOrElse { return Result.Failure(it) }
+    return captureResult({ DeviceError("invalid_arguments", "Invalid intent arguments.") }) {
+        appJson.decodeFromString<WireScheduleIntentMeta>(intentJson)
     }
 }
 
-private fun parseBatch(argsJson: String, batchTimeout: Long): Result<IncomingDeviceOperation, DeviceError> {
-    val actionsJson = extractTopLevelJsonField(argsJson, "actions") ?: return invalid("batch requires an actions array.")
-    val actions = extractJsonArrayElements(actionsJson) ?: return invalid("batch requires an actions array.")
-    if (actions.size !in 1..22) return invalid("A batch requires between 1 and 22 actions.")
-    var duration = 0L
-    val steps = actions.map { entry ->
-        if (topLevelJsonKeys(entry) == null) return invalid("Each batch action must be an object.")
-        rejectQuotedField(entry, "timeoutMs").getOrElse { return Result.Failure(it) }
-        val header = captureResult({ DeviceError("invalid_arguments", "Invalid batch action.") }) {
-            appJson.decodeFromString<WireBatchActionHeader>(entry)
-        }.getOrElse { return Result.Failure(it) }
-        val command = header.command.orNull() ?: return invalid("Each batch action requires a command.")
-        val subArgs = extractTopLevelJsonField(entry, "args") ?: "{}"
-        if (topLevelJsonKeys(subArgs) == null) return invalid("Action args must be an object.")
-        val timeout = header.timeoutMs.orNull() ?: 10_000L
-        if (timeout !in 1..120_000) return invalid("Action timeoutMs must be between 1 and 120000.")
-        duration += timeout
-        if (duration > batchTimeout) return invalid("Batch action timeouts exceed the batch timeout.")
-        val parsed = parseControl(command, subArgs).getOrElse { return Result.Failure(it) }
-        BatchStep(parsed.first, parsed.second, timeout)
+private fun validateScheduledIntentPolicy(meta: WireScheduleIntentMeta): Result<Unit, DeviceError> {
+    val mode = meta.mode.orNull() ?: "activity"
+    val modeError = scheduledIntentModeError(mode)
+    if (modeError != null) return Result.Failure(modeError)
+    if (meta.hidden.orNull() == false) {
+        return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
     }
+    return Result.Success(Unit)
+}
+
+private fun scheduledIntentModeError(mode: String): DeviceError? {
+    if (mode == "activity") return null
+    if (mode == "broadcast" || mode == "service") {
+        return DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display.")
+    }
+    return DeviceError("invalid_arguments", "Intent mode must be activity, broadcast, or service.")
+}
+
+private fun rejectSelectorFields(keys: Set<String>): Result<Unit, DeviceError> {
+    if (hasSelectorField(keys)) {
+        return Result.Failure(DeviceError("disabled", "Selectors are disabled. Use the phone screenshot tool."))
+    }
+    return Result.Success(Unit)
+}
+
+private fun hasSelectorField(keys: Set<String>): Boolean {
+    for (field in selectorFields) {
+        if (field in keys) return true
+    }
+    return false
+}
+
+private fun isValidBatchSize(size: Int): Boolean = size in 1..22
+
+private fun parseBatch(argsJson: String, batchTimeout: Long): Result<IncomingDeviceOperation, DeviceError> {
+    val actions = extractBatchActions(argsJson).getOrElse { return Result.Failure(it) }
+    val steps = parseBatchSteps(actions, batchTimeout).getOrElse { return Result.Failure(it) }
     return Result.Success(IncomingDeviceOperation.Batch(steps))
 }
 
+private fun extractBatchActions(argsJson: String): Result<List<String>, DeviceError> {
+    val actionsJson = extractTopLevelJsonField(argsJson, "actions") ?: return invalid("batch requires an actions array.")
+    val actions = extractJsonArrayElements(actionsJson) ?: return invalid("batch requires an actions array.")
+    if (!isValidBatchSize(actions.size)) return invalid("A batch requires between 1 and 22 actions.")
+    return Result.Success(actions)
+}
+
+private fun parseBatchSteps(actions: List<String>, batchTimeout: Long): Result<List<BatchStep>, DeviceError> {
+    var remaining = batchTimeout
+    val steps = ArrayList<BatchStep>(actions.size)
+    for (entry in actions) {
+        val step = parseBatchStep(entry, remaining).getOrElse { return Result.Failure(it) }
+        remaining -= step.timeoutMs
+        steps.add(step)
+    }
+    return Result.Success(steps)
+}
+
+private fun parseBatchStep(entry: String, remainingTimeout: Long): Result<BatchStep, DeviceError> {
+    val header = parseBatchActionHeader(entry).getOrElse { return Result.Failure(it) }
+    if (header.timeoutMs > remainingTimeout) return invalid("Batch action timeouts exceed the batch timeout.")
+    return buildBatchStep(header)
+}
+
+private fun buildBatchStep(header: ParsedBatchActionHeader): Result<BatchStep, DeviceError> {
+    val parsed = parseControl(header.command, header.subArgs).getOrElse { return Result.Failure(it) }
+    return Result.Success(BatchStep(parsed.first, parsed.second, header.timeoutMs))
+}
+
+private fun parseBatchActionHeader(entry: String): Result<ParsedBatchActionHeader, DeviceError> {
+    val header = decodeBatchActionHeader(entry).getOrElse { return Result.Failure(it) }
+    val command = header.command.orNull() ?: return invalid("Each batch action requires a command.")
+    return buildParsedBatchHeader(entry, command, header)
+}
+
+private fun buildParsedBatchHeader(
+    entry: String,
+    command: String,
+    header: WireBatchActionHeader,
+): Result<ParsedBatchActionHeader, DeviceError> {
+    val subArgs = extractBatchActionSubArgs(entry).getOrElse { return Result.Failure(it) }
+    val timeout = validateBatchActionTimeout(header).getOrElse { return Result.Failure(it) }
+    return Result.Success(ParsedBatchActionHeader(command, subArgs, timeout))
+}
+
+private fun decodeBatchActionHeader(entry: String): Result<WireBatchActionHeader, DeviceError> {
+    if (topLevelJsonKeys(entry) == null) return invalid("Each batch action must be an object.")
+    rejectQuotedField(entry, "timeoutMs").getOrElse { return Result.Failure(it) }
+    return captureResult({ DeviceError("invalid_arguments", "Invalid batch action.") }) {
+        appJson.decodeFromString<WireBatchActionHeader>(entry)
+    }
+}
+
+private fun extractBatchActionSubArgs(entry: String): Result<String, DeviceError> {
+    val subArgs = extractTopLevelJsonField(entry, "args") ?: "{}"
+    if (topLevelJsonKeys(subArgs) == null) return invalid("Action args must be an object.")
+    return Result.Success(subArgs)
+}
+
+private fun validateBatchActionTimeout(header: WireBatchActionHeader): Result<Long, DeviceError> {
+    val timeout = header.timeoutMs.orNull() ?: 10_000L
+    if (!isValidRequestTimeout(timeout)) return invalid("Action timeoutMs must be between 1 and 120000.")
+    return Result.Success(timeout)
+}
+
+private fun controlStepParsers(): Map<String, (String, Set<String>) -> Result<ControlStep, DeviceError>> = mapOf(
+    "intent" to { argsJson, _ -> parseIntentControlStep(argsJson) },
+    "screenshot" to { _, _ -> Result.Success(ControlStep.Screenshot) },
+    "tap" to { argsJson, _ -> parseTapStep("tap", argsJson) },
+    "long-press" to { argsJson, _ -> parseTapStep("long-press", argsJson) },
+    "swipe" to { argsJson, _ -> parseSwipeStep(argsJson) },
+    "type" to { argsJson, _ -> parseTypeStep(argsJson) },
+    "editor-action" to { _, keys -> parseEditorActionStep(keys) },
+    "press" to { argsJson, _ -> parsePressStep(argsJson) },
+    "wait" to { argsJson, _ -> parseWaitStep(argsJson) },
+)
+
 private fun parseControl(command: String, argsJson: String): Result<Pair<ControlStep, Boolean?>, DeviceError> {
+    val keys = validateControlKeys(argsJson).getOrElse { return Result.Failure(it) }
+    val hidden = decodeHiddenFlag(argsJson).getOrElse { return Result.Failure(it) }
+    return parseControlStepWithHidden(command, argsJson, keys, hidden)
+}
+
+private fun validateControlKeys(argsJson: String): Result<Set<String>, DeviceError> {
     val keys = topLevelJsonKeys(argsJson) ?: return invalid("Invalid arguments.")
-    if (selectorFields.any(keys::contains)) {
-        return Result.Failure(DeviceError("disabled", "Selectors are disabled. Use the phone screenshot tool."))
-    }
+    rejectSelectorFields(keys).getOrElse { return Result.Failure(it) }
+    return Result.Success(keys)
+}
+
+private fun decodeHiddenFlag(argsJson: String): Result<Boolean?, DeviceError> {
     rejectQuotedField(argsJson, "hidden").getOrElse { return Result.Failure(it) }
-    val hidden = captureResult({ DeviceError("invalid_arguments", "hidden must be a boolean") }) {
+    return captureResult({ DeviceError("invalid_arguments", "hidden must be a boolean") }) {
         appJson.decodeFromString<WireHiddenFlagArgs>(argsJson).hidden.orNull()
-    }.getOrElse { return Result.Failure(it) }
-    val step: ControlStep = when (command) {
-        "intent" -> ControlStep.LaunchIntent(decodeIntentSpecJson(argsJson).getOrElse { return Result.Failure(it) })
-        "screenshot" -> ControlStep.Screenshot
-        "tap", "long-press" -> parseTapStep(command, argsJson).getOrElse { return Result.Failure(it) }
-        "swipe" -> parseSwipeStep(argsJson).getOrElse { return Result.Failure(it) }
-        "type" -> {
-            val args = captureResult({ DeviceError("invalid_arguments", "value must be a string.") }) {
-                appJson.decodeFromString<WireTypeRequestArgs>(argsJson)
-            }.getOrElse { return Result.Failure(it) }
-            ControlStep.TypeText(args.value.orNull() ?: return invalid("type requires value"))
-        }
-        "editor-action" -> if ("action" in keys) return invalid("editor-action invokes the element's current IME action") else ControlStep.EditorAction
-        "press" -> {
-            val args = captureResult({ DeviceError("invalid_arguments", "action must be a string.") }) {
-                appJson.decodeFromString<WirePressRequestArgs>(argsJson)
-            }.getOrElse { return Result.Failure(it) }
-            ControlStep.Press(args.action.orNull() ?: return invalid("press requires action"))
-        }
-        "wait" -> parseWaitStep(argsJson).getOrElse { return Result.Failure(it) }
-        else -> return Result.Failure(DeviceError("unknown_command", "Unknown device command $command"))
     }
+}
+
+private fun parseControlStepWithHidden(
+    command: String,
+    argsJson: String,
+    keys: Set<String>,
+    hidden: Boolean?,
+): Result<Pair<ControlStep, Boolean?>, DeviceError> {
+    val parser = controlStepParsers()[command]
+        ?: return Result.Failure(DeviceError("unknown_command", "Unknown device command $command"))
+    val step = parser(argsJson, keys).getOrElse { return Result.Failure(it) }
     return Result.Success(step to hidden)
+}
+
+private fun parseIntentControlStep(argsJson: String): Result<ControlStep, DeviceError> {
+    val spec = decodeIntentSpecJson(argsJson).getOrElse { return Result.Failure(it) }
+    return Result.Success(ControlStep.LaunchIntent(spec))
+}
+
+private fun parseTypeStep(argsJson: String): Result<ControlStep, DeviceError> {
+    val args = captureResult({ DeviceError("invalid_arguments", "value must be a string.") }) {
+        appJson.decodeFromString<WireTypeRequestArgs>(argsJson)
+    }.getOrElse { return Result.Failure(it) }
+    val value = args.value.orNull() ?: return invalid("type requires value")
+    return Result.Success(ControlStep.TypeText(value))
+}
+
+private fun parseEditorActionStep(keys: Set<String>): Result<ControlStep, DeviceError> =
+    if ("action" in keys) invalid("editor-action invokes the element's current IME action")
+    else Result.Success(ControlStep.EditorAction)
+
+private fun parsePressStep(argsJson: String): Result<ControlStep, DeviceError> {
+    val args = captureResult({ DeviceError("invalid_arguments", "action must be a string.") }) {
+        appJson.decodeFromString<WirePressRequestArgs>(argsJson)
+    }.getOrElse { return Result.Failure(it) }
+    val action = args.action.orNull() ?: return invalid("press requires action")
+    return Result.Success(ControlStep.Press(action))
 }
 
 private fun parseTapStep(command: String, argsJson: String): Result<ControlStep, DeviceError> {
@@ -802,32 +1074,51 @@ private fun decodeIntentSpecJson(argsJson: String): Result<IntentLaunchSpec, Dev
     )
 }
 
-private fun toWireResult(result: DeviceResult): WireDeviceResult = when (result) {
-    is DeviceResult.Apps -> WireAppsResult(
-        result.apps.map { app ->
-            WireAppResponse(app.name, app.packageName, app.launchers.map { WireAppLauncherResponse(it.name, it.component) })
-        },
-    )
-    is DeviceResult.SearchConfig -> WireSearchConfigResult(result.engine, result.apiKey)
-    DeviceResult.Posted -> WirePostedResult()
-    is DeviceResult.Projects -> WireProjectsResult(result.projects.map(::toWireProject))
-    is DeviceResult.ProjectCreated -> WireProjectCreatedResult(toWireProject(result.project))
-    is DeviceResult.ProjectDeleted -> WireProjectDeletedResult(id = result.id)
-    is DeviceResult.ScheduleAccessResult -> toWireScheduleAccess(result.access)
-    is DeviceResult.ScheduleListResult -> WireScheduleListResult(result.tasks.map(::toWireTask), result.exactAlarmsAllowed)
-    is DeviceResult.ScheduleAdded -> WireScheduleAddedResult(toWireTask(result.task))
-    is DeviceResult.ScheduleRemoved -> if (result.deleted) WireScheduleDeletedResult(id = result.id) else WireScheduleCancelledResult(id = result.id)
-    is DeviceResult.Status -> WireStatusResult(result.connected, result.active, result.owned, result.stopped)
-    DeviceResult.Released -> WireReleasedResult()
-    is DeviceResult.Launched -> WireLaunchedResult(result.result.hidden, result.result.displayId, result.result.taskId)
-    is DeviceResult.Captured -> {
-        val r = result.result
-        WireCapturedResult(r.screenshotId, r.displayId, r.rotation, r.path, r.width, r.height, r.screenWidth, r.screenHeight, r.scaleX, r.scaleY)
-    }
-    DeviceResult.WaitIdle -> WireWaitIdleResult()
-    DeviceResult.Completed -> WireCompletedResult()
-    is DeviceResult.BatchResults -> WireBatchResults(result.entries.map { WireBatchStepEntry(it.command, toWireResult(it.result)) })
+private fun wireResultMappers(): Map<KClass<out DeviceResult>, (DeviceResult) -> WireDeviceResult> = mapOf(
+    DeviceResult.Apps::class to { toWireAppsResult(it as DeviceResult.Apps) },
+    DeviceResult.SearchConfig::class to { val r = it as DeviceResult.SearchConfig; WireSearchConfigResult(r.engine, r.apiKey) },
+    DeviceResult.Posted::class to { WirePostedResult() },
+    DeviceResult.Projects::class to { WireProjectsResult((it as DeviceResult.Projects).projects.map(::toWireProject)) },
+    DeviceResult.ProjectCreated::class to { WireProjectCreatedResult(toWireProject((it as DeviceResult.ProjectCreated).project)) },
+    DeviceResult.ProjectDeleted::class to { WireProjectDeletedResult(id = (it as DeviceResult.ProjectDeleted).id) },
+    DeviceResult.ScheduleAccessResult::class to { toWireScheduleAccess((it as DeviceResult.ScheduleAccessResult).access) },
+    DeviceResult.ScheduleListResult::class to { toWireScheduleListResult(it as DeviceResult.ScheduleListResult) },
+    DeviceResult.ScheduleAdded::class to { WireScheduleAddedResult(toWireTask((it as DeviceResult.ScheduleAdded).task)) },
+    DeviceResult.ScheduleRemoved::class to { toWireScheduleRemovedResult(it as DeviceResult.ScheduleRemoved) },
+    DeviceResult.Status::class to { val r = it as DeviceResult.Status; WireStatusResult(r.connected, r.active, r.owned, r.stopped) },
+    DeviceResult.Released::class to { WireReleasedResult() },
+    DeviceResult.Launched::class to { val r = (it as DeviceResult.Launched).result; WireLaunchedResult(r.hidden, r.displayId, r.taskId) },
+    DeviceResult.Captured::class to { toWireCapturedResult(it as DeviceResult.Captured) },
+    DeviceResult.WaitIdle::class to { WireWaitIdleResult() },
+    DeviceResult.Completed::class to { WireCompletedResult() },
+    DeviceResult.BatchResults::class to { toWireBatchResults(it as DeviceResult.BatchResults) },
+)
+
+private fun toWireResult(result: DeviceResult): WireDeviceResult =
+    wireResultMappers()[result::class]?.invoke(result) ?: WireCompletedResult()
+
+private fun toWireAppsResult(result: DeviceResult.Apps) = WireAppsResult(result.apps.map(::toWireApp))
+
+private fun toWireApp(app: InstalledApp) = WireAppResponse(
+    app.name,
+    app.packageName,
+    app.launchers.map { WireAppLauncherResponse(it.name, it.component) },
+)
+
+private fun toWireScheduleListResult(result: DeviceResult.ScheduleListResult) =
+    WireScheduleListResult(result.tasks.map(::toWireTask), result.exactAlarmsAllowed)
+
+private fun toWireScheduleRemovedResult(result: DeviceResult.ScheduleRemoved): WireDeviceResult =
+    if (result.deleted) WireScheduleDeletedResult(id = result.id)
+    else WireScheduleCancelledResult(id = result.id)
+
+private fun toWireCapturedResult(result: DeviceResult.Captured): WireCapturedResult {
+    val r = result.result
+    return WireCapturedResult(r.screenshotId, r.displayId, r.rotation, r.path, r.width, r.height, r.screenWidth, r.screenHeight, r.scaleX, r.scaleY)
 }
+
+private fun toWireBatchResults(result: DeviceResult.BatchResults) =
+    WireBatchResults(result.entries.map { WireBatchStepEntry(it.command, toWireResult(it.result)) })
 
 private fun toWireProject(item: DeviceProjectItem) = WireProjectEntry(item.id, item.name, item.folder, item.cwd)
 
@@ -837,18 +1128,22 @@ private fun toWireScheduleAccess(access: ScheduleAccess) = WireScheduleAccess(
     settingsIntent = WireSettingsIntent(access.settingsAction, access.settingsData),
 )
 
+private fun toWireSchedule(schedule: TaskSchedule): WireTaskScheduleEntry = when (schedule) {
+    is TaskSchedule.At -> WireAtScheduleEntry(at = schedule.at)
+    is TaskSchedule.Cron -> WireCronScheduleEntry(cron = schedule.cron, timezone = schedule.timezone)
+}
+
+private fun toWireTaskAction(action: TaskAction): WireTaskActionEntry = when (action) {
+    is TaskAction.Pi -> WirePiActionEntry(prompt = action.prompt)
+    is TaskAction.Shell -> WireShellActionEntry(command = action.command)
+    is TaskAction.AndroidIntent -> WireIntentActionEntry(intent = toWireIntentSpec(action.intent, mode = "activity"))
+}
+
 private fun toWireTask(task: DeviceTaskItem) = WireTaskEntry(
     id = task.id,
     name = task.name,
-    schedule = when (val s = task.schedule) {
-        is TaskSchedule.At -> WireAtScheduleEntry(at = s.at)
-        is TaskSchedule.Cron -> WireCronScheduleEntry(cron = s.cron, timezone = s.timezone)
-    },
-    action = when (val a = task.action) {
-        is TaskAction.Pi -> WirePiActionEntry(prompt = a.prompt)
-        is TaskAction.Shell -> WireShellActionEntry(command = a.command)
-        is TaskAction.AndroidIntent -> WireIntentActionEntry(intent = toWireIntentSpec(a.intent, mode = "activity"))
-    },
+    schedule = toWireSchedule(task.schedule),
+    action = toWireTaskAction(task.action),
     cwd = task.cwd,
     timeoutSeconds = task.timeoutSeconds,
     status = task.status,
@@ -866,9 +1161,14 @@ private fun toWireRun(run: TaskRun) = WireTaskRunEntry(
     error = run.error,
 )
 
+private fun isQuotedJsonField(objJson: String, key: String): Boolean {
+    val value = extractTopLevelJsonField(objJson, key) ?: return false
+    return value.startsWith('"')
+}
+
 private fun rejectQuotedField(objJson: String, vararg keys: String): Result<Unit, DeviceError> {
     for (key in keys) {
-        if (extractTopLevelJsonField(objJson, key)?.startsWith('"') == true) return invalid("Invalid $key")
+        if (isQuotedJsonField(objJson, key)) return invalid("Invalid $key")
     }
     return Result.Success(Unit)
 }

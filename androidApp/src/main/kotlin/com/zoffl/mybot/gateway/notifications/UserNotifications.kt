@@ -12,6 +12,7 @@ import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.R
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.withContext
 
 sealed interface NotificationFailure {
@@ -22,29 +23,74 @@ sealed interface NotificationFailure {
 class UserNotifications(private val app: Application, private val dispatchers: AppDispatchers) {
     suspend fun post(id: String, title: String, body: String, projectFolder: String? = null): Result<Unit, NotificationFailure> =
         withContext(dispatchers.io) {
-            captureResult({ NotificationFailure.Failed(it.message ?: "Could not post the notification.") }) {
-                val manager = app.getSystemService(NotificationManager::class.java)
-                val channel = "user-notifications"
-                manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
-                if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
-                    return@withContext Result.Failure(NotificationFailure.PermissionRequired)
-                }
-                val builder = Notification.Builder(app, channel)
-                    .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(body)
-                    .setStyle(Notification.BigTextStyle().bigText(body)).setAutoCancel(true)
-                app.packageManager.getLaunchIntentForPackage(app.packageName)?.let { intent ->
-                    intent.data = Uri.Builder().scheme("mybot").authority("notification").appendPath(id).build()
-                    projectFolder?.let { intent.putExtra(PROJECT_FOLDER, it) }
-                    builder.setContentIntent(PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
-                }
-                try { manager.notify("assistant-$id", 0, builder.build()) }
-                catch (_: SecurityException) { return@withContext Result.Failure(NotificationFailure.PermissionRequired) }
-            }
+            postBlocking(id, title, body, projectFolder)
         }
 
-    fun notificationProjectFolder(intent: Intent): String? =
-        intent.takeIf { it.data?.scheme == "mybot" && it.data?.authority == "notification" && it.data?.lastPathSegment != null }
-            ?.getStringExtra(PROJECT_FOLDER)?.takeIf { it.isNotBlank() }
+    private fun postBlocking(
+        id: String,
+        title: String,
+        body: String,
+        projectFolder: String?,
+    ): Result<Unit, NotificationFailure> = captureResult(::postFailure) {
+        val manager = app.getSystemService(NotificationManager::class.java)
+        val channel = "user-notifications"
+        manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
+        if (!canPostNotifications(manager, channel)) return Result.Failure(NotificationFailure.PermissionRequired)
+        val notification = buildNotification(channel, id, title, body, projectFolder)
+        notifySafely(manager, id, notification)
+    }.getOrElse { Result.Failure(it) }
+
+    private fun postFailure(error: Exception): NotificationFailure =
+        NotificationFailure.Failed(error.message ?: "Could not post the notification.")
+
+    private fun canPostNotifications(manager: NotificationManager, channel: String): Boolean =
+        manager.areNotificationsEnabled() && manager.getNotificationChannel(channel).importance != NotificationManager.IMPORTANCE_NONE
+
+    private fun buildNotification(
+        channel: String,
+        id: String,
+        title: String,
+        body: String,
+        projectFolder: String?,
+    ): Notification {
+        val builder = Notification.Builder(app, channel)
+            .setSmallIcon(R.drawable.ic_notification).setContentTitle(title).setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body)).setAutoCancel(true)
+        attachLaunchIntent(builder, id, projectFolder)
+        return builder.build()
+    }
+
+    private fun attachLaunchIntent(builder: Notification.Builder, id: String, projectFolder: String?) {
+        val intent = app.packageManager.getLaunchIntentForPackage(app.packageName) ?: return
+        intent.data = Uri.Builder().scheme("mybot").authority("notification").appendPath(id).build()
+        if (projectFolder != null) intent.putExtra(PROJECT_FOLDER, projectFolder)
+        builder.setContentIntent(PendingIntent.getActivity(app, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+    }
+
+    private fun notifySafely(
+        manager: NotificationManager,
+        id: String,
+        notification: Notification,
+    ): Result<Unit, NotificationFailure> = try {
+        manager.notify("assistant-$id", 0, notification)
+        Result.Success(Unit)
+    } catch (_: SecurityException) {
+        Result.Failure(NotificationFailure.PermissionRequired)
+    }
+
+    fun notificationProjectFolder(intent: Intent): String? {
+        if (!isNotificationIntent(intent.data)) return null
+        val folder = intent.getStringExtra(PROJECT_FOLDER) ?: return null
+        return if (folder.isNotBlank()) folder else null
+    }
+
+    private fun isNotificationIntent(data: Uri?): Boolean {
+        if (data == null) return false
+        return hasNotificationOrigin(data) && data.lastPathSegment != null
+    }
+
+    private fun hasNotificationOrigin(data: Uri): Boolean =
+        data.scheme == "mybot" && data.authority == "notification"
 
     private companion object {
         const val PROJECT_FOLDER = "com.zoffl.mybot.notification.PROJECT_FOLDER"

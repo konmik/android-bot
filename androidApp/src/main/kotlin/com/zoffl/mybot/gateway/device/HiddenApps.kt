@@ -61,15 +61,7 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
             ensureBound(owner, policy).handleFailure { failure = it; return@withLock Result.Failure(it) }
             val launched = transport.launchHidden(owner, spec).getOrElse { failure = it; return@withLock Result.Failure(it) }
             val accepted = targets.compute(owner) { _, _ ->
-                val status = transport.status()
-                val taken = takenOver[owner]
-                when {
-                    generation != status.generation || status !is AdbTransportStatus.Connected ->
-                        Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.")
-                    taken != null && taken.first == generation && taken.second == launched.generation ->
-                        Target.TakenOver(generation, launched.generation)
-                    else -> Target.Hidden(generation, launched.generation)
-                }
+                resolveLaunchedTarget(owner, generation, launched.generation)
             }!!
             when (accepted) {
                 is Target.Hidden -> Result.Success(LaunchResult(true, launched.geometry.displayId, launched.taskId))
@@ -93,21 +85,29 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
 
     fun checkAvailable(owner: String, policy: DisplayPolicy): Result<Unit, DeviceError> = resolveDisplay(owner, policy).map {}
 
-    fun resolveDisplay(owner: String, policy: DisplayPolicy): Result<ActionDisplay, DeviceError> {
+    fun resolveDisplay(owner: String, policy: DisplayPolicy): Result<ActionDisplay, DeviceError> =
         when (val current = target(owner)) {
-            is Target.TakenOver -> return Result.Failure(takeover())
-            is Target.Hidden -> {
-                val status = transport.status()
-                return if (current.connectionGeneration == status.generation && status is AdbTransportStatus.Connected) Result.Success(ActionDisplay.Hidden)
-                else Result.Failure(DeviceError("adb_disconnected", "The hidden display disconnected. Launch the app again."))
-            }
-            is Target.Unavailable -> return Result.Failure(DeviceError(current.code, current.message))
-            null -> if (policy == DisplayPolicy.VirtualOnly) {
-                return Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
-            }
+            is Target.TakenOver -> Result.Failure(takeover())
+            is Target.Hidden -> resolveHiddenDisplay(current)
+            is Target.Unavailable -> Result.Failure(DeviceError(current.code, current.message))
+            null -> resolvePhysicalDisplay(policy)
         }
-        return Result.Success(ActionDisplay.Physical)
+
+    private fun resolveHiddenDisplay(current: Target.Hidden): Result<ActionDisplay, DeviceError> {
+        val status = transport.status()
+        return if (current.connectionGeneration == status.generation && status is AdbTransportStatus.Connected) {
+            Result.Success(ActionDisplay.Hidden)
+        } else {
+            Result.Failure(DeviceError("adb_disconnected", "The hidden display disconnected. Launch the app again."))
+        }
     }
+
+    private fun resolvePhysicalDisplay(policy: DisplayPolicy): Result<ActionDisplay, DeviceError> =
+        if (policy == DisplayPolicy.VirtualOnly) {
+            Result.Failure(DeviceError("hidden_target_required", "Launch an app on a virtual display before using phone input or screenshots."))
+        } else {
+            Result.Success(ActionDisplay.Physical)
+        }
 
     fun clear(owner: String) {
         targets.remove(owner)
@@ -215,17 +215,60 @@ class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatcher
         }
     }
 
-    private fun recordTakeover(owner: String, connectionGen: Long, targetGen: Long) {
-        takenOver.compute(owner) { _, existing ->
-            if (existing != null && existing.first == connectionGen && existing.second > targetGen) existing
-            else connectionGen to targetGen
+    private fun resolveLaunchedTarget(owner: String, connectionGen: Long, targetGen: Long): Target {
+        if (!isConnectionActive(connectionGen)) {
+            return Target.Unavailable("adb_disconnected", "The hidden display disconnected. Launch the app again.")
         }
+        return resolveConnectedTarget(owner, connectionGen, targetGen)
+    }
+
+    private fun resolveConnectedTarget(owner: String, connectionGen: Long, targetGen: Long): Target =
+        if (isTargetTakenOver(owner, connectionGen, targetGen)) {
+            Target.TakenOver(connectionGen, targetGen)
+        } else {
+            Target.Hidden(connectionGen, targetGen)
+        }
+
+    private fun isConnectionActive(generation: Long): Boolean {
+        val status = transport.status()
+        if (generation != status.generation) return false
+        return status is AdbTransportStatus.Connected
+    }
+
+    private fun isTargetTakenOver(owner: String, connectionGen: Long, targetGen: Long): Boolean {
+        val taken = takenOver[owner] ?: return false
+        return matchesTakeover(taken, connectionGen, targetGen)
+    }
+
+    private fun matchesTakeover(taken: Pair<Long, Long>, connectionGen: Long, targetGen: Long): Boolean {
+        if (taken.first != connectionGen) return false
+        return matchesTargetGeneration(taken.second, targetGen)
+    }
+
+    private fun matchesTargetGeneration(takenTargetGen: Long, targetGen: Long): Boolean =
+        takenTargetGen == targetGen
+
+    private fun recordTakeover(owner: String, connectionGen: Long, targetGen: Long) {
+        takenOver.compute(owner) { _, existing -> mergeTakeover(existing, connectionGen, targetGen) }
         targets.computeIfPresent(owner) { _, current ->
             if (current is Target.Hidden && current.connectionGeneration == connectionGen && current.generation == targetGen) {
                 Target.TakenOver(connectionGen, targetGen)
             } else current
         }
     }
+
+    private fun mergeTakeover(existing: Pair<Long, Long>?, connectionGen: Long, targetGen: Long): Pair<Long, Long> {
+        if (existing == null) return connectionGen to targetGen
+        return mergeExistingTakeover(existing, connectionGen, targetGen)
+    }
+
+    private fun mergeExistingTakeover(existing: Pair<Long, Long>, connectionGen: Long, targetGen: Long): Pair<Long, Long> {
+        if (existing.first != connectionGen) return connectionGen to targetGen
+        return newerTakeover(existing, connectionGen, targetGen)
+    }
+
+    private fun newerTakeover(existing: Pair<Long, Long>, connectionGen: Long, targetGen: Long): Pair<Long, Long> =
+        if (existing.second > targetGen) existing else connectionGen to targetGen
 
     private fun target(owner: String): Target? {
         val current = targets[owner]

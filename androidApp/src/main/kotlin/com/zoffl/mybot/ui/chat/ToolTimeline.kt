@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,11 +30,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -47,6 +50,73 @@ private val TimelineExpandedThumbnailShape = RoundedCornerShape(10.dp)
 private val TimelineBadgeShape = RoundedCornerShape(7.dp)
 private val TimelineDetailShape = RoundedCornerShape(8.dp)
 private val TimelineDialogShape = RoundedCornerShape(20.dp)
+
+private fun toggleListItem(items: List<String>, key: String, expanded: Boolean): List<String> =
+    if (expanded) items - key else items + key
+
+private fun toggleDistinctItem(items: List<String>, key: String, expanded: Boolean): List<String> =
+    if (expanded) items - key else (items + key).distinct()
+
+private fun shouldShowGroupDivider(groupedTimeline: Boolean, index: Int): Boolean =
+    groupedTimeline && index > 0
+
+private fun shouldShowGroupConnector(groupedTimeline: Boolean, index: Int, lastIndex: Int): Boolean =
+    !groupedTimeline && index < lastIndex
+
+private fun shouldShowGroupSteps(grouped: Boolean, expanded: Boolean): Boolean =
+    !grouped || expanded
+
+private fun countMatchingStatus(steps: List<ToolStepState>, status: ChatToolStatus): Int =
+    steps.count { it.header.status == status }
+
+private fun Modifier.timelineConnector(lineColor: Color): Modifier = drawWithCache {
+    val x = 22.dp.toPx()
+    val start = Offset(x, 30.dp.toPx())
+    val end = Offset(x, size.height + 16.dp.toPx())
+    val strokeWidth = 1.dp.toPx()
+    onDrawBehind {
+        drawLine(lineColor, start, end, strokeWidth)
+    }
+}
+
+private fun Modifier.groupedStepsLine(lineColor: Color): Modifier = padding(bottom = 9.dp).drawWithCache {
+    val x = 34.dp.toPx()
+    val start = Offset(x, 0f)
+    val end = Offset(x, size.height)
+    val strokeWidth = 1.dp.toPx()
+    onDrawBehind {
+        drawLine(lineColor, start, end, strokeWidth)
+    }
+}
+
+private fun toolStepHeaderMinHeight(groupedCall: Boolean, groupedBlock: Boolean): Dp = when {
+    groupedCall -> 40.dp
+    groupedBlock -> 53.dp
+    else -> 48.dp
+}
+
+private fun toolStepHeaderPadding(groupedCall: Boolean): PaddingValues =
+    if (groupedCall) PaddingValues(start = 45.dp, end = 22.dp, top = 8.dp, bottom = 8.dp)
+    else PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+private fun shouldShowToolStatus(status: ChatToolStatus, expanded: Boolean): Boolean =
+    status != ChatToolStatus.Failed || expanded
+
+private fun failedStatusText(statusCount: Int?): String =
+    if (statusCount != null) "$statusCount failed" else "Failed"
+
+private fun runningStatusText(statusCount: Int?): String =
+    if (statusCount != null) "$statusCount running" else "Running"
+
+private fun completeStatusText(statusCount: Int?, hasThumbnail: Boolean): String =
+    if (statusCount == null && hasThumbnail) "Image" else "Done"
+
+private fun toolStepStatusText(status: ChatToolStatus, statusCount: Int?, hasThumbnail: Boolean): String =
+    when (status) {
+        ChatToolStatus.Failed -> failedStatusText(statusCount)
+        ChatToolStatus.Running -> runningStatusText(statusCount)
+        ChatToolStatus.Complete -> completeStatusText(statusCount, hasThumbnail)
+    }
 
 @Composable
 fun ToolTimeline(timeline: ToolTimelineState) {
@@ -65,57 +135,25 @@ fun ToolTimeline(timeline: ToolTimelineState) {
     ) {
         Column(if (groupedTimeline) Modifier else Modifier.padding(vertical = 4.dp)) {
             timeline.groups.forEachIndexed { index, group ->
-                val grouped = group.header != null
-                val expanded = group.key in expandedGroups
-                if (groupedTimeline && index > 0) HorizontalDivider(color = borderColor)
-                val connectorModifier = if (!groupedTimeline && index < timeline.groups.lastIndex) {
-                    Modifier.drawWithCache {
-                        val x = 22.dp.toPx()
-                        val start = Offset(x, 30.dp.toPx())
-                        val end = Offset(x, size.height + 16.dp.toPx())
-                        val strokeWidth = 1.dp.toPx()
-                        onDrawBehind {
-                            drawLine(lineColor, start, end, strokeWidth)
+                if (shouldShowGroupDivider(groupedTimeline, index)) HorizontalDivider(color = borderColor)
+                ToolTimelineGroup(
+                    group = group,
+                    showConnector = shouldShowGroupConnector(groupedTimeline, index, timeline.groups.lastIndex),
+                    groupedTimeline = groupedTimeline,
+                    expandedSteps = expandedSteps,
+                    expandedGroups = expandedGroups,
+                    lineColor = lineColor,
+                    onToggleGroup = { groupKey, expanded ->
+                        expandedGroups = toggleListItem(expandedGroups, groupKey, expanded)
+                    },
+                    onToggleStep = { groupKey, stepKey, grouped, stepExpanded ->
+                        expandedSteps = toggleListItem(expandedSteps, stepKey, stepExpanded)
+                        if (!grouped) {
+                            expandedGroups = toggleDistinctItem(expandedGroups, groupKey, stepExpanded)
                         }
-                    }
-                } else Modifier
-                Column(Modifier.fillMaxWidth().then(connectorModifier)) {
-                    group.header?.let { header ->
-                        val statusCount = group.steps.count { it.header.status == header.status }
-                        ToolStepHeader(header, expanded, group.steps.size, statusCount = statusCount,
-                            groupedBlock = true) {
-                            expandedGroups = if (expanded) expandedGroups - group.key else expandedGroups + group.key
-                        }
-                    }
-                    if (!grouped || expanded) {
-                        Column(if (grouped) Modifier.padding(bottom = 9.dp).drawWithCache {
-                            val x = 34.dp.toPx()
-                            val start = Offset(x, 0f)
-                            val end = Offset(x, size.height)
-                            val strokeWidth = 1.dp.toPx()
-                            onDrawBehind {
-                                drawLine(lineColor, start, end, strokeWidth)
-                            }
-                        } else Modifier) {
-                            group.steps.forEach { step ->
-                                val stepExpanded = step.key in expandedSteps
-                                ToolStepRow(
-                                    step = step,
-                                    expanded = stepExpanded,
-                                    onToggleExpansion = {
-                                        expandedSteps = if (stepExpanded) expandedSteps - step.key else expandedSteps + step.key
-                                        if (!grouped) {
-                                            expandedGroups = if (stepExpanded) expandedGroups - group.key else (expandedGroups + group.key).distinct()
-                                        }
-                                    },
-                                    onSelectImage = { selectedImage = it },
-                                    groupedCall = grouped,
-                                    groupedBlock = groupedTimeline,
-                                )
-                            }
-                        }
-                    }
-                }
+                    },
+                    onSelectImage = { selectedImage = it },
+                )
             }
         }
     }
@@ -132,6 +170,73 @@ fun ToolTimeline(timeline: ToolTimelineState) {
 }
 
 @Composable
+private fun ToolTimelineGroup(
+    group: ToolStepGroupState,
+    showConnector: Boolean,
+    groupedTimeline: Boolean,
+    expandedSteps: List<String>,
+    expandedGroups: List<String>,
+    lineColor: Color,
+    onToggleGroup: (String, Boolean) -> Unit,
+    onToggleStep: (String, String, Boolean, Boolean) -> Unit,
+    onSelectImage: (ToolImage) -> Unit,
+) {
+    val grouped = group.header != null
+    val expanded = group.key in expandedGroups
+    val connectorModifier = if (showConnector) Modifier.timelineConnector(lineColor) else Modifier
+    Column(Modifier.fillMaxWidth().then(connectorModifier)) {
+        group.header?.let { header ->
+            ToolStepHeader(
+                header = header,
+                expanded = expanded,
+                count = group.steps.size,
+                statusCount = countMatchingStatus(group.steps, header.status),
+                groupedBlock = true,
+            ) {
+                onToggleGroup(group.key, expanded)
+            }
+        }
+        if (shouldShowGroupSteps(grouped, expanded)) {
+            ToolTimelineGroupSteps(
+                group = group,
+                grouped = grouped,
+                groupedTimeline = groupedTimeline,
+                expandedSteps = expandedSteps,
+                lineColor = lineColor,
+                onToggleStep = { stepKey, stepExpanded -> onToggleStep(group.key, stepKey, grouped, stepExpanded) },
+                onSelectImage = onSelectImage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToolTimelineGroupSteps(
+    group: ToolStepGroupState,
+    grouped: Boolean,
+    groupedTimeline: Boolean,
+    expandedSteps: List<String>,
+    lineColor: Color,
+    onToggleStep: (String, Boolean) -> Unit,
+    onSelectImage: (ToolImage) -> Unit,
+) {
+    val modifier = if (grouped) Modifier.groupedStepsLine(lineColor) else Modifier
+    Column(modifier) {
+        group.steps.forEach { step ->
+            val stepExpanded = step.key in expandedSteps
+            ToolStepRow(
+                step = step,
+                expanded = stepExpanded,
+                onToggleExpansion = { onToggleStep(step.key, stepExpanded) },
+                onSelectImage = onSelectImage,
+                groupedCall = grouped,
+                groupedBlock = groupedTimeline,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ToolStepHeader(
     header: ToolStepHeaderState,
     expanded: Boolean,
@@ -141,64 +246,98 @@ private fun ToolStepHeader(
     groupedBlock: Boolean = false,
     onToggleExpansion: () -> Unit,
 ) {
+    val labelFontSize = if (groupedCall) 11.sp else 12.sp
     Row(
-        Modifier.fillMaxWidth().clickable { onToggleExpansion() }.heightIn(min = if (groupedCall) 40.dp else if (groupedBlock) 53.dp else 48.dp)
-            .padding(start = if (groupedCall) 45.dp else 12.dp, end = if (groupedCall) 22.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+        Modifier.fillMaxWidth()
+            .clickable { onToggleExpansion() }
+            .heightIn(min = toolStepHeaderMinHeight(groupedCall, groupedBlock))
+            .padding(toolStepHeaderPadding(groupedCall)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        if (!groupedCall) {
-            if (header.thumbnail != null) {
-                ChatImageThumbnail(
-                    header.thumbnail,
-                    Modifier.size(width = 30.dp, height = 42.dp).clip(TimelineThumbnailShape),
-                    maxDimension = 128,
-                )
-            } else {
-                Box(Modifier.background(MaterialTheme.colorScheme.surface)) { ToolStepIcon(header.kind) }
-            }
-        }
+        if (!groupedCall) ToolStepLeading(header)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text(header.label, Modifier.weight(1f, fill = false), fontSize = if (groupedCall) 11.sp else 12.sp, lineHeight = 18.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (count > 1) {
-                Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, TimelineBadgeShape)) {
-                    Text(count.toString(), Modifier.padding(horizontal = 6.dp, vertical = 2.dp), fontSize = 10.sp, lineHeight = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        if (header.status != ChatToolStatus.Failed || expanded) {
-            val statusText = when (header.status) {
-                ChatToolStatus.Failed -> statusCount?.let { "$it failed" } ?: "Failed"
-                ChatToolStatus.Running -> statusCount?.let { "$it running" } ?: "Running"
-                ChatToolStatus.Complete -> if (statusCount == null && header.thumbnail != null) "Image" else "Done"
-            }
             Text(
-                statusText,
-                fontSize = if (groupedCall) 9.sp else 10.sp,
-                color = if (header.status == ChatToolStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                header.label,
+                Modifier.weight(1f, fill = false),
+                fontSize = labelFontSize,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
             )
+            if (count > 1) ToolStepCountBadge(count)
         }
-        val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant
-        Spacer(Modifier.size(12.dp).drawWithCache {
-            val path = Path().apply {
-                if (expanded) {
-                    moveTo(size.width * 0.2f, size.height * 0.35f)
-                    lineTo(size.width * 0.5f, size.height * 0.65f)
-                    lineTo(size.width * 0.8f, size.height * 0.35f)
-                } else {
-                    moveTo(size.width * 0.35f, size.height * 0.2f)
-                    lineTo(size.width * 0.65f, size.height * 0.5f)
-                    lineTo(size.width * 0.35f, size.height * 0.8f)
-                }
-            }
-            val stroke = Stroke(1.dp.toPx())
-            onDrawBehind {
-                drawPath(path, chevronColor, style = stroke)
-            }
-        })
+        if (shouldShowToolStatus(header.status, expanded)) {
+            ToolStepStatusLabel(header, statusCount, groupedCall)
+        }
+        ToolStepChevron(expanded)
     }
+}
+
+@Composable
+private fun ToolStepLeading(header: ToolStepHeaderState) {
+    val thumbnail = header.thumbnail
+    if (thumbnail != null) {
+        ChatImageThumbnail(
+            thumbnail,
+            Modifier.size(width = 30.dp, height = 42.dp).clip(TimelineThumbnailShape),
+            maxDimension = 128,
+        )
+    } else {
+        Box(Modifier.background(MaterialTheme.colorScheme.surface)) { ToolStepIcon(header.kind) }
+    }
+}
+
+@Composable
+private fun ToolStepCountBadge(count: Int) {
+    Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainerHigh, TimelineBadgeShape)) {
+        Text(
+            count.toString(),
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            fontSize = 10.sp,
+            lineHeight = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ToolStepStatusLabel(
+    header: ToolStepHeaderState,
+    statusCount: Int?,
+    groupedCall: Boolean,
+) {
+    val statusText = toolStepStatusText(header.status, statusCount, header.thumbnail != null)
+    val fontSize = if (groupedCall) 9.sp else 10.sp
+    val color = if (header.status == ChatToolStatus.Failed) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(statusText, fontSize = fontSize, color = color)
+}
+
+@Composable
+private fun ToolStepChevron(expanded: Boolean) {
+    val chevronColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Spacer(Modifier.size(12.dp).drawWithCache {
+        val path = Path().apply {
+            if (expanded) {
+                moveTo(size.width * 0.2f, size.height * 0.35f)
+                lineTo(size.width * 0.5f, size.height * 0.65f)
+                lineTo(size.width * 0.8f, size.height * 0.35f)
+            } else {
+                moveTo(size.width * 0.35f, size.height * 0.2f)
+                lineTo(size.width * 0.65f, size.height * 0.5f)
+                lineTo(size.width * 0.35f, size.height * 0.8f)
+            }
+        }
+        val stroke = Stroke(1.dp.toPx())
+        onDrawBehind {
+            drawPath(path, chevronColor, style = stroke)
+        }
+    })
 }
 
 @Composable

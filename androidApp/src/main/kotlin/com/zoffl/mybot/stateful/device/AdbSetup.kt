@@ -104,47 +104,88 @@ class AndroidAdbSetup(
 
     private suspend fun runAutoDiscovery(generation: Long) {
         var discoveryDelayMillis = 1_000L
-        while (state.value.enabled && state.value.setupGeneration == generation) {
-            currentCoroutineContext().ensureActive()
-            val status = connection.state.first { it !is AdbConnectionState.Connecting }
-            if (status is AdbConnectionState.Connected) return
-            val restored = setupLock.withLock {
-                if (!state.value.enabled || state.value.setupGeneration != generation) return
-                connection.restartHelper()
-            }
-            if (restored is Result.Success) return
-            discovery.endpoints("_adb-tls-connect._tcp.")
-                .combine(connection.state.map { it is AdbConnectionState.Connected }.distinctUntilChanged()) { result, connected -> result to connected }
-                .takeWhile { (result, connected) -> result is Result.Success && !connected }
-                .collectLatest { (result, _) ->
-                    val endpoints = result.getOrElse { return@collectLatest }
-                    var delayMillis = 1_000L
-                    while (endpoints.isNotEmpty() && connection.state.value !is AdbConnectionState.Connected &&
-                        state.value.enabled && state.value.setupGeneration == generation
-                    ) {
-                        for (endpoint in endpoints) {
-                            try {
-                                val connected = setupLock.withLock {
-                                    if (connection.state.value is AdbConnectionState.Connected || !state.value.enabled || state.value.setupGeneration != generation) {
-                                        Result.Success(Unit)
-                                    } else {
-                                        connection.connect(endpoint.port)
-                                    }
-                                }
-                                if (connected is Result.Success && connection.state.value is AdbConnectionState.Connected) return@collectLatest
-                            } catch (_: TimeoutCancellationException) {
-                                currentCoroutineContext().ensureActive()
-                            }
-                        }
-                        delay(delayMillis.milliseconds)
-                        delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
-                    }
-                }
-            if (!state.value.enabled || state.value.setupGeneration != generation || connection.state.value is AdbConnectionState.Connected) return
+        while (runAutoDiscoveryAttempt(generation)) {
             delay(discoveryDelayMillis.milliseconds)
             discoveryDelayMillis = (discoveryDelayMillis * 2).coerceAtMost(30_000L)
         }
     }
+
+    private suspend fun runAutoDiscoveryAttempt(generation: Long): Boolean {
+        if (!isGenerationActive(generation)) return false
+        currentCoroutineContext().ensureActive()
+        return continueAutoDiscovery(generation)
+    }
+
+    private suspend fun continueAutoDiscovery(generation: Long): Boolean {
+        if (isConnectedOrRestored(generation)) return false
+        collectDiscoveredEndpoints(generation)
+        return shouldContinueAutoConnect(generation)
+    }
+
+    private suspend fun isConnectedOrRestored(generation: Long): Boolean {
+        val status = connection.state.first { it !is AdbConnectionState.Connecting }
+        if (status is AdbConnectionState.Connected) return true
+        return tryRestoreHelper(generation)
+    }
+
+    private fun isGenerationActive(generation: Long): Boolean =
+        state.value.enabled && state.value.setupGeneration == generation
+
+    private fun shouldContinueAutoConnect(generation: Long): Boolean =
+        connection.state.value !is AdbConnectionState.Connected && isGenerationActive(generation)
+
+    private suspend fun tryRestoreHelper(generation: Long): Boolean {
+        val restored = setupLock.withLock {
+            if (!isGenerationActive(generation)) return true
+            connection.restartHelper()
+        }
+        return restored is Result.Success
+    }
+
+    private suspend fun collectDiscoveredEndpoints(generation: Long) {
+        discovery.endpoints("_adb-tls-connect._tcp.")
+            .combine(connection.state.map { it is AdbConnectionState.Connected }.distinctUntilChanged()) { result, connected -> result to connected }
+            .takeWhile { (result, connected) -> result is Result.Success && !connected }
+            .collectLatest { (result, _) -> connectDiscoveredEndpoints(result, generation) }
+    }
+
+    private suspend fun connectDiscoveredEndpoints(result: Result<List<AdbEndpoint>, String>, generation: Long) {
+        val endpoints = result.getOrElse { return }
+        if (endpoints.isEmpty()) return
+        var delayMillis = 1_000L
+        while (shouldContinueAutoConnect(generation)) {
+            if (tryConnectEndpoints(endpoints, generation)) return
+            delay(delayMillis.milliseconds)
+            delayMillis = (delayMillis * 2).coerceAtMost(30_000L)
+        }
+    }
+
+    private suspend fun tryConnectEndpoints(endpoints: List<AdbEndpoint>, generation: Long): Boolean {
+        for (endpoint in endpoints) {
+            if (tryConnectEndpoint(endpoint, generation)) return true
+        }
+        return false
+    }
+
+    private suspend fun tryConnectEndpoint(endpoint: AdbEndpoint, generation: Long): Boolean = try {
+        val connected = connectEndpointLocked(endpoint, generation)
+        isEndpointConnected(connected)
+    } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        false
+    }
+
+    private suspend fun connectEndpointLocked(endpoint: AdbEndpoint, generation: Long): Result<Unit, String> =
+        setupLock.withLock { connectIfAutoConnectActive(endpoint, generation) }
+
+    private suspend fun connectIfAutoConnectActive(endpoint: AdbEndpoint, generation: Long): Result<Unit, String> =
+        if (!shouldContinueAutoConnect(generation)) Result.Success(Unit) else connection.connect(endpoint.port)
+
+    private fun isEndpointConnected(connected: Result<Unit, String>): Boolean =
+        if (connected is Result.Success) isTransportConnected() else false
+
+    private fun isTransportConnected(): Boolean =
+        connection.state.value is AdbConnectionState.Connected
 
     suspend fun discoverEndpoint(type: String): Result<AdbEndpoint, String> {
         if (!state.value.started) return Result.Failure("Device control has not started.")

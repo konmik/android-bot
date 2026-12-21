@@ -67,17 +67,29 @@ class AppInformationViewModel(
     }
 }
 
-private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> =
-    listOf("App" to snapshot?.app, "Runtime" to snapshot?.pi, "Other" to snapshot?.other).map { (label, reading) ->
-        UsageRow(label, when (reading) {
-            is RamReading.Resident -> formatMibFromKib(reading.kibibytes)
-            RamReading.Stopped -> "Stopped"
-            RamReading.Unavailable -> "Unavailable"
-            null -> ""
-        })
-    }
+private fun formatRamReading(reading: RamReading): String = when (reading) {
+    is RamReading.Resident -> formatMibFromKib(reading.kibibytes)
+    RamReading.Stopped -> "Stopped"
+    RamReading.Unavailable -> "Unavailable"
+}
 
-private fun formatDiskRows(disk: DiskSnapshot?): List<UsageRow> =
-    listOf("Bots" to disk?.bots, "Runtime" to disk?.pi, "Sandbox" to disk?.sandbox, "Other" to disk?.other).map { (label, reading) ->
-        UsageRow(label, reading?.let(::formatDiskReading).orEmpty())
-    }
+private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> = if (snapshot == null) {
+    listOf(UsageRow("App", ""), UsageRow("Runtime", ""), UsageRow("Other", ""))
+} else {
+    listOf(
+        UsageRow("App", formatRamReading(snapshot.app)),
+        UsageRow("Runtime", formatRamReading(snapshot.pi)),
+        UsageRow("Other", formatRamReading(snapshot.other)),
+    )
+}
+
+private fun formatDiskRows(disk: DiskSnapshot?): List<UsageRow> = if (disk == null) {
+    listOf(UsageRow("Bots", ""), UsageRow("Runtime", ""), UsageRow("Sandbox", ""), UsageRow("Other", ""))
+} else {
+    listOf(
+        UsageRow("Bots", formatDiskReading(disk.bots)),
+        UsageRow("Runtime", formatDiskReading(disk.pi)),
+        UsageRow("Sandbox", formatDiskReading(disk.sandbox)),
+        UsageRow("Other", formatDiskReading(disk.other)),
+    )
+}

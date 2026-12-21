@@ -90,26 +90,53 @@ class Dictation(
     }
 
     suspend fun toggle() {
-        when (val current = state.value) {
-            is DictationState.Idle -> startListening()
-            is DictationState.Listening -> {
-                stateful.update {
-                    if (this is DictationState.Listening && requestId == current.requestId) {
-                        DictationState.Finishing(requestId, error, microphoneGranted)
-                    } else {
-                        this
-                    }
-                }
-                val after = state.value
-                if (after !is DictationState.Finishing || after.requestId != current.requestId) return
-                gateway.stop().handleFailure { message ->
-                    stateful.update {
-                        if (this is DictationState.Finishing && requestId == current.requestId) DictationState.Idle(error = message, microphoneGranted = microphoneGranted) else this
-                    }
-                }
-            }
-            is DictationState.Finishing -> Unit
+        val current = state.value
+        if (current is DictationState.Idle) startListening()
+        else stopIfListening(current)
+    }
+
+    private suspend fun stopIfListening(current: DictationState) {
+        if (current is DictationState.Listening) stopListening(current.requestId)
+    }
+
+    private suspend fun stopListening(requestId: String) {
+        stateful.update { finishListeningState(this, requestId) }
+        if (!isFinishingRequest(state.value, requestId)) return
+        stopGatewayForRequest(requestId)
+    }
+
+    private suspend fun stopGatewayForRequest(requestId: String) {
+        gateway.stop().handleFailure { message ->
+            failFinishingRequest(requestId, message)
         }
+    }
+
+    private fun finishListeningState(current: DictationState, requestId: String): DictationState {
+        if (current !is DictationState.Listening) return current
+        return finishMatchingListening(current, requestId)
+    }
+
+    private fun finishMatchingListening(current: DictationState.Listening, requestId: String): DictationState =
+        if (current.requestId == requestId) {
+            DictationState.Finishing(current.requestId, current.error, current.microphoneGranted)
+        } else {
+            current
+        }
+
+    private fun isFinishingRequest(current: DictationState, requestId: String): Boolean {
+        if (current !is DictationState.Finishing) return false
+        return matchesRequestId(current.requestId, requestId)
+    }
+
+    private fun matchesRequestId(actual: String, expected: String): Boolean = actual == expected
+
+    private fun failFinishingRequest(requestId: String, message: String) {
+        stateful.update { failFinishingState(this, requestId, message) }
+    }
+
+    private fun failFinishingState(current: DictationState, requestId: String, message: String): DictationState {
+        if (!isFinishingRequest(current, requestId)) return current
+        return DictationState.Idle(error = message, microphoneGranted = current.microphoneGranted)
     }
 
     private suspend fun startListening() {

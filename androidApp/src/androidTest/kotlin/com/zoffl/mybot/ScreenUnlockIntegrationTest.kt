@@ -103,6 +103,7 @@ class ScreenUnlockIntegrationTest {
             }
             shell(automation, "appops set ${app.packageName} SCHEDULE_EXACT_ALARM allow")
             credentials.save(kind, if (wrong) "138592" else secret).assertSuccess()
+            testDeviceSocketServer().start().assertSuccess()
             testDeviceSocketServer().status().assertSuccess()
             if (testAdbConnection().state.value !is AdbConnectionState.Connected) helperCoverage.connect(arguments.getString("adbPort", "5555").toInt(), automation).assertSuccess()
             withTimeout(10000) { testDeviceControl().state.first { it is Readiness.Ready } }
@@ -173,7 +174,8 @@ class ScreenUnlockIntegrationTest {
 
     private suspend fun openScreenLockSettings(automation: UiAutomation, secret: String) {
         automation.serviceInfo = automation.serviceInfo.apply {
-            flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         }
         val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         shell(automation, "am force-stop com.android.settings")
@@ -228,10 +230,19 @@ class ScreenUnlockIntegrationTest {
 
     private suspend fun settingsNode(automation: UiAutomation, description: String, find: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo {
         return checkNotNull(withTimeoutOrNull(10000) {
-            var node = automation.rootInActiveWindow?.let(find)
-            while (node == null) { delay(50); node = automation.rootInActiveWindow?.let(find) }
+            var node = settingsRoots(automation).firstNotNullOfOrNull(find)
+            while (node == null) { delay(50); node = settingsRoots(automation).firstNotNullOfOrNull(find) }
             node
         }) { "Missing Settings control: $description" }
+    }
+
+    private fun settingsRoots(automation: UiAutomation): List<AccessibilityNodeInfo> {
+        val active = automation.rootInActiveWindow
+        val displayZero = automation.windows.orEmpty()
+            .filter { it.displayId == Display.DEFAULT_DISPLAY }
+            .mapNotNull { it.root }
+            .filter { it.packageName == "com.android.settings" }
+        return if (active != null) listOf(active) + displayZero else displayZero
     }
 
     private suspend fun waitForScreen(keyguard: KeyguardManager, locked: Boolean) {

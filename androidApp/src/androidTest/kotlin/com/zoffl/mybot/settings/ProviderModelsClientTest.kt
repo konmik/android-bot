@@ -801,6 +801,7 @@ class ProviderModelsClientTest {
         private val nextKey = AtomicLong(0L)
         @Volatile private var loginId: String? = null
         private val events = Channel<JsonObject>(Channel.UNLIMITED)
+        private val commandChannel = Channel<JsonObject>(Channel.UNLIMITED)
         val closed = CompletableDeferred<Unit>()
         val commands = LinkedBlockingQueue<JsonObject>()
         var onCommand: (JsonObject) -> Unit = {}
@@ -811,6 +812,7 @@ class ProviderModelsClientTest {
                 val command = secondArg<HostCommand<*>>().toJsonObject()
                 if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
                 commands.add(command)
+                commandChannel.trySend(command)
                 onCommand(command)
                 Result.Success(Unit)
             }
@@ -823,8 +825,10 @@ class ProviderModelsClientTest {
             return Result.Success(id)
         }
 
-        suspend fun command(): JsonObject = commands.poll() ?: withContext(Dispatchers.IO) {
-            checkNotNull(commands.poll(5, TimeUnit.SECONDS)) { "No command received." }
+        suspend fun command(): JsonObject = withTimeout(5_000) {
+            val next = commandChannel.receive()
+            commands.poll()
+            next
         }
 
         fun respond(command: JsonObject, catalog: ProviderCatalog) = event(buildJsonObject {

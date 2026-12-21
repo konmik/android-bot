@@ -33,7 +33,7 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
     private val shellJar = "/data/local/tmp/mybot-helper-$id.jar"
     private val address = InetAddress.getByName("127.0.0.1")
     private val listener = ServerSocket(0, 1, address).apply { soTimeout = 5_000 }
-    private class Connection(val generation: Long, val socket: Socket, dumpOnExit: Boolean) {
+    private class Connection(var generation: Long, val socket: Socket, dumpOnExit: Boolean) {
         val reader = RemoteControlReader(socket.getInputStream().buffered())
         val remote = if (dumpOnExit) null else RemoteControlWriter(socket.getOutputStream())
     }
@@ -64,9 +64,16 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
     }
 
     fun connected(generation: Long) {
-        if (connection?.generation == generation) return
-        connection?.socket?.close()
-        connection = null
+        val existing = connection
+        if (existing != null) {
+            if (existing.generation == generation) return
+            if (isConnectionAlive(existing)) {
+                existing.generation = generation
+                return
+            }
+            existing.socket.close()
+            connection = null
+        }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
         var failure: Exception? = null
         while (System.nanoTime() < deadline) {
@@ -90,6 +97,19 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
             }
         }
         throw IllegalStateException("Hidden helper did not expose its configured JaCoCo TCP server.", failure)
+    }
+
+    private fun isConnectionAlive(existing: Connection): Boolean {
+        val remote = existing.remote ?: return false
+        return try {
+            existing.reader.setSessionInfoVisitor { }
+            existing.reader.setExecutionDataVisitor { }
+            remote.visitDumpCommand(true, false)
+            remote.flush()
+            existing.reader.read()
+        } catch (_: IOException) {
+            false
+        }
     }
 
     fun capture() {

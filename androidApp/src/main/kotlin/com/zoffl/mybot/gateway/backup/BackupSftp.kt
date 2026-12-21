@@ -4,7 +4,9 @@ import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
 import com.jcraft.jsch.ChannelSftp
+import com.jcraft.jsch.HostKey
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.util.Result
@@ -17,7 +19,9 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.DisposableHandle
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -31,61 +35,137 @@ class BackupSftp(app: Application, private val dispatchers: AppDispatchers) {
     private val uploads = Mutex()
 
     suspend fun upload(connection: BackupConnection, artifact: BackupArtifact): Result<Unit, String> = withContext(dispatchers.io) {
-        connection.validationError()?.let { return@withContext Result.Failure(it) }
-        val name = artifact.name
-        val archive = File(cache, name)
-        if (!name.matches(Regex("[A-Za-z0-9_-]+\\.zip")) || archive.parentFile != cache ||
-            !Files.isRegularFile(archive.toPath(), NOFOLLOW_LINKS)) return@withContext Result.Failure("Invalid backup archive.")
-        uploads.withLock {
-            captureResult({ it.message ?: "Could not upload the backup." }) { transfer(connection, archive) }.getOrElse { Result.Failure(it) }
+        uploadOnIo(connection, artifact)
+    }
+
+    private suspend fun uploadOnIo(connection: BackupConnection, artifact: BackupArtifact): Result<Unit, String> {
+        val archive = validateUpload(connection, artifact)
+        if (archive is Result.Failure) return archive
+        return uploads.withLock {
+            transferSafely(connection, (archive as Result.Success).value)
         }
     }
 
+    private fun validateUpload(connection: BackupConnection, artifact: BackupArtifact): Result<File, String> {
+        connection.validationError()?.let { return Result.Failure(it) }
+        val name = artifact.name
+        val archive = File(cache, name)
+        if (!isValidArchiveFile(name, archive)) return Result.Failure("Invalid backup archive.")
+        return Result.Success(archive)
+    }
+
+    private fun isValidArchiveFile(name: String, archive: File): Boolean =
+        name.matches(ARCHIVE_NAME) && archive.parentFile == cache && Files.isRegularFile(archive.toPath(), NOFOLLOW_LINKS)
+
+    private suspend fun transferSafely(connection: BackupConnection, archive: File): Result<Unit, String> =
+        captureResult(::uploadError) { transfer(connection, archive) }.getOrElse { Result.Failure(it) }
+
+    private fun uploadError(error: Exception): String = error.message ?: "Could not upload the backup."
+
     private suspend fun transfer(connection: BackupConnection, archive: File): Result<Unit, String> {
-        currentCoroutineContext().ensureActive()
+        val context = currentCoroutineContext()
+        context.ensureActive()
+        val storedResult = readKnownHosts()
+        if (storedResult is Result.Failure) return storedResult
+        val stored = (storedResult as Result.Success).value
         val ssh = JSch()
-        val stored = try {
-            knownHosts.readFully()
-        } catch (_: FileNotFoundException) {
-            if (!Files.notExists(knownHosts.baseFile.toPath(), NOFOLLOW_LINKS)) return Result.Failure("Could not read the backup server keys.")
-            byteArrayOf()
-        }
         ssh.setKnownHosts(stored.inputStream())
         val port = connection.port.toInt()
-        val endpoint = if (port == 22) connection.host else "[${connection.host}]:$port"
+        val endpoint = formatEndpoint(connection.host, port)
         val trusted = ssh.hostKeyRepository.getHostKey(endpoint, null).orEmpty()
         val session = ssh.getSession(connection.username, connection.host, port)
-        val cancelHook = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
-            if (cause is CancellationException) captureResult({}) { session.disconnect() }.handleFailure { }
-        }
-        try {
-            Closeable { session.disconnect() }.use {
-                session.setConfig("StrictHostKeyChecking", if (trusted.isEmpty()) "no" else "yes")
-                session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
-                session.setPassword(connection.password.encodeToByteArray())
-                session.timeout = 30_000
-                session.connect(30_000)
-                val key = session.hostKey
-                if (trusted.isEmpty()) {
-                    knownHosts.writeAtomically({ "Could not remember the backup server key." }) { output ->
-                        output.write(stored)
-                        if (stored.isNotEmpty() && stored.last() != '\n'.code.toByte()) output.write('\n'.code)
-                        output.write("$endpoint ${key.type} ${key.key}\n".encodeToByteArray())
-                    }.getOrElse { return Result.Failure(it) }
-                } else if (trusted.none { it.key == key.key && it.type == key.type }) {
-                    return Result.Failure("The backup server key changed.")
-                }
-                val channel = session.openChannel("sftp") as ChannelSftp
-                Closeable { channel.disconnect() }.use {
-                    channel.connect(30_000)
-                    channel.cd(connection.folder.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"))
-                    publish(channel, archive)
-                }
-            }
+        val cancelHook = registerCancelHook(context, session)
+        return try {
+            transferWithSession(session, connection, endpoint, stored, trusted, archive)
         } finally {
             cancelHook?.dispose()
         }
+    }
+
+    private fun readKnownHosts(): Result<ByteArray, String> = try {
+        Result.Success(knownHosts.readFully())
+    } catch (_: FileNotFoundException) {
+        if (!Files.notExists(knownHosts.baseFile.toPath(), NOFOLLOW_LINKS)) {
+            Result.Failure("Could not read the backup server keys.")
+        } else {
+            Result.Success(byteArrayOf())
+        }
+    }
+
+    private fun formatEndpoint(host: String, port: Int): String = if (port == 22) host else "[$host]:$port"
+
+    private fun registerCancelHook(context: CoroutineContext, session: Session): DisposableHandle? =
+        context[Job]?.invokeOnCompletion { cause -> disconnectIfCancelled(cause, session) }
+
+    private fun disconnectIfCancelled(cause: Throwable?, session: Session) {
+        if (cause is CancellationException) captureResult({}) { session.disconnect() }.handleFailure { }
+    }
+
+    private suspend fun transferWithSession(
+        session: Session,
+        connection: BackupConnection,
+        endpoint: String,
+        stored: ByteArray,
+        trusted: Array<out HostKey>,
+        archive: File,
+    ): Result<Unit, String> {
+        Closeable { session.disconnect() }.use {
+            connectSession(session, connection, trusted.isEmpty())
+            val verified = verifyHostKey(endpoint, stored, trusted, session.hostKey)
+            if (verified is Result.Failure) return verified
+            uploadOverSftp(session, connection.folder, archive)
+        }
         return Result.Success(Unit)
+    }
+
+    private fun connectSession(session: Session, connection: BackupConnection, trustOnFirstUse: Boolean) {
+        session.setConfig("StrictHostKeyChecking", if (trustOnFirstUse) "no" else "yes")
+        session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
+        session.setPassword(connection.password.encodeToByteArray())
+        session.timeout = 30_000
+        session.connect(30_000)
+    }
+
+    private fun verifyHostKey(
+        endpoint: String,
+        stored: ByteArray,
+        trusted: Array<out HostKey>,
+        key: HostKey,
+    ): Result<Unit, String> {
+        if (trusted.isEmpty()) return appendKnownHost(stored, endpoint, key)
+        if (!hasMatchingHostKey(trusted, key)) return Result.Failure("The backup server key changed.")
+        return Result.Success(Unit)
+    }
+
+    private fun appendKnownHost(stored: ByteArray, endpoint: String, key: HostKey): Result<Unit, String> =
+        knownHosts.writeAtomically({ "Could not remember the backup server key." }) { output ->
+            output.write(stored)
+            if (needsTrailingNewline(stored)) output.write('\n'.code)
+            output.write("$endpoint ${key.type} ${key.key}\n".encodeToByteArray())
+        }
+
+    private fun needsTrailingNewline(stored: ByteArray): Boolean {
+        if (stored.isEmpty()) return false
+        return endsWithoutNewline(stored)
+    }
+
+    private fun endsWithoutNewline(stored: ByteArray): Boolean =
+        stored.last() != '\n'.code.toByte()
+
+    private fun hasMatchingHostKey(trusted: Array<out HostKey>, key: HostKey): Boolean {
+        for (entry in trusted) {
+            if (entry.key == key.key && entry.type == key.type) return true
+        }
+        return false
+    }
+
+    private suspend fun uploadOverSftp(session: Session, folder: String, archive: File) {
+        val channel = session.openChannel("sftp") as ChannelSftp
+        Closeable { channel.disconnect() }.use {
+            channel.connect(30_000)
+            channel.cd(folder.replace("\\", "\\\\").replace("*", "\\*").replace("?", "\\?"))
+            publish(channel, archive)
+        }
     }
 
     private suspend fun publish(channel: ChannelSftp, archive: File) {
@@ -108,8 +188,16 @@ class BackupSftp(app: Application, private val dispatchers: AppDispatchers) {
                 channel.rename(temporary, archive.name)
                 published = true
             } finally {
-                if (!published) captureResult("Could not remove the incomplete upload.") { channel.rm(temporary) }.handleFailure { }
+                cleanupIncompleteUpload(published, channel, temporary)
             }
         }
+    }
+
+    private fun cleanupIncompleteUpload(published: Boolean, channel: ChannelSftp, temporary: String) {
+        if (!published) captureResult("Could not remove the incomplete upload.") { channel.rm(temporary) }.handleFailure { }
+    }
+
+    private companion object {
+        val ARCHIVE_NAME = Regex("[A-Za-z0-9_-]+\\.zip")
     }
 }

@@ -256,6 +256,35 @@ def appCoverageVerification = tasks.register('appCoverageVerification', JacocoCo
     }
 }
 
+def checkCrapTests = tasks.register('checkCrapTests', Exec) {
+    group = 'verification'
+    description = 'Runs the CRAP checker unit tests.'
+    inputs.file(rootProject.file('scripts/checks/check_crap.py'))
+    inputs.file(rootProject.file('scripts/checks/test_crap.py'))
+    workingDir(rootProject.file('scripts/checks'))
+    commandLine('python', '-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py', '-q')
+}
+
+def checkCrap = tasks.register('checkCrap', Exec) {
+    group = 'verification'
+    description = 'Fails when method CRAP exceeds 6 for Kotlin or 8 for Compose.'
+    dependsOn(appCoverageReportFromResults)
+    def script = rootProject.file('scripts/checks/check_crap.py')
+    def report = layout.buildDirectory.file('reports/jacoco/app/app.xml')
+    inputs.file(script)
+    inputs.file(report)
+    commandLine(
+        'python',
+        script.absolutePath,
+        '--report',
+        report.get().asFile.absolutePath,
+        '--kotlin-max',
+        '6',
+        '--compose-max',
+        '8',
+    )
+}
+
 def requiredChecks = normalChecks.collect { ":$it" } + [
     ':coverageCompatibility:test', ':coverageCompatibility:patchedJacocoCore',
     ':checkStrategyTests', ':checkRuntimeTests', ':checkBuildConfiguration', ':checkCoverageClasses',

@@ -24,6 +24,18 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
+private fun backupHostSummary(backupReady: BackupRowState.Ready?): String =
+    if (backupReady == null) "" else backupReady.hostSummary
+
+private fun backupRunSummary(backupReady: BackupRowState.Ready?): String =
+    if (backupReady == null) "Conversations and projects" else backupReady.backupSummary
+
+private fun canRunBackupNow(enabled: Boolean, backupReady: BackupRowState.Ready?): Boolean =
+    if (enabled) isBackupReadyToRun(backupReady) else false
+
+private fun isBackupReadyToRun(backupReady: BackupRowState.Ready?): Boolean =
+    if (backupReady == null) false else backupReady.canRun
+
 @Composable
 fun SettingsHomeScreen(
     onNavigate: (SettingsDestination) -> Unit,
@@ -53,13 +65,13 @@ fun SettingsHomeScreen(
         }
         val backupReady = state.backup as? BackupRowState.Ready
         SettingsCategory("Backup", home = true, loading = state.backup is BackupRowState.Loading) {
-            SettingsRow("Connection", backupReady?.hostSummary.orEmpty(), enabled, Icons.Outlined.Settings, home = true) {
+            SettingsRow("Connection", backupHostSummary(backupReady), enabled, Icons.Outlined.Settings, home = true) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
             SettingsRow(
                 "Back up now",
-                backupReady?.backupSummary ?: "Conversations and projects",
-                enabled && backupReady?.canRun == true,
+                backupRunSummary(backupReady),
+                canRunBackupNow(enabled, backupReady),
                 Icons.Outlined.Refresh,
                 home = true,
             ) {

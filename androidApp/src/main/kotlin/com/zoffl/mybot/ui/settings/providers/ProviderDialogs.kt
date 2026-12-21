@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -73,25 +75,74 @@ val ProviderDialogUiState.closeLabel: String
         is ProviderDialogUiState.Unavailable -> closeLabel
     }
 
-private fun buildDialogState(providerId: String?, methodId: String?, isSetup: Boolean, source: ProviderState): ProviderDialogUiState {
+private fun nonNullError(error: String?): String = error ?: ""
+
+private fun partialProviderError(source: ProviderState): String =
+    if (source is Readiness.Partial) nonNullError(source.state.error) else ""
+
+private fun findDialogProvider(catalog: ProviderCatalog, providerId: String?): ModelProvider? {
+    if (providerId == null) return null
+    for (provider in catalog.providers) {
+        if (provider.id == providerId) return provider
+    }
+    return null
+}
+
+private fun findDialogMethod(provider: ModelProvider, methodId: String?): ProviderMethod? {
+    if (methodId == null) return null
+    for (method in provider.methods) {
+        if (method.id == methodId) return method
+    }
+    return null
+}
+
+private fun buildChooseMethodState(provider: ModelProvider?, closeLabel: String): ProviderDialogUiState =
+    if (provider == null) {
+        ProviderDialogUiState.Unavailable("Provider settings", "This provider is no longer available.", closeLabel)
+    } else {
+        ProviderDialogUiState.ChooseMethod("Select authentication method for ${provider.name}:", provider.id, provider.methods)
+    }
+
+private fun buildSetupInfoState(
+    provider: ModelProvider?,
+    methodId: String?,
+    closeLabel: String,
+): ProviderDialogUiState {
+    if (provider == null) {
+        return ProviderDialogUiState.Unavailable("Provider settings", "This provider setup is no longer available.", closeLabel)
+    }
+    val title = "${provider.name} setup"
+    val method = findDialogMethod(provider, methodId)
+        ?: return ProviderDialogUiState.Unavailable(title, "This provider setup is no longer available.", closeLabel)
+    return ProviderDialogUiState.SetupInfo(title, method.name, method.status)
+}
+
+private fun resolveCatalogDialog(
+    catalog: ProviderCatalog,
+    providerId: String?,
+    methodId: String?,
+    isSetup: Boolean,
+    closeLabel: String,
+): ProviderDialogUiState {
+    val provider = findDialogProvider(catalog, providerId)
+    return if (isSetup) {
+        buildSetupInfoState(provider, methodId, closeLabel)
+    } else {
+        buildChooseMethodState(provider, closeLabel)
+    }
+}
+
+private fun buildDialogState(
+    providerId: String?,
+    methodId: String?,
+    isSetup: Boolean,
+    source: ProviderState,
+): ProviderDialogUiState {
     val closeLabel = if (isSetup) "Close" else "Cancel"
     if (source == Readiness.Loading) return ProviderDialogUiState.Loading("Provider settings", closeLabel)
     val catalog = source.catalog()
-    if (catalog == null) {
-        val error = (source as? Readiness.Partial)?.state?.error.orEmpty()
-        return ProviderDialogUiState.Unavailable("Provider settings", error, closeLabel)
-    }
-    val provider = providerId?.let { id -> catalog.providers.firstOrNull { it.id == id } }
-    if (!isSetup) {
-        return if (provider == null) ProviderDialogUiState.Unavailable("Provider settings", "This provider is no longer available.", closeLabel)
-        else ProviderDialogUiState.ChooseMethod("Select authentication method for ${provider.name}:", provider.id, provider.methods)
-    }
-    val method = methodId?.let { id -> provider?.methods?.firstOrNull { it.id == id } }
-    return if (provider == null || method == null) {
-        ProviderDialogUiState.Unavailable(provider?.let { "${it.name} setup" } ?: "Provider settings", "This provider setup is no longer available.", closeLabel)
-    } else {
-        ProviderDialogUiState.SetupInfo("${provider.name} setup", method.name, method.status)
-    }
+        ?: return ProviderDialogUiState.Unavailable("Provider settings", partialProviderError(source), closeLabel)
+    return resolveCatalogDialog(catalog, providerId, methodId, isSetup, closeLabel)
 }
 
 class ProviderDialogViewModel(session: ProviderModelsClient, savedState: SavedStateHandle) : ViewModel() {

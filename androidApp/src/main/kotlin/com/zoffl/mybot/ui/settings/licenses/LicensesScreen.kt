@@ -62,36 +62,90 @@ fun layerDisplayName(layer: ComponentLayer): String = when (layer) {
     ComponentLayer.LinuxEnvironment -> "Linux environment"
 }
 
+private fun anyContains(values: List<String?>, trimmed: String): Boolean {
+    for (value in values) {
+        if (value != null && value.contains(trimmed, ignoreCase = true)) return true
+    }
+    return false
+}
+
+private fun matchesComponent(
+    component: LicensedComponent,
+    familyName: String?,
+    trimmed: String,
+): Boolean = anyContains(
+    listOf(
+        component.name,
+        component.version,
+        component.licenseId,
+        component.spdx,
+        component.copyright,
+        layerDisplayName(component.layer),
+        familyName,
+        component.notice,
+    ),
+    trimmed,
+)
+
+private fun filterMatchingComponents(
+    components: List<LicensedComponent>,
+    familiesById: Map<String, LicenseFamily>,
+    trimmed: String,
+): List<LicensedComponent> {
+    val result = ArrayList<LicensedComponent>()
+    for (component in components) {
+        if (matchesComponent(component, familiesById[component.licenseId]?.name, trimmed)) {
+            result.add(component)
+        }
+    }
+    return result
+}
+
+private fun filterComponents(
+    catalog: LicenseCatalog,
+    trimmed: String,
+): List<LicensedComponent> {
+    if (trimmed.isEmpty()) return catalog.components
+    val familiesById = catalog.families.associateBy { it.id }
+    return filterMatchingComponents(catalog.components, familiesById, trimmed)
+}
+
+private fun layerGroupOrNull(
+    layer: ComponentLayer,
+    items: List<LicensedComponent>?,
+): LicenseAccordionGroup? {
+    if (items == null || items.isEmpty()) return null
+    return LicenseAccordionGroup(
+        key = layer.name,
+        title = layerDisplayName(layer),
+        items = items,
+    )
+}
+
+private fun buildLayerGroups(
+    grouped: Map<ComponentLayer, List<LicensedComponent>>,
+): List<LicenseAccordionGroup> {
+    val groups = ArrayList<LicenseAccordionGroup>()
+    for (layer in ComponentLayer.entries) {
+        val group = layerGroupOrNull(layer, grouped[layer])
+        if (group != null) groups.add(group)
+    }
+    return groups
+}
+
+private fun groupByLayer(components: List<LicensedComponent>): List<LicenseAccordionGroup> =
+    buildLayerGroups(components.groupBy { it.layer })
+
 fun filterAndGroupLicenses(
     catalog: LicenseCatalog,
     query: String,
-): List<LicenseAccordionGroup> {
-    val trimmed = query.trim()
-    val familiesById = catalog.families.associateBy { it.id }
-    val filtered = if (trimmed.isEmpty()) {
-        catalog.components
-    } else {
-        catalog.components.filter { component ->
-            val familyName = familiesById[component.licenseId]?.name.orEmpty()
-            component.name.contains(trimmed, ignoreCase = true) ||
-                component.version.contains(trimmed, ignoreCase = true) ||
-                component.licenseId.contains(trimmed, ignoreCase = true) ||
-                component.spdx.contains(trimmed, ignoreCase = true) ||
-                component.copyright.contains(trimmed, ignoreCase = true) ||
-                layerDisplayName(component.layer).contains(trimmed, ignoreCase = true) ||
-                familyName.contains(trimmed, ignoreCase = true) ||
-                component.notice.orEmpty().contains(trimmed, ignoreCase = true)
-        }
-    }
-    val grouped = filtered.groupBy { it.layer }
-    return ComponentLayer.entries.mapNotNull { layer ->
-        val items = grouped[layer].orEmpty()
-        if (items.isEmpty()) null
-        else LicenseAccordionGroup(
-            key = layer.name,
-            title = layerDisplayName(layer),
-            items = items,
-        )
+): List<LicenseAccordionGroup> = groupByLayer(filterComponents(catalog, query.trim()))
+
+private fun StringBuilder.appendTrimmedParagraph(text: String?) {
+    val trimmed = text?.trim()
+    if (trimmed != null && trimmed.isNotEmpty()) {
+        append("\n\n")
+        append(trimmed)
     }
 }
 
@@ -107,16 +161,8 @@ fun formatComponentNotice(component: LicensedComponent, family: LicenseFamily?):
     append(component.copyright)
     append("\nSource: ")
     append(component.sourceUrl)
-    val notice = component.notice?.trim()
-    if (!notice.isNullOrEmpty()) {
-        append("\n\n")
-        append(notice)
-    }
-    val text = family?.text?.trim()
-    if (!text.isNullOrEmpty()) {
-        append("\n\n")
-        append(text)
-    }
+    appendTrimmedParagraph(component.notice)
+    appendTrimmedParagraph(family?.text)
 }
 
 private fun stringSetSaver() = listSaver<Set<String>, String>(
@@ -319,69 +365,130 @@ private fun LicenseComponentCard(
             modifier = Modifier.fillMaxWidth().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(component.name, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "${component.version} - ${component.spdx}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(
-                    imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                    contentDescription = if (expanded) "Hide ${component.name} details" else "Show ${component.name} details",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            LicenseComponentHeader(component = component, expanded = expanded)
             if (expanded) {
-                Text(component.copyright, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "Source: ${component.sourceUrl}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                LicenseComponentDetails(
+                    component = component,
+                    family = family,
+                    copyStatus = copyStatus,
+                    onOpenFamily = onOpenFamily,
+                    onCopy = onCopy,
                 )
-                val notice = component.notice?.trim()
-                if (!notice.isNullOrEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            notice,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(10.dp),
-                        )
-                    }
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (family != null) {
-                        AppOutlinedButton(onClick = onOpenFamily) {
-                            Text("Full ${component.licenseId} text")
-                        }
-                    }
-                    AppOutlinedButton(onClick = onCopy) {
-                        Text("Copy")
-                    }
-                }
-                if (copyStatus != null) {
-                    Text(
-                        copyStatus,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
             }
         }
     }
+}
+
+@Composable
+private fun LicenseComponentHeader(component: LicensedComponent, expanded: Boolean) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(component.name, style = MaterialTheme.typography.titleSmall)
+            Text(
+                "${component.version} - ${component.spdx}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LicenseExpandIcon(componentName = component.name, expanded = expanded)
+    }
+}
+
+@Composable
+private fun LicenseExpandIcon(componentName: String, expanded: Boolean) {
+    val icon = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown
+    Icon(
+        imageVector = icon,
+        contentDescription = expandIconDescription(componentName, expanded),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+private fun expandIconDescription(componentName: String, expanded: Boolean): String =
+    if (expanded) "Hide $componentName details" else "Show $componentName details"
+
+@Composable
+private fun LicenseComponentDetails(
+    component: LicensedComponent,
+    family: LicenseFamily?,
+    copyStatus: String?,
+    onOpenFamily: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    Text(component.copyright, style = MaterialTheme.typography.bodySmall)
+    Text(
+        "Source: ${component.sourceUrl}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    LicenseComponentNotice(trimmedNotice(component.notice))
+    LicenseComponentActions(
+        licenseId = component.licenseId,
+        family = family,
+        onOpenFamily = onOpenFamily,
+        onCopy = onCopy,
+    )
+    LicenseComponentCopyStatus(copyStatus)
+}
+
+private fun trimmedNotice(notice: String?): String? {
+    if (notice == null) return null
+    return nonEmptyTrimmedNotice(notice.trim())
+}
+
+private fun nonEmptyTrimmedNotice(trimmed: String): String? =
+    if (trimmed.isEmpty()) null else trimmed
+
+@Composable
+private fun LicenseComponentNotice(notice: String?) {
+    if (notice == null) return
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Text(
+            notice,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(10.dp),
+        )
+    }
+}
+
+@Composable
+private fun LicenseComponentActions(
+    licenseId: String,
+    family: LicenseFamily?,
+    onOpenFamily: () -> Unit,
+    onCopy: () -> Unit,
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (family != null) {
+            AppOutlinedButton(onClick = onOpenFamily) {
+                Text("Full $licenseId text")
+            }
+        }
+        AppOutlinedButton(onClick = onCopy) {
+            Text("Copy")
+        }
+    }
+}
+
+@Composable
+private fun LicenseComponentCopyStatus(copyStatus: String?) {
+    if (copyStatus == null) return
+    Text(
+        copyStatus,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
 }
 
 @Composable

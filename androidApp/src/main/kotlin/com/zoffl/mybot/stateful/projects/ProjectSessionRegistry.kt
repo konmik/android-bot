@@ -165,32 +165,62 @@ class ProjectSessionRegistry(
         }
     }
 
-    suspend fun beginDeletion(cwd: String): Result<Unit, String> {
-        val change = lock.reserveProjectChange().getOrElse { return Result.Failure(it) }
+    suspend fun beginDeletion(cwd: String): Result<Unit, String> =
+        when (val change = lock.reserveProjectChange()) {
+            is Result.Failure -> change
+            is Result.Success -> beginDeletionWithReservation(cwd, change.value)
+        }
+
+    private suspend fun beginDeletionWithReservation(cwd: String, change: ProjectChangeReservation): Result<Unit, String> {
         var retained = false
         return try {
-            gate.withLock {
-                val current = state.value
-                val blocked = current.phase != RegistryPhase.Available ||
-                    current.deletingReservations.keys.any { withinDirectory(cwd, it) || withinDirectory(it, cwd) }
-                if (blocked) return@withLock Result.Failure("The project is unavailable.")
-                updateState { copy(deletingReservations = deletingReservations + (cwd to change)) }
-                retained = true
-                var complete = false
-                try {
-                    affectedSessions(cwd).forEach { it.markDeleting() }
-                    complete = true
-                    Result.Success(Unit)
-                } finally {
-                    if (!complete) withContext(NonCancellable) {
-                        affectedSessions(cwd).forEach { it.restore() }
-                        updateState { copy(deletingReservations = deletingReservations - cwd) }
-                        lock.releaseProjectChange(change)
-                    }
-                }
-            }
+            gate.withLock { beginDeletionLocked(cwd, change) { retained = true } }
         } finally {
             if (!retained) lock.releaseProjectChange(change)
+        }
+    }
+
+    private suspend fun beginDeletionLocked(
+        cwd: String,
+        change: ProjectChangeReservation,
+        onRetained: () -> Unit,
+    ): Result<Unit, String> {
+        if (isDeletionBlocked(state.value, cwd)) return Result.Failure("The project is unavailable.")
+        updateState { copy(deletingReservations = deletingReservations + (cwd to change)) }
+        onRetained()
+        return markSessionsDeleting(cwd, change)
+    }
+
+    private fun isDeletionBlocked(current: ProjectSessionRegistryState, cwd: String): Boolean =
+        current.phase != RegistryPhase.Available || hasOverlappingDeletion(current.deletingReservations.keys, cwd)
+
+    private fun hasOverlappingDeletion(deleting: Set<String>, cwd: String): Boolean {
+        for (existing in deleting) {
+            if (withinDirectory(cwd, existing) || withinDirectory(existing, cwd)) return true
+        }
+        return false
+    }
+
+    private suspend fun markSessionsDeleting(cwd: String, change: ProjectChangeReservation): Result<Unit, String> {
+        var complete = false
+        try {
+            markAllDeleting(cwd)
+            complete = true
+            return Result.Success(Unit)
+        } finally {
+            if (!complete) rollbackDeletionReservation(cwd, change)
+        }
+    }
+
+    private suspend fun markAllDeleting(cwd: String) {
+        for (session in affectedSessions(cwd)) session.markDeleting()
+    }
+
+    private suspend fun rollbackDeletionReservation(cwd: String, change: ProjectChangeReservation) {
+        withContext(NonCancellable) {
+            for (session in affectedSessions(cwd)) session.restore()
+            updateState { copy(deletingReservations = deletingReservations - cwd) }
+            lock.releaseProjectChange(change)
         }
     }
 

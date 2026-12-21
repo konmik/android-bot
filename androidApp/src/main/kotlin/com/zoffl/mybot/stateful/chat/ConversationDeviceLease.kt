@@ -42,6 +42,19 @@ val ConversationDeviceLeaseState.displayPolicy: DisplayPolicy
 fun leaseRequiresAccess(state: ConversationDeviceLeaseState): Boolean =
     state is ConversationDeviceLeaseState.Bound && state.phase != ConversationLeasePhase.Closing && state.requiresAccess
 
+private val ACTIVE_LEASE_PHASES = setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)
+
+private fun isActiveLeasePhase(phase: ConversationLeasePhase): Boolean =
+    phase in ACTIVE_LEASE_PHASES
+
+private fun activeOwnerOrNull(state: ConversationDeviceLeaseState): String? {
+    if (state !is ConversationDeviceLeaseState.Bound) return null
+    return boundActiveOwnerOrNull(state)
+}
+
+private fun boundActiveOwnerOrNull(state: ConversationDeviceLeaseState.Bound): String? =
+    if (isActiveLeasePhase(state.phase)) state.owner else null
+
 private fun applyDeviceState(current: ConversationDeviceLeaseState, device: DeviceState): ConversationDeviceLeaseState =
     if (current is ConversationDeviceLeaseState.Bound && current.phase != ConversationLeasePhase.Closing) {
         current.copy(requiresAccess = device is Readiness.Partial && current.owner in device.state.accessRequiredOwners)
@@ -65,113 +78,200 @@ class ConversationDeviceLease(
 
     fun start(): Result<String, String> {
         val current = state.value
-        if (current is ConversationDeviceLeaseState.Bound && current.phase in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-            return Result.Success(current.owner)
-        }
-        if (current !is ConversationDeviceLeaseState.Idle) return Result.Failure("Device control is closed.")
+        if (current !is ConversationDeviceLeaseState.Idle) return startResultForNonIdle(current)
         val owner = deviceControl.register(policy, location.cwd)
         val device = deviceControl.state.value
-        val previous = synchronized(transitionLock) {
-            val snapshot = state.value
-            if (snapshot is ConversationDeviceLeaseState.Idle) {
-                stateful.update {
-                    if (this is ConversationDeviceLeaseState.Idle) {
-                        applyDeviceState(ConversationDeviceLeaseState.Bound(displayPolicy = policy, owner = owner), device)
-                    } else this
-                }
-            }
-            snapshot
-        }
+        val previous = bindIfIdle(owner, device)
         if (previous !is ConversationDeviceLeaseState.Idle) {
-            scope.launch(dispatchers.io) {
-                withContext(NonCancellable) {
-                    captureResult("Unregister duplicate owner.") { deviceControl.unregister(owner) }
-                }
-            }
-            return if (previous is ConversationDeviceLeaseState.Bound && previous.phase in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-                Result.Success(previous.owner)
-            } else Result.Failure("Device control is closed.")
+            unregisterDuplicateOwner(owner)
+            return startResultForNonIdle(previous)
         }
         return Result.Success(owner)
     }
 
-    fun resume(): Result<Unit, String> {
-        val previous = synchronized(transitionLock) {
+    private fun startResultForNonIdle(snapshot: ConversationDeviceLeaseState): Result<String, String> {
+        val owner = activeOwnerOrNull(snapshot)
+        return if (owner != null) Result.Success(owner) else Result.Failure("Device control is closed.")
+    }
+
+    private fun bindIfIdle(owner: String, device: DeviceState): ConversationDeviceLeaseState =
+        synchronized(transitionLock) {
             val snapshot = state.value
-            if (snapshot is ConversationDeviceLeaseState.Bound && snapshot.phase == ConversationLeasePhase.Registered) {
-                stateful.update {
-                    if (this is ConversationDeviceLeaseState.Bound && phase == ConversationLeasePhase.Registered) {
-                        copy(phase = ConversationLeasePhase.Active)
-                    } else this
-                }
+            if (snapshot is ConversationDeviceLeaseState.Idle) {
+                stateful.update { bindIdleState(this, owner, device) }
             }
             snapshot
         }
-        if (previous !is ConversationDeviceLeaseState.Bound || previous.phase !in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-            return Result.Failure("Device control is closing.")
+
+    private fun bindIdleState(
+        current: ConversationDeviceLeaseState,
+        owner: String,
+        device: DeviceState,
+    ): ConversationDeviceLeaseState =
+        if (current is ConversationDeviceLeaseState.Idle) {
+            applyDeviceState(ConversationDeviceLeaseState.Bound(displayPolicy = policy, owner = owner), device)
+        } else current
+
+    private fun unregisterDuplicateOwner(owner: String) {
+        scope.launch(dispatchers.io) {
+            withContext(NonCancellable) {
+                captureResult("Unregister duplicate owner.") { deviceControl.unregister(owner) }
+            }
         }
-        deviceControl.resume(previous.owner)
+    }
+
+    fun resume(): Result<Unit, String> {
+        val previous = transitionRegisteredToActive()
+        val owner = activeOwnerOrNull(previous) ?: return Result.Failure("Device control is closing.")
+        deviceControl.resume(owner)
         return Result.Success(Unit)
     }
 
-    suspend fun finish(): Result<Unit, String> {
-        val previous = synchronized(transitionLock) {
+    private fun transitionRegisteredToActive(): ConversationDeviceLeaseState =
+        synchronized(transitionLock) {
             val snapshot = state.value
-            if (snapshot is ConversationDeviceLeaseState.Bound && snapshot.phase in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-                stateful.update {
-                    if (this is ConversationDeviceLeaseState.Bound && phase in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-                        copy(phase = ConversationLeasePhase.Finishing)
-                    } else this
-                }
+            if (isRegisteredBound(snapshot)) {
+                stateful.update { activateIfRegistered(this) }
             }
             snapshot
         }
-        if (previous !is ConversationDeviceLeaseState.Bound || previous.phase !in setOf(ConversationLeasePhase.Registered, ConversationLeasePhase.Active)) {
-            return Result.Success(Unit)
-        }
+
+    private fun isRegisteredBound(state: ConversationDeviceLeaseState): Boolean {
+        if (state !is ConversationDeviceLeaseState.Bound) return false
+        return isPhase(state.phase, ConversationLeasePhase.Registered)
+    }
+
+    private fun isPhase(actual: ConversationLeasePhase, expected: ConversationLeasePhase): Boolean =
+        actual == expected
+
+    private fun activateIfRegistered(state: ConversationDeviceLeaseState): ConversationDeviceLeaseState {
+        if (state !is ConversationDeviceLeaseState.Bound) return state
+        return activateBoundIfRegistered(state)
+    }
+
+    private fun activateBoundIfRegistered(state: ConversationDeviceLeaseState.Bound): ConversationDeviceLeaseState =
+        if (state.phase == ConversationLeasePhase.Registered) state.copy(phase = ConversationLeasePhase.Active) else state
+
+    suspend fun finish(): Result<Unit, String> {
+        val owner = beginFinishing() ?: return Result.Success(Unit)
         val result = withContext(NonCancellable) {
-            captureResult("Could not release device control.") { deviceControl.finish(previous.owner) }
+            captureResult("Could not release device control.") { deviceControl.finish(owner) }
         }
-        synchronized(transitionLock) {
-            stateful.update {
-                if (this is ConversationDeviceLeaseState.Bound && phase == ConversationLeasePhase.Finishing && owner == previous.owner) {
-                    copy(phase = ConversationLeasePhase.Registered)
-                } else this
-            }
-        }
+        completeFinishing(owner)
         return result
     }
 
-    suspend fun close(sessionResult: Result<Unit, String>): Result<Unit, String> {
-        val previous = synchronized(transitionLock) {
-            val snapshot = state.value
-            stateful.update {
-                when (this) {
-                    is ConversationDeviceLeaseState.Idle -> ConversationDeviceLeaseState.Closed(policy, sessionResult)
-                    is ConversationDeviceLeaseState.Bound -> if (phase == ConversationLeasePhase.Closing) this else copy(phase = ConversationLeasePhase.Closing, requiresAccess = false)
-                    is ConversationDeviceLeaseState.Closed -> this
-                }
-            }
-            snapshot
-        }
-        return when (previous) {
-            is ConversationDeviceLeaseState.Closed -> previous.result
-            is ConversationDeviceLeaseState.Idle -> { scope.cancel(); sessionResult }
-            is ConversationDeviceLeaseState.Bound -> {
-                if (previous.phase == ConversationLeasePhase.Closing) {
-                    val finished = state.first { it is ConversationDeviceLeaseState.Closed } as ConversationDeviceLeaseState.Closed
-                    return finished.result
-                }
-                val released = withContext(NonCancellable) {
-                    captureResult("Could not release device control.") { deviceControl.unregister(previous.owner) }
-                }
-                val result = if (sessionResult is Result.Failure) sessionResult else released
-                synchronized(transitionLock) {
-                    stateful.update { ConversationDeviceLeaseState.Closed(policy, result) }
-                }
-                scope.cancel()
-                result
-            }
+    private fun beginFinishing(): String? = synchronized(transitionLock) {
+        val owner = activeOwnerOrNull(state.value) ?: return null
+        stateful.update { markFinishingIfActive(this) }
+        owner
+    }
+
+    private fun markFinishingIfActive(state: ConversationDeviceLeaseState): ConversationDeviceLeaseState {
+        if (state !is ConversationDeviceLeaseState.Bound) return state
+        return markBoundFinishingIfActive(state)
+    }
+
+    private fun markBoundFinishingIfActive(state: ConversationDeviceLeaseState.Bound): ConversationDeviceLeaseState =
+        if (isActiveLeasePhase(state.phase)) state.copy(phase = ConversationLeasePhase.Finishing) else state
+
+    private fun completeFinishing(finishedOwner: String) {
+        synchronized(transitionLock) {
+            stateful.update { restoreRegisteredAfterFinish(this, finishedOwner) }
         }
     }
+
+    private fun restoreRegisteredAfterFinish(
+        state: ConversationDeviceLeaseState,
+        finishedOwner: String,
+    ): ConversationDeviceLeaseState {
+        if (state !is ConversationDeviceLeaseState.Bound) return state
+        return restoreBoundAfterFinish(state, finishedOwner)
+    }
+
+    private fun restoreBoundAfterFinish(
+        state: ConversationDeviceLeaseState.Bound,
+        finishedOwner: String,
+    ): ConversationDeviceLeaseState =
+        if (isFinishingOwner(state, finishedOwner)) state.copy(phase = ConversationLeasePhase.Registered) else state
+
+    private fun isFinishingOwner(state: ConversationDeviceLeaseState.Bound, finishedOwner: String): Boolean {
+        if (state.phase != ConversationLeasePhase.Finishing) return false
+        return state.owner == finishedOwner
+    }
+
+    suspend fun close(sessionResult: Result<Unit, String>): Result<Unit, String> {
+        val previous = beginClosing(sessionResult)
+        return finishClosing(previous, sessionResult)
+    }
+
+    private fun beginClosing(sessionResult: Result<Unit, String>): ConversationDeviceLeaseState =
+        synchronized(transitionLock) {
+            val snapshot = state.value
+            stateful.update { closingStateFor(this, sessionResult) }
+            snapshot
+        }
+
+    private fun closingStateFor(
+        current: ConversationDeviceLeaseState,
+        sessionResult: Result<Unit, String>,
+    ): ConversationDeviceLeaseState {
+        if (current is ConversationDeviceLeaseState.Idle) return ConversationDeviceLeaseState.Closed(policy, sessionResult)
+        return closingNonIdleStateFor(current)
+    }
+
+    private fun closingNonIdleStateFor(current: ConversationDeviceLeaseState): ConversationDeviceLeaseState =
+        if (current is ConversationDeviceLeaseState.Bound) markBoundClosing(current) else current
+
+    private fun markBoundClosing(current: ConversationDeviceLeaseState.Bound): ConversationDeviceLeaseState =
+        if (current.phase == ConversationLeasePhase.Closing) current
+        else current.copy(phase = ConversationLeasePhase.Closing, requiresAccess = false)
+
+    private suspend fun finishClosing(
+        previous: ConversationDeviceLeaseState,
+        sessionResult: Result<Unit, String>,
+    ): Result<Unit, String> {
+        if (previous is ConversationDeviceLeaseState.Bound) return closeBoundLease(previous, sessionResult)
+        return finishNonBoundClosing(previous, sessionResult)
+    }
+
+    private fun finishNonBoundClosing(
+        previous: ConversationDeviceLeaseState,
+        sessionResult: Result<Unit, String>,
+    ): Result<Unit, String> {
+        if (previous is ConversationDeviceLeaseState.Closed) return previous.result
+        scope.cancel()
+        return sessionResult
+    }
+
+    private suspend fun closeBoundLease(
+        previous: ConversationDeviceLeaseState.Bound,
+        sessionResult: Result<Unit, String>,
+    ): Result<Unit, String> {
+        if (previous.phase == ConversationLeasePhase.Closing) {
+            val finished = state.first { it is ConversationDeviceLeaseState.Closed } as ConversationDeviceLeaseState.Closed
+            return finished.result
+        }
+        return unregisterAndClose(previous.owner, sessionResult)
+    }
+
+    private suspend fun unregisterAndClose(
+        owner: String,
+        sessionResult: Result<Unit, String>,
+    ): Result<Unit, String> {
+        val released = withContext(NonCancellable) {
+            captureResult("Could not release device control.") { deviceControl.unregister(owner) }
+        }
+        val result = mergeCloseResult(sessionResult, released)
+        synchronized(transitionLock) {
+            stateful.update { ConversationDeviceLeaseState.Closed(policy, result) }
+        }
+        scope.cancel()
+        return result
+    }
+
+    private fun mergeCloseResult(
+        sessionResult: Result<Unit, String>,
+        released: Result<Unit, String>,
+    ): Result<Unit, String> = if (sessionResult is Result.Failure) sessionResult else released
 }

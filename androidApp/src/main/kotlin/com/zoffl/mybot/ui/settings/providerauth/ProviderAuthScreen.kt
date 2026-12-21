@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingLayer
@@ -138,41 +139,100 @@ fun ProviderAuthScreen(
             ) {
                 visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (active != null) {
-                    active.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                    active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
-                    active.url?.let { url ->
-                        Text(
-                            url,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AppOutlinedButton(onClick = {
-                                active.userCode?.let { copyValue(it, "Code copied to clipboard") }
-                                scope.launch {
-                                    val result = model.openBrowser(url)
-                                    if (result is Result.Failure) linkError = result.error
-                                }
-                            }) { Text("Open browser") }
-                            AppOutlinedButton(onClick = { copyValue(url, "URL copied to clipboard") }) { Text("Copy URL") }
-                        }
-                    }
-                    copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                    displayedLinkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-                    active.prompt?.let { prompt ->
-                        ProviderAuthPrompt(
-                            prompt = prompt,
-                            answer = response,
-                            onEdit = { response = it },
-                            onSubmit = { model.respond(response) },
-                            onChoose = { optionId -> model.choose(optionId) },
-                        )
-                    }
+                    ActiveProviderAuthContent(
+                        active = active,
+                        response = response,
+                        copyStatus = copyStatus,
+                        displayedLinkError = displayedLinkError,
+                        onOpenBrowser = { url ->
+                            active.userCode?.let { copyValue(it, "Code copied to clipboard") }
+                            scope.launch {
+                                val result = model.openBrowser(url)
+                                if (result is Result.Failure) linkError = result.error
+                            }
+                        },
+                        onCopyUrl = { url -> copyValue(url, "URL copied to clipboard") },
+                        onEditResponse = { response = it },
+                        onSubmitResponse = { model.respond(response) },
+                        onChooseOption = { optionId -> model.choose(optionId) },
+                    )
                 }
             }
             LoadingLayer(cancelling || starting, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
+    }
+}
+
+@Composable
+private fun ActiveProviderAuthContent(
+    active: ProviderAuthUiState.Active,
+    response: String,
+    copyStatus: String?,
+    displayedLinkError: String?,
+    onOpenBrowser: (String) -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onEditResponse: (String) -> Unit,
+    onSubmitResponse: () -> Unit,
+    onChooseOption: (String) -> Unit,
+) {
+    active.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
+    active.url?.let { url ->
+        ProviderAuthUrlSection(
+            url = url,
+            onOpenBrowser = { onOpenBrowser(url) },
+            onCopyUrl = { onCopyUrl(url) },
+        )
+    }
+    ProviderAuthPromptSection(
+        prompt = active.prompt,
+        response = response,
+        copyStatus = copyStatus,
+        displayedLinkError = displayedLinkError,
+        onEditResponse = onEditResponse,
+        onSubmitResponse = onSubmitResponse,
+        onChooseOption = onChooseOption,
+    )
+}
+
+@Composable
+private fun ProviderAuthUrlSection(
+    url: String,
+    onOpenBrowser: () -> Unit,
+    onCopyUrl: () -> Unit,
+) {
+    Text(
+        url,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        AppOutlinedButton(onClick = onOpenBrowser) { Text("Open browser") }
+        AppOutlinedButton(onClick = onCopyUrl) { Text("Copy URL") }
+    }
+}
+
+@Composable
+private fun ProviderAuthPromptSection(
+    prompt: AuthPrompt?,
+    response: String,
+    copyStatus: String?,
+    displayedLinkError: String?,
+    onEditResponse: (String) -> Unit,
+    onSubmitResponse: () -> Unit,
+    onChooseOption: (String) -> Unit,
+) {
+    copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    displayedLinkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    prompt?.let { activePrompt ->
+        ProviderAuthPrompt(
+            prompt = activePrompt,
+            answer = response,
+            onEdit = onEditResponse,
+            onSubmit = onSubmitResponse,
+            onChoose = onChooseOption,
+        )
     }
 }

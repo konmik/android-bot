@@ -35,19 +35,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.ui.settings.SettingsDestination
 
-private fun settingsDestinationTitle(destination: SettingsDestination): String = when (destination) {
-    is SettingsDestination.Home -> "Settings"
-    is SettingsDestination.Providers -> "Providers and models"
-    is SettingsDestination.DefaultModel -> "Default model"
-    is SettingsDestination.Search -> "Web search"
-    is SettingsDestination.SearchCatalogue -> "Add search engine"
-    is SettingsDestination.SearchEditor -> if (destination.adding) "Add search engine" else "Edit search engine"
-    is SettingsDestination.DeviceControl -> "Device control"
-    is SettingsDestination.ScreenCredential -> "Screen unlock"
-    is SettingsDestination.BackupConnection -> "Connection"
-    is SettingsDestination.AppInformation -> "App information"
-    is SettingsDestination.Licenses -> "Open-source licenses"
-}
+private val fixedDestinationTitles = mapOf(
+    SettingsDestination.Home::class to "Settings",
+    SettingsDestination.Providers::class to "Providers and models",
+    SettingsDestination.DefaultModel::class to "Default model",
+    SettingsDestination.Search::class to "Web search",
+    SettingsDestination.SearchCatalogue::class to "Add search engine",
+    SettingsDestination.DeviceControl::class to "Device control",
+    SettingsDestination.ScreenCredential::class to "Screen unlock",
+    SettingsDestination.BackupConnection::class to "Connection",
+    SettingsDestination.AppInformation::class to "App information",
+    SettingsDestination.Licenses::class to "Open-source licenses",
+)
+
+private fun settingsDestinationTitle(destination: SettingsDestination): String =
+    if (destination is SettingsDestination.SearchEditor) searchEditorTitle(destination.adding)
+    else fixedDestinationTitle(destination)
+
+private fun searchEditorTitle(adding: Boolean): String =
+    if (adding) "Add search engine" else "Edit search engine"
+
+private fun fixedDestinationTitle(destination: SettingsDestination): String =
+    fixedDestinationTitles[destination::class].orEmpty()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

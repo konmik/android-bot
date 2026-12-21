@@ -11,10 +11,27 @@ import kotlinx.coroutines.withContext
 
 class ScreenStatus(private val context: Context, private val dispatchers: AppDispatchers) {
     suspend fun unlocked(): Result<Boolean, String> = withContext(dispatchers.io) {
-        captureResult("Could not check the screen state.") {
-            val keyguard = context.getSystemService(KeyguardManager::class.java)
-            context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.state == Display.STATE_ON &&
-                !keyguard.isDeviceLocked && !keyguard.isKeyguardLocked
-        }
+        captureResult("Could not check the screen state.") { isScreenUnlocked() }
     }
+
+    private fun isScreenUnlocked(): Boolean {
+        if (!isDefaultDisplayOn()) return false
+        return isKeyguardUnlocked()
+    }
+
+    private fun isDefaultDisplayOn(): Boolean {
+        val display = context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return false
+        return isDisplayOn(display)
+    }
+
+    private fun isDisplayOn(display: Display): Boolean = display.state == Display.STATE_ON
+
+    private fun isKeyguardUnlocked(): Boolean {
+        val keyguard = context.getSystemService(KeyguardManager::class.java)
+        if (keyguard.isDeviceLocked) return false
+        return isKeyguardDismissed(keyguard)
+    }
+
+    private fun isKeyguardDismissed(keyguard: KeyguardManager): Boolean = !keyguard.isKeyguardLocked
 }

@@ -5,6 +5,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.settings.ReserveCredentialFailure
+import com.zoffl.mybot.gateway.settings.ReservedScreenCredential
 import com.zoffl.mybot.gateway.settings.ScreenCredentialAttempt
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
@@ -71,37 +72,67 @@ class ScreenCredentials(
 
     suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> = operations.withLock {
         if (state.value == Readiness.Loading) refreshLocked()
-        val unlockedNow = screen.unlocked().getOrElse { return@withLock Result.Failure(unlockFailed()) }
-        if (unlockedNow) {
-            when (val armed = store.requireArmed()) {
-                is Result.Success -> {
-                    stateful.update { Readiness.Ready(ScreenCredentialState(armed.value)) }
-                    if (screen.unlocked().getOrElse { false }) return@withLock Result.Success(Unit)
-                }
-                is Result.Failure -> {
-                    applyReserveFailure(armed.error)
-                    return@withLock Result.Failure(required())
-                }
-            }
+        val alreadyUnlocked = checkAlreadyUnlocked().getOrElse { return@withLock Result.Failure(it) }
+        if (alreadyUnlocked) Result.Success(Unit) else unlockLockedScreen(owner)
+    }
+
+    private suspend fun checkAlreadyUnlocked(): Result<Boolean, DeviceError> {
+        val unlockedNow = screen.unlocked().getOrElse { return Result.Failure(unlockFailed()) }
+        if (!unlockedNow) return Result.Success(false)
+        return verifyArmedWhileUnlocked()
+    }
+
+    private suspend fun verifyArmedWhileUnlocked(): Result<Boolean, DeviceError> = when (val armed = store.requireArmed()) {
+        is Result.Success -> {
+            stateful.update { Readiness.Ready(ScreenCredentialState(armed.value)) }
+            Result.Success(isScreenUnlocked())
         }
+        is Result.Failure -> {
+            applyReserveFailure(armed.error)
+            Result.Failure(required())
+        }
+    }
+
+    private suspend fun unlockLockedScreen(owner: String): Result<Unit, DeviceError> {
         val reserved = store.reserve().getOrElse { failure ->
             applyReserveFailure(failure)
-            return@withLock Result.Failure(if (failure is ReserveCredentialFailure.WriteFailed) unlockFailed() else required())
+            return Result.Failure(reserveFailureError(failure))
         }
+        return performReservedUnlock(owner, reserved)
+    }
+
+    private fun reserveFailureError(failure: ReserveCredentialFailure): DeviceError =
+        if (failure is ReserveCredentialFailure.WriteFailed) unlockFailed() else required()
+
+    private suspend fun performReservedUnlock(owner: String, reserved: ReservedScreenCredential): Result<Unit, DeviceError> {
         var confirmed = false
-        try {
-            hiddenApps.unlockScreen(owner, DisplayPolicy.PhysicalAllowed, reserved.kind, reserved.secret).handleFailure { error ->
-                return@withLock Result.Failure(if (error.code.startsWith("screen_unlock_")) error else unlockFailed())
-            }
-            if (!screen.unlocked().getOrElse { false }) return@withLock Result.Failure(unlockFailed())
-            store.confirm(reserved).handleFailure { return@withLock Result.Failure(unlockFailed()) }
-            confirmed = true
-            stateful.update { Readiness.Ready(ScreenCredentialState(reserved.kind)) }
-            Result.Success(Unit)
+        return try {
+            val outcome = executeUnlockSteps(owner, reserved)
+            if (outcome is Result.Success) confirmed = true
+            outcome
         } finally {
-            if (!confirmed) withContext(NonCancellable) {
-                stateful.update { Readiness.Partial(CredentialAttention(reserved.kind)) }
-            }
+            if (!confirmed) markCredentialAttention(reserved.kind)
+        }
+    }
+
+    private suspend fun executeUnlockSteps(owner: String, reserved: ReservedScreenCredential): Result<Unit, DeviceError> {
+        hiddenApps.unlockScreen(owner, DisplayPolicy.PhysicalAllowed, reserved.kind, reserved.secret).handleFailure { error ->
+            return Result.Failure(normalizeUnlockError(error))
+        }
+        if (!isScreenUnlocked()) return Result.Failure(unlockFailed())
+        store.confirm(reserved).handleFailure { return Result.Failure(unlockFailed()) }
+        stateful.update { Readiness.Ready(ScreenCredentialState(reserved.kind)) }
+        return Result.Success(Unit)
+    }
+
+    private suspend fun isScreenUnlocked(): Boolean = screen.unlocked().getOrElse { false }
+
+    private fun normalizeUnlockError(error: DeviceError): DeviceError =
+        if (error.code.startsWith("screen_unlock_")) error else unlockFailed()
+
+    private suspend fun markCredentialAttention(kind: CredentialKind) {
+        withContext(NonCancellable) {
+            stateful.update { Readiness.Partial(CredentialAttention(kind)) }
         }
     }
 

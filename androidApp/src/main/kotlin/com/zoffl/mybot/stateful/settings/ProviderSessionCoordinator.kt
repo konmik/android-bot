@@ -101,17 +101,7 @@ class ProviderSessionCoordinator(
             host.events.collect { event ->
                 when (event) {
                     is ProviderHostEvent.Catalog -> stateful.update {
-                        if (!available) return@update this
-                        val nextRevision = if (refreshing || event.value.refreshing) activityRevision + 1 else activityRevision
-                        val clearedQueries = if (catalogContentChanged(catalog, event.value)) emptyList() else queries
-                        copy(
-                            catalog = event.value,
-                            catalogVersion = catalogVersion + 1,
-                            loadError = null,
-                            queries = clearedQueries,
-                            refreshing = event.value.refreshing,
-                            activityRevision = nextRevision,
-                        )
+                        if (!available) this else applyCatalogUpdate(this, event.value, incrementVersion = true)
                     }
                     is ProviderHostEvent.Auth -> mutableAuthEvents.tryEmit(event.update)
                     is ProviderHostEvent.Disconnected -> handleDisconnected(event.message)
@@ -119,21 +109,30 @@ class ProviderSessionCoordinator(
             }
         }
         scope.launch {
-            state.map { coord ->
-                if (coord.available && coord.connected && !coord.appVisible && !coord.working && !coord.refreshing) {
-                    IdleDisconnectKey(coord.connectionEpoch, coord.activityRevision, coord.visibilityRevision)
-                } else null
-            }.distinctUntilChanged().collectLatest { key ->
-                if (key == null) return@collectLatest
-                delay(15.minutes)
-                currentCoroutineContext().ensureActive()
-                operations.withLock {
-                    val coord = state.value
-                    val stillIdle = coord.available && coord.connected && !coord.appVisible && !coord.working && !coord.refreshing &&
-                        coord.connectionEpoch == key.epoch && coord.activityRevision == key.activityRevision && coord.visibilityRevision == key.visibilityRevision
-                    if (stillIdle) disconnectLocked("Provider settings stopped.")
-                }
+            state.map { idleDisconnectKey(it) }.distinctUntilChanged().collectLatest { key ->
+                if (key != null) scheduleIdleDisconnect(key)
             }
+        }
+    }
+
+    private fun idleDisconnectKey(coord: ProviderCoordinatorState): IdleDisconnectKey? =
+        if (isIdleForDisconnect(coord)) {
+            IdleDisconnectKey(coord.connectionEpoch, coord.activityRevision, coord.visibilityRevision)
+        } else {
+            null
+        }
+
+    private fun isIdleForDisconnect(coord: ProviderCoordinatorState): Boolean =
+        coord.available && coord.connected && isInactiveInBackground(coord)
+
+    private fun isInactiveInBackground(coord: ProviderCoordinatorState): Boolean =
+        !coord.appVisible && !coord.working && !coord.refreshing
+
+    private suspend fun scheduleIdleDisconnect(key: IdleDisconnectKey) {
+        delay(15.minutes)
+        currentCoroutineContext().ensureActive()
+        operations.withLock {
+            if (idleDisconnectKey(state.value) == key) disconnectLocked("Provider settings stopped.")
         }
     }
 
@@ -157,24 +156,48 @@ class ProviderSessionCoordinator(
     }
 
     suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> = withRequestTracking {
-        operations.withLock {
-            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
-            val context = sessions.providerContext().getOrElse { return@withLock Result.Failure(it) }
-            currentCoroutineContext().ensureActive()
-            if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
-            reuseCachedQuery(context, query)?.let { return@withLock Result.Success(it) }
-            val epoch = ensureConnectedLocked(context).getOrElse { return@withLock Result.Failure(it) }
-            val startVersion = state.value.catalogVersion
-            val fetched = host.queryCatalog(context, query).getOrElse { return@withLock Result.Failure(it) }
-            val now = state.value
-            if (!now.available || !now.connected || now.connectionEpoch != epoch) {
-                return@withLock Result.Failure("Provider settings stopped.")
-            }
-            if (now.catalogVersion == startVersion) {
-                cacheQuery(context, query, fetched, startVersion)
-            }
-            Result.Success(fetched)
-        }
+        operations.withLock { runQueryLocked(query) }
+    }
+
+    private suspend fun runQueryLocked(query: ProviderQuery): Result<ProviderCatalog, String> {
+        val context = loadAvailableContext().getOrElse { return Result.Failure(it) }
+        val cached = reuseCachedQuery(context, query)
+        if (cached != null) return Result.Success(cached)
+        return fetchAndCacheQueryLocked(context, query)
+    }
+
+    private suspend fun loadAvailableContext(): Result<ProviderContext, String> {
+        if (!state.value.available) return Result.Failure("Provider settings are closed.")
+        val context = sessions.providerContext().getOrElse { return Result.Failure(it) }
+        currentCoroutineContext().ensureActive()
+        if (!state.value.available) return Result.Failure("Provider settings are closed.")
+        return Result.Success(context)
+    }
+
+    private suspend fun fetchAndCacheQueryLocked(
+        context: ProviderContext,
+        query: ProviderQuery,
+    ): Result<ProviderCatalog, String> {
+        val epoch = ensureConnectedLocked(context).getOrElse { return Result.Failure(it) }
+        val startVersion = state.value.catalogVersion
+        val fetched = host.queryCatalog(context, query).getOrElse { return Result.Failure(it) }
+        val now = state.value
+        if (!isConnectionActive(now, epoch)) return Result.Failure("Provider settings stopped.")
+        cacheIfUnchanged(now, context, query, fetched, startVersion)
+        return Result.Success(fetched)
+    }
+
+    private fun isConnectionActive(snapshot: ProviderCoordinatorState, epoch: Long): Boolean =
+        snapshot.available && snapshot.connected && snapshot.connectionEpoch == epoch
+
+    private fun cacheIfUnchanged(
+        snapshot: ProviderCoordinatorState,
+        context: ProviderContext,
+        query: ProviderQuery,
+        fetched: ProviderCatalog,
+        startVersion: Long,
+    ) {
+        if (snapshot.catalogVersion == startVersion) cacheQuery(context, query, fetched, startVersion)
     }
 
     fun answerAuthentication(answer: String): Result<Unit, String> = host.answerAuthentication(answer)
@@ -195,16 +218,28 @@ class ProviderSessionCoordinator(
 
     private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? {
         val snapshot = state.value
-        val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return null
+        val cached = findCachedQuery(snapshot.queries, context, query) ?: return null
+        promoteCachedQuery(cached)
+        return overlayRefreshState(cached.catalog, snapshot.catalog)
+    }
+
+    private fun findCachedQuery(
+        queries: List<CachedProviderQuery>,
+        context: ProviderContext,
+        query: ProviderQuery,
+    ): CachedProviderQuery? = queries.firstOrNull { it.context == context && it.query == query }
+
+    private fun promoteCachedQuery(cached: CachedProviderQuery) {
         stateful.update {
             if (cached in queries) copy(queries = queries.filterNot { it == cached } + cached) else this
         }
-        val latest = snapshot.catalog
-        return cached.catalog.copy(
+    }
+
+    private fun overlayRefreshState(cached: ProviderCatalog, latest: ProviderCatalog?): ProviderCatalog =
+        cached.copy(
             refreshing = latest?.refreshing == true,
             refreshError = latest?.refreshError,
         )
-    }
 
     private fun cacheQuery(context: ProviderContext, query: ProviderQuery, catalog: ProviderCatalog, version: Long) {
         stateful.update {
@@ -217,74 +252,129 @@ class ProviderSessionCoordinator(
 
     private suspend fun runCatalogOperation(action: suspend (ProviderContext) -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> =
         withRequestTracking {
-            operations.withLock {
-                if (!state.value.available) return@withLock Result.Failure("Provider settings are closed.")
-                val context = sessions.providerContext().getOrElse { return@withLock Result.Failure(it) }
-                currentCoroutineContext().ensureActive()
-                val epoch = ensureConnectedLocked(context).getOrElse { return@withLock Result.Failure(it) }
-                val startVersion = state.value.catalogVersion
-                val fetched = action(context).getOrElse { return@withLock Result.Failure(it) }
-                val now = state.value
-                if (!now.available || !now.connected || now.connectionEpoch != epoch) {
-                    return@withLock Result.Failure("Provider settings stopped.")
-                }
-                if (now.catalogVersion == startVersion) {
-                    stateful.update {
-                        if (!available || connectionEpoch != epoch || catalogVersion != startVersion) this
-                        else {
-                            val nextRev = if (refreshing || fetched.refreshing) activityRevision + 1 else activityRevision
-                            val clearedQueries = if (catalogContentChanged(catalog, fetched)) emptyList() else queries
-                            copy(
-                                catalog = fetched,
-                                loadError = null,
-                                queries = clearedQueries,
-                                refreshing = fetched.refreshing,
-                                activityRevision = nextRev,
-                            )
-                        }
-                    }
-                }
-                Result.Success(fetched)
-            }
+            operations.withLock { runCatalogOperationLocked(action) }
         }
+
+    private suspend fun runCatalogOperationLocked(
+        action: suspend (ProviderContext) -> Result<ProviderCatalog, String>,
+    ): Result<ProviderCatalog, String> {
+        val context = loadAvailableContext().getOrElse { return Result.Failure(it) }
+        val epoch = ensureConnectedLocked(context).getOrElse { return Result.Failure(it) }
+        val startVersion = state.value.catalogVersion
+        val fetched = action(context).getOrElse { return Result.Failure(it) }
+        return finishCatalogOperation(epoch, startVersion, fetched)
+    }
+
+    private fun finishCatalogOperation(
+        epoch: Long,
+        startVersion: Long,
+        fetched: ProviderCatalog,
+    ): Result<ProviderCatalog, String> {
+        val now = state.value
+        if (!isConnectionActive(now, epoch)) return Result.Failure("Provider settings stopped.")
+        if (now.catalogVersion == startVersion) {
+            stateful.update { applyFetchedCatalog(this, epoch, startVersion, fetched) }
+        }
+        return Result.Success(fetched)
+    }
+
+    private fun applyFetchedCatalog(
+        current: ProviderCoordinatorState,
+        epoch: Long,
+        startVersion: Long,
+        fetched: ProviderCatalog,
+    ): ProviderCoordinatorState {
+        if (!canApplyFetchedCatalog(current, epoch, startVersion)) return current
+        return applyCatalogUpdate(current, fetched, incrementVersion = false)
+    }
+
+    private fun canApplyFetchedCatalog(
+        current: ProviderCoordinatorState,
+        epoch: Long,
+        startVersion: Long,
+    ): Boolean = current.available && current.connectionEpoch == epoch && current.catalogVersion == startVersion
+
+    private fun applyCatalogUpdate(
+        current: ProviderCoordinatorState,
+        fetched: ProviderCatalog,
+        incrementVersion: Boolean,
+    ): ProviderCoordinatorState {
+        val nextRev = nextActivityRevision(current.activityRevision, current.refreshing, fetched.refreshing)
+        val clearedQueries = if (catalogContentChanged(current.catalog, fetched)) emptyList() else current.queries
+        val nextVersion = if (incrementVersion) current.catalogVersion + 1 else current.catalogVersion
+        return current.copy(
+            catalog = fetched,
+            catalogVersion = nextVersion,
+            loadError = null,
+            queries = clearedQueries,
+            refreshing = fetched.refreshing,
+            activityRevision = nextRev,
+        )
+    }
+
+    private fun nextActivityRevision(current: Long, wasRefreshing: Boolean, isRefreshing: Boolean): Long =
+        if (wasRefreshing || isRefreshing) current + 1 else current
 
     private suspend fun ensureConnectedLocked(context: ProviderContext): Result<Long, String> {
         val current = state.value
         if (!current.available) return Result.Failure("Provider settings are closed.")
         if (current.connected && host.isConnected()) return Result.Success(current.connectionEpoch)
+        return openHostConnectionLocked(context)
+    }
+
+    private suspend fun openHostConnectionLocked(context: ProviderContext): Result<Long, String> {
         val owner = deviceControl.register(DisplayPolicy.VirtualOnly, context.cwd)
         var connected = false
-        try {
-            val connectResult = withContext(NonCancellable) {
-                val reservation = projectLock.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
-                try {
-                    host.connect(context.cwd, owner, DisplayPolicy.VirtualOnly)
-                } finally {
-                    projectLock.releaseProjectChange(reservation)
-                }
-            }
-            connectResult.handleFailure {
-                currentCoroutineContext().ensureActive()
-                return Result.Failure(it)
-            }
-            currentCoroutineContext().ensureActive()
-            if (!state.value.available) return Result.Failure("Provider settings are closed.")
-            stateful.update {
-                if (!available) this
-                else copy(connected = true, connectionEpoch = connectionEpoch + 1, refreshing = false, activeOwner = owner)
-            }
-            val snapshot = state.value
-            if (!snapshot.available || !snapshot.connected || snapshot.activeOwner != owner) {
-                return Result.Failure("Provider settings stopped.")
-            }
-            connected = true
-            return Result.Success(snapshot.connectionEpoch)
+        return try {
+            val result = connectAndMarkActive(context, owner)
+            if (result is Result.Success) connected = true
+            result
         } finally {
-            if (!connected) withContext(NonCancellable) {
-                host.disconnect().handleFailure { }
-                captureResult("Unregister provider device owner.") { deviceControl.unregister(owner) }.handleFailure { }
-            }
+            if (!connected) cleanupFailedConnection(owner)
         }
+    }
+
+    private suspend fun connectAndMarkActive(context: ProviderContext, owner: String): Result<Long, String> {
+        connectHostUnderLock(context.cwd, owner).handleFailure {
+            currentCoroutineContext().ensureActive()
+            return Result.Failure(it)
+        }
+        currentCoroutineContext().ensureActive()
+        return activateConnectedOwner(owner)
+    }
+
+    private suspend fun connectHostUnderLock(cwd: String, owner: String): Result<*, String> = withContext(NonCancellable) {
+        val reservation = projectLock.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
+        try {
+            host.connect(cwd, owner, DisplayPolicy.VirtualOnly)
+        } finally {
+            projectLock.releaseProjectChange(reservation)
+        }
+    }
+
+    private fun activateConnectedOwner(owner: String): Result<Long, String> {
+        if (!state.value.available) return Result.Failure("Provider settings are closed.")
+        stateful.update {
+            if (!available) this
+            else copy(connected = true, connectionEpoch = connectionEpoch + 1, refreshing = false, activeOwner = owner)
+        }
+        val snapshot = state.value
+        if (!isConnectedWithOwner(snapshot, owner)) return Result.Failure("Provider settings stopped.")
+        return Result.Success(snapshot.connectionEpoch)
+    }
+
+    private fun isConnectedWithOwner(snapshot: ProviderCoordinatorState, owner: String): Boolean =
+        snapshot.available && snapshot.connected && snapshot.activeOwner == owner
+
+    private suspend fun cleanupFailedConnection(owner: String) {
+        withContext(NonCancellable) {
+            host.disconnect().handleFailure { }
+            unregisterDeviceOwner(owner)
+        }
+    }
+
+    private suspend fun unregisterDeviceOwner(owner: String) {
+        captureResult("Unregister provider device owner.") { deviceControl.unregister(owner) }.handleFailure { }
     }
 
     private suspend fun disconnectLocked(message: String) {

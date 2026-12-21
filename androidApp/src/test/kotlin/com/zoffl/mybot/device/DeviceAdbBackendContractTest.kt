@@ -378,7 +378,7 @@ class DeviceAdbBackendContractTest {
         suspend fun execute(command: String, args: String = "{}"): Result<DeviceResult, DeviceError> {
             val request = decodeDeviceRequest("""{"id":"req","owner":"$owner","command":"$command","args":$args,"timeoutMs":120000}""").assertSuccess()
             val op = request.operation as IncomingDeviceOperation.Control
-            val display = if (op.hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
+            val display = if (op.hidden == true) ActionDisplay.Hidden else ActionDisplay.Physical
             return control.executeStep(owner, op.step, display, request.timeoutMs)
         }
     }

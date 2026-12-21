@@ -26,14 +26,21 @@ private data class WireAdbReplyFrame(
 data class WireAdbResultEnvelope<T>(val result: T? = null)
 
 fun decodeAdbReply(source: String): Result<String, DeviceError> {
-    val frame = captureResult({ malformedReply().error }) {
+    val frame = decodeAdbReplyFrame(source).getOrElse { return Result.Failure(it) }
+    if (frame.error === ABSENT_ADB_ERROR) return validateSuccessReply(frame, source)
+    return decodeAdbReplyError(frame.error)
+}
+
+private fun decodeAdbReplyFrame(source: String): Result<WireAdbReplyFrame, DeviceError> =
+    captureResult({ malformedReply().error }) {
         appJson.decodeFromString<WireAdbReplyFrame>(source)
-    }.getOrElse { return Result.Failure(it) }
-    if (frame.error === ABSENT_ADB_ERROR) {
-        if (frame.ok == false || frame.result == null) return malformedReply()
-        return Result.Success(source)
     }
-    val failure = frame.error ?: return malformedReply()
+
+private fun validateSuccessReply(frame: WireAdbReplyFrame, source: String): Result<String, DeviceError> =
+    if (frame.ok == false || frame.result == null) malformedReply() else Result.Success(source)
+
+private fun decodeAdbReplyError(failure: WireAdbError?): Result<String, DeviceError> {
+    if (failure == null) return malformedReply()
     return Result.Failure(
         DeviceError(
             failure.code ?: "hidden_launch_failed",

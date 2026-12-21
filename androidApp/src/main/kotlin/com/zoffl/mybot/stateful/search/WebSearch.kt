@@ -40,15 +40,39 @@ class StoredWebSearch(
         readAndPublishSettings().map { it.configuration.apiKeys[id].orEmpty() }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String> =
-        updateSettings { (current, settings) ->
-            val engine = findEngine(id) ?: return@updateSettings Result.Failure("Unknown search engine.")
-            val keys = if (engine.hasApiKey && apiKey.isNotBlank()) current.apiKeys + (id to apiKey.trim()) else current.apiKeys - id
-            Result.Success(current.copy(
+        updateSettings { loaded -> buildSavedConfiguration(loaded, id, apiKey, useAsDefault) }
+
+    private fun buildSavedConfiguration(
+        loaded: LoadedSearch,
+        id: String,
+        apiKey: String,
+        useAsDefault: Boolean,
+    ): Result<SearchConfiguration, String> {
+        val engine = findEngine(id) ?: return Result.Failure("Unknown search engine.")
+        val current = loaded.configuration
+        return Result.Success(
+            current.copy(
                 engines = current.engines.orEmpty() + id,
-                apiKeys = keys,
-                defaultEngine = if (useAsDefault || searchEngineIds(settings).isEmpty()) id else current.defaultEngine,
-            ))
-        }
+                apiKeys = updatedApiKeys(current.apiKeys, engine, id, apiKey),
+                defaultEngine = updatedDefaultEngine(current.defaultEngine, loaded.settings, id, useAsDefault),
+            ),
+        )
+    }
+
+    private fun updatedApiKeys(
+        existing: Map<String, String>,
+        engine: SearchEngine,
+        id: String,
+        apiKey: String,
+    ): Map<String, String> =
+        if (engine.hasApiKey && apiKey.isNotBlank()) existing + (id to apiKey.trim()) else existing - id
+
+    private fun updatedDefaultEngine(
+        currentDefault: String?,
+        settings: SearchSettings,
+        id: String,
+        useAsDefault: Boolean,
+    ): String? = if (useAsDefault || searchEngineIds(settings).isEmpty()) id else currentDefault
 
     suspend fun deleteEngine(id: String): Result<Unit, String> = updateSettings { (current, settings) ->
         if (findEngine(id) == null) return@updateSettings Result.Failure("Unknown search engine.")
@@ -99,10 +123,26 @@ class StoredWebSearch(
 
     private fun projectSettings(configuration: SearchConfiguration): LoadedSearch {
         val providers = configuration.engines.orEmpty().mapNotNull(catalogue::find)
-        val settings = SearchSettings(providers, providers.mapNotNull { it.id.takeIf(configuration.apiKeys::containsKey) }.toSet())
-        val selected = providers.firstOrNull { it.id == configuration.defaultEngine }
-            ?.takeIf { !it.requiresKey || configuration.apiKeys[it.id]?.let(::validSearchKey) == true }?.id
+        val settings = SearchSettings(providers, configuredKeyIds(providers, configuration.apiKeys))
+        val selected = selectDefaultEngine(providers, configuration)
         return LoadedSearch(configuration, settings, selected)
+    }
+
+    private fun configuredKeyIds(providers: List<SearchEngine>, apiKeys: Map<String, String>): Set<String> =
+        providers.mapNotNull { engine -> engine.id.takeIf(apiKeys::containsKey) }.toSet()
+
+    private fun selectDefaultEngine(providers: List<SearchEngine>, configuration: SearchConfiguration): String? {
+        val candidate = findConfiguredProvider(providers, configuration.defaultEngine) ?: return null
+        return if (isEngineUsable(candidate, configuration.apiKeys)) candidate.id else null
+    }
+
+    private fun findConfiguredProvider(providers: List<SearchEngine>, defaultEngine: String?): SearchEngine? =
+        providers.firstOrNull { it.id == defaultEngine }
+
+    private fun isEngineUsable(engine: SearchEngine, apiKeys: Map<String, String>): Boolean {
+        if (!engine.requiresKey) return true
+        val key = apiKeys[engine.id] ?: return false
+        return validSearchKey(key)
     }
 
     private fun publishSettings(loaded: LoadedSearch) {

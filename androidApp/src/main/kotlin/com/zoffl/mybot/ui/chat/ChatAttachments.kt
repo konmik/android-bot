@@ -69,43 +69,127 @@ fun ImageAttachmentMenu(
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             DropdownMenuItem(text = { Text("Pick image") }, onClick = {
                 menuExpanded = false
-                if (getAwaitingImagePicker() || preparingCamera || getPendingCaptureId() != null) return@DropdownMenuItem
-                onAwaitingImagePickerChange(true)
-                try {
-                    imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                } catch (failure: Exception) {
-                    onAwaitingImagePickerChange(false)
-                    onError(failure.message ?: "Could not open the image picker.")
-                }
+                if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
+                launchImagePicker(
+                    onAwaitingImagePickerChange = onAwaitingImagePickerChange,
+                    launchPicker = {
+                        imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onError = onError,
+                )
             })
             DropdownMenuItem(text = { Text("Take photo") }, onClick = {
                 menuExpanded = false
-                if (getAwaitingImagePicker() || preparingCamera || getPendingCaptureId() != null) return@DropdownMenuItem
+                if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
                 val launchGen = getClearGeneration()
                 preparingCamera = true
                 scope.launch {
-                    try {
-                        val capture = when (val created = onCreateCameraCapture()) {
-                            is Result.Success -> created.value
-                            is Result.Failure -> {
-                                onError(created.error)
-                                return@launch
-                            }
-                        }
-                        if (getClearGeneration() != launchGen) return@launch
-                        onPendingCaptureIdChange(capture.id)
-                        cameraLauncher.launch(capture.uri)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (failure: Exception) {
-                        onPendingCaptureIdChange(null)
-                        onError(failure.message ?: "Could not open the camera.")
-                    } finally {
-                        preparingCamera = false
-                    }
+                    runCameraCapture(
+                        launchGen = launchGen,
+                        getClearGeneration = getClearGeneration,
+                        onCreateCameraCapture = onCreateCameraCapture,
+                        onPendingCaptureIdChange = onPendingCaptureIdChange,
+                        launchCamera = { uri -> cameraLauncher.launch(uri) },
+                        onError = onError,
+                        onFinished = { preparingCamera = false },
+                    )
                 }
             })
         }
     }
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }
+
+private fun isAttachmentBusy(
+    getAwaitingImagePicker: () -> Boolean,
+    preparingCamera: Boolean,
+    getPendingCaptureId: () -> String?,
+): Boolean {
+    if (getAwaitingImagePicker()) return true
+    return isCameraBusy(preparingCamera, getPendingCaptureId)
+}
+
+private fun isCameraBusy(preparingCamera: Boolean, getPendingCaptureId: () -> String?): Boolean {
+    if (preparingCamera) return true
+    return hasPendingCapture(getPendingCaptureId())
+}
+
+private fun hasPendingCapture(pendingCaptureId: String?): Boolean = pendingCaptureId != null
+
+private fun launchImagePicker(
+    onAwaitingImagePickerChange: (Boolean) -> Unit,
+    launchPicker: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    onAwaitingImagePickerChange(true)
+    try {
+        launchPicker()
+    } catch (failure: Exception) {
+        onAwaitingImagePickerChange(false)
+        onError(errorMessage(failure, "Could not open the image picker."))
+    }
+}
+
+private suspend fun runCameraCapture(
+    launchGen: Int,
+    getClearGeneration: () -> Int,
+    onCreateCameraCapture: suspend () -> Result<PreparedCameraCapture, String>,
+    onPendingCaptureIdChange: (String?) -> Unit,
+    launchCamera: (Uri) -> Unit,
+    onError: (String) -> Unit,
+    onFinished: () -> Unit,
+) {
+    try {
+        handleCreatedCameraCapture(
+            created = onCreateCameraCapture(),
+            launchGen = launchGen,
+            getClearGeneration = getClearGeneration,
+            onPendingCaptureIdChange = onPendingCaptureIdChange,
+            launchCamera = launchCamera,
+            onError = onError,
+        )
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failure: Exception) {
+        onPendingCaptureIdChange(null)
+        onError(errorMessage(failure, "Could not open the camera."))
+    } finally {
+        onFinished()
+    }
+}
+
+private fun handleCreatedCameraCapture(
+    created: Result<PreparedCameraCapture, String>,
+    launchGen: Int,
+    getClearGeneration: () -> Int,
+    onPendingCaptureIdChange: (String?) -> Unit,
+    launchCamera: (Uri) -> Unit,
+    onError: (String) -> Unit,
+) {
+    if (created is Result.Failure) {
+        onError(created.error)
+        return
+    }
+    launchPreparedCapture(
+        capture = (created as Result.Success).value,
+        launchGen = launchGen,
+        getClearGeneration = getClearGeneration,
+        onPendingCaptureIdChange = onPendingCaptureIdChange,
+        launchCamera = launchCamera,
+    )
+}
+
+private fun launchPreparedCapture(
+    capture: PreparedCameraCapture,
+    launchGen: Int,
+    getClearGeneration: () -> Int,
+    onPendingCaptureIdChange: (String?) -> Unit,
+    launchCamera: (Uri) -> Unit,
+) {
+    if (getClearGeneration() != launchGen) return
+    onPendingCaptureIdChange(capture.id)
+    launchCamera(capture.uri)
+}
+
+private fun errorMessage(failure: Exception, fallback: String): String =
+    failure.message ?: fallback

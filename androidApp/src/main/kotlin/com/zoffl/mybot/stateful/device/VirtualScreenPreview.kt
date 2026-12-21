@@ -41,6 +41,12 @@ fun reconcileVirtualScreenPreview(
     else -> VirtualScreenPreviewState.Inactive
 }
 
+private data class PreviewSyncState(
+    val connectionGeneration: Long? = null,
+    val surfaceGeneration: Long? = null,
+    val enabled: Boolean = false,
+)
+
 class VirtualScreenPreview(
     private val transport: AdbTransport,
     private val connection: AdbConnection,
@@ -76,9 +82,7 @@ class VirtualScreenPreview(
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            var syncedConnectionGeneration: Long? = null
-            var syncedSurfaceGeneration: Long? = null
-            var syncedEnabled = false
+            var synced = PreviewSyncState()
             combine(
                 state.map { it !is VirtualScreenPreviewState.Hidden }.distinctUntilChanged(),
                 connection.state,
@@ -86,37 +90,57 @@ class VirtualScreenPreview(
             ) { visible, conn, surfaceGeneration ->
                 Triple(visible, conn, surfaceGeneration)
             }.conflate().collect { (visible, conn, surfaceGeneration) ->
-                if (conn !is AdbConnectionState.Connected) {
-                    syncedConnectionGeneration = null
-                    syncedSurfaceGeneration = null
-                    syncedEnabled = false
-                    return@collect
-                }
-                val desiredEnabled = visible && previewSurface.currentSurface() != null
-                if (desiredEnabled) {
-                    if (syncedConnectionGeneration == conn.generation && syncedEnabled && syncedSurfaceGeneration == surfaceGeneration) {
-                        return@collect
-                    }
-                    if (transport.setPreviewEnabled(true) is Result.Success) {
-                        syncedConnectionGeneration = conn.generation
-                        syncedSurfaceGeneration = surfaceGeneration
-                        syncedEnabled = true
-                    }
-                } else {
-                    if (syncedConnectionGeneration != conn.generation) {
-                        syncedConnectionGeneration = conn.generation
-                        syncedSurfaceGeneration = null
-                        syncedEnabled = false
-                        return@collect
-                    }
-                    if (!syncedEnabled) return@collect
-                    if (transport.setPreviewEnabled(false) is Result.Success) {
-                        syncedConnectionGeneration = conn.generation
-                        syncedSurfaceGeneration = null
-                        syncedEnabled = false
-                    }
-                }
+                synced = syncPreviewTransport(synced, visible, conn, surfaceGeneration)
             }
+        }
+    }
+
+    private suspend fun syncPreviewTransport(
+        synced: PreviewSyncState,
+        visible: Boolean,
+        conn: AdbConnectionState,
+        surfaceGeneration: Long,
+    ): PreviewSyncState {
+        if (conn !is AdbConnectionState.Connected) return PreviewSyncState()
+        val desiredEnabled = visible && previewSurface.currentSurface() != null
+        return if (desiredEnabled) {
+            enablePreviewIfNeeded(synced, conn.generation, surfaceGeneration)
+        } else {
+            disablePreviewIfNeeded(synced, conn.generation)
+        }
+    }
+
+    private suspend fun enablePreviewIfNeeded(
+        synced: PreviewSyncState,
+        connectionGeneration: Long,
+        surfaceGeneration: Long,
+    ): PreviewSyncState {
+        if (isPreviewEnabledFor(synced, connectionGeneration, surfaceGeneration)) return synced
+        return if (transport.setPreviewEnabled(true) is Result.Success) {
+            PreviewSyncState(connectionGeneration, surfaceGeneration, enabled = true)
+        } else {
+            synced
+        }
+    }
+
+    private fun isPreviewEnabledFor(
+        synced: PreviewSyncState,
+        connectionGeneration: Long,
+        surfaceGeneration: Long,
+    ): Boolean = synced == PreviewSyncState(connectionGeneration, surfaceGeneration, enabled = true)
+
+    private suspend fun disablePreviewIfNeeded(
+        synced: PreviewSyncState,
+        connectionGeneration: Long,
+    ): PreviewSyncState {
+        if (synced.connectionGeneration != connectionGeneration) {
+            return PreviewSyncState(connectionGeneration, surfaceGeneration = null, enabled = false)
+        }
+        if (!synced.enabled) return synced
+        return if (transport.setPreviewEnabled(false) is Result.Success) {
+            PreviewSyncState(connectionGeneration, surfaceGeneration = null, enabled = false)
+        } else {
+            synced
         }
     }
 

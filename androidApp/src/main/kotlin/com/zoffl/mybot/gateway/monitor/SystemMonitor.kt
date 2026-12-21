@@ -6,6 +6,7 @@ import android.os.Process
 import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
+import android.system.StructStat
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.HOST_MOUNT_DIRECTORY
 import com.zoffl.mybot.stateful.projects.projectCwd
@@ -21,6 +22,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -32,14 +34,43 @@ class DeviceSystemMonitor(
 ) {
     private enum class DiskCategory { Bots, Pi, Sandbox, Other }
 
+    private class RamAccumulator(
+        var other: RamReading = RamReading.Stopped,
+        var pi: RamReading = RamReading.Stopped,
+        var unidentified: Boolean = false,
+    )
+
+    private sealed interface LstatOutcome {
+        data class Present(val stat: StructStat) : LstatOutcome
+        data object Missing : LstatOutcome
+        data object Failed : LstatOutcome
+    }
+
+    private class DiskScanState(
+        val environments: File,
+        val roots: MutableMap<File, DiskCategory>,
+        val bytes: LongArray = LongArray(DiskCategory.entries.size),
+        val unavailable: BooleanArray = BooleanArray(DiskCategory.entries.size),
+        val visited: HashSet<Pair<Long, Long>> = HashSet(),
+        val pending: ArrayDeque<Pair<File, DiskCategory>> = ArrayDeque(),
+    )
+
     fun observeRam(waitFirst: Boolean = false): Flow<Result<MonitorSnapshot, String>> = flow {
+        streamRam(waitFirst)
+    }
+
+    private suspend fun FlowCollector<Result<MonitorSnapshot, String>>.streamRam(waitFirst: Boolean) {
         if (waitFirst) delay(2.seconds)
         while (currentCoroutineContext().isActive) {
-            val snapshot = ram()
-            currentCoroutineContext().ensureActive()
-            emit(snapshot)
-            delay(2.seconds)
+            emitRamAndWait()
         }
+    }
+
+    private suspend fun FlowCollector<Result<MonitorSnapshot, String>>.emitRamAndWait() {
+        val snapshot = ram()
+        currentCoroutineContext().ensureActive()
+        emit(snapshot)
+        delay(2.seconds)
     }
 
     suspend fun ram(): Result<MonitorSnapshot, String> = withContext(dispatchers.io) {
@@ -49,35 +80,55 @@ class DeviceSystemMonitor(
     }
 
     private suspend fun readRam(proc: File, appPid: Int, appUid: Int): MonitorSnapshot {
-        val reader = ProcReader(currentCoroutineContext())
+        val context = currentCoroutineContext()
+        val reader = ProcReader(context)
         val appPidName = appPid.toString()
         val app = reader.resident(File(proc, appPidName))
         val names = proc.list() ?: return MonitorSnapshot(app = app)
-        var other: RamReading = RamReading.Stopped
-        var pi: RamReading = RamReading.Stopped
-        var unidentified = false
+        val totals = RamAccumulator()
         for (name in names) {
-            currentCoroutineContext().ensureActive()
-            if (name.toIntOrNull() == null || name == appPidName) continue
-            val directory = File(proc, name)
-            val uid = captureResult({}) { Os.stat(directory.absolutePath).st_uid }.getOrElse { continue }
-            if (uid != appUid) continue
-            val runtime = reader.runtime(directory)
-            if (runtime == null) {
-                if (directory.exists()) unidentified = true
-                continue
-            }
-            when (runtime) {
-                RuntimeProcess.Pi -> pi = addRam(pi, reader.resident(directory))
-                RuntimeProcess.Other -> other = addRam(other, reader.resident(directory))
-            }
+            context.ensureActive()
+            accumulateProcessRam(proc, name, appPidName, appUid, reader, totals)
         }
-        return MonitorSnapshot(
-            app = app,
-            other = if (unidentified) RamReading.Unavailable else other,
-            pi = if (unidentified) RamReading.Unavailable else pi,
-        )
+        return buildMonitorSnapshot(app, totals)
     }
+
+    private fun accumulateProcessRam(
+        proc: File,
+        name: String,
+        appPidName: String,
+        appUid: Int,
+        reader: ProcReader,
+        totals: RamAccumulator,
+    ) {
+        if (name.toIntOrNull() == null || name == appPidName) return
+        val directory = File(proc, name)
+        if (readProcessUid(directory) != appUid) return
+        recordRuntimeRam(reader.runtime(directory), directory, reader, totals)
+    }
+
+    private fun readProcessUid(directory: File): Int? =
+        captureResult({}) { Os.stat(directory.absolutePath).st_uid }.getOrElse { null }
+
+    private fun recordRuntimeRam(
+        runtime: RuntimeProcess?,
+        directory: File,
+        reader: ProcReader,
+        totals: RamAccumulator,
+    ) {
+        if (runtime == null) {
+            if (directory.exists()) totals.unidentified = true
+            return
+        }
+        if (runtime == RuntimeProcess.Pi) totals.pi = addRam(totals.pi, reader.resident(directory))
+        else totals.other = addRam(totals.other, reader.resident(directory))
+    }
+
+    private fun buildMonitorSnapshot(app: RamReading, totals: RamAccumulator): MonitorSnapshot = MonitorSnapshot(
+        app = app,
+        other = if (totals.unidentified) RamReading.Unavailable else totals.other,
+        pi = if (totals.unidentified) RamReading.Unavailable else totals.pi,
+    )
 
     suspend fun disk(): Result<DiskSnapshot, String> = withContext(dispatchers.io) {
         captureResult("Could not read storage usage.") { readDisk() }
@@ -86,14 +137,18 @@ class DeviceSystemMonitor(
     suspend fun projectDisk(folder: String): Result<DiskReading, String> {
         if (!isValidPathSegment(folder)) return Result.Failure("Invalid project folder.")
         return withContext(dispatchers.io) {
-            val sessionId = projectStore.sessionIdForCwd(projectCwd(folder)).getOrElse {
-                return@withContext Result.Success(DiskReading.Unavailable)
-            }
-            if (sessionId != null && !isValidPathSegment(sessionId)) {
-                return@withContext Result.Success(DiskReading.Unavailable)
-            }
-            captureResult("Could not read project storage usage.") { readProjectDisk(folder, sessionId) }
+            readProjectDiskOnIo(folder)
         }
+    }
+
+    private suspend fun readProjectDiskOnIo(folder: String): Result<DiskReading, String> {
+        val sessionId = projectStore.sessionIdForCwd(projectCwd(folder)).getOrElse {
+            return Result.Success(DiskReading.Unavailable)
+        }
+        if (sessionId != null && !isValidPathSegment(sessionId)) {
+            return Result.Success(DiskReading.Unavailable)
+        }
+        return captureResult("Could not read project storage usage.") { readProjectDisk(folder, sessionId) }
     }
 
     private suspend fun readProjectDisk(folder: String, sessionId: String?): DiskReading {
@@ -103,37 +158,89 @@ class DeviceSystemMonitor(
             DirectoryStatus.Unavailable -> return DiskReading.Unavailable
             is DirectoryStatus.Present -> resolved.directory
         }
+        val pending = collectProjectTargets(dataRoot, folder, sessionId, coroutineContext)
+            ?: return DiskReading.Unavailable
+        return sumProjectBytes(pending, coroutineContext)
+    }
+
+    private fun collectProjectTargets(
+        dataRoot: File,
+        folder: String,
+        sessionId: String?,
+        coroutineContext: CoroutineContext,
+    ): ArrayDeque<File>? {
         val pending = ArrayDeque<File>()
-        val targets = listOfNotNull("projects" to folder, sessionId?.let { "sessions" to it })
-        for ((parentName, entryName) in targets) {
-            when (val parent = statDirectory(File(dataRoot, parentName), coroutineContext)) {
-                DirectoryStatus.Missing -> Unit
-                DirectoryStatus.Unavailable -> return DiskReading.Unavailable
-                is DirectoryStatus.Present -> pending.add(File(parent.directory, entryName))
-            }
+        if (!addProjectTarget(pending, dataRoot, "projects", folder, coroutineContext)) return null
+        if (sessionId != null && !addProjectTarget(pending, dataRoot, "sessions", sessionId, coroutineContext)) return null
+        return pending
+    }
+
+    private fun addProjectTarget(
+        pending: ArrayDeque<File>,
+        dataRoot: File,
+        parentName: String,
+        entryName: String,
+        coroutineContext: CoroutineContext,
+    ): Boolean = when (val parent = statDirectory(File(dataRoot, parentName), coroutineContext)) {
+        DirectoryStatus.Missing -> true
+        DirectoryStatus.Unavailable -> false
+        is DirectoryStatus.Present -> {
+            pending.add(File(parent.directory, entryName))
+            true
         }
+    }
+
+    private fun sumProjectBytes(pending: ArrayDeque<File>, coroutineContext: CoroutineContext): DiskReading {
         var bytes = 0L
         val visited = HashSet<Pair<Long, Long>>()
         while (pending.isNotEmpty()) {
             coroutineContext.ensureActive()
-            val file = pending.removeFirst()
-            val stat = try {
-                Os.lstat(file.absolutePath)
-            } catch (error: ErrnoException) {
-                if (error.errno == OsConstants.ENOENT) continue
-                return DiskReading.Unavailable
-            } catch (_: SecurityException) {
-                return DiskReading.Unavailable
-            }
-            if (!visited.add(stat.st_dev to stat.st_ino)) continue
-            bytes += stat.st_blocks * 512L
-            if (OsConstants.S_ISDIR(stat.st_mode)) {
-                val children = try { file.listFiles() } catch (_: SecurityException) { null }
-                    ?: return DiskReading.Unavailable
-                for (child in children) pending.add(child)
-            }
+            val added = processProjectEntry(pending.removeFirst(), pending, visited)
+            if (added < 0L) return DiskReading.Unavailable
+            bytes += added
         }
         return DiskReading.Used(bytes)
+    }
+
+    private fun processProjectEntry(
+        file: File,
+        pending: ArrayDeque<File>,
+        visited: HashSet<Pair<Long, Long>>,
+    ): Long = when (val outcome = lstatFile(file)) {
+        LstatOutcome.Missing -> 0L
+        LstatOutcome.Failed -> -1L
+        is LstatOutcome.Present -> recordProjectStat(file, outcome.stat, pending, visited)
+    }
+
+    private fun recordProjectStat(
+        file: File,
+        stat: StructStat,
+        pending: ArrayDeque<File>,
+        visited: HashSet<Pair<Long, Long>>,
+    ): Long {
+        if (!visited.add(stat.st_dev to stat.st_ino)) return 0L
+        if (OsConstants.S_ISDIR(stat.st_mode) && !enqueueProjectChildren(file, pending)) return -1L
+        return stat.st_blocks * 512L
+    }
+
+    private fun enqueueProjectChildren(file: File, pending: ArrayDeque<File>): Boolean {
+        val children = listFilesSafely(file) ?: return false
+        for (child in children) pending.add(child)
+        return true
+    }
+
+    private fun lstatFile(file: File): LstatOutcome = try {
+        LstatOutcome.Present(Os.lstat(file.absolutePath))
+    } catch (error: ErrnoException) {
+        if (error.errno == OsConstants.ENOENT) LstatOutcome.Missing else LstatOutcome.Failed
+    } catch (_: SecurityException) {
+        LstatOutcome.Failed
+    }
+
+    private fun listFilesSafely(file: File): Array<File>? = try {
+        file.listFiles()
+    } catch (_: SecurityException) {
+        null
     }
 
     private fun verifyDirectoryPath(base: File, segments: List<String>, coroutineContext: CoroutineContext): DirectoryStatus {
@@ -148,20 +255,27 @@ class DeviceSystemMonitor(
 
     private fun statDirectory(file: File, coroutineContext: CoroutineContext): DirectoryStatus {
         coroutineContext.ensureActive()
-        val stat = try {
-            Os.lstat(file.absolutePath)
-        } catch (error: ErrnoException) {
-            return if (error.errno == OsConstants.ENOENT) DirectoryStatus.Missing else DirectoryStatus.Unavailable
-        } catch (_: SecurityException) {
-            return DirectoryStatus.Unavailable
+        return when (val outcome = lstatFile(file)) {
+            LstatOutcome.Missing -> DirectoryStatus.Missing
+            LstatOutcome.Failed -> DirectoryStatus.Unavailable
+            is LstatOutcome.Present -> {
+                if (OsConstants.S_ISDIR(outcome.stat.st_mode)) DirectoryStatus.Present(file) else DirectoryStatus.Missing
+            }
         }
-        return if (OsConstants.S_ISDIR(stat.st_mode)) DirectoryStatus.Present(file) else DirectoryStatus.Missing
     }
 
     private suspend fun readDisk(): DiskSnapshot {
-        val dataDirectory = context.dataDir
-        val packagePaths = listOf(File(context.applicationInfo.sourceDir)) + context.applicationInfo.splitSourceDirs.orEmpty().map(::File) + File(context.applicationInfo.nativeLibraryDir)
         val coroutineContext = currentCoroutineContext()
+        val state = createDiskScanState()
+        while (state.pending.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            processDiskEntry(state)
+        }
+        return buildDiskSnapshot(state)
+    }
+
+    private fun createDiskScanState(): DiskScanState {
+        val dataDirectory = context.dataDir
         val environments = File(dataDirectory, "files/linux/environments")
         val roots = mutableMapOf(
             File(dataDirectory, "files/linux/data/sessions") to DiskCategory.Bots,
@@ -170,54 +284,75 @@ class DeviceSystemMonitor(
             environments to DiskCategory.Sandbox,
             File(dataDirectory, "files/pi") to DiskCategory.Pi,
         )
-        val bytes = LongArray(DiskCategory.entries.size)
-        val unavailable = BooleanArray(DiskCategory.entries.size)
-        val visited = HashSet<Pair<Long, Long>>()
-        val pending = ArrayDeque<Pair<File, DiskCategory>>()
-        pending.add(dataDirectory to DiskCategory.Other)
-        packagePaths.forEach { pending.add(it to DiskCategory.Other) }
-        fun markUnavailable(file: File, category: DiskCategory) {
-            unavailable[category.ordinal] = true
-            if (file == environments || environments.path.startsWith(file.path + File.separator)) {
-                unavailable[DiskCategory.Pi.ordinal] = true
-            }
-            for ((root, affected) in roots) {
-                if (root.path.startsWith(file.path + File.separator)) unavailable[affected.ordinal] = true
-            }
-        }
-        while (pending.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val (file, inheritedCategory) = pending.removeFirst()
-            if (file.parentFile == environments) {
-                roots[File(file, "opt/pi")] = DiskCategory.Pi
-                roots[File(file, "opt/mybot")] = DiskCategory.Pi
-            }
-            val category = roots[file] ?: inheritedCategory
-            val stat = try {
-                Os.lstat(file.absolutePath)
-            } catch (error: ErrnoException) {
-                if (error.errno != OsConstants.ENOENT) markUnavailable(file, category)
-                continue
-            } catch (_: SecurityException) {
-                markUnavailable(file, category)
-                continue
-            }
-            if (!visited.add(stat.st_dev to stat.st_ino)) continue
-            bytes[category.ordinal] += stat.st_blocks * 512L
-            val isHostMountPlaceholder = stat.st_mode == OsConstants.S_IFDIR && file.name == HOST_MOUNT_DIRECTORY &&
-                file.parentFile?.parentFile == environments
-            if (isHostMountPlaceholder) continue
-            if (OsConstants.S_ISDIR(stat.st_mode)) {
-                val children = try { file.listFiles() } catch (_: SecurityException) { null }
-                if (children == null) markUnavailable(file, category)
-                else for (child in children) pending.add(child to category)
-            }
-        }
-        fun reading(category: DiskCategory): DiskReading =
-            if (unavailable[category.ordinal]) DiskReading.Unavailable else DiskReading.Used(bytes[category.ordinal])
-        return DiskSnapshot(bots = reading(DiskCategory.Bots), pi = reading(DiskCategory.Pi),
-            sandbox = reading(DiskCategory.Sandbox), other = reading(DiskCategory.Other))
+        val state = DiskScanState(environments, roots)
+        seedPendingDiskPaths(state, dataDirectory)
+        return state
     }
+
+    private fun seedPendingDiskPaths(state: DiskScanState, dataDirectory: File) {
+        state.pending.add(dataDirectory to DiskCategory.Other)
+        state.pending.add(File(context.applicationInfo.sourceDir) to DiskCategory.Other)
+        for (split in context.applicationInfo.splitSourceDirs.orEmpty()) {
+            state.pending.add(File(split) to DiskCategory.Other)
+        }
+        state.pending.add(File(context.applicationInfo.nativeLibraryDir) to DiskCategory.Other)
+    }
+
+    private fun processDiskEntry(state: DiskScanState) {
+        val (file, inheritedCategory) = state.pending.removeFirst()
+        registerEnvironmentRoots(state, file)
+        val category = state.roots[file] ?: inheritedCategory
+        when (val outcome = lstatFile(file)) {
+            LstatOutcome.Missing -> Unit
+            LstatOutcome.Failed -> markDiskUnavailable(state, file, category)
+            is LstatOutcome.Present -> recordDiskStat(state, file, category, outcome.stat)
+        }
+    }
+
+    private fun registerEnvironmentRoots(state: DiskScanState, file: File) {
+        if (file.parentFile != state.environments) return
+        state.roots[File(file, "opt/pi")] = DiskCategory.Pi
+        state.roots[File(file, "opt/mybot")] = DiskCategory.Pi
+    }
+
+    private fun recordDiskStat(state: DiskScanState, file: File, category: DiskCategory, stat: StructStat) {
+        if (!state.visited.add(stat.st_dev to stat.st_ino)) return
+        state.bytes[category.ordinal] += stat.st_blocks * 512L
+        if (isHostMountPlaceholder(stat, file, state.environments)) return
+        if (OsConstants.S_ISDIR(stat.st_mode)) enqueueDiskChildren(state, file, category)
+    }
+
+    private fun isHostMountPlaceholder(stat: StructStat, file: File, environments: File): Boolean =
+        stat.st_mode == OsConstants.S_IFDIR && file.name == HOST_MOUNT_DIRECTORY && file.parentFile?.parentFile == environments
+
+    private fun enqueueDiskChildren(state: DiskScanState, file: File, category: DiskCategory) {
+        val children = listFilesSafely(file)
+        if (children == null) {
+            markDiskUnavailable(state, file, category)
+            return
+        }
+        for (child in children) state.pending.add(child to category)
+    }
+
+    private fun markDiskUnavailable(state: DiskScanState, file: File, category: DiskCategory) {
+        state.unavailable[category.ordinal] = true
+        if (file == state.environments || state.environments.path.startsWith(file.path + File.separator)) {
+            state.unavailable[DiskCategory.Pi.ordinal] = true
+        }
+        for ((root, affected) in state.roots) {
+            if (root.path.startsWith(file.path + File.separator)) state.unavailable[affected.ordinal] = true
+        }
+    }
+
+    private fun buildDiskSnapshot(state: DiskScanState): DiskSnapshot = DiskSnapshot(
+        bots = diskReadingFor(state, DiskCategory.Bots),
+        pi = diskReadingFor(state, DiskCategory.Pi),
+        sandbox = diskReadingFor(state, DiskCategory.Sandbox),
+        other = diskReadingFor(state, DiskCategory.Other),
+    )
+
+    private fun diskReadingFor(state: DiskScanState, category: DiskCategory): DiskReading =
+        if (state.unavailable[category.ordinal]) DiskReading.Unavailable else DiskReading.Used(state.bytes[category.ordinal])
 
     private fun addRam(total: RamReading, reading: RamReading): RamReading = when {
         total == RamReading.Unavailable || reading == RamReading.Unavailable -> RamReading.Unavailable
@@ -234,14 +369,26 @@ private sealed interface DirectoryStatus {
     data object Unavailable : DirectoryStatus
 }
 
-private fun isValidPathSegment(segment: String): Boolean =
-    segment.isNotBlank() && segment != "." && segment != ".." && segment.none { it == '/' || it == '\\' || it.isISOControl() }
+private fun isValidPathSegment(segment: String): Boolean {
+    if (segment.isBlank() || segment == "." || segment == "..") return false
+    return hasNoPathSeparators(segment)
+}
+
+private fun hasNoPathSeparators(segment: String): Boolean {
+    for (ch in segment) {
+        if (isInvalidPathChar(ch)) return false
+    }
+    return true
+}
+
+private fun isInvalidPathChar(ch: Char): Boolean = ch == '/' || ch == '\\' || ch.isISOControl()
 
 private class ProcReader(private val context: CoroutineContext) {
     private val buffer = ByteArray(512)
     private lateinit var input: FileInputStream
     private var position = 0
     private var limit = 0
+    private var lastByte = -1
 
     fun resident(directory: File): RamReading =
         readFile(directory, "status", ::readResident)?.let(RamReading::Resident) ?: RamReading.Unavailable
@@ -290,9 +437,14 @@ private class ProcReader(private val context: CoroutineContext) {
     }
 
     private fun readKibibytes(): Long? {
-        var byte = readByte()
-        while (byte == 32 || byte == 9) byte = readByte()
-        if (byte !in 48..57) return null
+        val start = skipHorizontalWhitespace(readByte())
+        if (start !in 48..57) return null
+        val value = readUnsignedLong(start) ?: return null
+        return if (consumeKbSuffix(lastByte)) value else null
+    }
+
+    private fun readUnsignedLong(initial: Int): Long? {
+        var byte = initial
         var value = 0L
         while (byte in 48..57) {
             val digit = byte - 48
@@ -300,24 +452,56 @@ private class ProcReader(private val context: CoroutineContext) {
             value = value * 10 + digit
             byte = readByte()
         }
-        if (byte != 32 && byte != 9) return null
-        while (byte == 32 || byte == 9) byte = readByte()
-        if (byte != 107 || readByte() != 66) return null
-        byte = readByte()
-        while (byte == 32 || byte == 9 || byte == 13) byte = readByte()
-        return if (byte == 10 || byte < 0) value else null
+        lastByte = byte
+        return value
     }
 
+    private fun consumeKbSuffix(initial: Int): Boolean {
+        if (!isHorizontalSpace(initial)) return false
+        if (!consumeKbToken(skipHorizontalWhitespace(initial))) return false
+        return isLineEnd(skipTrailingWhitespace(readByte()))
+    }
+
+    private fun consumeKbToken(first: Int): Boolean = first == 107 && readByte() == 66
+
+    private fun skipHorizontalWhitespace(initial: Int): Int {
+        var byte = initial
+        while (isHorizontalSpace(byte)) byte = readByte()
+        return byte
+    }
+
+    private fun skipTrailingWhitespace(initial: Int): Int {
+        var byte = initial
+        while (isTrailingSpace(byte)) byte = readByte()
+        return byte
+    }
+
+    private fun isHorizontalSpace(byte: Int): Boolean = byte == 32 || byte == 9
+
+    private fun isTrailingSpace(byte: Int): Boolean = byte == 32 || byte == 9 || byte == 13
+
+    private fun isLineEnd(byte: Int): Boolean = byte == 10 || byte < 0
+
     private fun readRuntime(): RuntimeProcess {
+        if (!matchesNodeExecutable()) return RuntimeProcess.Other
+        return scanHostArgument()
+    }
+
+    private fun matchesNodeExecutable(): Boolean {
         val node = "node"
         var nodeMatched = 0
         while (true) {
             val byte = readByte()
-            if (byte < 0) return RuntimeProcess.Other
-            if (byte == 0) break
-            nodeMatched = if (byte == 47) 0 else match(node, nodeMatched, byte)
+            if (byte < 0) return false
+            if (byte == 0) return nodeMatched == node.length
+            nodeMatched = stepExecutableMatch(node, nodeMatched, byte)
         }
-        if (nodeMatched != node.length) return RuntimeProcess.Other
+    }
+
+    private fun stepExecutableMatch(node: String, matched: Int, byte: Int): Int =
+        if (byte == 47) 0 else match(node, matched, byte)
+
+    private fun scanHostArgument(): RuntimeProcess {
         val host = "/opt/mybot/host.mjs"
         var matched = 0
         while (true) {

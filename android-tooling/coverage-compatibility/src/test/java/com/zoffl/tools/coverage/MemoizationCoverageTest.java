@@ -242,6 +242,80 @@ public class MemoizationCoverageTest {
         assertEquals(instructions(type, method, false), instructions(type, method, true));
     }
 
+    @Test
+    public void kotlin25ExhaustiveSealedWhenIgnoresUnreachableElseBranch() throws Exception {
+        ClassNode type = fixtures("coverage/Kotlin25CasesKt.class");
+        MethodNode method = method(type, "exhaustiveSealedWhen");
+        assertEquals(4, remaining(type, method, false));
+        assertEquals(2, remaining(type, method, true));
+    }
+
+    @Test
+    public void kotlin25ExhaustiveEnumWhenReplacesSwitchDefaultBranch() throws Exception {
+        ClassNode type = fixtures("coverage/Kotlin25CasesKt.class");
+        MethodNode method = method(type, "exhaustiveEnumWhen");
+        assertEquals(0, replacedSwitchBranches(type, method, false));
+        assertEquals(1, replacedSwitchBranches(type, method, true));
+    }
+
+    @Test
+    public void kotlin25CoroutineLambdaRetainsOnlySourceBranches() throws Exception {
+        for (String name : new String[] {
+            "coverage/Kotlin25CasesKt$singleSuspendBlock$1.class",
+            "coverage/Kotlin25CasesKt$multiSuspendBlock$1.class",
+            "coverage/Kotlin25CasesKt$immediateSuspendBlock$1.class"
+        }) {
+            ClassNode type = fixtures(name);
+            MethodNode invokeSuspend = method(type, "invokeSuspend");
+            assertEquals(name, 2, remaining(type, invokeSuspend, true));
+        }
+        ClassNode multi = fixtures("coverage/Kotlin25CasesKt$multiSuspendBlock$1.class");
+        MethodNode multiInvoke = method(multi, "invokeSuspend");
+        assertTrue(remaining(multi, multiInvoke, false) > 2);
+    }
+
+    @Test
+    public void serializablePureDataConstructorsHaveNoExecutableSource() throws Exception {
+        ClassNode plain = fixtures("coverage/PureDataHolder.class");
+        for (MethodNode ctor : plain.methods) {
+            if (!"<init>".equals(ctor.name)) continue;
+            assertTrue(instructions(plain, ctor, true) > 0);
+        }
+        ClassNode serializable = fixtures("coverage/PureDataHolder.class");
+        serializable.visibleAnnotations.add(new AnnotationNode("Lkotlinx/serialization/Serializable;"));
+        int checked = 0;
+        for (MethodNode ctor : serializable.methods) {
+            if (!"<init>".equals(ctor.name)) continue;
+            assertTrue(instructions(serializable, ctor, false) > 0);
+            assertEquals(0, instructions(serializable, ctor, true));
+            checked++;
+        }
+        assertEquals(2, checked);
+    }
+
+    @Test
+    public void serializableConstructorsWithLogicRemainCounted() throws Exception {
+        ClassNode validated = fixtures("coverage/ValidatedDataHolder.class");
+        validated.visibleAnnotations.add(new AnnotationNode("Lkotlinx/serialization/Serializable;"));
+        MethodNode ctor = method(validated, "<init>");
+        assertTrue(instructions(validated, ctor, true) > 0);
+        assertEquals(instructions(validated, ctor, false), instructions(validated, ctor, true));
+        assertEquals(2, remaining(validated, ctor, true));
+    }
+
+    private static int replacedSwitchBranches(ClassNode type, MethodNode method, boolean compatible) {
+        int[] count = {0};
+        IFilterOutput output = new IFilterOutput() {
+            public void ignore(AbstractInsnNode from, AbstractInsnNode to) { }
+            public void merge(AbstractInsnNode first, AbstractInsnNode second) { }
+            public void replaceBranches(AbstractInsnNode source, Replacements replacements) { count[0]++; }
+        };
+        IFilterContext context = context(type);
+        Filters.all().filter(method, context, output);
+        if (compatible) new KotlinMemoizationFilter().filter(method, context, output);
+        return count[0];
+    }
+
     private static void assertUnchanged(ClassNode type, MethodNode method) {
         assertEquals(remaining(type, method, false), remaining(type, method, true));
     }

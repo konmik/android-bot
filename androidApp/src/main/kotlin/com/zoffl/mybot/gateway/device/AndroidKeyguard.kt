@@ -24,6 +24,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
+private val SIM_LOCKED_STATES = setOf(
+    TelephonyManager.SIM_STATE_PIN_REQUIRED,
+    TelephonyManager.SIM_STATE_PUK_REQUIRED,
+)
+
 class AndroidKeyguard(
     private val context: Context,
     private val shell: HiddenShell,
@@ -50,10 +55,7 @@ class AndroidKeyguard(
     suspend fun isUserForeground(): Boolean = withContext(ioDispatcher) { context.getSystemService(UserManager::class.java).isUserForeground }
     suspend fun isAwake(): Boolean = withContext(ioDispatcher) { display()?.state == Display.STATE_ON }
     suspend fun isDeviceSecure(): Boolean = withContext(ioDispatcher) { trustStatus("isDeviceSecure") }
-    suspend fun isUnlocked(): Boolean = withContext(ioDispatcher) {
-        context.getSystemService(UserManager::class.java).isUserForeground &&
-            display()?.state == Display.STATE_ON && !trustStatus("isDeviceLocked") && !keyguardLocked()
-    }
+    suspend fun isUnlocked(): Boolean = withContext(ioDispatcher) { isUnlockedBlocking() }
 
     suspend fun wake(): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
@@ -92,90 +94,306 @@ class AndroidKeyguard(
         captureResult({}) { UiAutomation::class.java.getMethod("destroy").invoke(client) }.handleFailure { }
     }
 
-    suspend fun hasControls(kind: CredentialKind): Boolean = withContext(ioDispatcher) {
-        when (kind) {
-            CredentialKind.Pin -> pinPad() != null
-            CredentialKind.Password -> password() != null
-            CredentialKind.None -> false
-        }
-    }
+    suspend fun hasControls(kind: CredentialKind): Boolean = withContext(ioDispatcher) { hasControlsBlocking(kind) }
 
     suspend fun hasPinSubmit(): Boolean = withContext(ioDispatcher) { pinSubmit() != null }
 
     suspend fun pressDigit(digit: Char): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
-        val pad = pinPad() ?: return@withContext false
-        val key = if (pad.viewIdResourceName == "com.android.systemui:id/keyguard_pin_view") {
-            pad.control("key$digit")
-        } else {
-            val label = pad.find { it.text?.toString() == digit.toString() } ?: return@withContext false
-            generateSequence(label) { it.parent }.takeWhile { it != pad }.firstOrNull { it.isClickable }
-        }
-        key?.click() == true
+        pressDigitBlocking(digit)
     }
 
     suspend fun focusPassword(): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
-        val field = password() ?: return@withContext false
-        field.isFocused || field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        focusPasswordBlocking()
     }
 
-    suspend fun passwordFocused(): Boolean = withContext(ioDispatcher) { password()?.isFocused == true }
+    suspend fun passwordFocused(): Boolean = withContext(ioDispatcher) { isPasswordFocusedBlocking() }
 
     suspend fun setPassword(secret: CharArray): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
-        val field = password()?.takeIf { it.isFocused } ?: return@withContext false
-        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, CharBuffer.wrap(secret)) }
-        try { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) } finally { args.clear() }
+        setPasswordBlocking(secret)
     }
 
     suspend fun submit(kind: CredentialKind): Boolean = withContext(ioDispatcher) {
         currentCoroutineContext().ensureActive()
-        when (kind) {
-            CredentialKind.Pin -> pinSubmit()?.click() == true
-            CredentialKind.Password -> password()?.takeIf { it.isFocused }
-                ?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) == true
-            CredentialKind.None -> false
-        }
+        submitBlocking(kind)
     }
 
-    private fun root(): AccessibilityNodeInfo? {
-        if (!context.getSystemService(UserManager::class.java).isUserForeground ||
-            display()?.state != Display.STATE_ON || !keyguardLocked() || !trustStatus("isDeviceLocked")) return null
-        val window = automation?.windows?.singleOrNull {
-            it.displayId == Display.DEFAULT_DISPLAY && it.type == AccessibilityWindowInfo.TYPE_SYSTEM && it.isFocused
-        } ?: return null
-        return window.root?.takeIf { it.packageName == "com.android.systemui" }
+    private fun isUnlockedBlocking(): Boolean =
+        isForegroundAwake() && !trustStatus("isDeviceLocked") && !keyguardLocked()
+
+    private fun isForegroundAwake(): Boolean =
+        context.getSystemService(UserManager::class.java).isUserForeground && display()?.state == Display.STATE_ON
+
+    private fun hasControlsBlocking(kind: CredentialKind): Boolean = when (kind) {
+        CredentialKind.Pin -> hasPinPad()
+        CredentialKind.Password -> hasPasswordField()
+        CredentialKind.None -> false
     }
 
-    private fun pinPad(): AccessibilityNodeInfo? {
-        val pad = root()?.control("keyguard_pin_view", "pin_pad_grid") ?: return null
-        if (pad.viewIdResourceName == "com.android.systemui:id/pin_pad_grid") {
-            val phone = context.getSystemService(TelephonyManager::class.java)
-            if ((0 until phone.activeModemCount).any { slot ->
-                    val state = phone.getSimState(slot)
-                    state == TelephonyManager.SIM_STATE_PIN_REQUIRED || state == TelephonyManager.SIM_STATE_PUK_REQUIRED
-                }) return null
-        }
-        return pad
+    private fun hasPinPad(): Boolean = pinPad() != null
+
+    private fun hasPasswordField(): Boolean = password() != null
+
+    private fun focusPasswordBlocking(): Boolean {
+        val field = password() ?: return false
+        return focusPasswordField(field)
     }
+
+    private fun focusPasswordField(field: AccessibilityNodeInfo): Boolean {
+        if (field.isFocused) return true
+        return field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+    }
+
+    private fun isPasswordFocusedBlocking(): Boolean {
+        val field = password() ?: return false
+        return field.isFocused
+    }
+
+    private fun setPasswordBlocking(secret: CharArray): Boolean {
+        val field = password() ?: return false
+        return setFocusedPassword(field, secret)
+    }
+
+    private fun setFocusedPassword(field: AccessibilityNodeInfo, secret: CharArray): Boolean {
+        if (!field.isFocused) return false
+        val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, CharBuffer.wrap(secret)) }
+        return try { field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) } finally { args.clear() }
+    }
+
+    private fun pressDigitBlocking(digit: Char): Boolean {
+        val pad = pinPad() ?: return false
+        return clickDigitKey(pad, digit)
+    }
+
+    private fun clickDigitKey(pad: AccessibilityNodeInfo, digit: Char): Boolean {
+        val key = findDigitKey(pad, digit) ?: return false
+        return key.click()
+    }
+
+    private fun findDigitKey(pad: AccessibilityNodeInfo, digit: Char): AccessibilityNodeInfo? {
+        if (pad.viewIdResourceName == "com.android.systemui:id/keyguard_pin_view") {
+            return pad.control("key$digit")
+        }
+        return findLabeledDigitKey(pad, digit)
+    }
+
+    private fun findLabeledDigitKey(pad: AccessibilityNodeInfo, digit: Char): AccessibilityNodeInfo? {
+        val label = pad.find { matchesDigitLabel(it, digit) } ?: return null
+        return findClickableAncestor(label, pad)
+    }
+
+    private fun matchesDigitLabel(node: AccessibilityNodeInfo, digit: Char): Boolean =
+        node.text?.toString() == digit.toString()
+
+    private fun findClickableAncestor(node: AccessibilityNodeInfo?, stopAt: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node == null) return null
+        return checkClickableAncestor(node, stopAt)
+    }
+
+    private fun checkClickableAncestor(node: AccessibilityNodeInfo, stopAt: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node == stopAt) return null
+        return clickableOrParent(node, stopAt)
+    }
+
+    private fun clickableOrParent(node: AccessibilityNodeInfo, stopAt: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (node.isClickable) return node
+        return findClickableAncestor(node.parent, stopAt)
+    }
+
+    private fun submitBlocking(kind: CredentialKind): Boolean =
+        if (kind == CredentialKind.Pin) clickPinSubmit() else submitPasswordIfNeeded(kind)
+
+    private fun submitPasswordIfNeeded(kind: CredentialKind): Boolean =
+        if (kind == CredentialKind.Password) submitPassword() else false
+
+    private fun clickPinSubmit(): Boolean {
+        val button = pinSubmit() ?: return false
+        return button.click()
+    }
+
+    private fun submitPassword(): Boolean {
+        val field = password() ?: return false
+        return submitFocusedPassword(field)
+    }
+
+    private fun submitFocusedPassword(field: AccessibilityNodeInfo): Boolean {
+        if (!field.isFocused) return false
+        return field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+    }
+
+    private fun findKeyguardNode(select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (!isKeyguardActive()) return null
+        val windows = automation?.windows ?: return null
+        return findInFocusedOrSystemWindows(windows, select)
+    }
+
+    private fun isKeyguardActive(): Boolean =
+        isForegroundAwake() && keyguardLocked() && trustStatus("isDeviceLocked")
+
+    private fun findInFocusedOrSystemWindows(
+        windows: List<AccessibilityWindowInfo>,
+        select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?,
+    ): AccessibilityNodeInfo? {
+        val focused = findFocusedSystemWindow(windows)
+        if (focused != null) return selectFromSystemWindow(focused, select)
+        return findUniqueInSystemWindows(windows, select)
+    }
+
+    private fun findFocusedSystemWindow(windows: List<AccessibilityWindowInfo>): AccessibilityWindowInfo? {
+        var match: AccessibilityWindowInfo? = null
+        for (window in windows) {
+            if (!isFocusedSystemWindow(window)) continue
+            if (match != null) return null
+            match = window
+        }
+        return match
+    }
+
+    private fun findUniqueInSystemWindows(
+        windows: List<AccessibilityWindowInfo>,
+        select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?,
+    ): AccessibilityNodeInfo? {
+        var match: AccessibilityNodeInfo? = null
+        for (window in windows) {
+            val found = selectIfDefaultSystemWindow(window, select) ?: continue
+            if (match != null) return null
+            match = found
+        }
+        return match
+    }
+
+    private fun selectIfDefaultSystemWindow(
+        window: AccessibilityWindowInfo,
+        select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?,
+    ): AccessibilityNodeInfo? {
+        if (!isDefaultSystemWindow(window)) return null
+        return selectFromSystemWindow(window, select)
+    }
+
+    private fun selectFromSystemWindow(
+        window: AccessibilityWindowInfo,
+        select: (AccessibilityNodeInfo) -> AccessibilityNodeInfo?,
+    ): AccessibilityNodeInfo? {
+        val rootNode = systemUiRoot(window) ?: return null
+        return select(rootNode)
+    }
+
+    private fun isFocusedSystemWindow(window: AccessibilityWindowInfo): Boolean {
+        if (!isDefaultSystemWindow(window)) return false
+        return window.isFocused
+    }
+
+    private fun isDefaultSystemWindow(window: AccessibilityWindowInfo): Boolean {
+        if (window.displayId != Display.DEFAULT_DISPLAY) return false
+        return window.type == AccessibilityWindowInfo.TYPE_SYSTEM
+    }
+
+    private fun systemUiRoot(window: AccessibilityWindowInfo): AccessibilityNodeInfo? {
+        val node = window.root ?: return null
+        return systemUiNode(node)
+    }
+
+    private fun systemUiNode(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        if (node.packageName == "com.android.systemui") node else null
+
+    private fun pinPad(): AccessibilityNodeInfo? = findKeyguardNode(::findUnlockedPinPad)
+
+    private fun findUnlockedPinPad(rootNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val pad = rootNode.control("keyguard_pin_view", "pin_pad_grid") ?: return null
+        return rejectSimLockedPad(pad)
+    }
+
+    private fun rejectSimLockedPad(pad: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (pad.viewIdResourceName != "com.android.systemui:id/pin_pad_grid") return pad
+        return padIfSimUnlocked(pad)
+    }
+
+    private fun padIfSimUnlocked(pad: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        if (isSimLocked()) null else pad
+
+    private fun isSimLocked(): Boolean {
+        val phone = context.getSystemService(TelephonyManager::class.java)
+        var locked = false
+        for (slot in 0 until phone.activeModemCount) {
+            locked = locked or isSimLockedState(phone.getSimState(slot))
+        }
+        return locked
+    }
+
+    private fun isSimLockedState(state: Int): Boolean = state in SIM_LOCKED_STATES
 
     private fun pinSubmit(): AccessibilityNodeInfo? = pinPad()?.control("key_enter")
 
-    private fun password(): AccessibilityNodeInfo? = root()?.control("passwordEntry", "bouncer_text_entry")
-        ?.takeIf { it.isEditable && it.isPassword }
+    private fun password(): AccessibilityNodeInfo? = findKeyguardNode(::findPasswordField)
 
-    private fun AccessibilityNodeInfo.click(): Boolean =
-        isEnabled && isVisibleToUser && isClickable && performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    private fun findPasswordField(rootNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val field = rootNode.control("passwordEntry", "bouncer_text_entry") ?: return null
+        return editablePasswordField(field)
+    }
 
-    private fun AccessibilityNodeInfo.control(vararg names: String): AccessibilityNodeInfo? = find { node ->
-        node.isEnabled && node.isVisibleToUser && names.any { node.viewIdResourceName == "com.android.systemui:id/$it" }
+    private fun editablePasswordField(field: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        if (!field.isEditable) return null
+        return verifiedPasswordField(field)
+    }
+
+    private fun verifiedPasswordField(field: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        if (field.isPassword) field else null
+
+    private fun AccessibilityNodeInfo.click(): Boolean {
+        if (!isEnabled) return false
+        return clickEnabled()
+    }
+
+    private fun AccessibilityNodeInfo.clickEnabled(): Boolean {
+        if (!isVisibleToUser) return false
+        return clickVisible()
+    }
+
+    private fun AccessibilityNodeInfo.clickVisible(): Boolean {
+        if (!isClickable) return false
+        return performAction(AccessibilityNodeInfo.ACTION_CLICK)
+    }
+
+    private fun AccessibilityNodeInfo.control(vararg names: String): AccessibilityNodeInfo? {
+        val ids = names.mapTo(HashSet(names.size)) { "com.android.systemui:id/$it" }
+        return find { node -> matchesControl(node, ids) }
+    }
+
+    private fun matchesControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean {
+        if (!node.isEnabled) return false
+        return matchesVisibleControl(node, ids)
+    }
+
+    private fun matchesVisibleControl(node: AccessibilityNodeInfo, ids: Set<String>): Boolean {
+        if (!node.isVisibleToUser) return false
+        return node.viewIdResourceName in ids
     }
 
     private fun AccessibilityNodeInfo.find(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (packageName != "com.android.systemui") return null
+        return findInSystemUiNode(matches)
+    }
+
+    private fun AccessibilityNodeInfo.findInSystemUiNode(matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (matches(this)) return this
-        for (index in 0 until childCount) getChild(index)?.find(matches)?.let { return it }
-        return null
+        return findInChildren(0, matches)
+    }
+
+    private fun AccessibilityNodeInfo.findInChildren(index: Int, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (index >= childCount) return null
+        return findInChildOrNext(index, matches)
+    }
+
+    private fun AccessibilityNodeInfo.findInChildOrNext(index: Int, matches: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? =
+        findInOptionalChild(getChild(index), matches) ?: findInChildren(index + 1, matches)
+
+    private fun findInOptionalChild(
+        child: AccessibilityNodeInfo?,
+        matches: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo? {
+        if (child == null) return null
+        return child.find(matches)
     }
 }

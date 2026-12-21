@@ -48,6 +48,15 @@ fun SettingsScreen(
         if (backStack.size > 1) backStack.removeLastOrNull() else onExit()
         Unit
     }
+    fun popProviderRoutes() {
+        while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
+    }
+    fun finishCurrentProviderAuth(route: ProviderRoute.Authentication) {
+        if (route.draftId != null) pop() else popProviderRoutes()
+    }
+    fun finishProviderAuth(route: ProviderRoute.Authentication) {
+        if (backStack.lastOrNull() == route) finishCurrentProviderAuth(route)
+    }
     val layoutDirection = LocalLayoutDirection.current
     val motion = navigationMotion()
     NavDisplay(
@@ -100,12 +109,7 @@ fun SettingsScreen(
                 })
             }
             entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
-                ProviderAuthScreen(route, pop, {
-                    if (backStack.lastOrNull() == route) {
-                        if (route.draftId != null) pop()
-                        else while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
-                    }
-                })
+                ProviderAuthScreen(route, pop, { finishProviderAuth(route) })
             }
         },
     )

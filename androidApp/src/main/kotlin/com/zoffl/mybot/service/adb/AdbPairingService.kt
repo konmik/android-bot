@@ -32,7 +32,7 @@ class AdbPairingService(
     private val setup: AndroidAdbSetup,
     dispatchers: AppDispatchers,
 ) : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.main)
     private var attempt: Job? = null
 
     override fun onCreate() {
@@ -53,43 +53,98 @@ class AdbPairingService(
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val current = pairing.state.value
-        if (current is PairingStatus.Ready && intent?.action != START) {
+        if (shouldStopForReady(current, intent)) {
             stopSelf()
             return START_NOT_STICKY
         }
-        val replyToken = intent?.data?.lastPathSegment
-        when (intent?.action) {
-            START -> {
-                val previous = attempt
-                pairing.prepareAttempt()
-                attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    previous?.cancelAndJoin()
-                    if (pairing.start()) startActivity(developerOptionsIntent())
-                }
-            }
-            CANCEL -> if (current is PairingStatus.Active && replyToken == current.replyToken) {
-                attempt?.cancel()
-                attempt = null
-                pairing.cancel(replyToken)
-            }
-            REPLY -> if (current is PairingStatus.Waiting && replyToken == current.replyToken) {
-                val previous = attempt
-                val code = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString()
-                attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    previous?.cancelAndJoin()
-                    pairing.pairAndConnect(replyToken, code)
-                }
-            }
-        }
+        if (intent != null) handleAction(intent, current)
         return START_NOT_STICKY
     }
 
+    private fun shouldStopForReady(current: PairingStatus, intent: Intent?): Boolean =
+        current is PairingStatus.Ready && intent?.action != START
+
+    private fun handleAction(intent: Intent, current: PairingStatus) {
+        when (intent.action) {
+            START -> startPairing()
+            CANCEL -> cancelPairing(current, intent)
+            REPLY -> submitPairingReply(intent, current)
+        }
+    }
+
+    private fun startPairing() {
+        val previous = attempt
+        pairing.prepareAttempt()
+        attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runStartPairing(previous)
+        }
+    }
+
+    private suspend fun runStartPairing(previous: Job?) {
+        cancelPrevious(previous)
+        if (pairing.start()) startActivity(developerOptionsIntent())
+    }
+
+    private fun cancelPairing(current: PairingStatus, intent: Intent) {
+        val replyToken = replyToken(intent)
+        if (current !is PairingStatus.Active || replyToken != current.replyToken) return
+        attempt?.cancel()
+        attempt = null
+        pairing.cancel(replyToken)
+    }
+
+    private fun submitPairingReply(intent: Intent, current: PairingStatus) {
+        val replyToken = replyToken(intent)
+        if (current !is PairingStatus.Waiting || replyToken != current.replyToken) return
+        val previous = attempt
+        val code = extractPairingCode(intent)
+        attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            runPairingReply(previous, replyToken, code)
+        }
+    }
+
+    private suspend fun runPairingReply(previous: Job?, replyToken: String, code: String?) {
+        cancelPrevious(previous)
+        pairing.pairAndConnect(replyToken, code)
+    }
+
+    private suspend fun cancelPrevious(previous: Job?) {
+        if (previous != null) previous.cancelAndJoin()
+    }
+
+    private fun replyToken(intent: Intent): String? = intent.data?.lastPathSegment
+
+    private fun extractPairingCode(intent: Intent): String? =
+        RemoteInput.getResultsFromIntent(intent)?.getCharSequence(CODE)?.toString()
+
+    private fun notificationReplyToken(status: PairingStatus): String =
+        if (status is PairingStatus.Active) status.replyToken else ""
+
+    private fun serviceActionIntent(action: String, replyToken: String, mutable: Boolean): PendingIntent {
+        val flag = if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
+        val intent = Intent(this, AdbPairingService::class.java)
+            .setAction(action)
+            .setData("mybot-adb://setup/$replyToken".toUri())
+        return PendingIntent.getService(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or flag)
+    }
+
+    private fun statusNotificationAction(status: PairingStatus, replyToken: String): Notification.Action? {
+        if (status is PairingStatus.Waiting) {
+            return Notification.Action.Builder(null, "Enter pairing code", serviceActionIntent(REPLY, replyToken, true))
+                .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
+                .build()
+        }
+        return timeoutNotificationAction(status)
+    }
+
+    private fun timeoutNotificationAction(status: PairingStatus): Notification.Action? {
+        if (status !is PairingStatus.DisablingTimeout) return null
+        val settingsIntent = PendingIntent.getActivity(this, 1, developerOptionsIntent(), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Action.Builder(null, "Open Developer options", settingsIntent).build()
+    }
+
     private fun notification(status: PairingStatus): Notification {
-        val replyToken = (status as? PairingStatus.Active)?.replyToken.orEmpty()
-        fun actionIntent(action: String, mutable: Boolean): PendingIntent = PendingIntent.getService(
-            this, 0, Intent(this, AdbPairingService::class.java).setAction(action).setData("mybot-adb://setup/$replyToken".toUri()),
-            PendingIntent.FLAG_UPDATE_CURRENT or if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE,
-        )
+        val replyToken = notificationReplyToken(status)
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle("Pair Android debugging")
@@ -98,19 +153,9 @@ class AdbPairingService(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        when (status) {
-            is PairingStatus.Waiting -> builder.addAction(
-                Notification.Action.Builder(null, "Enter pairing code", actionIntent(REPLY, true))
-                    .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
-                    .build()
-            )
-            is PairingStatus.DisablingTimeout -> {
-                val settingsIntent = PendingIntent.getActivity(this, 1, developerOptionsIntent(), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                builder.addAction(Notification.Action.Builder(null, "Open Developer options", settingsIntent).build())
-            }
-            else -> Unit
-        }
-        builder.addAction(Notification.Action.Builder(null, "Cancel", actionIntent(CANCEL, false)).build())
+        val extraAction = statusNotificationAction(status, replyToken)
+        if (extraAction != null) builder.addAction(extraAction)
+        builder.addAction(Notification.Action.Builder(null, "Cancel", serviceActionIntent(CANCEL, replyToken, false)).build())
         return builder.build()
     }
 

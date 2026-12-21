@@ -44,6 +44,40 @@ sealed interface ProjectDetailsUiState {
     ) : ProjectDetailsUiState
 }
 
+private fun isTaskUnderCwd(taskCwd: String, cwd: String): Boolean {
+    val path = canonicalScheduleDirectory(taskCwd)
+    return path == cwd || path.startsWith("$cwd/")
+}
+
+private fun parseInstantOrNull(value: String): Instant? =
+    captureResult({}) { Instant.parse(value) }.getOrElse { null }
+
+private fun scheduledRunInstant(task: ScheduledTask, cwd: String): Instant? {
+    if (task.status == "cancelled" || !isTaskUnderCwd(task.cwd, cwd)) return null
+    val nextRunAt = task.nextRunAt ?: return null
+    return parseInstantOrNull(nextRunAt)
+}
+
+private fun earliestScheduledRun(tasks: Collection<ScheduledTask>, cwd: String): Instant? =
+    tasks.mapNotNull { scheduledRunInstant(it, cwd) }.minOrNull()
+
+private fun isUpcomingDay(days: Long): Boolean = days == 0L || days == 1L
+
+private fun isWithinWeek(days: Long): Boolean = days in 2L..6L
+
+private fun scheduledRunPattern(days: Long, sameYear: Boolean): String = when {
+    isUpcomingDay(days) -> "HH:mm"
+    isWithinWeek(days) -> "EEE, HH:mm"
+    sameYear -> "MMM d, HH:mm"
+    else -> "MMM d, yyyy, HH:mm"
+}
+
+private fun formatScheduledRunDay(days: Long, formatted: String): String = when (days) {
+    0L -> "Today, $formatted"
+    1L -> "Tomorrow, $formatted"
+    else -> formatted
+}
+
 fun nextScheduledRunSummary(
     tasks: Collection<ScheduledTask>,
     folder: String,
@@ -51,30 +85,14 @@ fun nextScheduledRunSummary(
     zone: ZoneId,
     locale: Locale,
 ): String {
-    val cwd = projectCwd(folder)
-    val earliest = tasks.mapNotNull { task ->
-        val path = canonicalScheduleDirectory(task.cwd)
-        if (path != cwd && !path.startsWith("$cwd/")) return@mapNotNull null
-        if (task.status == "cancelled") return@mapNotNull null
-        val nextRunAt = task.nextRunAt ?: return@mapNotNull null
-        captureResult({}) { Instant.parse(nextRunAt) }.getOrElse { null }
-    }.minOrNull() ?: return "Not scheduled"
+    val earliest = earliestScheduledRun(tasks, projectCwd(folder)) ?: return "Not scheduled"
     val nowDate = now.atZone(zone).toLocalDate()
     val target = earliest.atZone(zone)
     val targetDate = target.toLocalDate()
     val days = ChronoUnit.DAYS.between(nowDate, targetDate)
-    val pattern = when {
-        days == 0L || days == 1L -> "HH:mm"
-        days in 2L..6L -> "EEE, HH:mm"
-        targetDate.year == nowDate.year -> "MMM d, HH:mm"
-        else -> "MMM d, yyyy, HH:mm"
-    }
+    val pattern = scheduledRunPattern(days, targetDate.year == nowDate.year)
     val formatted = target.format(DateTimeFormatter.ofPattern(pattern, locale))
-    return when (days) {
-        0L -> "Today, $formatted"
-        1L -> "Tomorrow, $formatted"
-        else -> formatted
-    }
+    return formatScheduledRunDay(days, formatted)
 }
 
 private data class ProjectDetailsSnapshot(

@@ -9,12 +9,15 @@ import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.chat.ChatPhase
+import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.getOrElse
 import java.io.File
 import java.util.UUID
@@ -41,7 +44,7 @@ class StartupBenchmarkTest {
         val dependencies = GlobalContext.get()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
         val storage = dependencies.get<AgentStorage>()
-        val host = AgentHostGateway(dependencies.get<LinuxProcesses>(), storage, Dispatchers.IO)
+        val host = AgentHostGateway(dependencies.get<LinuxProcesses>(), storage, dependencies.get<AppDispatchers>())
         val samples = JSONArray()
         val activity = instrumentation.startActivitySync(Intent(instrumentation.targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         try {
@@ -50,8 +53,9 @@ class StartupBenchmarkTest {
 
             suspend fun measure(trial: Int, scenario: String, afterReady: suspend () -> Unit) {
                 val id = UUID.randomUUID().toString()
-                val directory = File(storage.sessions, id)
-                assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+                val sessionsDir = storage.sessionsDirectory()
+                val directory = File(sessionsDir, id)
+                assertEquals(sessionsDir.canonicalFile, directory.canonicalFile.parentFile)
                 assertTrue(!directory.exists())
                 val started = SystemClock.elapsedRealtimeNanos()
                 val session = conversationSession(
@@ -64,13 +68,13 @@ class StartupBenchmarkTest {
                 try {
                     session.open().getOrElse { error(it) }
                     val state = withTimeout(60_000) {
-                        session.state.first { it.chat.phase == ChatPhase.Ready || it.chat.phase == ChatPhase.Failed }.chat
+                        session.state.first { it.chat is ChatState.Ready || it.chat is ChatState.Failed }.chat
                     }
                     val elapsedMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-                    assertEquals(state.error, ChatPhase.Ready, state.phase)
-                    assertNull(state.error)
-                    assertTrue(state.messages.isEmpty())
-                    assertNotNull(state.model)
+                    assertTrue((state as? ChatState.Failed)?.message ?: state.data.error, state is ChatState.Ready)
+                    assertNull(state.data.error)
+                    assertTrue(state.data.messages.isEmpty())
+                    assertNotNull(state.data.model)
                     val sample = JSONObject()
                         .put("trial", trial)
                         .put("scenario", scenario)
@@ -81,13 +85,13 @@ class StartupBenchmarkTest {
                     afterReady()
                 } finally {
                     session.retire().getOrElse { error(it) }
-                    assertEquals(storage.sessions.canonicalFile, directory.canonicalFile.parentFile)
+                    assertEquals(sessionsDir.canonicalFile, directory.canonicalFile.parentFile)
                     if (directory.exists()) assertTrue(directory.deleteRecursively())
                 }
             }
 
             for (trial in 1..runs) {
-                var retained: String? = null
+                var retained: HostRetentionId? = null
                 try {
                     measure(trial, "cold_gateway_chat") { retained = host.retain().getOrElse { error(it) } }
                     measure(trial, "warm_gateway_chat") { }

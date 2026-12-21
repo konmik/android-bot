@@ -5,6 +5,8 @@ import java.util.Base64
 import java.util.UUID
 
 object TaskReference {
+    private val referencePattern = Regex("[A-Za-z0-9_-]{22}")
+
     fun encode(id: String): String {
         val uuid = UUID.fromString(id)
         val bytes = ByteBuffer.allocate(16).putLong(uuid.mostSignificantBits).putLong(uuid.leastSignificantBits).array()
@@ -12,10 +14,10 @@ object TaskReference {
     }
 
     fun decode(reference: String): String? {
-        if (reference.length != 22 || reference.any { it !in 'A'..'Z' && it !in 'a'..'z' && it !in '0'..'9' && it != '-' && it != '_' }) return null
+        if (!referencePattern.matches(reference)) return null
         val bytes = Base64.getUrlDecoder().decode(reference)
         val buffer = ByteBuffer.wrap(bytes)
         val id = UUID(buffer.long, buffer.long).toString()
-        return id.takeIf { encode(it) == reference }
+        return if (encode(id) == reference) id else null
     }
 }

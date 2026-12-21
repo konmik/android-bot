@@ -62,6 +62,41 @@ private fun updateBackupField(field: BackupField, draft: BackupConnection, value
 
 private data class BackupFieldEdit(val field: BackupField, val value: String)
 
+private data class BackupConnectionFormState(
+    val draft: BackupConnection?,
+    val busy: Boolean,
+    val error: String?,
+)
+
+private fun loadedConnectionOf(state: BackupConnectionUiState): BackupConnection? =
+    if (state is BackupConnectionUiState.Loaded) state.connection else null
+
+private fun resolveStateError(state: BackupConnectionUiState): String? = when (state) {
+    is BackupConnectionUiState.Loaded -> state.error
+    is BackupConnectionUiState.Failed -> state.error
+    BackupConnectionUiState.Loading -> null
+}
+
+private fun resolveFormState(
+    state: BackupConnectionUiState,
+    draft: BackupConnection?,
+    saving: Boolean,
+    saveError: String?,
+): BackupConnectionFormState {
+    val busy = state is BackupConnectionUiState.Loading || saving
+    return BackupConnectionFormState(
+        draft = draft ?: loadedConnectionOf(state),
+        busy = busy,
+        error = saveError ?: resolveStateError(state),
+    )
+}
+
+private fun formatBackupFieldValue(field: BackupField, value: String): String = when {
+    value.isEmpty() -> "Not configured"
+    field == BackupField.Password -> "********"
+    else -> value
+}
+
 @Composable
 fun BackupConnectionScreen(
     onBack: () -> Unit,
@@ -73,111 +108,139 @@ fun BackupConnectionScreen(
     var saving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    val form = resolveFormState(state, draft, saving, saveError)
+    val enabled = !form.busy
 
-    val loadedConnection = (state as? BackupConnectionUiState.Loaded)?.connection
-    val loading = state is BackupConnectionUiState.Loading
-    val stateError = when (val current = state) {
-        is BackupConnectionUiState.Loaded -> current.error
-        is BackupConnectionUiState.Failed -> current.error
-        BackupConnectionUiState.Loading -> null
-    }
-
-    val currentDraft = draft ?: loadedConnection
-    val error = saveError ?: stateError
-    val enabled = !loading && !saving
-
-    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = saving || loading) {
+    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = form.busy) {
         BackHandler(enabled = saving) { }
+        val currentDraft = form.draft
         if (currentDraft == null) {
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            form.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             return@SettingsPage
         }
-        val fieldRow: @Composable (BackupField) -> Unit = { field ->
-            val value = readBackupField(field, currentDraft)
-            SettingsRow(
-                field.label,
-                if (value.isEmpty()) "Not configured" else if (field == BackupField.Password) "********" else value,
-                enabled = enabled,
-            ) {
-                if (enabled) editing = BackupFieldEdit(field, value)
-            }
-        }
-        SettingsCategory("Server") {
-            fieldRow(BackupField.Host)
-            fieldRow(BackupField.Port)
-        }
-        SettingsCategory("Credentials") {
-            fieldRow(BackupField.Username)
-            fieldRow(BackupField.Password)
-        }
-        SettingsCategory("Destination") {
-            fieldRow(BackupField.Folder)
-        }
-        error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AppOutlinedButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
-            Button(
-                onClick = {
-                    if (!enabled) return@Button
-                    saving = true
-                    saveError = null
-                    scope.launch {
-                        try {
-                            when (val result = model.save(currentDraft)) {
-                                is Result.Success -> {
-                                    draft = result.value
-                                    onBack()
-                                }
-                                is Result.Failure -> saveError = result.error
+        BackupConnectionFields(
+            draft = currentDraft,
+            enabled = enabled,
+            error = form.error,
+            onEditField = { field, value -> editing = BackupFieldEdit(field, value) },
+            onBack = onBack,
+            onSave = {
+                if (!enabled) return@BackupConnectionFields
+                saving = true
+                saveError = null
+                scope.launch {
+                    try {
+                        when (val result = model.save(currentDraft)) {
+                            is Result.Success -> {
+                                draft = result.value
+                                onBack()
                             }
-                        } finally {
-                            saving = false
+                            is Result.Failure -> saveError = result.error
                         }
+                    } finally {
+                        saving = false
                     }
-                },
-                enabled = enabled,
-            ) { Text("Save backup") }
-        }
+                }
+            },
+        )
         editing?.let { edit ->
-            val focusRequester = remember(edit.field) { FocusRequester() }
-            var focusRequested by remember(edit.field) { mutableStateOf(false) }
-            AlertDialog(
-                onDismissRequest = { editing = null },
-                title = { Text(edit.field.label) },
-                text = {
-                    OutlinedTextField(
-                        value = edit.value,
-                        onValueChange = { editing = edit.copy(value = it) },
-                        label = { Text(edit.field.label) },
-                        shape = MaterialTheme.shapes.extraSmall,
-                        keyboardOptions = KeyboardOptions(keyboardType = edit.field.keyboardType),
-                        visualTransformation = if (edit.field == BackupField.Password) PasswordVisualTransformation() else VisualTransformation.None,
-                        singleLine = true,
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
-                            if (!focusRequested) {
-                                focusRequested = true
-                                focusRequester.requestFocus()
-                            }
-                        },
-                    )
+            BackupFieldEditor(
+                edit = edit,
+                enabled = enabled,
+                onValueChange = { editing = edit.copy(value = it) },
+                onConfirm = {
+                    draft = updateBackupField(edit.field, currentDraft, edit.value)
+                    editing = null
+                    saveError = null
                 },
-                confirmButton = {
-                    AppOutlinedButton(
-                        onClick = {
-                            draft = updateBackupField(edit.field, currentDraft, edit.value)
-                            editing = null
-                            saveError = null
-                        },
-                        enabled = enabled,
-                    ) { Text("OK") }
-                },
-                dismissButton = { AppOutlinedButton(onClick = { editing = null }) { Text("Cancel") } },
+                onDismiss = { editing = null },
             )
         }
     }
+}
+
+@Composable
+private fun BackupConnectionFields(
+    draft: BackupConnection,
+    enabled: Boolean,
+    error: String?,
+    onEditField: (BackupField, String) -> Unit,
+    onBack: () -> Unit,
+    onSave: () -> Unit,
+) {
+    SettingsCategory("Server") {
+        BackupFieldRow(BackupField.Host, draft, enabled, onEditField)
+        BackupFieldRow(BackupField.Port, draft, enabled, onEditField)
+    }
+    SettingsCategory("Credentials") {
+        BackupFieldRow(BackupField.Username, draft, enabled, onEditField)
+        BackupFieldRow(BackupField.Password, draft, enabled, onEditField)
+    }
+    SettingsCategory("Destination") {
+        BackupFieldRow(BackupField.Folder, draft, enabled, onEditField)
+    }
+    error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AppOutlinedButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
+        Button(onClick = onSave, enabled = enabled) { Text("Save backup") }
+    }
+}
+
+@Composable
+private fun BackupFieldRow(
+    field: BackupField,
+    draft: BackupConnection,
+    enabled: Boolean,
+    onEditField: (BackupField, String) -> Unit,
+) {
+    val value = readBackupField(field, draft)
+    SettingsRow(
+        field.label,
+        formatBackupFieldValue(field, value),
+        enabled = enabled,
+    ) {
+        if (enabled) onEditField(field, value)
+    }
+}
+
+@Composable
+private fun BackupFieldEditor(
+    edit: BackupFieldEdit,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val focusRequester = remember(edit.field) { FocusRequester() }
+    var focusRequested by remember(edit.field) { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(edit.field.label) },
+        text = {
+            OutlinedTextField(
+                value = edit.value,
+                onValueChange = onValueChange,
+                label = { Text(edit.field.label) },
+                shape = MaterialTheme.shapes.extraSmall,
+                keyboardOptions = KeyboardOptions(keyboardType = edit.field.keyboardType),
+                visualTransformation = if (edit.field == BackupField.Password) PasswordVisualTransformation() else VisualTransformation.None,
+                singleLine = true,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
+                    if (!focusRequested) {
+                        focusRequested = true
+                        focusRequester.requestFocus()
+                    }
+                },
+            )
+        },
+        confirmButton = {
+            AppOutlinedButton(onClick = onConfirm, enabled = enabled) { Text("OK") }
+        },
+        dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }

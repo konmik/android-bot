@@ -8,10 +8,14 @@ import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.IntInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.LocalVariableNode;
+import org.objectweb.asm.tree.LookupSwitchInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TableSwitchInsnNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 public final class KotlinMemoizationFilter implements IFilter {
@@ -21,10 +25,12 @@ public final class KotlinMemoizationFilter implements IFilter {
     public void filter(MethodNode method, IFilterContext context, IFilterOutput output) {
         compose.filter(method, context, output);
         if (!context.getClassAnnotations().contains(Filters.KOTLIN_METADATA_DESC)) return;
-        if (propertyAccessor(method, context) || defaultForwarder(method, context)) {
+        if (propertyAccessor(method, context) || defaultForwarder(method, context) || serializableDataConstructor(method, context)) {
             output.ignore(method.instructions.getFirst(), method.instructions.getLast());
             return;
         }
+        filterKotlin25When(method, output);
+        filterKotlin25Coroutine(method, output);
         if (!composable(method.invisibleAnnotations) || method.localVariables == null) return;
         filterDefaultArguments(method, output);
         for (LocalVariableNode invalid : method.localVariables) {
@@ -70,6 +76,47 @@ public final class KotlinMemoizationFilter implements IFilter {
         if (!method.name.equals(expected) || !field.desc.equals((getter ? result : arguments[0]).getDescriptor())) return false;
         instruction = next(instruction);
         return instruction != null && instruction.getOpcode() == result.getOpcode(Opcodes.IRETURN) && next(instruction) == null;
+    }
+
+    private static boolean serializableDataConstructor(MethodNode method, IFilterContext context) {
+        if (!"<init>".equals(method.name)) return false;
+        if (!context.getClassAnnotations().contains("Lkotlinx/serialization/Serializable;")) return false;
+        if (method.desc.endsWith("Lkotlin/jvm/internal/DefaultConstructorMarker;)V")) return true;
+        return pureFieldConstructor(method, context);
+    }
+
+    private static boolean pureFieldConstructor(MethodNode method, IFilterContext context) {
+        AbstractInsnNode instruction = method.instructions.getFirst();
+        while (instruction != null && instruction.getOpcode() < 0) instruction = instruction.getNext();
+        while (instruction != null && isParamNullCheck(instruction)) {
+            instruction = next(next(next(instruction)));
+        }
+        if (!loaded(instruction, Opcodes.ALOAD, 0)) return false;
+        instruction = next(instruction);
+        if (!isInvoke(instruction, Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V")) return false;
+        instruction = next(instruction);
+        while (instruction != null && loaded(instruction, Opcodes.ALOAD, 0)) {
+            AbstractInsnNode value = next(instruction);
+            if (!(value instanceof VarInsnNode) || !isLoadOpcode(value.getOpcode())) return false;
+            AbstractInsnNode put = next(value);
+            if (!(put instanceof FieldInsnNode) || put.getOpcode() != Opcodes.PUTFIELD
+                    || !context.getClassName().equals(((FieldInsnNode) put).owner)) return false;
+            instruction = next(put);
+        }
+        return instruction != null && instruction.getOpcode() == Opcodes.RETURN && next(instruction) == null;
+    }
+
+    private static boolean isParamNullCheck(AbstractInsnNode instruction) {
+        if (!(instruction instanceof VarInsnNode) || instruction.getOpcode() != Opcodes.ALOAD) return false;
+        AbstractInsnNode name = next(instruction);
+        if (!(name instanceof LdcInsnNode) || !(((LdcInsnNode) name).cst instanceof String)) return false;
+        return isInvoke(next(name), Opcodes.INVOKESTATIC, "kotlin/jvm/internal/Intrinsics",
+                "checkNotNullParameter", "(Ljava/lang/Object;Ljava/lang/String;)V");
+    }
+
+    private static boolean isLoadOpcode(int opcode) {
+        return opcode == Opcodes.ALOAD || opcode == Opcodes.ILOAD || opcode == Opcodes.LLOAD
+                || opcode == Opcodes.FLOAD || opcode == Opcodes.DLOAD;
     }
 
     private static boolean defaultForwarder(MethodNode method, IFilterContext context) {
@@ -258,5 +305,142 @@ public final class KotlinMemoizationFilter implements IFilter {
         AbstractInsnNode result = instruction.getPrevious();
         while (result != null && result.getOpcode() < 0) result = result.getPrevious();
         return result;
+    }
+
+    private static void filterKotlin25When(MethodNode method, IFilterOutput output) {
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (!(instruction instanceof LabelNode)) continue;
+            AbstractInsnNode end = matchKotlin25WhenThrow((LabelNode) instruction);
+            if (end == null) continue;
+            for (AbstractInsnNode back = end; back != null; back = back.getPrevious()) {
+                if (back.getOpcode() == Opcodes.IFEQ && ((JumpInsnNode) back).label == instruction) {
+                    output.ignore(back, back);
+                    output.ignore(instruction, end);
+                    break;
+                }
+                LabelNode defaultLabel = switchDefaultLabel(back);
+                if (defaultLabel == instruction) {
+                    output.replaceBranches(back, Replacements.ignoreDefaultBranch(back));
+                    output.ignore(instruction, end);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static AbstractInsnNode matchKotlin25WhenThrow(LabelNode label) {
+        AbstractInsnNode cursor = next(label);
+        if (cursor == null) return null;
+        if (cursor.getOpcode() == Opcodes.ALOAD || cursor.getOpcode() == Opcodes.ILOAD
+                || cursor.getOpcode() == Opcodes.ACONST_NULL || cursor.getOpcode() == Opcodes.GETSTATIC) {
+            cursor = next(cursor);
+            if (cursor != null && cursor.getOpcode() == Opcodes.GETFIELD) cursor = next(cursor);
+        }
+        if (!isInvoke(cursor, Opcodes.INVOKESTATIC, "kotlin/internal/ThrowNoWhenBranchMatchedExceptionKt",
+                "throwNoWhenBranchMatchedException", "(Ljava/lang/Object;)Ljava/lang/Void;")) return null;
+        cursor = next(cursor);
+        if (cursor == null || cursor.getOpcode() != Opcodes.POP) return null;
+        cursor = next(cursor);
+        if (!isType(cursor, Opcodes.NEW, "kotlin/KotlinNothingValueException")) return null;
+        cursor = next(cursor);
+        if (cursor == null || cursor.getOpcode() != Opcodes.DUP) return null;
+        cursor = next(cursor);
+        if (!isInvoke(cursor, Opcodes.INVOKESPECIAL, "kotlin/KotlinNothingValueException", "<init>", "()V")) return null;
+        cursor = next(cursor);
+        return cursor != null && cursor.getOpcode() == Opcodes.ATHROW ? cursor : null;
+    }
+
+    private static LabelNode switchDefaultLabel(AbstractInsnNode instruction) {
+        if (instruction instanceof TableSwitchInsnNode) return ((TableSwitchInsnNode) instruction).dflt;
+        if (instruction instanceof LookupSwitchInsnNode) return ((LookupSwitchInsnNode) instruction).dflt;
+        return null;
+    }
+
+    private static void filterKotlin25Coroutine(MethodNode method, IFilterOutput output) {
+        AbstractInsnNode suspended = findCoroutineSuspended(method);
+        if (suspended == null) return;
+        AbstractInsnNode afterSuspended = next(suspended);
+        if (afterSuspended == null) return;
+        int suspendedVar;
+        if (afterSuspended.getOpcode() == Opcodes.POP) {
+            suspendedVar = -1;
+        } else if (afterSuspended instanceof VarInsnNode && afterSuspended.getOpcode() == Opcodes.ASTORE) {
+            suspendedVar = ((VarInsnNode) afterSuspended).var;
+        } else {
+            return;
+        }
+        AbstractInsnNode loadResult = next(afterSuspended);
+        if (!(loadResult instanceof VarInsnNode) || loadResult.getOpcode() != Opcodes.ALOAD) return;
+        AbstractInsnNode throwOnFailure = next(loadResult);
+        if (!isInvoke(throwOnFailure, Opcodes.INVOKESTATIC, "kotlin/ResultKt", "throwOnFailure", "(Ljava/lang/Object;)V")) return;
+        AbstractInsnNode loadThis = next(throwOnFailure);
+        if (!loaded(loadThis, Opcodes.ALOAD, 0)) return;
+        AbstractInsnNode getLabel = next(loadThis);
+        if (!(getLabel instanceof FieldInsnNode) || getLabel.getOpcode() != Opcodes.GETFIELD
+                || !"I".equals(((FieldInsnNode) getLabel).desc)) return;
+        AbstractInsnNode switchNode = next(getLabel);
+        if (!(switchNode instanceof TableSwitchInsnNode)) return;
+        TableSwitchInsnNode stateSwitch = (TableSwitchInsnNode) switchNode;
+        if (suspendedVar == -1 && stateSwitch.labels.size() != 1) return;
+        AbstractInsnNode defaultEnd = matchCoroutineDefault(stateSwitch.dflt);
+        if (defaultEnd == null) return;
+        output.ignore(method.instructions.getFirst(), stateSwitch);
+        output.ignore(stateSwitch.dflt, defaultEnd);
+        if (suspendedVar >= 0) {
+            ignoreCoroutineSuspensions(stateSwitch, suspendedVar, output);
+        }
+    }
+
+    private static AbstractInsnNode findCoroutineSuspended(MethodNode method) {
+        for (AbstractInsnNode instruction : method.instructions) {
+            if (isInvoke(instruction, Opcodes.INVOKESTATIC,
+                    "kotlin/coroutines/intrinsics/IntrinsicsKt", "getCOROUTINE_SUSPENDED", "()Ljava/lang/Object;")) {
+                return instruction;
+            }
+        }
+        return null;
+    }
+
+    private static AbstractInsnNode matchCoroutineDefault(LabelNode defaultLabel) {
+        AbstractInsnNode cursor = next(defaultLabel);
+        if (!isType(cursor, Opcodes.NEW, "java/lang/IllegalStateException")) return null;
+        cursor = next(cursor);
+        if (cursor == null || cursor.getOpcode() != Opcodes.DUP) return null;
+        cursor = next(cursor);
+        if (!(cursor instanceof LdcInsnNode)
+                || !"call to 'resume' before 'invoke' with coroutine".equals(((LdcInsnNode) cursor).cst)) return null;
+        cursor = next(cursor);
+        if (!isInvoke(cursor, Opcodes.INVOKESPECIAL, "java/lang/IllegalStateException", "<init>", "(Ljava/lang/String;)V")) return null;
+        cursor = next(cursor);
+        return cursor != null && cursor.getOpcode() == Opcodes.ATHROW ? cursor : null;
+    }
+
+    private static void ignoreCoroutineSuspensions(TableSwitchInsnNode stateSwitch, int suspendedVar, IFilterOutput output) {
+        int nextState = 1;
+        for (AbstractInsnNode cursor = stateSwitch.getNext();
+             cursor != null && nextState < stateSwitch.labels.size();
+             cursor = cursor.getNext()) {
+            if (!loaded(cursor, Opcodes.ALOAD, suspendedVar)) continue;
+            AbstractInsnNode jump = next(cursor);
+            if (!(jump instanceof JumpInsnNode) || jump.getOpcode() != Opcodes.IF_ACMPNE) continue;
+            AbstractInsnNode reload = next(jump);
+            if (!loaded(reload, Opcodes.ALOAD, suspendedVar)) continue;
+            AbstractInsnNode ret = next(reload);
+            if (ret == null || ret.getOpcode() != Opcodes.ARETURN) continue;
+            if (next(ret) != next(stateSwitch.labels.get(nextState))) continue;
+            output.ignore(cursor, ((JumpInsnNode) jump).label.getPrevious());
+            nextState++;
+        }
+    }
+
+    private static boolean isInvoke(AbstractInsnNode instruction, int opcode, String owner, String name, String desc) {
+        if (!(instruction instanceof MethodInsnNode) || instruction.getOpcode() != opcode) return false;
+        MethodInsnNode call = (MethodInsnNode) instruction;
+        return owner.equals(call.owner) && name.equals(call.name) && desc.equals(call.desc);
+    }
+
+    private static boolean isType(AbstractInsnNode instruction, int opcode, String desc) {
+        return instruction instanceof TypeInsnNode && instruction.getOpcode() == opcode
+                && desc.equals(((TypeInsnNode) instruction).desc);
     }
 }

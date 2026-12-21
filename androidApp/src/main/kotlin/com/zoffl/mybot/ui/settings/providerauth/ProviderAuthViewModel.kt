@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
@@ -82,23 +83,70 @@ val ProviderAuthUiState.progress: ProviderAuthProgress
         is ProviderAuthUiState.Finished -> progress
     }
 
+private fun findProviderName(providers: List<ModelProvider>?, providerId: String): String? {
+    if (providers == null) return null
+    for (provider in providers) {
+        if (provider.id == providerId) return provider.name
+    }
+    return null
+}
+
+private fun resolveProviderName(
+    providerId: String,
+    source: ProviderState,
+    loaded: Boolean,
+): String = findProviderName(source.catalog()?.providers, providerId)
+    ?: if (loaded) providerId else ""
+
+private fun activeAuthFor(flow: ProviderAuthProgress, auth: ProviderAuthState): ProviderAuthState.Active? =
+    if (flow.active && auth is ProviderAuthState.Active) auth else null
+
+private fun hasAuthContent(auth: ProviderAuthState.Active): Boolean =
+    auth.url != null || auth.userCode != null || auth.prompt != null
+
+private fun resolveAuthError(activeAuth: ProviderAuthState.Active?, flow: ProviderAuthProgress): String? =
+    activeAuth?.error ?: flow.error
+
+private fun nonActiveAuthState(
+    name: String,
+    error: String?,
+    flow: ProviderAuthProgress,
+): ProviderAuthUiState = if (error != null) {
+    ProviderAuthUiState.Failed(name, error, flow)
+} else {
+    ProviderAuthUiState.Starting(name, flow)
+}
+
+private fun activeOrFallbackState(
+    name: String,
+    activeAuth: ProviderAuthState.Active?,
+    flow: ProviderAuthProgress,
+): ProviderAuthUiState {
+    val error = resolveAuthError(activeAuth, flow)
+    if (activeAuth != null && hasAuthContent(activeAuth)) {
+        return ProviderAuthUiState.Active(
+            name,
+            activeAuth.message,
+            activeAuth.url,
+            activeAuth.userCode,
+            activeAuth.prompt,
+            error,
+            flow.linkError,
+            flow,
+        )
+    }
+    return nonActiveAuthState(name, error, flow)
+}
+
 private fun providerAuthUiState(
     providerId: String,
     source: ProviderState,
     auth: ProviderAuthState,
     flow: ProviderAuthProgress,
 ): ProviderAuthUiState {
-    val catalog = source.catalog()
-    val name = catalog?.providers?.firstOrNull { it.id == providerId }?.name ?: if (flow.loaded) providerId else ""
+    val name = resolveProviderName(providerId, source, flow.loaded)
     if (flow.finished) return ProviderAuthUiState.Finished(name, flow)
-    val activeAuth = if (flow.active) auth as? ProviderAuthState.Active else null
-    val hasContent = activeAuth != null && (activeAuth.url != null || activeAuth.userCode != null || activeAuth.prompt != null)
-    val error = activeAuth?.error ?: flow.error
-    return when {
-        hasContent -> ProviderAuthUiState.Active(name, activeAuth.message, activeAuth.url, activeAuth.userCode, activeAuth.prompt, error, flow.linkError, flow)
-        error != null -> ProviderAuthUiState.Failed(name, error, flow)
-        else -> ProviderAuthUiState.Starting(name, flow)
-    }
+    return activeOrFallbackState(name, activeAuthFor(flow, auth), flow)
 }
 
 class ProviderAuthViewModel(
@@ -157,10 +205,7 @@ class ProviderAuthViewModel(
                         .map { auth -> (auth as? ProviderAuthState.Active)?.takeIf { it.eventType == "auth_url" }?.url }
                         .distinctUntilChanged()
                         .collect { url ->
-                            if (url != null) {
-                                val opened = openBrowser(url)
-                                if (opened is Result.Failure) updateProgress { it.copy(linkError = opened.error) }
-                            }
+                            if (url != null) openAuthUrl(url)
                         }
                 }
                 try {
@@ -182,6 +227,14 @@ class ProviderAuthViewModel(
         } finally {
             updateProgress { it.copy(active = false) }
         }
+    }
+
+    private suspend fun openAuthUrl(url: String) {
+        recordLinkError(openBrowser(url))
+    }
+
+    private fun recordLinkError(opened: Result<Unit, String>) {
+        if (opened is Result.Failure) updateProgress { it.copy(linkError = opened.error) }
     }
 
     suspend fun cancel(): Result<Unit, String> {

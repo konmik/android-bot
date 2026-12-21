@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
@@ -83,6 +85,93 @@ val ProviderEditorUiState.local: ProviderEditorLocal
         is ProviderEditorUiState.Unavailable -> local
     }
 
+private fun findProvider(catalog: ProviderCatalog?, providerId: String): ModelProvider? {
+    if (catalog == null) return null
+    for (provider in catalog.providers) {
+        if (provider.id == providerId) return provider
+    }
+    return null
+}
+
+private fun hasOtherConfiguredProvider(catalog: ProviderCatalog, providerId: String): Boolean {
+    for (provider in catalog.providers) {
+        if (provider.configured && provider.id != providerId) return true
+    }
+    return false
+}
+
+private fun isFirstProvider(catalog: ProviderCatalog, defaultProvider: String?, providerId: String): Boolean =
+    defaultProvider == null && !hasOtherConfiguredProvider(catalog, providerId)
+
+private fun activeConnectingPrompt(activeAuth: ProviderAuthState.Active?): ProviderKeyPrompt {
+    val prompt = if (activeAuth != null && !activeAuth.submitting) activeAuth.prompt else null
+    return if (prompt != null) ProviderKeyPrompt.Active(prompt) else ProviderKeyPrompt.Waiting
+}
+
+private fun resolveKeyPrompt(
+    connected: Boolean,
+    local: ProviderEditorLocal,
+    activeAuth: ProviderAuthState.Active?,
+): ProviderKeyPrompt = when {
+    connected -> ProviderKeyPrompt.Idle
+    local.connectingKey -> activeConnectingPrompt(activeAuth)
+    local.initialKeyPrompt != null -> ProviderKeyPrompt.Prepared(local.initialKeyPrompt)
+    else -> ProviderKeyPrompt.Idle
+}
+
+private fun resolveEditorError(
+    local: ProviderEditorLocal,
+    activeAuth: ProviderAuthState.Active?,
+): String? {
+    val authError = if (local.connectingKey) activeAuth?.error else null
+    return authError ?: local.error
+}
+
+private fun unavailableEditorState(
+    draftId: String,
+    local: ProviderEditorLocal,
+): ProviderEditorUiState.Unavailable = ProviderEditorUiState.Unavailable(
+    draftId,
+    local.error ?: "This provider setup is no longer available.",
+    local,
+)
+
+private fun buildReadyEditorState(
+    providerId: String,
+    draftId: String,
+    catalog: ProviderCatalog,
+    provider: ModelProvider,
+    auth: ProviderAuthState,
+    local: ProviderEditorLocal,
+): ProviderEditorUiState.Ready {
+    val connected = catalog.connectedDraftId == draftId
+    val defaultProvider = catalog.availableDefaultModel()?.provider
+    val activeAuth = auth as? ProviderAuthState.Active
+    return ProviderEditorUiState.Ready(
+        draftId = draftId,
+        provider = provider,
+        firstProvider = isFirstProvider(catalog, defaultProvider, providerId),
+        currentDefault = defaultProvider == providerId,
+        draftConnected = connected,
+        keyPrompt = resolveKeyPrompt(connected, local, activeAuth),
+        error = resolveEditorError(local, activeAuth),
+        keyLoadError = local.keyLoadError,
+        local = local,
+    )
+}
+
+private fun buildLoadedEditorState(
+    providerId: String,
+    draftId: String,
+    catalog: ProviderCatalog,
+    provider: ModelProvider,
+    auth: ProviderAuthState,
+    local: ProviderEditorLocal,
+): ProviderEditorUiState {
+    if (provider.methods.isEmpty()) return unavailableEditorState(draftId, local)
+    return buildReadyEditorState(providerId, draftId, catalog, provider, auth, local)
+}
+
 private fun buildEditorState(
     providerId: String,
     draftId: String,
@@ -91,36 +180,50 @@ private fun buildEditorState(
     local: ProviderEditorLocal,
 ): ProviderEditorUiState {
     val catalog = source.catalog()
-    val provider = catalog?.providers?.firstOrNull { it.id == providerId }
+    val provider = findProvider(catalog, providerId)
     if (local.loading) return ProviderEditorUiState.Loading(draftId, provider, local)
-    if (provider == null || provider.methods.isEmpty()) {
-        return ProviderEditorUiState.Unavailable(draftId, local.error ?: "This provider setup is no longer available.", local)
+    if (catalog == null || provider == null) return unavailableEditorState(draftId, local)
+    return buildLoadedEditorState(providerId, draftId, catalog, provider, auth, local)
+}
+
+private fun findInteractiveApiKeyMethod(methods: List<ProviderMethod>): ProviderMethod? {
+    for (method in methods) {
+        if (method.id == "api_key" && method.interactive) return method
     }
-    val connected = catalog.connectedDraftId == draftId
-    val defaultProvider = catalog.availableDefaultModel()?.provider
-    val first = defaultProvider == null && catalog.providers.none { it.configured && it.id != providerId }
-    val currentDefault = defaultProvider == providerId
-    val activeAuth = auth as? ProviderAuthState.Active
-    val keyPrompt = when {
-        connected -> ProviderKeyPrompt.Idle
-        local.connectingKey -> {
-            val active = activeAuth?.prompt?.takeIf { !activeAuth.submitting }
-            if (active != null) ProviderKeyPrompt.Active(active) else ProviderKeyPrompt.Waiting
-        }
-        local.initialKeyPrompt != null -> ProviderKeyPrompt.Prepared(local.initialKeyPrompt)
-        else -> ProviderKeyPrompt.Idle
+    return null
+}
+
+private fun resolvePreviewKeyMethodId(provider: ModelProvider?, connected: Boolean): String? {
+    if (provider == null || connected) return null
+    return findInteractiveApiKeyMethod(provider.methods)?.id
+}
+
+private fun unavailableProviderError(provider: ModelProvider?): String? =
+    if (provider == null || provider.methods.isEmpty()) "This provider setup is no longer available." else null
+
+private fun isDraftConnected(catalog: ProviderCatalog?, draftId: String): Boolean =
+    catalog != null && catalog.connectedDraftId == draftId
+
+private fun applyInitialLoadResult(
+    current: ProviderEditorLocal,
+    provider: ModelProvider?,
+    prompt: Result<AuthPrompt?, String>,
+): ProviderEditorLocal {
+    val unavailableError = unavailableProviderError(provider)
+    return when (prompt) {
+        is Result.Success -> current.copy(
+            loading = false,
+            error = unavailableError,
+            initialKeyPrompt = prompt.value,
+            keyLoadError = null,
+        )
+        is Result.Failure -> current.copy(
+            loading = false,
+            error = unavailableError,
+            initialKeyPrompt = null,
+            keyLoadError = prompt.error,
+        )
     }
-    return ProviderEditorUiState.Ready(
-        draftId = draftId,
-        provider = provider,
-        firstProvider = first,
-        currentDefault = currentDefault,
-        draftConnected = connected,
-        keyPrompt = keyPrompt,
-        error = (if (local.connectingKey) activeAuth?.error else null) ?: local.error,
-        keyLoadError = local.keyLoadError,
-        local = local,
-    )
 }
 
 class ProviderEditorViewModel(
@@ -141,27 +244,26 @@ class ProviderEditorViewModel(
     val state: StateFlow<ProviderEditorUiState> = stateful.state
 
     init {
-        viewModelScope.launch {
-            session.load().handleFailure { error ->
-                updateLocal { it.copy(loading = false, error = error) }
-                return@launch
-            }
-            val catalog = session.state.value.catalog()
-            val provider = catalog?.providers?.firstOrNull { it.id == providerId }
-            val connected = catalog?.connectedDraftId == draftId
-            val keyMethod = provider?.methods?.firstOrNull { it.id == "api_key" && it.interactive }
-            val prompt = if (keyMethod != null && !connected) {
-                authentication.previewPrompt(providerId, keyMethod.id)
-            } else Result.Success(null)
-            updateLocal {
-                it.copy(
-                    loading = false,
-                    error = if (provider == null || provider.methods.isEmpty()) "This provider setup is no longer available." else null,
-                    initialKeyPrompt = (prompt as? Result.Success)?.value,
-                    keyLoadError = (prompt as? Result.Failure)?.error,
-                )
-            }
+        viewModelScope.launch { loadInitialState() }
+    }
+
+    private suspend fun loadInitialKeyPrompt(
+        provider: ModelProvider?,
+        connected: Boolean,
+    ): Result<AuthPrompt?, String> {
+        val methodId = resolvePreviewKeyMethodId(provider, connected) ?: return Result.Success(null)
+        return authentication.previewPrompt(providerId, methodId)
+    }
+
+    private suspend fun loadInitialState() {
+        session.load().handleFailure { error ->
+            updateLocal { it.copy(loading = false, error = error) }
+            return
         }
+        val catalog = session.state.value.catalog()
+        val provider = findProvider(catalog, providerId)
+        val prompt = loadInitialKeyPrompt(provider, isDraftConnected(catalog, draftId))
+        updateLocal { applyInitialLoadResult(it, provider, prompt) }
     }
 
     private fun updateLocal(transform: (ProviderEditorLocal) -> ProviderEditorLocal) {

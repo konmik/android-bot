@@ -146,30 +146,50 @@ fun ProviderEditorScreen(
         if (hasChanges) showDiscardDialog = true else performDiscard()
     }
 
+    fun launchConnectKey(methodId: String, prepared: PreparedAuthAnswer? = null) {
+        scope.launch {
+            val res = model.connectApiKey(methodId, prepared)
+            if (res is Result.Failure) actionError = res.error
+        }
+    }
+
+    fun submitActiveKey() {
+        val res = model.respond(keyAnswer)
+        if (res is Result.Failure) actionError = res.error
+    }
+
+    fun chooseActiveOption(optionId: String) {
+        val res = model.choose(optionId)
+        if (res is Result.Failure) actionError = res.error
+    }
+
+    fun chooseIfActive(optionId: String) {
+        if (visiblePrompt is ProviderKeyPrompt.Active) chooseActiveOption(optionId)
+    }
+
+    fun chooseKeyOption(methodId: String, optionId: String) {
+        selectedMethodId = methodId
+        if (visiblePrompt is ProviderKeyPrompt.Prepared) {
+            launchConnectKey(methodId, PreparedAuthAnswer(visiblePrompt.prompt, optionId))
+        } else {
+            chooseIfActive(optionId)
+        }
+    }
+
+    fun dispatchKeySubmit(methodId: String) {
+        when (visiblePrompt) {
+            is ProviderKeyPrompt.Prepared -> launchConnectKey(methodId, PreparedAuthAnswer(visiblePrompt.prompt, keyAnswer))
+            is ProviderKeyPrompt.Active -> submitActiveKey()
+            ProviderKeyPrompt.Idle -> launchConnectKey(methodId)
+            else -> Unit
+        }
+    }
+
     fun submitKey() {
         if (!canConnect) return
         selectedMethodId = method.id
         actionError = null
-        when (visiblePrompt) {
-            is ProviderKeyPrompt.Prepared -> {
-                val prepared = PreparedAuthAnswer(visiblePrompt.prompt, keyAnswer)
-                scope.launch {
-                    val res = model.connectApiKey(method.id, prepared)
-                    if (res is Result.Failure) actionError = res.error
-                }
-            }
-            is ProviderKeyPrompt.Active -> {
-                val res = model.respond(keyAnswer)
-                if (res is Result.Failure) actionError = res.error
-            }
-            ProviderKeyPrompt.Idle -> {
-                scope.launch {
-                    val res = model.connectApiKey(method.id)
-                    if (res is Result.Failure) actionError = res.error
-                }
-            }
-            ProviderKeyPrompt.Waiting -> Unit
-        }
+        dispatchKeySubmit(method.id)
     }
 
     BackHandler(enabled = handlesBack) { requestBack() }
@@ -270,20 +290,7 @@ fun ProviderEditorScreen(
                                     answer = keyAnswer,
                                     onEdit = { keyAnswer = it },
                                     onSubmit = ::submitKey,
-                                    onChoose = { optionId ->
-                                        selectedMethodId = currentMethod.id
-                                        when (visiblePrompt) {
-                                            is ProviderKeyPrompt.Prepared -> scope.launch {
-                                                val res = model.connectApiKey(currentMethod.id, PreparedAuthAnswer(activeOrPreparedPrompt, optionId))
-                                                if (res is Result.Failure) actionError = res.error
-                                            }
-                                            is ProviderKeyPrompt.Active -> {
-                                                val res = model.choose(optionId)
-                                                if (res is Result.Failure) actionError = res.error
-                                            }
-                                            ProviderKeyPrompt.Idle, ProviderKeyPrompt.Waiting -> Unit
-                                        }
-                                    },
+                                    onChoose = { optionId -> chooseKeyOption(currentMethod.id, optionId) },
                                     label = if (activeOrPreparedPrompt.type == "secret") "API key" else "Response",
                                 )
                             }

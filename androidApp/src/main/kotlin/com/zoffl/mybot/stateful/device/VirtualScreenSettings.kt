@@ -27,6 +27,11 @@ data class VirtualScreenSettingsState(
     val error: String? = null,
 )
 
+private data class AlwaysOnSyncState(
+    val generation: Long? = null,
+    val alwaysOn: Boolean? = null,
+)
+
 class VirtualScreenSettings(
     private val settings: AdbSettingsStore,
     private val transport: AdbTransport,
@@ -45,26 +50,44 @@ class VirtualScreenSettings(
 
     init {
         scope.launch {
-            var syncedGeneration: Long? = null
-            var syncedAlwaysOn: Boolean? = null
+            var synced = AlwaysOnSyncState()
             combine(
                 state.map { if (it.loaded) it.alwaysOn else null }.distinctUntilChanged(),
                 connection.state,
             ) { alwaysOn, conn -> alwaysOn to conn }.collect { (alwaysOn, conn) ->
-                if (conn !is AdbConnectionState.Connected) {
-                    syncedGeneration = null
-                    syncedAlwaysOn = null
-                    return@collect
-                }
-                if (alwaysOn == null) return@collect
-                if (syncedGeneration == conn.generation && syncedAlwaysOn == alwaysOn) return@collect
-                if (transport.setVirtualScreenAlwaysOn(alwaysOn) is Result.Success) {
-                    syncedGeneration = conn.generation
-                    syncedAlwaysOn = alwaysOn
-                }
+                synced = syncAlwaysOnTransport(synced, alwaysOn, conn)
             }
         }
     }
+
+    private suspend fun syncAlwaysOnTransport(
+        synced: AlwaysOnSyncState,
+        alwaysOn: Boolean?,
+        conn: AdbConnectionState,
+    ): AlwaysOnSyncState {
+        if (conn !is AdbConnectionState.Connected) return AlwaysOnSyncState()
+        if (alwaysOn == null) return synced
+        return applyAlwaysOnIfChanged(synced, conn.generation, alwaysOn)
+    }
+
+    private suspend fun applyAlwaysOnIfChanged(
+        synced: AlwaysOnSyncState,
+        generation: Long,
+        alwaysOn: Boolean,
+    ): AlwaysOnSyncState {
+        if (isAlreadySynced(synced, generation, alwaysOn)) return synced
+        return nextAlwaysOnSyncState(transport.setVirtualScreenAlwaysOn(alwaysOn), synced, generation, alwaysOn)
+    }
+
+    private fun isAlreadySynced(synced: AlwaysOnSyncState, generation: Long, alwaysOn: Boolean): Boolean =
+        synced.generation == generation && synced.alwaysOn == alwaysOn
+
+    private fun nextAlwaysOnSyncState(
+        result: Result<Unit, *>,
+        synced: AlwaysOnSyncState,
+        generation: Long,
+        alwaysOn: Boolean,
+    ): AlwaysOnSyncState = if (result is Result.Success) AlwaysOnSyncState(generation, alwaysOn) else synced
 
     suspend fun ensureLoaded() {
         policyLock.withLock {

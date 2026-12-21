@@ -42,45 +42,146 @@ fun ConversationSubmission.restoreDraft(chat: ChatState): ChatState = if (accept
     chat.data.copy(messages = chat.data.messages.filterNot { it.id == "pending:$id" }),
 )
 
-fun ConversationSubmission.finishIn(chat: ChatState): ChatState {
-    val cleaned = chat.data.copy(messages = chat.data.messages.filterNot { it.id == "pending:$id" })
-    return when (nativeStatus.phase) {
-        ChatPhase.Ready -> ChatState.Ready(cleaned)
-        ChatPhase.Failed -> ChatState.Failed(cleaned, cleaned.error ?: "The session failed.")
-        ChatPhase.Responding -> ChatState.Responding(cleaned)
-        else -> chat.withData(cleaned)
-    }
-}
+fun ConversationSubmission.finishIn(chat: ChatState): ChatState =
+    stateForPhase(chat, nativeStatus.phase, withoutPendingData(chat.data, id))
 
 fun ConversationSubmission.observe(chat: ChatState, event: PiSessionEvent): SubmissionObservation {
-    val reply = event is PiSessionEvent.PromptReply
-    val rejected = event is PiSessionEvent.PromptReply && !event.accepted
-    val received = chat.withData(chat.data.copy(messages = chat.data.messages.filterNot { it.id == "pending:$id" })).receive(event)
-    val present = received.data.messages.any { message ->
-        message.role == ChatRole.User && message.id != null && message.id !in previousUserIds &&
-            chatMessageText(message) == (if (prompt.images.isNotEmpty() && prompt.text.isBlank()) "" else prompt.text) &&
-            message.content.filterIsInstance<ChatContent.Image>().map { it.image.mimeType } == prompt.images.map { it.mimeType }
-    }
-    val overlay = pendingMessage.takeUnless { present || rejected }
-    val native = if (event is PiSessionEvent.Snapshot) submissionStatus(received) else nativeStatus
-    val corrected = if (rejected) {
-        val restoredData = received.data.copy(agentBusy = native.busy, activity = native.activity, activityMessage = native.message)
-        when (native.phase) {
-            ChatPhase.Ready -> ChatState.Ready(restoredData)
-            ChatPhase.Failed -> ChatState.Failed(restoredData, restoredData.error ?: "The session failed.")
-            ChatPhase.Responding -> ChatState.Responding(restoredData)
-            else -> received.withData(restoredData)
-        }
-    } else received
-    val acknowledged = accepted || (event is PiSessionEvent.PromptReply && event.accepted)
-    val finished = corrected is ChatState.Failed || rejected || acknowledged && present &&
-        event is PiSessionEvent.Snapshot && corrected is ChatState.Ready
-    val stopping = (corrected as? ChatState.Responding)?.stopping == true || (chat as? ChatState.Responding)?.stopping == true
-    val finalData = corrected.data.copy(messages = corrected.data.messages + listOfNotNull(overlay))
-    val finalChat = if (!finished && corrected is ChatState.Ready) ChatState.Responding(finalData, stopping = stopping) else corrected.withData(finalData)
+    val rejected = isRejectedPromptReply(event)
+    val received = withoutPendingMessage(chat, id).receive(event)
+    val present = hasSubmittedUserMessage(received.data.messages, previousUserIds, prompt)
+    val overlay = overlayMessage(pendingMessage, present, rejected)
+    val native = nextNativeStatus(event, received, nativeStatus)
+    val corrected = correctedChat(received, native, rejected)
+    val acknowledged = isAcknowledged(accepted, event)
+    val finished = isSubmissionFinished(corrected, rejected, acknowledged, present, event)
+    val finalChat = finalObservedChat(chat, corrected, overlay, finished)
     return SubmissionObservation(
         copy(pendingMessage = overlay, nativeStatus = native, accepted = acknowledged, complete = finished),
         finalChat,
         rejected = rejected,
     )
+}
+
+private fun isRejectedPromptReply(event: PiSessionEvent): Boolean =
+    event is PiSessionEvent.PromptReply && !event.accepted
+
+private fun withoutPendingMessage(chat: ChatState, id: String): ChatState =
+    chat.withData(withoutPendingData(chat.data, id))
+
+private fun withoutPendingData(data: ChatConversationData, id: String): ChatConversationData {
+    val pendingId = "pending:$id"
+    val filtered = mutableListOf<ChatMessage>()
+    for (message in data.messages) {
+        addIfNotPending(filtered, message, pendingId)
+    }
+    return data.copy(messages = filtered)
+}
+
+private fun addIfNotPending(filtered: MutableList<ChatMessage>, message: ChatMessage, pendingId: String) {
+    if (message.id != pendingId) filtered.add(message)
+}
+
+private fun hasSubmittedUserMessage(
+    messages: List<ChatMessage>,
+    previousUserIds: Set<String?>,
+    prompt: ChatPrompt,
+): Boolean {
+    val expectedText = expectedSubmittedText(prompt)
+    val expectedMimeTypes = promptImageMimeTypes(prompt)
+    for (message in messages) {
+        if (matchesSubmittedMessage(message, previousUserIds, expectedText, expectedMimeTypes)) return true
+    }
+    return false
+}
+
+private fun expectedSubmittedText(prompt: ChatPrompt): String =
+    if (prompt.images.isNotEmpty() && prompt.text.isBlank()) "" else prompt.text
+
+private fun promptImageMimeTypes(prompt: ChatPrompt): List<String> {
+    val types = mutableListOf<String>()
+    for (image in prompt.images) types.add(image.mimeType)
+    return types
+}
+
+private fun messageImageMimeTypes(message: ChatMessage): List<String> {
+    val types = mutableListOf<String>()
+    for (block in message.content) {
+        if (block is ChatContent.Image) types.add(block.image.mimeType)
+    }
+    return types
+}
+
+private fun isNewUserMessage(message: ChatMessage, previousUserIds: Set<String?>): Boolean =
+    message.role == ChatRole.User && message.id != null && message.id !in previousUserIds
+
+private fun matchesSubmittedMessage(
+    message: ChatMessage,
+    previousUserIds: Set<String?>,
+    expectedText: String,
+    expectedMimeTypes: List<String>,
+): Boolean = isNewUserMessage(message, previousUserIds) &&
+    chatMessageText(message) == expectedText &&
+    messageImageMimeTypes(message) == expectedMimeTypes
+
+private fun overlayMessage(pending: ChatMessage?, present: Boolean, rejected: Boolean): ChatMessage? =
+    if (present || rejected) null else pending
+
+private fun nextNativeStatus(event: PiSessionEvent, received: ChatState, current: SubmissionStatus): SubmissionStatus =
+    if (event is PiSessionEvent.Snapshot) submissionStatus(received) else current
+
+private fun correctedChat(received: ChatState, native: SubmissionStatus, rejected: Boolean): ChatState {
+    if (!rejected) return received
+    val restoredData = received.data.copy(agentBusy = native.busy, activity = native.activity, activityMessage = native.message)
+    return stateForPhase(received, native.phase, restoredData)
+}
+
+private fun stateForPhase(chat: ChatState, phase: ChatPhase, data: ChatConversationData): ChatState = when (phase) {
+    ChatPhase.Ready -> ChatState.Ready(data)
+    ChatPhase.Failed -> failedState(data)
+    ChatPhase.Responding -> ChatState.Responding(data)
+    else -> chat.withData(data)
+}
+
+private fun failedState(data: ChatConversationData): ChatState =
+    ChatState.Failed(data, data.error ?: "The session failed.")
+
+private fun isAcknowledged(accepted: Boolean, event: PiSessionEvent): Boolean =
+    accepted || isAcceptedPromptReply(event)
+
+private fun isAcceptedPromptReply(event: PiSessionEvent): Boolean =
+    event is PiSessionEvent.PromptReply && event.accepted
+
+private fun isSubmissionFinished(
+    corrected: ChatState,
+    rejected: Boolean,
+    acknowledged: Boolean,
+    present: Boolean,
+    event: PiSessionEvent,
+): Boolean = corrected is ChatState.Failed || rejected || isSettledSnapshot(acknowledged, present, event, corrected)
+
+private fun isSettledSnapshot(
+    acknowledged: Boolean,
+    present: Boolean,
+    event: PiSessionEvent,
+    corrected: ChatState,
+): Boolean = acknowledged && present && isReadySnapshot(event, corrected)
+
+private fun isReadySnapshot(event: PiSessionEvent, corrected: ChatState): Boolean =
+    event is PiSessionEvent.Snapshot && corrected is ChatState.Ready
+
+private fun isRespondingStopping(state: ChatState): Boolean =
+    state is ChatState.Responding && state.stopping
+
+private fun finalObservedChat(
+    chat: ChatState,
+    corrected: ChatState,
+    overlay: ChatMessage?,
+    finished: Boolean,
+): ChatState {
+    val finalData = corrected.data.copy(messages = corrected.data.messages + listOfNotNull(overlay))
+    return if (!finished && corrected is ChatState.Ready) {
+        ChatState.Responding(finalData, stopping = isRespondingStopping(corrected) || isRespondingStopping(chat))
+    } else {
+        corrected.withData(finalData)
+    }
 }

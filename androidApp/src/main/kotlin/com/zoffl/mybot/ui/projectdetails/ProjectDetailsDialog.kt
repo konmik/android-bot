@@ -72,73 +72,27 @@ fun ProjectDetailsDialog(
         deleteError = null
     }
 
+    val canDismissSheet = canDismissProjectDetailsSheet(deleting, confirmingDeleteName)
+
     ModalBottomSheet(
-        onDismissRequest = { if (!deleting && confirmingDeleteName == null) onDismiss() },
+        onDismissRequest = { if (canDismissSheet) onDismiss() },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = !deleting && confirmingDeleteName == null),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismissSheet),
     ) {
         when (val current = state) {
-            is ProjectDetailsUiState.Ready -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ProjectHeaderText(current.name, Modifier.weight(1f))
-                        OutlinedIconButton(
-                            onClick = {
-                                deleteError = null
-                                confirmingDeleteName = current.name
-                            },
-                            enabled = !deleting,
-                            modifier = Modifier.size(36.dp),
-                            colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                            border = BorderStroke(ButtonFrameWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.30f)),
-                        ) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Delete project", modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    Box(Modifier.fillMaxWidth()) {
-                        SettingsGroup {
-                            SettingsRow(
-                                title = "Disk usage",
-                                summary = (current.diskUsage as? ProjectDetailReading.Loaded)?.text.orEmpty(),
-                                icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
-                            )
-                            SettingsRow(
-                                title = "Next scheduled run",
-                                summary = (current.nextScheduledRun as? ProjectDetailReading.Loaded)?.text.orEmpty(),
-                                icon = ImageVector.vectorResource(R.drawable.ic_schedule),
-                            )
-                        }
-                        ContentReloadProgress(
-                            current.diskUsage is ProjectDetailReading.Loading ||
-                                current.nextScheduledRun is ProjectDetailReading.Loading
-                        )
-                    }
-                }
-            }
-            ProjectDetailsUiState.Missing -> {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    val activeName = confirmingDeleteName
-                    if (activeName != null) {
-                        ProjectHeaderText(activeName)
-                    } else {
-                        Text("This project is no longer available.", style = MaterialTheme.typography.bodyMedium)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            AppOutlinedButton(onClick = onDismiss) { Text("Close") }
-                        }
-                    }
-                }
-            }
+            is ProjectDetailsUiState.Ready -> ProjectDetailsReadyContent(
+                state = current,
+                deleting = deleting,
+                onRequestDelete = {
+                    deleteError = null
+                    confirmingDeleteName = current.name
+                },
+            )
+            ProjectDetailsUiState.Missing -> ProjectDetailsMissingContent(
+                activeName = confirmingDeleteName,
+                onDismiss = onDismiss,
+            )
         }
     }
 
@@ -199,6 +153,91 @@ private fun DeleteProjectConfirmationDialog(
         },
     )
 }
+
+@Composable
+private fun ProjectDetailsReadyContent(
+    state: ProjectDetailsUiState.Ready,
+    deleting: Boolean,
+    onRequestDelete: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ProjectHeaderText(state.name, Modifier.weight(1f))
+            OutlinedIconButton(
+                onClick = onRequestDelete,
+                enabled = !deleting,
+                modifier = Modifier.size(36.dp),
+                colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(ButtonFrameWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.30f)),
+            ) {
+                Icon(Icons.Outlined.Delete, contentDescription = "Delete project", modifier = Modifier.size(20.dp))
+            }
+        }
+        Box(Modifier.fillMaxWidth()) {
+            SettingsGroup {
+                SettingsRow(
+                    title = "Disk usage",
+                    summary = readingSummary(state.diskUsage),
+                    icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
+                )
+                SettingsRow(
+                    title = "Next scheduled run",
+                    summary = readingSummary(state.nextScheduledRun),
+                    icon = ImageVector.vectorResource(R.drawable.ic_schedule),
+                )
+            }
+            ContentReloadProgress(isProjectDetailsLoading(state))
+        }
+    }
+}
+
+@Composable
+private fun ProjectDetailsMissingContent(
+    activeName: String?,
+    onDismiss: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        if (activeName != null) {
+            ProjectHeaderText(activeName)
+        } else {
+            Text("This project is no longer available.", style = MaterialTheme.typography.bodyMedium)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                AppOutlinedButton(onClick = onDismiss) { Text("Close") }
+            }
+        }
+    }
+}
+
+private fun canDismissProjectDetailsSheet(deleting: Boolean, confirmingDeleteName: String?): Boolean {
+    if (deleting) return false
+    return isNoDeleteConfirmation(confirmingDeleteName)
+}
+
+private fun isNoDeleteConfirmation(confirmingDeleteName: String?): Boolean =
+    confirmingDeleteName == null
+
+private fun readingSummary(reading: ProjectDetailReading): String = when (reading) {
+    is ProjectDetailReading.Loaded -> reading.text
+    ProjectDetailReading.Loading -> ""
+}
+
+private fun isProjectDetailsLoading(state: ProjectDetailsUiState.Ready): Boolean {
+    if (state.diskUsage is ProjectDetailReading.Loading) return true
+    return isLoadingReading(state.nextScheduledRun)
+}
+
+private fun isLoadingReading(reading: ProjectDetailReading): Boolean =
+    reading is ProjectDetailReading.Loading
 
 @Composable
 private fun ProjectHeaderText(name: String, modifier: Modifier = Modifier) {

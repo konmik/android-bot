@@ -22,7 +22,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import com.zoffl.mybot.gateway.device.DisplayPolicy
+import com.zoffl.mybot.stateful.projects.ProjectChats
 import androidx.test.filters.LargeTest
+import org.koin.mp.KoinPlatform
 
 class UserNotificationsTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -90,12 +92,15 @@ class UserNotificationsTest {
     @Test
     @LargeTest
     fun resolvesPersistedBotWithoutAnOpenProjectService() {
+        val projectChats = KoinPlatform.getKoin().get<ProjectChats>()
         val preferences = app.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
         val previous = preferences.getString("items", null)
         val previousSelected = preferences.getString("selected-folder", null)
         try {
-            val project = JSONObject().put("name", "Persisted bot").put("folder", "persisted-bot")
-            check(preferences.edit().putString("items", JSONArray().put(project).toString()).remove("selected-folder").commit())
+            runBlocking {
+                if (projectChats.hasProject("persisted-bot").assertSuccess()) projectChats.delete("persisted-bot")
+                projectChats.create("Persisted bot", "persisted-bot").assertSuccess()
+            }
             val result = request(JSONObject().put("title", "Question").put("body", "Reply?").put("bot", "persisted-bot"))
             assertTrue(result.toString(), result.getBoolean("ok"))
             assertTrue(result.getJSONObject("result").getBoolean("posted"))
@@ -103,6 +108,9 @@ class UserNotificationsTest {
             while (manager.activeNotifications.none { it.tag == tags.last() } && System.currentTimeMillis() < until) Thread.sleep(50)
             assertTrue(manager.activeNotifications.any { it.tag == tags.last() })
         } finally {
+            runBlocking {
+                if (projectChats.hasProject("persisted-bot").assertSuccess()) projectChats.delete("persisted-bot")
+            }
             preferences.edit().putString("items", previous).putString("selected-folder", previousSelected).commit()
         }
     }

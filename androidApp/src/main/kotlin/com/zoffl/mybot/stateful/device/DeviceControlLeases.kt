@@ -138,30 +138,52 @@ class DeviceControlLeases(dispatchers: AppDispatchers) {
     fun beginRelease(owner: String, action: DeviceOwnerReleaseAction): Pair<DeviceLeaseState?, DeviceLeaseState.Releasing?> {
         val token = UUID.randomUUID().toString()
         val before = state.value.lease
-        stateful.update {
-            val nextOwner = owners[owner]?.let { registered ->
-                when (action) {
-                    DeviceOwnerReleaseAction.ClearAccessRequired ->
-                        if (registered.status is DeviceOwnerState.NeedsAccess) registered.copy(status = DeviceOwnerState.Available) else registered
-                    DeviceOwnerReleaseAction.Remove -> null
-                    DeviceOwnerReleaseAction.Stop -> registered.copy(status = DeviceOwnerState.Stopped)
-                }
-            }
-            val nextOwners = if (nextOwner == null) owners - owner else owners + (owner to nextOwner)
-            val nextLease = when (val currentLease = lease) {
-                is DeviceLeaseState.Held ->
-                    if (currentLease.owner == owner) DeviceLeaseState.Releasing(currentLease.leaseId, currentLease.owner, currentLease.generation, token)
-                    else currentLease
-                is DeviceLeaseState.Invalidated ->
-                    if (currentLease.owner == owner) DeviceLeaseState.Releasing(currentLease.leaseId, currentLease.owner, currentLease.generation, token)
-                    else currentLease
-                is DeviceLeaseState.Releasing, null -> currentLease
-            }
-            copy(owners = nextOwners, lease = nextLease)
-        }
+        stateful.update { applyBeginRelease(this, owner, action, token) }
         val after = state.value.lease
         val started = (after as? DeviceLeaseState.Releasing)?.takeIf { it.releaseToken == token }
         return (if (started != null) before else after) to started
+    }
+
+    private fun applyBeginRelease(
+        current: DeviceControlLeasesState,
+        owner: String,
+        action: DeviceOwnerReleaseAction,
+        token: String,
+    ): DeviceControlLeasesState = current.copy(
+        owners = updateOwnersForRelease(current.owners, owner, action),
+        lease = releaseLeaseForOwner(current.lease, owner, token),
+    )
+
+    private fun updateOwnersForRelease(
+        owners: Map<String, RegisteredDeviceOwner>,
+        owner: String,
+        action: DeviceOwnerReleaseAction,
+    ): Map<String, RegisteredDeviceOwner> {
+        val registered = owners[owner] ?: return owners
+        val nextOwner = nextOwnerForRelease(registered, action)
+        return if (nextOwner == null) owners - owner else owners + (owner to nextOwner)
+    }
+
+    private fun nextOwnerForRelease(
+        registered: RegisteredDeviceOwner,
+        action: DeviceOwnerReleaseAction,
+    ): RegisteredDeviceOwner? = when (action) {
+        DeviceOwnerReleaseAction.ClearAccessRequired -> clearAccessRequired(registered)
+        DeviceOwnerReleaseAction.Remove -> null
+        DeviceOwnerReleaseAction.Stop -> registered.copy(status = DeviceOwnerState.Stopped)
+    }
+
+    private fun clearAccessRequired(registered: RegisteredDeviceOwner): RegisteredDeviceOwner =
+        if (registered.status is DeviceOwnerState.NeedsAccess) registered.copy(status = DeviceOwnerState.Available) else registered
+
+    private fun releaseLeaseForOwner(
+        lease: DeviceLeaseState?,
+        owner: String,
+        token: String,
+    ): DeviceLeaseState? {
+        if (lease == null || lease is DeviceLeaseState.Releasing) return lease
+        if (lease.owner != owner) return lease
+        return DeviceLeaseState.Releasing(lease.leaseId, lease.owner, lease.generation, token)
     }
 
     fun finishRelease(target: DeviceLeaseState.Releasing) {
@@ -178,44 +200,95 @@ class DeviceControlLeases(dispatchers: AppDispatchers) {
         requiresSetup: Boolean,
         cleanupDone: Boolean,
     ): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
-        stateful.update {
-            val registered = owners[owner] ?: return@update this
-            if (registered.status == DeviceOwnerState.Stopped) return@update this
-            if (transport !is AdbConnectionState.Connected) {
-                return@update if (!requiresSetup) this
-                else copy(owners = owners + (owner to registered.copy(status = DeviceOwnerState.NeedsAccess(transport.generation))))
-            }
-            val newId = leaseSequence + 1L
-            when (val currentLease = lease) {
-                is DeviceLeaseState.Releasing -> this
-                is DeviceLeaseState.Held -> {
-                    if (currentLease.generation != transport.generation) {
-                        copy(lease = DeviceLeaseState.Held(newId, owner, transport.generation), leaseSequence = newId)
-                    } else this
-                }
-                is DeviceLeaseState.Invalidated -> {
-                    if (currentLease.owner != owner || !cleanupDone) this
-                    else copy(lease = DeviceLeaseState.Held(newId, owner, transport.generation), leaseSequence = newId)
-                }
-                null -> copy(lease = DeviceLeaseState.Held(newId, owner, transport.generation), leaseSequence = newId)
-            }
+        stateful.update { applyAcquire(this, owner, transport, requiresSetup, cleanupDone) }
+        return resolveAcquireResult(state.value, owner, transport, requiresSetup)
+    }
+
+    private fun applyAcquire(
+        current: DeviceControlLeasesState,
+        owner: String,
+        transport: AdbConnectionState,
+        requiresSetup: Boolean,
+        cleanupDone: Boolean,
+    ): DeviceControlLeasesState {
+        val registered = current.owners[owner] ?: return current
+        if (registered.status == DeviceOwnerState.Stopped) return current
+        if (transport !is AdbConnectionState.Connected) {
+            return recordNeedsAccessIfSetupRequired(current, owner, registered, transport.generation, requiresSetup)
         }
-        val after = state.value
+        return acquireConnectedLease(current, owner, transport.generation, cleanupDone)
+    }
+
+    private fun recordNeedsAccessIfSetupRequired(
+        current: DeviceControlLeasesState,
+        owner: String,
+        registered: RegisteredDeviceOwner,
+        generation: Long,
+        requiresSetup: Boolean,
+    ): DeviceControlLeasesState {
+        if (!requiresSetup) return current
+        val updated = registered.copy(status = DeviceOwnerState.NeedsAccess(generation))
+        return current.copy(owners = current.owners + (owner to updated))
+    }
+
+    private fun acquireConnectedLease(
+        current: DeviceControlLeasesState,
+        owner: String,
+        generation: Long,
+        cleanupDone: Boolean,
+    ): DeviceControlLeasesState {
+        if (!canClaimLease(current.lease, owner, generation, cleanupDone)) return current
+        val newId = current.leaseSequence + 1L
+        return current.copy(lease = DeviceLeaseState.Held(newId, owner, generation), leaseSequence = newId)
+    }
+
+    private fun canClaimLease(
+        lease: DeviceLeaseState?,
+        owner: String,
+        generation: Long,
+        cleanupDone: Boolean,
+    ): Boolean = when (lease) {
+        null -> true
+        is DeviceLeaseState.Held -> lease.generation != generation
+        is DeviceLeaseState.Invalidated -> canReclaimInvalidated(lease, owner, cleanupDone)
+        else -> false
+    }
+
+    private fun canReclaimInvalidated(
+        lease: DeviceLeaseState.Invalidated,
+        owner: String,
+        cleanupDone: Boolean,
+    ): Boolean = lease.owner == owner && cleanupDone
+
+    private fun resolveAcquireResult(
+        after: DeviceControlLeasesState,
+        owner: String,
+        transport: AdbConnectionState,
+        requiresSetup: Boolean,
+    ): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> {
         val registered = after.owners[owner] ?: return invalidOwner()
         if (registered.status == DeviceOwnerState.Stopped) {
             return Result.Failure(DeviceError("cancelled", "Device control was stopped. Send a new message to resume it."))
         }
-        if (transport !is AdbConnectionState.Connected) {
-            return if (!requiresSetup) Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
-            else Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
-        }
-        val currentLease = after.lease
-        return if (currentLease is DeviceLeaseState.Held && currentLease.owner == owner && currentLease.generation == transport.generation) {
-            Result.Success(currentLease to registered.context.policy)
+        if (transport !is AdbConnectionState.Connected) return disconnectedAcquireError(requiresSetup)
+        return matchHeldLease(after.lease, owner, transport.generation, registered.context.policy)
+    }
+
+    private fun disconnectedAcquireError(requiresSetup: Boolean): Result<Nothing, DeviceError> =
+        if (!requiresSetup) Result.Failure(DeviceError("adb_disconnected", "Android debugging is reconnecting."))
+        else Result.Failure(DeviceError("disconnected", "Connect Android debugging in Settings to use device control."))
+
+    private fun matchHeldLease(
+        lease: DeviceLeaseState?,
+        owner: String,
+        generation: Long,
+        policy: DisplayPolicy,
+    ): Result<Pair<DeviceLeaseState.Held, DisplayPolicy>, DeviceError> =
+        if (lease is DeviceLeaseState.Held && lease.owner == owner && lease.generation == generation) {
+            Result.Success(lease to policy)
         } else {
             busy()
         }
-    }
 
     private fun invalidOwner() = Result.Failure(DeviceError("invalid_owner", "The conversation is no longer active."))
 

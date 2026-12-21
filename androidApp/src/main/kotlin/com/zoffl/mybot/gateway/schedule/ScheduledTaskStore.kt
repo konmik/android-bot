@@ -65,46 +65,78 @@ class ScheduledTaskStore(app: Application, private val dispatchers: AppDispatche
     private val gate = Mutex()
 
     suspend fun load(): Result<List<ScheduledTask>, String> = withContext(dispatchers.io) {
-        gate.withLock {
-            captureResult({ it.message ?: "Could not read scheduled tasks." }) {
-                if (file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()) file.openRead().use {
-                    val text = tagIntentExtrasJson(it.readBytes().toString(Charsets.UTF_8))
-                    appJson.decodeFromString<List<WireScheduledTask>>(text).map { wire ->
-                        val action = when (val a = wire.action) {
-                            is WireTaskAction.Pi -> TaskAction.Pi(a.prompt)
-                            is WireTaskAction.Shell -> TaskAction.Shell(a.command)
-                            is WireTaskAction.AndroidIntent -> TaskAction.AndroidIntent(
-                                fromWireIntentSpec(a.intent).getOrElse { err -> return@withLock Result.Failure(err.message) }
-                            )
-                        }
-                        ScheduledTask(
-                            wire.id, wire.name, wire.schedule, action,
-                            wire.cwd, wire.timeoutSeconds, wire.generation, wire.requestId, wire.status, wire.nextRunAt,
-                            wire.lastRun, wire.priorRuns,
-                        )
-                    }
-                } else emptyList()
-            }
-        }
+        gate.withLock { loadLocked() }
     }
 
     suspend fun save(tasks: List<ScheduledTask>): Result<Unit, String> = withContext(dispatchers.io) {
-        gate.withLock {
-            file.writeAtomically({ it.message ?: "Could not save scheduled tasks." }) { output ->
-                val serialized = tasks.map { task ->
-                    val action = when (val a = task.action) {
-                        is TaskAction.Pi -> WireTaskAction.Pi(a.prompt)
-                        is TaskAction.Shell -> WireTaskAction.Shell(a.command)
-                        is TaskAction.AndroidIntent -> WireTaskAction.AndroidIntent(toWireIntentSpec(a.intent))
-                    }
-                    WireScheduledTask(
-                        task.id, task.name, task.schedule, action,
-                        task.cwd, task.timeoutSeconds, task.generation, task.requestId, task.status, task.nextRunAt,
-                        task.lastRun, task.priorRuns,
-                    )
-                }
-                output.write(appJson.encodeToString(serialized).toByteArray())
-            }
+        gate.withLock { saveLocked(tasks) }
+    }
+
+    private fun loadLocked(): Result<List<ScheduledTask>, String> =
+        captureResult(::readTasksError) { readTasksFromFile() }.getOrElse { Result.Failure(it) }
+
+    private fun readTasksError(error: Exception): String = error.message ?: "Could not read scheduled tasks."
+
+    private fun readTasksFromFile(): Result<List<ScheduledTask>, String> {
+        if (!hasStoredTasksFile()) return Result.Success(emptyList())
+        val text = file.openRead().use { tagIntentExtrasJson(it.readBytes().toString(Charsets.UTF_8)) }
+        return decodeWireTasks(appJson.decodeFromString(text))
+    }
+
+    private fun hasStoredTasksFile(): Boolean =
+        file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
+
+    private fun decodeWireTasks(wireTasks: List<WireScheduledTask>): Result<List<ScheduledTask>, String> {
+        val tasks = mutableListOf<ScheduledTask>()
+        for (wire in wireTasks) {
+            val decoded = decodeWireTask(wire)
+            if (decoded is Result.Failure) return decoded
+            tasks.add((decoded as Result.Success).value)
         }
+        return Result.Success(tasks)
+    }
+
+    private fun decodeWireTask(wire: WireScheduledTask): Result<ScheduledTask, String> {
+        val action = decodeWireAction(wire.action)
+        if (action is Result.Failure) return action
+        return Result.Success(
+            ScheduledTask(
+                wire.id, wire.name, wire.schedule, (action as Result.Success).value,
+                wire.cwd, wire.timeoutSeconds, wire.generation, wire.requestId, wire.status, wire.nextRunAt,
+                wire.lastRun, wire.priorRuns,
+            ),
+        )
+    }
+
+    private fun decodeWireAction(action: WireTaskAction): Result<TaskAction, String> = when (action) {
+        is WireTaskAction.Pi -> Result.Success(TaskAction.Pi(action.prompt))
+        is WireTaskAction.Shell -> Result.Success(TaskAction.Shell(action.command))
+        is WireTaskAction.AndroidIntent -> decodeIntentAction(action.intent)
+    }
+
+    private fun decodeIntentAction(spec: WireIntentSpec): Result<TaskAction, String> =
+        when (val decoded = fromWireIntentSpec(spec)) {
+            is Result.Failure -> Result.Failure(decoded.error.message)
+            is Result.Success -> Result.Success(TaskAction.AndroidIntent(decoded.value))
+        }
+
+    private fun saveLocked(tasks: List<ScheduledTask>): Result<Unit, String> =
+        file.writeAtomically(::saveTasksError) { output ->
+            val serialized = tasks.map(::toWireTask)
+            output.write(appJson.encodeToString(serialized).toByteArray())
+        }
+
+    private fun saveTasksError(error: Exception): String = error.message ?: "Could not save scheduled tasks."
+
+    private fun toWireTask(task: ScheduledTask): WireScheduledTask = WireScheduledTask(
+        task.id, task.name, task.schedule, toWireAction(task.action),
+        task.cwd, task.timeoutSeconds, task.generation, task.requestId, task.status, task.nextRunAt,
+        task.lastRun, task.priorRuns,
+    )
+
+    private fun toWireAction(action: TaskAction): WireTaskAction = when (action) {
+        is TaskAction.Pi -> WireTaskAction.Pi(action.prompt)
+        is TaskAction.Shell -> WireTaskAction.Shell(action.command)
+        is TaskAction.AndroidIntent -> WireTaskAction.AndroidIntent(toWireIntentSpec(action.intent))
     }
 }

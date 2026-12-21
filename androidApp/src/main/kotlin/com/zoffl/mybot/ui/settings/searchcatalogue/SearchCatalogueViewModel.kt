@@ -59,27 +59,47 @@ val SearchCatalogueUiState.settingsReady: Boolean
         is SearchCatalogueUiState.Failed -> settingsReady
     }
 
+private fun savedSearchEngineIds(search: SearchState): Set<String>? = when (search) {
+    is Readiness.Ready -> searchEngineIds(search.state.settings)
+    is Readiness.Partial -> search.state.settings?.let(::searchEngineIds)
+    else -> null
+}
+
+private fun catalogueSummary(engine: SearchEngine): String = when {
+    engine.requiresKey -> "API key required"
+    engine.hasApiKey -> "API key optional"
+    else -> "No API key needed"
+}
+
+private fun availableCatalogueRows(
+    providers: List<SearchEngine>,
+    saved: Set<String>,
+): List<SearchCatalogueRow> {
+    val rows = ArrayList<SearchCatalogueRow>()
+    for (engine in providers) {
+        if (engine.id !in saved) {
+            rows.add(SearchCatalogueRow(engine.id, engine.displayName, catalogueSummary(engine)))
+        }
+    }
+    return rows
+}
+
+private fun loadedOrLoadingCatalogue(
+    rows: List<SearchCatalogueRow>,
+    providers: List<SearchEngine>,
+    settingsReady: Boolean,
+): SearchCatalogueUiState = if (settingsReady) {
+    SearchCatalogueUiState.Loaded(rows, providers)
+} else {
+    SearchCatalogueUiState.Loading(rows = rows, providers = providers, settingsReady = false)
+}
+
 private fun buildCatalogueState(current: SearchCatalogueUiState, search: SearchState): SearchCatalogueUiState {
     if (current is SearchCatalogueUiState.Failed) return current
     val providers = current.providers ?: return current
-    val saved = when (search) {
-        is Readiness.Ready -> searchEngineIds(search.state.settings)
-        is Readiness.Partial -> search.state.settings?.let(::searchEngineIds)
-        Readiness.Loading, Readiness.NotSetUp -> null
-    } ?: return SearchCatalogueUiState.Loading(providers = providers, settingsReady = current.settingsReady)
-    val rows = providers.filter { it.id !in saved }.map { engine ->
-        SearchCatalogueRow(
-            id = engine.id,
-            displayName = engine.displayName,
-            summary = when {
-                engine.requiresKey -> "API key required"
-                engine.hasApiKey -> "API key optional"
-                else -> "No API key needed"
-            },
-        )
-    }
-    return if (current.settingsReady) SearchCatalogueUiState.Loaded(rows, providers)
-    else SearchCatalogueUiState.Loading(rows = rows, providers = providers, settingsReady = false)
+    val saved = savedSearchEngineIds(search)
+        ?: return SearchCatalogueUiState.Loading(providers = providers, settingsReady = current.settingsReady)
+    return loadedOrLoadingCatalogue(availableCatalogueRows(providers, saved), providers, current.settingsReady)
 }
 
 class SearchCatalogueViewModel(

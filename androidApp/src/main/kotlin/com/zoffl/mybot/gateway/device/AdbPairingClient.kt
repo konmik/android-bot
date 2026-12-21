@@ -8,7 +8,9 @@ import io.github.muntashirakon.adb.PairingConnectionCtx
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
+import java.security.PrivateKey
 import java.security.SecureRandom
+import java.security.cert.Certificate
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.net.ssl.KeyManager
 import javax.net.ssl.SSLContext
@@ -21,10 +23,13 @@ import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.TrustManager
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -32,36 +37,75 @@ class AdbPairingClient(
     private val identityStore: AdbIdentityStore,
     private val dispatchers: AppDispatchers,
 ) {
+    private val closeScope = CoroutineScope(SupervisorJob() + dispatchers.io)
+
     suspend fun pair(pairingPort: Int, code: String): Result<Unit, String> = try {
-        withContext(dispatchers.io) {
-            val keys = identityStore.load().getOrElse { return@withContext Result.Failure(it) }
-            val sockets = CopyOnWriteArrayList<Socket>()
-            var pairing: PairingConnectionCtx? = null
-            try {
-                withTimeout(20.seconds) {
-                    val ctx = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(), keys.first, keys.second, "MyBot")
-                    pairing = ctx
-                    val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
-                    field.set(ctx, pairingTlsContext(field.get(ctx) as SSLContext, sockets))
-                    val hook = currentCoroutineContext()[Job]?.invokeOnCompletion {
-                        sockets.forEach { captureResult({}) { it.close() } }
-                        captureResult({}) { ctx.close() }
-                    }
-                    try { ctx.start() } finally { hook?.dispose() }
-                }
-                Result.Success(Unit)
-            } catch (_: TimeoutCancellationException) {
-                currentCoroutineContext().ensureActive()
-                Result.Failure("Android debugging pairing timed out.")
-            } finally {
-                sockets.forEach { captureResult({}) { it.close() } }
-                pairing?.let { captureResult({}) { it.close() } }
-            }
-        }
+        withContext(dispatchers.io) { runPairing(pairingPort, code) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {
         Result.Failure(error.message ?: "Android debugging pairing failed.")
+    }
+
+    private suspend fun runPairing(pairingPort: Int, code: String): Result<Unit, String> {
+        val keys = identityStore.load().getOrElse { return Result.Failure(it) }
+        val sockets = CopyOnWriteArrayList<Socket>()
+        var pairing: PairingConnectionCtx? = null
+        return try {
+            withTimeout(20.seconds) {
+                val ctx = createPairingContext(pairingPort, code, keys, sockets)
+                pairing = ctx
+                startPairingContext(ctx)
+            }
+        } catch (_: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Result.Failure("Android debugging pairing timed out.")
+        } finally {
+            closePairingResources(sockets, pairing)
+        }
+    }
+
+    private fun createPairingContext(
+        pairingPort: Int,
+        code: String,
+        keys: Pair<PrivateKey, Certificate>,
+        sockets: CopyOnWriteArrayList<Socket>,
+    ): PairingConnectionCtx {
+        val ctx = PairingConnectionCtx("127.0.0.1", pairingPort, code.toByteArray(), keys.first, keys.second, "MyBot")
+        val field = PairingConnectionCtx::class.java.getDeclaredField("mSslContext").apply { isAccessible = true }
+        field.set(ctx, pairingTlsContext(field.get(ctx) as SSLContext, sockets))
+        return ctx
+    }
+
+    private suspend fun startPairingContext(ctx: PairingConnectionCtx): Result<Unit, String> {
+        val done = Channel<Result<Unit, String>>(1)
+        val worker = closeScope.launch {
+            done.trySend(captureResult(::pairingFailureMessage) { ctx.start() })
+        }
+        return try {
+            done.receive()
+        } finally {
+            worker.cancel()
+            done.close()
+        }
+    }
+
+    private fun pairingFailureMessage(error: Exception): String =
+        error.message ?: "Android debugging pairing failed."
+
+    private fun closePairingResources(sockets: CopyOnWriteArrayList<Socket>, ctx: PairingConnectionCtx?) {
+        closeTrackedSockets(sockets)
+        closePairingContext(ctx)
+    }
+
+    private fun closeTrackedSockets(sockets: CopyOnWriteArrayList<Socket>) {
+        for (socket in sockets) {
+            captureResult({}) { socket.close() }
+        }
+    }
+
+    private fun closePairingContext(ctx: PairingConnectionCtx?) {
+        if (ctx != null) captureResult({}) { ctx.close() }
     }
 
     private fun pairingTlsContext(delegate: SSLContext, sockets: CopyOnWriteArrayList<Socket>): SSLContext =
@@ -85,7 +129,7 @@ class AdbPairingClient(
         override fun getSupportedCipherSuites(): Array<String> = factory.supportedCipherSuites
 
         override fun createSocket(socket: Socket, host: String, port: Int, close: Boolean): Socket {
-            if (close) tracked.add(socket)
+            trackIfClosed(socket, close)
             var wrapped: Socket? = null
             var succeeded = false
             return try {
@@ -96,11 +140,29 @@ class AdbPairingClient(
                 succeeded = true
                 wrapped
             } finally {
-                if (!succeeded) {
-                    wrapped?.let(::closeQuietly)
-                    if (close) closeQuietly(socket)
-                }
+                cleanupFailedWrap(succeeded, wrapped, socket, close)
             }
+        }
+
+        private fun trackIfClosed(socket: Socket, close: Boolean) {
+            if (close) tracked.add(socket)
+        }
+
+        private fun cleanupFailedWrap(succeeded: Boolean, wrapped: Socket?, socket: Socket, close: Boolean) {
+            if (!succeeded) closeFailedSockets(wrapped, socket, close)
+        }
+
+        private fun closeFailedSockets(wrapped: Socket?, socket: Socket, close: Boolean) {
+            closeIfPresent(wrapped)
+            closeIfRequested(socket, close)
+        }
+
+        private fun closeIfPresent(socket: Socket?) {
+            if (socket != null) closeQuietly(socket)
+        }
+
+        private fun closeIfRequested(socket: Socket, close: Boolean) {
+            if (close) closeQuietly(socket)
         }
 
         override fun createSocket(): Socket = factory.createSocket().also(tracked::add)

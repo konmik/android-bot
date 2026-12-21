@@ -17,7 +17,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -46,22 +45,89 @@ data class ProjectChatsState(
 )
 
 private fun projectChatsState(current: ProjectChatsState, registry: ProjectSessionRegistryState): ProjectChatsState {
-    val projects = current.projects
-    val cwd = if (projects.selectedFolder == null) OPEN_CHAT_CWD else selectedProject(projects)?.let(::projectCwd)
-    val chat = cwd?.let { registry.sessions[it]?.chat } ?: ChatState.NotStarted(ChatConversationData(cwd = cwd))
-    val activity = when {
-        registry.sessions.values.any { it.activity == ChatPhase.Starting } -> ChatPhase.Starting
-        registry.sessions.values.any { it.activity == ChatPhase.Responding } -> ChatPhase.Responding
-        registry.closing || registry.sessions.values.any { it.activity == ChatPhase.Finishing } -> ChatPhase.Finishing
-        else -> null
-    }
+    val cwd = selectedChatCwd(current.projects)
     return current.copy(
         sessions = registry.sessions,
-        chat = chat,
-        lifecycle = activity,
-        error = current.operationError ?: current.loadError ?: projects.error,
+        chat = selectedChatState(cwd, registry),
+        lifecycle = aggregateSessionActivity(registry),
+        error = currentChatError(current),
         closing = registry.closing,
     )
+}
+
+private fun selectedChatCwd(projects: ProjectsState): String? {
+    if (projects.selectedFolder == null) return OPEN_CHAT_CWD
+    val selected = selectedProject(projects)
+    return if (selected != null) projectCwd(selected) else null
+}
+
+private fun selectedChatState(cwd: String?, registry: ProjectSessionRegistryState): ChatState {
+    val session = if (cwd != null) registry.sessions[cwd] else null
+    return if (session != null) session.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))
+}
+
+private fun hasSessionActivity(registry: ProjectSessionRegistryState, phase: ChatPhase): Boolean {
+    for (session in registry.sessions.values) {
+        if (session.activity == phase) return true
+    }
+    return false
+}
+
+private fun isRegistryFinishing(registry: ProjectSessionRegistryState): Boolean =
+    registry.closing || hasSessionActivity(registry, ChatPhase.Finishing)
+
+private fun aggregateSessionActivity(registry: ProjectSessionRegistryState): ChatPhase? = when {
+    hasSessionActivity(registry, ChatPhase.Starting) -> ChatPhase.Starting
+    hasSessionActivity(registry, ChatPhase.Responding) -> ChatPhase.Responding
+    isRegistryFinishing(registry) -> ChatPhase.Finishing
+    else -> null
+}
+
+private fun currentChatError(current: ProjectChatsState): String? =
+    current.operationError ?: current.loadError ?: current.projects.error
+
+private fun isValidConversationCwd(cwd: String): Boolean =
+    cwd.startsWith('/') && '\\' !in cwd && !hasRelativePathSegment(cwd)
+
+private fun hasRelativePathSegment(cwd: String): Boolean {
+    for (segment in cwd.split('/')) {
+        if (segment == "." || segment == "..") return true
+    }
+    return false
+}
+
+private fun normalizeConversationCwd(cwd: String): String {
+    val parts = mutableListOf<String>()
+    for (segment in cwd.split('/')) {
+        if (segment.isNotEmpty()) parts.add(segment)
+    }
+    return "/" + parts.joinToString("/")
+}
+
+private fun existingFolders(projects: ProjectsState): Set<String> {
+    val folders = mutableSetOf<String>()
+    for (project in projects.projects) folders.add(project.folder)
+    return folders
+}
+
+private fun containsProject(projects: List<Project>, folder: String): Boolean {
+    for (item in projects) {
+        if (item.folder == folder) return true
+    }
+    return false
+}
+
+private fun projectsWithout(projects: List<Project>, folder: String): List<Project> {
+    val remaining = mutableListOf<Project>()
+    for (item in projects) {
+        if (item.folder != folder) remaining.add(item)
+    }
+    return remaining
+}
+
+private fun stateWithoutProject(current: ProjectsState, folder: String): ProjectsState {
+    val nextSelected = if (current.selectedFolder == folder) null else current.selectedFolder
+    return current.copy(projects = projectsWithout(current.projects, folder), selectedFolder = nextSelected)
 }
 
 class ProjectChats(
@@ -106,18 +172,29 @@ class ProjectChats(
         findProjectLocked(folder)
     }
 
-    suspend fun create(name: String, folder: String): Result<Project, String> = change {
-        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
+    suspend fun create(name: String, folder: String): Result<Project, String> =
+        changeLoaded { createProjectLocked(name, folder) }
+
+    private suspend fun createProjectLocked(name: String, folder: String): Result<Project, String> {
         val current = state.value.projects
-        val stored = store.create(name, folder, current.projects.mapTo(mutableSetOf()) { it.folder }).getOrElse { return@change Result.Failure(it) }
-        val project = Project(stored.name, stored.folder)
-        when (val saved = saveLocked(current.copy(projects = current.projects + project))) {
-            is Result.Success -> Result.Success(project)
-            is Result.Failure -> {
-                val removed = store.deleteDirectory(project.folder)
-                Result.Failure(saved.error + if (removed is Result.Failure) " ${removed.error}" else "")
-            }
+        return when (val stored = store.create(name, folder, existingFolders(current))) {
+            is Result.Failure -> stored
+            is Result.Success -> persistCreatedProject(current, stored.value)
         }
+    }
+
+    private suspend fun persistCreatedProject(current: ProjectsState, stored: StoredProject): Result<Project, String> {
+        val project = Project(stored.name, stored.folder)
+        return when (val saved = saveLocked(current.copy(projects = current.projects + project))) {
+            is Result.Success -> Result.Success(project)
+            is Result.Failure -> rollbackCreatedProject(project, saved.error)
+        }
+    }
+
+    private suspend fun rollbackCreatedProject(project: Project, saveError: String): Result<Project, String> {
+        val removed = store.deleteDirectory(project.folder)
+        val suffix = if (removed is Result.Failure) " ${removed.error}" else ""
+        return Result.Failure(saveError + suffix)
     }
 
     suspend fun delete(folder: String): Result<Unit, String> {
@@ -128,19 +205,42 @@ class ProjectChats(
     }
 
     private suspend fun deleteOnScope(folder: String): Result<Unit, String> {
-        val project = beginDelete(folder).getOrElse { return Result.Failure(it) }
-        var removed = false
+        val started = beginDelete(folder)
+        if (started is Result.Failure) return started
+        return executeReservedDelete((started as Result.Success).value)
+    }
+
+    private suspend fun executeReservedDelete(project: Project): Result<Unit, String> {
+        var result: Result<Unit, String>? = null
         try {
-            schedules.deleteForDirectory(projectCwd(project)).getOrElse { return Result.Failure(it) }
-            completeDelete(project).getOrElse { return Result.Failure(it) }
-            removed = true
-            return Result.Success(Unit)
+            result = deleteProjectResources(project)
+            return result
         } finally {
-            if (!removed) withContext(NonCancellable) {
-                captureResult("Could not restore deleted project.") { registry.cancelDeletion(projectCwd(project)) }
-                    .handleFailure { Log.w("ProjectChats", it) }
-            }
+            cancelDeletionIfNotSucceeded(project, result)
         }
+    }
+
+    private suspend fun deleteProjectResources(project: Project): Result<Unit, String> {
+        val deletedSchedules = schedules.deleteForDirectory(projectCwd(project))
+        if (deletedSchedules is Result.Failure) return deletedSchedules
+        return completeDelete(project)
+    }
+
+    private suspend fun cancelDeletionIfNotSucceeded(project: Project, result: Result<Unit, String>?) {
+        if (result !is Result.Success) cancelDeletionNonCancellable(project)
+    }
+
+    private suspend fun cancelDeletionNonCancellable(project: Project) {
+        withContext(NonCancellable) {
+            val restored = captureResult("Could not restore deleted project.") {
+                registry.cancelDeletion(projectCwd(project))
+            }
+            logRestorationFailure(restored)
+        }
+    }
+
+    private fun logRestorationFailure(result: Result<Unit, String>) {
+        if (result is Result.Failure) Log.w("ProjectChats", result.error)
     }
 
     private suspend fun beginDelete(folder: String): Result<Project, String> {
@@ -175,20 +275,29 @@ class ProjectChats(
         open(location)
     }
 
+    private suspend fun withContextSession(
+        cwd: String,
+        action: suspend (ProjectSession) -> Result<Unit, String>,
+    ): Result<Unit, String> {
+        val result = registry.context(cwd)
+        if (result is Result.Failure) return result
+        return action((result as Result.Success).value)
+    }
+
     suspend fun send(cwd: String, prompt: ChatPrompt): Result<Unit, String> =
-        registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.send(prompt) } }
+        withContextSession(cwd) { it.send(prompt) }
 
     suspend fun steer(cwd: String, prompt: ChatPrompt): Result<Unit, String> =
-        registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.steer(prompt) } }
+        withContextSession(cwd) { it.steer(prompt) }
 
     suspend fun stop(cwd: String): Result<Unit, String> =
-        registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.stop() } }
+        withContextSession(cwd) { it.stop() }
 
     suspend fun clear(cwd: String): Result<Unit, String> =
-        registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.clear() } }
+        withContextSession(cwd) { it.clear() }
 
     suspend fun loadOlder(cwd: String): Result<Unit, String> =
-        registry.context(cwd).let { res -> when (res) { is Result.Failure -> res; is Result.Success -> res.value.loadOlder() } }
+        withContextSession(cwd) { it.loadOlder() }
 
     suspend fun runScheduledTurn(cwd: String, prompt: String): Result<String?, String> {
         registry.activate().getOrElse { return Result.Failure(it) }
@@ -197,25 +306,43 @@ class ProjectChats(
         return session.runScheduledTurn(prompt)
     }
 
-    suspend fun selectedLocation(): Result<SessionLocation, String> = change {
-        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val selected = state.value.projects.selectedFolder
-            ?.let { findProjectLocked(it).getOrElse { msg -> return@change Result.Failure(msg) } }
-        resolveLocationLocked(selected)
+    suspend fun selectedLocation(): Result<SessionLocation, String> =
+        changeLoaded { selectedLocationLocked() }
+
+    private suspend fun selectedLocationLocked(): Result<SessionLocation, String> {
+        val folder = state.value.projects.selectedFolder ?: return resolveLocationLocked(null)
+        return when (val found = findProjectLocked(folder)) {
+            is Result.Failure -> found
+            is Result.Success -> resolveLocationLocked(found.value)
+        }
     }
 
-    suspend fun forDirectory(cwd: String): Result<SessionLocation, String> = change {
-        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        if (!cwd.startsWith('/') || '\\' in cwd || cwd.split('/').any { it == "." || it == ".." }) {
-            return@change Result.Failure("Invalid conversation folder.")
-        }
-        val directory = "/" + cwd.split('/').filter { it.isNotEmpty() }.joinToString("/")
-        if (directory == OPEN_CHAT_CWD) return@change resolveLocationLocked(null)
-        val project = state.value.projects.projects.firstOrNull { directory == projectCwd(it) }
-        if (project != null) return@change resolveLocationLocked(project)
-        val id = store.ensureSessionIdForCwd(directory).getOrElse { return@change Result.Failure(it) }
-        Result.Success(SessionLocation(id, directory, ConversationOrigin.Bot))
+    suspend fun forDirectory(cwd: String): Result<SessionLocation, String> =
+        changeLoaded { forDirectoryLocked(cwd) }
+
+    private suspend fun forDirectoryLocked(cwd: String): Result<SessionLocation, String> {
+        if (!isValidConversationCwd(cwd)) return Result.Failure("Invalid conversation folder.")
+        return resolveNormalizedDirectoryLocked(normalizeConversationCwd(cwd))
     }
+
+    private suspend fun resolveNormalizedDirectoryLocked(directory: String): Result<SessionLocation, String> {
+        if (directory == OPEN_CHAT_CWD) return resolveLocationLocked(null)
+        val project = findProjectByCwd(directory)
+        return if (project != null) resolveLocationLocked(project) else resolveBotLocationLocked(directory)
+    }
+
+    private fun findProjectByCwd(directory: String): Project? {
+        for (project in state.value.projects.projects) {
+            if (directory == projectCwd(project)) return project
+        }
+        return null
+    }
+
+    private suspend fun resolveBotLocationLocked(directory: String): Result<SessionLocation, String> =
+        when (val id = store.ensureSessionIdForCwd(directory)) {
+            is Result.Failure -> id
+            is Result.Success -> Result.Success(SessionLocation(id.value, directory, ConversationOrigin.Bot))
+        }
 
     suspend fun providerContext(): Result<ProviderContext, String> {
         val location = selectedLocation().getOrElse { return Result.Failure(it) }
@@ -258,27 +385,68 @@ class ProjectChats(
         }
     }
 
-    private suspend fun selectLocation(folder: String?): Result<SessionLocation, String> = change {
-        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
-        val current = state.value.projects
-        val project = folder?.let { findProjectLocked(it).getOrElse { msg -> return@change Result.Failure(msg) } }
-        if (project != null) store.ensureProjectDirectory(project.folder).getOrElse { return@change Result.Failure(it) }
-        saveLocked(current.copy(selectedFolder = folder)).getOrElse { return@change Result.Failure(it) }
-        resolveLocationLocked(project)
+    private suspend fun <T> changeLoaded(operation: suspend () -> Result<T, String>): Result<T, String> =
+        change { runAfterLoad(operation) }
+
+    private suspend fun <T> runAfterLoad(operation: suspend () -> Result<T, String>): Result<T, String> =
+        when (val loaded = ensureLoadedLocked()) {
+            is Result.Failure -> loaded
+            is Result.Success -> operation()
+        }
+
+    private suspend fun selectLocation(folder: String?): Result<SessionLocation, String> =
+        changeLoaded { selectLocationLocked(folder) }
+
+    private suspend fun selectLocationLocked(folder: String?): Result<SessionLocation, String> {
+        if (folder == null) return persistSelectedLocationLocked(null, null)
+        return when (val found = findProjectLocked(folder)) {
+            is Result.Failure -> found
+            is Result.Success -> ensureAndPersistSelectedLocked(folder, found.value)
+        }
     }
 
-    private suspend fun remove(project: Project): Result<Boolean, String> = change {
-        ensureLoadedLocked().getOrElse { return@change Result.Failure(it) }
+    private suspend fun ensureAndPersistSelectedLocked(folder: String, project: Project): Result<SessionLocation, String> =
+        when (val ensured = store.ensureProjectDirectory(project.folder)) {
+            is Result.Failure -> ensured
+            is Result.Success -> persistSelectedLocationLocked(folder, project)
+        }
+
+    private suspend fun persistSelectedLocationLocked(folder: String?, project: Project?): Result<SessionLocation, String> {
         val current = state.value.projects
-        if (current.projects.none { it.folder == project.folder }) return@change Result.Failure("Unknown project.")
-        store.deleteDirectory(project.folder).getOrElse { return@change Result.Failure(it) }
-        store.removeFolderSessionIds(projectCwd(project)).getOrElse { return@change Result.Failure(it) }
+        return when (val saved = saveLocked(current.copy(selectedFolder = folder))) {
+            is Result.Failure -> saved
+            is Result.Success -> resolveLocationLocked(project)
+        }
+    }
+
+    private suspend fun remove(project: Project): Result<Boolean, String> =
+        changeLoaded { removeProjectLocked(project) }
+
+    private suspend fun removeProjectLocked(project: Project): Result<Boolean, String> {
+        val current = state.value.projects
+        if (!containsProject(current.projects, project.folder)) return Result.Failure("Unknown project.")
+        return deleteProjectDirectoryLocked(current, project)
+    }
+
+    private suspend fun deleteProjectDirectoryLocked(current: ProjectsState, project: Project): Result<Boolean, String> =
+        when (val deleted = store.deleteDirectory(project.folder)) {
+            is Result.Failure -> deleted
+            is Result.Success -> removeProjectSessionsLocked(current, project)
+        }
+
+    private suspend fun removeProjectSessionsLocked(current: ProjectsState, project: Project): Result<Boolean, String> =
+        when (val removed = store.removeFolderSessionIds(projectCwd(project))) {
+            is Result.Failure -> removed
+            is Result.Success -> saveRemovedProjectLocked(current, project)
+        }
+
+    private suspend fun saveRemovedProjectLocked(current: ProjectsState, project: Project): Result<Boolean, String> {
         val wasSelected = current.selectedFolder == project.folder
-        saveLocked(current.copy(
-            projects = current.projects.filter { it.folder != project.folder },
-            selectedFolder = current.selectedFolder.takeUnless { it == project.folder },
-        )).getOrElse { return@change Result.Failure(it) }
-        Result.Success(wasSelected)
+        val nextState = stateWithoutProject(current, project.folder)
+        return when (val saved = saveLocked(nextState)) {
+            is Result.Failure -> saved
+            is Result.Success -> Result.Success(wasSelected)
+        }
     }
 
     private suspend fun open(location: SessionLocation): Result<String, String> {

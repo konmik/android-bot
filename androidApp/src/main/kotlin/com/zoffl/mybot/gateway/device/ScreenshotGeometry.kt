@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.getOrElse
 
 data class ScreenshotGeometry(
     val id: String,
@@ -13,11 +14,14 @@ data class ScreenshotGeometry(
 )
 
 fun ScreenshotGeometry.point(x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
-    if (!x.isFinite() || !y.isFinite() || x < 0 || y < 0 || x >= imageWidth || y >= imageHeight) {
+    if (!isCoordinateInBounds(x, imageWidth) || !isCoordinateInBounds(y, imageHeight)) {
         return Result.Failure(DeviceError("invalid_arguments", "Coordinates are outside the screenshot"))
     }
     return Result.Success(x * screenWidth / imageWidth to y * screenHeight / imageHeight)
 }
+
+private fun isCoordinateInBounds(value: Float, limit: Int): Boolean =
+    value.isFinite() && value >= 0 && value < limit
 
 class ScreenshotFrames {
     private val owners = mutableMapOf<String, LinkedHashMap<String, ScreenshotGeometry>>()
@@ -35,20 +39,53 @@ class ScreenshotFrames {
     }
 
     @Synchronized
-    fun point(owner: String, id: String?, displayId: Int, rotation: Int, width: Int, height: Int,
-        x: Float, y: Float): Result<Pair<Float, Float>, DeviceError> {
-        val frames = owners[owner]
-        val frame = if (id == null) {
-            frames?.values?.lastOrNull()
-                ?: return Result.Failure(DeviceError("screenshot_required", "Capture a screenshot before using coordinates"))
-        } else {
-            frames?.get(id)
-                ?: return Result.Failure(DeviceError("stale_screenshot", "The screenshot is unavailable; capture again"))
-        }
-        if (frame.displayId != displayId || frame.rotation != rotation || frame.screenWidth != width || frame.screenHeight != height) {
+    fun point(
+        owner: String,
+        id: String?,
+        displayId: Int,
+        rotation: Int,
+        width: Int,
+        height: Int,
+        x: Float,
+        y: Float,
+    ): Result<Pair<Float, Float>, DeviceError> {
+        val selected = findFrame(owners[owner], id).getOrElse { return Result.Failure(it) }
+        if (!matchesDisplay(selected, displayId, rotation, width, height)) {
             owners.remove(owner)
             return Result.Failure(DeviceError("stale_screenshot", "Display geometry changed; capture a new screenshot"))
         }
-        return frame.point(x, y)
+        return selected.point(x, y)
     }
+
+    private fun findFrame(
+        frames: LinkedHashMap<String, ScreenshotGeometry>?,
+        id: String?,
+    ): Result<ScreenshotGeometry, DeviceError> =
+        if (id == null) latestFrame(frames) else frameById(frames, id)
+
+    private fun latestFrame(frames: LinkedHashMap<String, ScreenshotGeometry>?): Result<ScreenshotGeometry, DeviceError> {
+        val frame = frames?.values?.lastOrNull()
+            ?: return Result.Failure(DeviceError("screenshot_required", "Capture a screenshot before using coordinates"))
+        return Result.Success(frame)
+    }
+
+    private fun frameById(
+        frames: LinkedHashMap<String, ScreenshotGeometry>?,
+        id: String,
+    ): Result<ScreenshotGeometry, DeviceError> {
+        val frame = frames?.get(id)
+            ?: return Result.Failure(DeviceError("stale_screenshot", "The screenshot is unavailable; capture again"))
+        return Result.Success(frame)
+    }
+
+    private fun matchesDisplay(
+        frame: ScreenshotGeometry,
+        displayId: Int,
+        rotation: Int,
+        width: Int,
+        height: Int,
+    ): Boolean = frame.displayId == displayId && frame.rotation == rotation && matchesSize(frame, width, height)
+
+    private fun matchesSize(frame: ScreenshotGeometry, width: Int, height: Int): Boolean =
+        frame.screenWidth == width && frame.screenHeight == height
 }

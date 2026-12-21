@@ -55,65 +55,105 @@ class ProviderModelsClient(
     private fun project(coord: ProviderCoordinatorState): ProviderState {
         if (!coord.available) return Readiness.NotSetUp
         val catalog = coord.catalog
-        val loadError = if (catalog != null) null else coord.loadError
-        val error = loadError?.takeIf { it.isNotBlank() } ?: loadError?.let { "Could not load provider settings." }
-        val busy = coord.working || catalog?.refreshing == true
-        val defaultModel = catalog?.availableDefaultModel()
-        return when {
-            catalog != null && defaultModel != null -> Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
-            catalog != null || error != null -> Readiness.Partial(ProviderSetupState(catalog, error.takeIf { catalog == null }, busy))
-            else -> Readiness.Loading
-        }
+        return if (catalog != null) projectWithCatalog(catalog, coord.working)
+        else projectWithoutCatalog(coord.loadError, coord.working)
+    }
+
+    private fun projectWithCatalog(catalog: ProviderCatalog, working: Boolean): ProviderState {
+        val busy = working || catalog.refreshing
+        val defaultModel = catalog.availableDefaultModel()
+        return if (defaultModel != null) Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
+        else Readiness.Partial(ProviderSetupState(catalog, null, busy))
+    }
+
+    private fun projectWithoutCatalog(loadError: String?, working: Boolean): ProviderState {
+        val error = normalizeLoadError(loadError)
+        return if (error != null) Readiness.Partial(ProviderSetupState(null, error, working))
+        else Readiness.Loading
+    }
+
+    private fun normalizeLoadError(loadError: String?): String? {
+        if (loadError == null) return null
+        return if (loadError.isNotBlank()) loadError else "Could not load provider settings."
     }
 
     suspend fun load(): Result<Unit, String> {
-        val pending = synchronized(lock) {
-            val current = coordinator.state.value
-            if (!current.available) return Result.Failure("Provider settings are closed.")
-            if (current.catalog != null) return Result.Success(Unit)
-            activeLoad?.takeIf { it.job.isActive }?.let { return@synchronized it }
-            lateinit var load: ActiveLoad
-            val job = scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    val result = captureResult({ it.message ?: "Could not load provider settings." }) {
-                        coordinator.getCatalog()
-                    }.flatMap { it }.map { }
-                    coordinator.recordLoadResult(result)
-                    load.result = result
-                } catch (cancelled: CancellationException) {
-                    load.cancelled = cancelled
-                    throw cancelled
-                } finally {
-                    synchronized(lock) {
-                        if (activeLoad === load) activeLoad = null
-                    }
-                    syncState()
-                }
-            }
-            load = ActiveLoad(job)
-            activeLoad = load
-            load
-        }
+        val pending = acquireActiveLoad().getOrElse { return Result.Failure(it) } ?: return Result.Success(Unit)
         pending.job.start()
-        return try {
-            coroutineScope {
-                pending.job.join()
-                if (coordinator.state.value.available) {
-                    pending.cancelled?.let { cause ->
-                        cancel(cause)
-                        ensureActive()
-                    }
-                }
-            }
-            syncState()
-            if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
-            else pending.result ?: Result.Failure("Provider settings are closed.")
+        return awaitActiveLoad(pending)
+    }
+
+    private fun acquireActiveLoad(): Result<ActiveLoad?, String> = synchronized(lock) {
+        val current = coordinator.state.value
+        if (!current.available) return Result.Failure("Provider settings are closed.")
+        if (current.catalog != null) return Result.Success(null)
+        Result.Success(getOrCreateActiveLoad())
+    }
+
+    private fun getOrCreateActiveLoad(): ActiveLoad {
+        val existing = activeLoad
+        if (existing != null && existing.job.isActive) return existing
+        lateinit var load: ActiveLoad
+        val job = scope.launch(start = CoroutineStart.LAZY) { executeCatalogLoad(load) }
+        load = ActiveLoad(job)
+        activeLoad = load
+        return load
+    }
+
+    private suspend fun executeCatalogLoad(load: ActiveLoad) {
+        try {
+            val result = fetchCatalogResult()
+            coordinator.recordLoadResult(result)
+            load.result = result
         } catch (cancelled: CancellationException) {
-            currentCoroutineContext().ensureActive()
-            syncState()
-            if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
-            else throw cancelled
+            load.cancelled = cancelled
+            throw cancelled
+        } finally {
+            clearActiveLoad(load)
         }
+    }
+
+    private suspend fun fetchCatalogResult(): Result<Unit, String> =
+        captureResult(::loadErrorMessage) { coordinator.getCatalog() }.flatMap(::discardCatalogValue)
+
+    private fun loadErrorMessage(error: Exception): String =
+        error.message ?: "Could not load provider settings."
+
+    private fun discardCatalogValue(result: Result<ProviderCatalog, String>): Result<Unit, String> =
+        result.map { }
+
+    private fun clearActiveLoad(load: ActiveLoad) {
+        synchronized(lock) {
+            if (activeLoad === load) activeLoad = null
+        }
+        syncState()
+    }
+
+    private suspend fun awaitActiveLoad(pending: ActiveLoad): Result<Unit, String> = try {
+        joinActiveLoad(pending)
+        syncState()
+        resolveLoadOutcome(pending)
+    } catch (cancelled: CancellationException) {
+        currentCoroutineContext().ensureActive()
+        syncState()
+        if (!coordinator.state.value.available) Result.Failure("Provider settings are closed.")
+        else throw cancelled
+    }
+
+    private suspend fun joinActiveLoad(pending: ActiveLoad) {
+        coroutineScope {
+            pending.job.join()
+            val cause = pending.cancelled
+            if (coordinator.state.value.available && cause != null) {
+                cancel(cause)
+                ensureActive()
+            }
+        }
+    }
+
+    private fun resolveLoadOutcome(pending: ActiveLoad): Result<Unit, String> {
+        if (!coordinator.state.value.available) return Result.Failure("Provider settings are closed.")
+        return pending.result ?: Result.Failure("Provider settings are closed.")
     }
 
     suspend fun saveProvider(draftId: String): Result<Unit, String> = try {
@@ -153,21 +193,31 @@ class ProviderModelsClient(
     }
 
     suspend fun selectProviderDefault(provider: String): Result<Unit, String> {
-        val source = state.first { source ->
-            when (source) {
-                is Readiness.Ready -> !source.state.catalog.refreshing
-                is Readiness.Partial -> source.state.catalog?.refreshing != true
-                Readiness.NotSetUp -> true
-                Readiness.Loading -> false
-            }
-        }
+        val source = state.first { isCatalogSettled(it) }
         val catalog = source.catalog() ?: return Result.Failure("Could not load provider settings.")
         if (catalog.availableDefaultModel()?.provider == provider) return Result.Success(Unit)
-        val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
-        val model = choices.models.firstOrNull { it.provider == provider }
-            ?: return Result.Failure(choices.refreshError ?: "This provider has no available models supporting images.")
-        return setDefault(modelRefOf(model))
+        return pickAndSetProviderDefault(provider)
     }
+
+    private fun isCatalogSettled(source: ProviderState): Boolean {
+        if (source is Readiness.Loading) return false
+        return source.catalog()?.refreshing != true
+    }
+
+    private suspend fun pickAndSetProviderDefault(provider: String): Result<Unit, String> {
+        val choices = query(ProviderQuery(scope = "all")).getOrElse { return Result.Failure(it) }
+        val model = findProviderModel(choices, provider).getOrElse { return Result.Failure(it) }
+        return setDefault(model)
+    }
+
+    private fun findProviderModel(choices: ProviderCatalog, provider: String): Result<ModelRef, String> {
+        val model = choices.models.firstOrNull { it.provider == provider }
+            ?: return Result.Failure(missingProviderModelError(choices))
+        return Result.Success(modelRefOf(model))
+    }
+
+    private fun missingProviderModelError(choices: ProviderCatalog): String =
+        choices.refreshError ?: "This provider has no available models supporting images."
 
     fun close() {
         val wasAvailable = coordinator.state.value.available
