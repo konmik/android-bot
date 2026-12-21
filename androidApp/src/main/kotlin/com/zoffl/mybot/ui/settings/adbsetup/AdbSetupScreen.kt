@@ -155,11 +155,7 @@ fun AdbSetupScreen(
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(
-                        display.kind == AdbSetupStatusKind.Progress,
-                        label = "Pairing",
-                        testTag = "loading-layer",
-                    )
+                    TopBarLoadingSlot(display.kind == AdbSetupStatusKind.Progress, label = "Pairing")
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
@@ -184,24 +180,22 @@ fun AdbSetupScreen(
             )
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
-                SettingsGroup {
-                    AdbStatusRow(state)
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    PairingStepsCategory(state.timeoutDisabled)
-                    AdbStatusNotice(display)
-                }
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("The app connects automatically. Return here and check that the status says Connected.",
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        Column(
+            Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
+            SettingsGroup {
+                AdbStatusRow(state)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                PairingStepsCategory(state.timeoutDisabled)
+                AdbStatusNotice(display)
+            }
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("The app connects automatically. Return here and check that the status says Connected.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

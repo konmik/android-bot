@@ -2,7 +2,6 @@ package com.zoffl.mybot.ui.settings.providerauth
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -115,7 +114,7 @@ fun ProviderAuthScreen(
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(starting, label = "Connecting", testTag = "loading-layer")
+                    TopBarLoadingSlot(starting, label = "Connecting")
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -138,32 +137,30 @@ fun ProviderAuthScreen(
             }
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-            ) {
-                Text(state.providerName, style = MaterialTheme.typography.headlineMedium)
-                visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (active != null) {
-                    ActiveProviderAuthContent(
-                        active = active,
-                        response = response,
-                        copyStatus = copyStatus,
-                        displayedLinkError = displayedLinkError,
-                        onOpenBrowser = { url ->
-                            active.userCode?.let { copyValue(it, "Code copied to clipboard") }
-                            scope.launch {
-                                val result = model.openBrowser(url)
-                                if (result is Result.Failure) linkError = result.error
-                            }
-                        },
-                        onCopyUrl = { url -> copyValue(url, "URL copied to clipboard") },
-                        onEditResponse = { response = it },
-                        onSubmitResponse = { model.respond(response) },
-                        onChooseOption = { optionId -> model.choose(optionId) },
-                    )
-                }
+        Column(
+            Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text(state.providerName, style = MaterialTheme.typography.headlineMedium)
+            visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (active != null) {
+                ActiveProviderAuthContent(
+                    active = active,
+                    response = response,
+                    copyStatus = copyStatus,
+                    displayedLinkError = displayedLinkError,
+                    onOpenBrowser = { url ->
+                        active.userCode?.let { copyValue(it, "Code copied to clipboard") }
+                        scope.launch {
+                            val result = model.openBrowser(url)
+                            if (result is Result.Failure) linkError = result.error
+                        }
+                    },
+                    onCopyUrl = { url -> copyValue(url, "URL copied to clipboard") },
+                    onEditResponse = { response = it },
+                    onSubmitResponse = { model.respond(response) },
+                    onChooseOption = { optionId -> model.choose(optionId) },
+                )
             }
         }
     }

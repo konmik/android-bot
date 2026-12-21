@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,8 +85,7 @@ fun ProviderSelectionScreen(
             )
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp).padding(top = 16.dp)) {
+        Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
                 SettingsSearchField(search, model::setSearch, "Search providers")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
@@ -120,7 +118,6 @@ fun ProviderSelectionScreen(
                             )
                         }
                 }
-            }
         }
     }
 }

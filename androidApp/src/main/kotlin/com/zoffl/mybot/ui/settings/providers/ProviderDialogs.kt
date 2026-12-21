@@ -195,7 +195,7 @@ fun ProviderDialogs(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title, Modifier.weight(1f)) }
-                LoadingPill(state is ProviderDialogUiState.Loading, label = "Loading", testTag = "loading-layer")
+                LoadingPill(state is ProviderDialogUiState.Loading, testTag = "loading-layer")
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) {

@@ -2072,10 +2072,8 @@ fun ChatConversationLayout(
                     }
                 }
             }
-            val starting = history.isStarting
-            val startingWithoutMessages = !opening && starting && !history.timeline.hasMessages
             LoadingPill(
-                startingWithoutMessages,
+                !opening && history.isStarting && !history.timeline.hasMessages,
                 label = "Starting",
                 containerColor = MaterialTheme.colorScheme.background,
                 testTag = "loading-layer",
@@ -2172,6 +2170,6 @@ private fun AssistantMarkdownRow(
 private fun HistoryStatus(loading: Boolean, error: String?) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
-        else LoadingPill(loading, label = "Loading", testTag = "content-reload-progress")
+        else LoadingPill(loading)
     }
 }

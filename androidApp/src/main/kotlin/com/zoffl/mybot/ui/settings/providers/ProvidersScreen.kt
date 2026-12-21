@@ -55,49 +55,47 @@ fun ProvidersScreen(
             ProvidersUiState.Loading -> Text("Preparing provider settings...")
             is ProvidersUiState.Failed -> Text(current.error)
             is ProvidersUiState.Loaded -> {
-                Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                    Column {
-                        SettingsCategory("Default model") {
-                            SettingsRow(
-                                current.defaultModelName,
-                                current.defaultProviderName,
-                                enabled = enabled,
-                                onClick = onDefaultModel,
-                            )
-                            current.effort?.let { effort ->
-                                EffortSelector(effort, enabled = enabled && !effortSaving) { level ->
-                                    if (effortSaving || level == effort.level) return@EffortSelector
-                                    effortSaving = true
-                                    effortError = null
-                                    scope.launch {
-                                        try {
-                                            model.selectEffort(effort.model, level).handleFailure { effortError = it }
-                                        } finally {
-                                            effortSaving = false
-                                        }
+                Column {
+                    SettingsCategory("Default model") {
+                        SettingsRow(
+                            current.defaultModelName,
+                            current.defaultProviderName,
+                            enabled = enabled,
+                            onClick = onDefaultModel,
+                        )
+                        current.effort?.let { effort ->
+                            EffortSelector(effort, enabled = enabled && !effortSaving) { level ->
+                                if (effortSaving || level == effort.level) return@EffortSelector
+                                effortSaving = true
+                                effortError = null
+                                scope.launch {
+                                    try {
+                                        model.selectEffort(effort.model, level).handleFailure { effortError = it }
+                                    } finally {
+                                        effortSaving = false
                                     }
                                 }
                             }
                         }
-                        effortError?.let {
-                            Text(
-                                it,
-                                modifier = Modifier.padding(horizontal = 16.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                    }
+                    effortError?.let {
+                        Text(
+                            it,
+                            modifier = Modifier.padding(horizontal = 16.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                SettingsCategory("Providers", loading = refreshing, loadingLabel = "Refreshing") {
+                    if (current.configuredProviders.isEmpty()) SettingsRow("No configured providers")
+                    current.configuredProviders.forEach { provider ->
+                        SettingsRow(provider.name, provider.status, enabled = provider.enabled) {
+                            onNavigate(provider.destination)
                         }
                     }
-                    SettingsCategory("Providers", loading = refreshing, loadingLabel = "Refreshing") {
-                        if (current.configuredProviders.isEmpty()) SettingsRow("No configured providers")
-                        current.configuredProviders.forEach { provider ->
-                            SettingsRow(provider.name, provider.status, enabled = provider.enabled) {
-                                onNavigate(provider.destination)
-                            }
-                        }
-                        SettingsRow("Add provider", "Use an account or API key", enabled = enabled) {
-                            onNavigate(ProviderRoute.Selection)
-                        }
+                    SettingsRow("Add provider", "Use an account or API key", enabled = enabled) {
+                        onNavigate(ProviderRoute.Selection)
                     }
                 }
                 current.selectionError?.let {

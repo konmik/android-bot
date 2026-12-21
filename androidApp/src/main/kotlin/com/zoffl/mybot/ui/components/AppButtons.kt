@@ -60,7 +60,6 @@ fun AppOutlinedButton(
 @Composable
 fun LoadingButtonContent(
     loading: Boolean,
-    testTag: String = "loading-layer",
     content: @Composable () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -70,7 +69,7 @@ fun LoadingButtonContent(
             exit = fadeOut() + scaleOut() + shrinkHorizontally(shrinkTowards = Alignment.CenterHorizontally, clip = false),
         ) {
             LoadingIndicator(
-                modifier = Modifier.padding(end = 8.dp).size(20.dp).testTag(testTag),
+                modifier = Modifier.padding(end = 8.dp).size(20.dp).testTag("loading-layer"),
                 color = if (loading) MaterialTheme.colorScheme.primary else LocalContentColor.current,
             )
         }

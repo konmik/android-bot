@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.searchengine
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -68,6 +67,8 @@ private sealed interface SearchEngineDialog {
     data object Discard : SearchEngineDialog
     data class Delete(val engineName: String) : SearchEngineDialog
 }
+
+private enum class SearchEngineAction { Saving, Deleting }
 
 private data class SearchEngineFormState(
     val loaded: SearchEngineUiState.Loaded?,
@@ -150,11 +151,12 @@ fun SearchEngineScreen(
     var editedApiKey by rememberSaveable { mutableStateOf<String?>(null) }
     var editedDefault by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var keyVisible by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
+    var activeAction by remember { mutableStateOf<SearchEngineAction?>(null) }
     var actionError by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<SearchEngineDialog>(SearchEngineDialog.None) }
+    val mutating = activeAction != null
     val scope = rememberCoroutineScope()
-    val form = resolveSearchEngineForm(state, editedApiKey, editedDefault, saving, actionError)
+    val form = resolveSearchEngineForm(state, editedApiKey, editedDefault, mutating, actionError)
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
 
     fun resetEditor() {
@@ -169,7 +171,7 @@ fun SearchEngineScreen(
     }
 
     fun handleBack() {
-        if (saving) return
+        if (mutating) return
         if (form.hasChanges) {
             dialog = SearchEngineDialog.Discard
         } else {
@@ -178,13 +180,12 @@ fun SearchEngineScreen(
         }
     }
 
-    fun runSave() {
-        if (form.busy || form.loaded == null) return
-        saving = true
+    fun runMutation(action: SearchEngineAction, operation: suspend () -> Result<Unit, String>) {
+        activeAction = action
         actionError = null
         scope.launch {
             try {
-                when (val result = model.save(form.apiKey, form.useAsDefault)) {
+                when (val result = operation()) {
                     is Result.Success -> {
                         resetEditor()
                         onSaved()
@@ -192,31 +193,22 @@ fun SearchEngineScreen(
                     is Result.Failure -> applyFailure(result.error)
                 }
             } finally {
-                saving = false
+                activeAction = null
             }
         }
+    }
+
+    fun runSave() {
+        if (form.busy || form.loaded == null) return
+        runMutation(SearchEngineAction.Saving) { model.save(form.apiKey, form.useAsDefault) }
     }
 
     fun runDelete() {
         if (form.busy || state.adding) return
-        saving = true
-        actionError = null
-        scope.launch {
-            try {
-                when (val result = model.delete()) {
-                    is Result.Success -> {
-                        resetEditor()
-                        onSaved()
-                    }
-                    is Result.Failure -> applyFailure(result.error)
-                }
-            } finally {
-                saving = false
-            }
-        }
+        runMutation(SearchEngineAction.Deleting) { model.delete() }
     }
 
-    BackHandler(enabled = saving || form.hasChanges) { handleBack() }
+    BackHandler(enabled = mutating || form.hasChanges) { handleBack() }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
@@ -227,12 +219,12 @@ fun SearchEngineScreen(
                 ),
                 title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) {
+                    AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !mutating) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(form.loading, label = "Loading", testTag = "loading-layer")
+                    TopBarLoadingSlot(form.loading)
                 },
             )
         },
@@ -241,8 +233,8 @@ fun SearchEngineScreen(
                 adding = state.adding,
                 loaded = form.loaded,
                 busy = form.busy,
-                saving = saving,
-                savingAction = saving && dialog !is SearchEngineDialog.Delete,
+                mutating = mutating,
+                saving = activeAction == SearchEngineAction.Saving,
                 onRequestDelete = { engineName ->
                     if (!form.busy) {
                         actionError = null
@@ -264,7 +256,7 @@ fun SearchEngineScreen(
                     actionError = null
                 }
             },
-            onToggleKeyVisibility = { if (!saving) keyVisible = toggleKeyVisibility(keyVisible) },
+            onToggleKeyVisibility = { if (!mutating) keyVisible = toggleKeyVisibility(keyVisible) },
             onToggleDefault = { value ->
                 editedDefault = value
                 actionError = null
@@ -276,8 +268,8 @@ fun SearchEngineScreen(
         deleteDescription = form.deleteDescription,
         message = form.message,
         busy = form.busy,
-        saving = saving,
-        onDismiss = { if (!saving) dialog = SearchEngineDialog.None },
+        deleting = activeAction == SearchEngineAction.Deleting,
+        onDismiss = { if (!mutating) dialog = SearchEngineDialog.None },
         onCancelDialog = { dialog = SearchEngineDialog.None },
         onConfirmDiscard = {
             resetEditor()
@@ -296,14 +288,12 @@ private fun SearchEngineScreenBody(
     onToggleKeyVisibility: () -> Unit,
     onToggleDefault: (Boolean) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(insets)) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            SearchEngineLoadedContent(form.loaded, form, keyVisible, onApiKeyChange, onToggleKeyVisibility, onToggleDefault)
-            SearchEngineMessageText(form.message)
-        }
+    Column(
+        Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+    ) {
+        SearchEngineLoadedContent(form.loaded, form, keyVisible, onApiKeyChange, onToggleKeyVisibility, onToggleDefault)
+        SearchEngineMessageText(form.message)
     }
 }
 
@@ -344,8 +334,8 @@ private fun SearchEngineBottomBar(
     adding: Boolean,
     loaded: SearchEngineUiState.Loaded?,
     busy: Boolean,
+    mutating: Boolean,
     saving: Boolean,
-    savingAction: Boolean,
     onRequestDelete: (String) -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
@@ -367,7 +357,7 @@ private fun SearchEngineBottomBar(
         Spacer(Modifier.weight(1f))
         AppOutlinedButton(
             onClick = onCancel,
-            enabled = !saving,
+            enabled = !mutating,
             modifier = Modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
@@ -378,7 +368,7 @@ private fun SearchEngineBottomBar(
             modifier = Modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
-        ) { LoadingButtonContent(savingAction) { Text("Save") } }
+        ) { LoadingButtonContent(saving) { Text("Save") } }
     }
 }
 
@@ -478,7 +468,7 @@ private fun SearchEngineDialogHost(
     deleteDescription: String,
     message: String?,
     busy: Boolean,
-    saving: Boolean,
+    deleting: Boolean,
     onDismiss: () -> Unit,
     onCancelDialog: () -> Unit,
     onConfirmDiscard: () -> Unit,
@@ -507,7 +497,7 @@ private fun SearchEngineDialogHost(
             },
             confirmButton = {
                 AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) {
-                    LoadingButtonContent(saving) { Text("Delete") }
+                    LoadingButtonContent(deleting) { Text("Delete") }
                 }
             },
         )

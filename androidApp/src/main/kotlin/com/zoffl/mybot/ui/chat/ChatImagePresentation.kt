@@ -128,7 +128,6 @@ private fun ChatImageRenderer(
         val loading = state is AsyncImagePainter.State.Loading || state == AsyncImagePainter.State.Empty
         LoadingPill(
             loading,
-            label = "Loading",
             containerColor = MaterialTheme.colorScheme.background,
             testTag = "loading-layer",
             modifier = Modifier.align(Alignment.Center),

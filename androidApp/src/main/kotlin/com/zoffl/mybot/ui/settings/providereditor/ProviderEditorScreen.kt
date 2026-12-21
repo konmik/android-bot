@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.settings.providereditor
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -205,7 +204,7 @@ fun ProviderEditorScreen(
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(loading, label = "Loading", testTag = "loading-layer")
+                    TopBarLoadingSlot(loading)
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -250,11 +249,10 @@ fun ProviderEditorScreen(
             }
         },
     ) { insets ->
-        Box(Modifier.fillMaxSize().padding(insets)) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-                verticalArrangement = Arrangement.spacedBy(24.dp),
-            ) {
+        Column(
+            Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
                 provider?.let { Text(it.name, style = MaterialTheme.typography.headlineMedium) }
                 if (methods.size > 1) {
                     Column(Modifier.fillMaxWidth().selectableGroup()) {
@@ -354,7 +352,6 @@ fun ProviderEditorScreen(
                 val visibleError = actionError ?: (state as? ProviderEditorUiState.Unavailable)?.error
                     ?: ready?.error ?: ready?.keyLoadError.takeIf { apiKeySelected }
                 visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
         }
     }
     if (showDiscardDialog) AlertDialog(

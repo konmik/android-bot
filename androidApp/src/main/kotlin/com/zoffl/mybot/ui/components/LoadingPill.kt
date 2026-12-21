@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 fun LoadingPill(
     loading: Boolean,
     modifier: Modifier = Modifier,
-    label: String? = null,
+    label: String = "Loading",
     containerColor: Color = Color.Transparent,
     testTag: String = "content-reload-progress",
 ) {
@@ -60,21 +60,13 @@ fun TopBarLoadingSlot(
     label: String = "Loading",
     reservedLabel: String = label,
     testTag: String = "loading-layer",
-    modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = modifier.padding(end = 12.dp),
+        modifier = Modifier.padding(end = 12.dp),
         contentAlignment = Alignment.CenterEnd,
     ) {
-        Surface(
-            modifier = Modifier.alpha(0f).clearAndSetSemantics {},
-            shape = CircleShape,
-            color = Color.Transparent,
-            border = buttonFrameBorder(),
-        ) {
-            LoadingPillBody(reservedLabel) {
-                Spacer(Modifier.size(20.dp))
-            }
+        LoadingPillBody(reservedLabel, Modifier.alpha(0f).clearAndSetSemantics {}) {
+            Spacer(Modifier.size(20.dp))
         }
         LoadingPill(loading, label = label, testTag = testTag)
     }
@@ -82,22 +74,21 @@ fun TopBarLoadingSlot(
 
 @Composable
 private fun LoadingPillBody(
-    label: String?,
+    label: String,
+    modifier: Modifier = Modifier,
     indicator: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.heightIn(min = 28.dp).padding(start = 7.dp, end = if (label != null) 11.dp else 7.dp),
+        modifier.heightIn(min = 28.dp).padding(start = 7.dp, end = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         indicator()
-        if (label != null) {
-            Text(
-                label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
     }
 }

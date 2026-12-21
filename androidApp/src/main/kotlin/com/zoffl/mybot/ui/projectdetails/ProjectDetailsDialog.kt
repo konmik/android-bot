@@ -193,7 +193,6 @@ private fun ProjectDetailsReadyContent(
             }
             LoadingPill(
                 isProjectDetailsLoading(state),
-                label = "Loading",
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
             )
