@@ -1,11 +1,21 @@
 import html
 import json
+import re
 import struct
 from pathlib import Path
 from urllib.parse import quote
 
 
+def read_app_name(repo_root):
+    settings = (repo_root / "settings.gradle.kts").read_text(encoding="utf-8")
+    match = re.search(r'^\s*rootProject\.name\s*=\s*"([^"]+)"', settings, re.MULTILINE)
+    if not match or not match.group(1).strip():
+        raise ValueError("settings.gradle.kts must define rootProject.name")
+    return match.group(1)
+
+
 root = Path(__file__).resolve().parent
+app_name = html.escape(read_app_name(root.parents[1]))
 screens = json.loads((root / "screens.json").read_text(encoding="utf-8-sig"))
 if not isinstance(screens, list) or not screens:
     raise ValueError("screens.json must contain a nonempty array of screens")
@@ -64,8 +74,8 @@ page = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="A gallery of My Private Bot Android app screens.">
-<title>My Private Bot | Screen gallery</title>
+<meta name="description" content="A gallery of APP_NAME Android app screens.">
+<title>APP_NAME | Screen gallery</title>
 <style>
 :root{color-scheme:light;--ink:#202b24;--muted:#65716a;--line:#dbe2db;--paper:#f3f5ef;--green:#275d3c}
 *{box-sizing:border-box}
@@ -109,7 +119,7 @@ footer{padding:22px 0 30px;border-top:1px solid var(--line);font-size:12px;color
 <body>
 <a class="skip" href="#screens">Skip to screens</a>
 <header><div class="wrap">
-<p class="eyebrow">My Private Bot / Android</p>
+<p class="eyebrow">APP_NAME / Android</p>
 <h1>Screen gallery</h1>
 <p class="intro">Browse the app's screens and setup dialogs. Select any screenshot to open it at full resolution.</p>
 <span class="count">SCREEN_COUNT screenshots</span>
@@ -120,6 +130,7 @@ footer{padding:22px 0 30px;border-top:1px solid var(--line);font-size:12px;color
 </body>
 </html>
 """
+page = page.replace("APP_NAME", app_name)
 page = page.replace("SCREEN_COUNT", str(len(screens)))
 page = page.replace("NAVIGATION", "".join(navigation))
 page = page.replace("SECTIONS", "".join(sections))

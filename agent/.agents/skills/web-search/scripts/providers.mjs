@@ -51,10 +51,16 @@ export const providers = {
   },
   keenable: {
     buildRequest(query, apiKey) {
-      const headers = apiKey ? { 'X-API-Key': apiKey } : { 'X-Keenable-Title': 'MyPrivateBot' };
-      return post('https://api.keenable.ai/v1/search' + (apiKey ? '' : '/public'), {
+      if (apiKey) {
+        return post('https://api.keenable.ai/v1/search', {
+          query, max_results: maxResults, disable_cards: true,
+        }, { 'X-API-Key': apiKey });
+      }
+      const title = process.env.APP_NAME?.trim();
+      if (!title) throw new Error('APP_NAME is required.');
+      return post('https://api.keenable.ai/v1/search/public', {
         query, max_results: maxResults, disable_cards: true,
-      }, headers);
+      }, { 'X-Keenable-Title': title });
     },
     selectResults: payload => withSummary(payload.results, 'snippet'),
   },

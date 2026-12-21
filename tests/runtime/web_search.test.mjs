@@ -23,7 +23,7 @@ globalThis.fetch = async (input, options) => {
   if (url.hostname === 'api.keenable.ai') {
     assert.deepEqual(JSON.parse(options.body), { query: process.argv[2], max_results: 5, disable_cards: true });
     if (url.pathname === '/v1/search/public') {
-      assert.equal(headers.get('X-Keenable-Title'), 'MyPrivateBot');
+      assert.equal(headers.get('X-Keenable-Title'), process.env.APP_NAME);
       assert.equal(headers.has('X-API-Key'), false);
     } else {
       assert.equal(url.pathname, '/v1/search');
@@ -90,7 +90,7 @@ globalThis.fetch = async (input, options) => {
 
 async function run(args, socketPath = '') {
   const child = spawn(process.execPath, ['--import', `data:text/javascript;base64,${Buffer.from(preload).toString('base64')}`, cli, ...args], {
-    env: { ...process.env, PHONE_SOCKET: socketPath, PHONE_OWNER: 'search-conversation' },
+    env: { ...process.env, APP_NAME: 'Test Search App', PHONE_SOCKET: socketPath, PHONE_OWNER: 'search-conversation' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let stdout = '';
