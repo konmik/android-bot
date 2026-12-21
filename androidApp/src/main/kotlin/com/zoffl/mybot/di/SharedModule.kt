@@ -16,6 +16,7 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
+import com.zoffl.mybot.gateway.settings.LicenseCatalogue
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
@@ -47,6 +48,7 @@ fun sharedModule() = module {
     singleOf(::ProjectStore)
     singleOf(::BackupSettingsStore)
     singleOf(::BackupSettings)
+    singleOf(::LicenseCatalogue)
     singleOf(::SearchEngineCatalogue)
     singleOf(::SearchSettingsStore)
     singleOf(::StoredWebSearch)

@@ -78,6 +78,9 @@ fun SettingsHomeScreen(
             SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Outlined.Info, home = true) {
                 onNavigate(SettingsDestination.AppInformation())
             }
+            SettingsRow("Open-source licenses", "Third-party software notices", enabled, ImageVector.vectorResource(R.drawable.ic_licenses), home = true) {
+                onNavigate(SettingsDestination.Licenses())
+            }
         }
     }
 }

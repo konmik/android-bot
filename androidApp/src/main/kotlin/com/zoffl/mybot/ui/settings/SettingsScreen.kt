@@ -22,6 +22,7 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScreen
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
+import com.zoffl.mybot.ui.settings.licenses.LicensesScreen
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
 import com.zoffl.mybot.ui.settings.providers.ProviderDialogs
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
@@ -85,6 +86,7 @@ fun SettingsScreen(
             entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
             entry<SettingsDestination.BackupConnection> { BackupConnectionScreen(pop) }
             entry<SettingsDestination.AppInformation> { AppInformationScreen() }
+            entry<SettingsDestination.Licenses> { LicensesScreen() }
             entry<ProviderRoute.ProviderMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
             entry<ProviderRoute.Selection> {

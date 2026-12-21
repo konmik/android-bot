@@ -11,6 +11,7 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
+import com.zoffl.mybot.ui.settings.licenses.LicensesViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.ui.settings.providers.ProviderDialogViewModel
@@ -35,6 +36,7 @@ fun viewModelModule() = module {
     viewModelOf(::DefaultModelViewModel)
     viewModelOf(::DeviceControlViewModel)
     viewModelOf(::SettingsHomeViewModel)
+    viewModelOf(::LicensesViewModel)
     viewModelOf(::ProviderAuthViewModel)
     viewModelOf(::ProvidersViewModel)
     viewModelOf(::ProviderDialogViewModel)

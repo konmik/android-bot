@@ -46,6 +46,7 @@ private fun settingsDestinationTitle(destination: SettingsDestination): String =
     is SettingsDestination.ScreenCredential -> "Screen unlock"
     is SettingsDestination.BackupConnection -> "Connection"
     is SettingsDestination.AppInformation -> "App information"
+    is SettingsDestination.Licenses -> "Open-source licenses"
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -57,7 +58,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
     val bottomPadding = when (displayedPage) {
-        is SettingsDestination.SearchCatalogue -> 0.dp
+        is SettingsDestination.SearchCatalogue, is SettingsDestination.Licenses -> 0.dp
         is SettingsDestination.BackupConnection -> 12.dp
         else -> 24.dp
     }
@@ -121,7 +122,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 content()
             } else {
                 Column(Modifier.fillMaxSize()
-                    .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue()) Modifier else Modifier.verticalScroll(scrollState))
+                    .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue() || displayedPage == SettingsDestination.Licenses()) Modifier else Modifier.verticalScroll(scrollState))
                     .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     content()
