@@ -1,0 +1,141 @@
+package com.zoffl.mybot.settings
+
+import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.HostCommand
+import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
+import com.zoffl.mybot.gateway.runtime.toJsonObject
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.AvailableModel
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderContext
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.ProviderState
+import com.zoffl.mybot.util.Result
+import io.mockk.coEvery
+import io.mockk.every
+import java.io.Closeable
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+
+fun assertPartial(client: ProviderTestClient): ProviderSetupState = when (val current = client.state.value) {
+    is Readiness.Partial -> current.state
+    is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $current")
+}
+
+fun hasCatalog(state: ProviderState, catalog: ProviderCatalog): Boolean = when (state) {
+    is Readiness.Ready -> state.state.catalog == catalog
+    is Readiness.Partial -> state.state.catalog == catalog
+    Readiness.Loading, Readiness.NotSetUp -> false
+}
+
+fun modelRefJson(model: ModelRef): JsonObject = buildJsonObject {
+    put("provider", model.provider)
+    put("modelId", model.modelId)
+}
+
+fun modelJson(model: AvailableModel): JsonObject = buildJsonObject {
+    put("provider", model.provider)
+    put("modelId", model.modelId)
+    put("name", model.name)
+}
+
+fun contextJson(context: ProviderContext): JsonObject = buildJsonObject {
+    put("cwd", context.cwd)
+    put("model", context.model?.let(::modelRefJson) ?: JsonNull)
+}
+
+fun catalogJson(catalog: ProviderCatalog): JsonObject = buildJsonObject {
+    put("providers", JsonArray(emptyList()))
+    put("models", JsonArray(catalog.models.map(::modelJson)))
+    put("defaultModel", catalog.defaultModel?.let(::modelRefJson) ?: JsonNull)
+    put("displayModels", JsonArray(catalog.displayModels.map(::modelJson)))
+    put("providerMatches", JsonArray(catalog.providerMatches.map(::JsonPrimitive)))
+    put("scope", catalog.scope)
+    put("hasScopes", catalog.hasScopes)
+    put("diagnostics", JsonArray(catalog.diagnostics.map(::JsonPrimitive)))
+    put("refreshing", catalog.refreshing)
+    catalog.refreshError?.let { put("refreshError", it) }
+    catalog.selectionError?.let { put("selectionError", it) }
+    catalog.connectedDraftId?.let { put("connectedDraftId", it) }
+}
+
+fun promptJson(id: String, prompt: AuthPrompt): JsonObject = buildJsonObject {
+    put("id", id)
+    put("type", prompt.type)
+    put("message", prompt.message)
+    prompt.placeholder?.let { put("placeholder", it) }
+    put("options", JsonArray(prompt.options.map { buildJsonObject { put("id", it.id); put("label", it.label) } }))
+}
+
+class ProviderTransport : Closeable {
+    private val nextKey = AtomicLong(0L)
+    @Volatile private var loginId: String? = null
+    private val events = Channel<JsonObject>(Channel.UNLIMITED)
+    private val commandChannel = Channel<JsonObject>(Channel.UNLIMITED)
+    val closed = CompletableDeferred<Unit>()
+    val commands = LinkedBlockingQueue<JsonObject>()
+    var onCommand: (JsonObject) -> Unit = {}
+
+    fun connection(host: AgentHostGateway, owner: String): Result<HostSessionKey, String> {
+        val id = HostSessionKey(nextKey.incrementAndGet())
+        every { host.events(id) } returns events.receiveAsFlow().map { Result.Success(hostEventEnvelope(it)) }
+        every { host.send(id, any()) } answers {
+            val command = secondArg<HostCommand<*>>().toJsonObject()
+            if (command["type"]?.jsonPrimitive?.content == "login") loginId = command.getValue("id").jsonPrimitive.content
+            commands.add(command)
+            commandChannel.trySend(command)
+            onCommand(command)
+            Result.Success(Unit)
+        }
+        every { host.closeSession(id) } answers {
+            if (closed.complete(Unit)) {
+                end()
+            }
+        }
+        coEvery { host.awaitClosed(id) } coAnswers { closed.await(); Result.Success(Unit) }
+        return Result.Success(id)
+    }
+
+    suspend fun command(): JsonObject = withTimeout(5_000) {
+        val next = commandChannel.receive()
+        commands.poll()
+        next
+    }
+
+    fun respond(command: JsonObject, catalog: ProviderCatalog) = event(buildJsonObject {
+        put("type", "response")
+        put("id", command.getValue("id").jsonPrimitive.content)
+        put("success", true)
+        put("data", catalogJson(catalog))
+    })
+
+    fun prompt(id: String, prompt: AuthPrompt) = event(buildJsonObject {
+        put("type", "auth_prompt")
+        put("prompt", promptJson(id, prompt))
+    })
+
+    fun event(value: JsonObject) {
+        val tagged = if (value["type"]?.jsonPrimitive?.content?.startsWith("auth_") == true && "requestId" !in value)
+            JsonObject(value + ("requestId" to JsonPrimitive(requireNotNull(loginId)))) else value
+        check(events.trySend(tagged).isSuccess)
+    }
+
+    fun end() = events.close()
+
+    override fun close() { end() }
+}

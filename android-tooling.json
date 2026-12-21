@@ -26,14 +26,14 @@
       "reason": "Bridges ChatViewModel rejected-prompt events and completed dictation transcripts into Compose-owned text box draft state."
     },
     {
-      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatConversationLayout.kt",
       "owner": "ChatConversationLayout",
       "effect": "LaunchedEffect",
       "count": 9,
       "reason": "Coordinates LazyListState scroll anchoring, initial reverse-layout settling, drag tracking, submitted-turn placement, completed-reply reveal, older-history pagination, and background markdown pre-parsing."
     },
     {
-      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatScreen.kt",
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/chat/ChatConversationLayout.kt",
       "owner": "ChatConversationLayout",
       "effect": "SideEffect",
       "count": 1,

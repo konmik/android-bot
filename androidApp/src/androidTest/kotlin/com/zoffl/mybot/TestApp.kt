@@ -1,125 +1,100 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.fixtures.mockDispatchers
-
-import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
-
 import android.app.Application
-
-import io.mockk.Runs
-import io.mockk.mockk
-import io.mockk.every
-import io.mockk.just
-import io.mockk.coEvery
-import org.koin.core.module.dsl.viewModel
-import kotlinx.coroutines.flow.map
-import com.zoffl.mybot.fixtures.fixtureReadiness
-import com.zoffl.mybot.gateway.search.SearchConfiguration
-import com.zoffl.mybot.gateway.search.SearchSettingsStore
-import com.zoffl.mybot.stateful.search.StoredWebSearch
-import com.zoffl.mybot.stateful.search.searchEngineIds
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.flow.collectLatest
-
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation3.runtime.NavBackStack
+import androidx.navigation3.runtime.NavKey
+import com.zoffl.mybot.di.deviceModule
+import com.zoffl.mybot.di.sharedModule
+import com.zoffl.mybot.di.viewModelModule
+import com.zoffl.mybot.fixtures.fixtureReadiness
+import com.zoffl.mybot.fixtures.fixtureSearchCatalogue
+import com.zoffl.mybot.fixtures.mockDeviceControl
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
+import com.zoffl.mybot.gateway.chat.ChatImage
+import com.zoffl.mybot.gateway.chat.ChatImageLoader
+import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
+import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
+import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.schedule.ScheduledTask
+import com.zoffl.mybot.gateway.search.SearchConfiguration
+import com.zoffl.mybot.gateway.search.SearchSettingsStore
+import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderCatalog
+import com.zoffl.mybot.gateway.settings.ProviderQuery
+import com.zoffl.mybot.gateway.settings.normalized
+import com.zoffl.mybot.stateful.chat.data
+import com.zoffl.mybot.stateful.chat.mockChatActions
+import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
+import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChats
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
+import com.zoffl.mybot.stateful.projects.projectCwd
+import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.schedule.ScheduleState
+import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.stateful.search.searchEngineIds
+import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.ProviderAuthentication
+import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.settings.backupConnectionOf
+import com.zoffl.mybot.ui.App
+import com.zoffl.mybot.ui.Destination
+import com.zoffl.mybot.ui.chat.LocalChatImageLoader
+import com.zoffl.mybot.ui.rememberAppBackStack
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.stateful.projects.Project
-import com.zoffl.mybot.stateful.projects.projectCwd
-import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
-import com.zoffl.mybot.stateful.projects.ProjectChatsState
-import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.gateway.chat.ChatImageLoader
-import com.zoffl.mybot.ui.chat.LocalChatImageLoader
-import com.zoffl.mybot.stateful.chat.withData
-import com.zoffl.mybot.gateway.monitor.DiskReading
-import com.zoffl.mybot.gateway.monitor.DiskSnapshot
-import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
-import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.projects.ProjectStore
-import com.zoffl.mybot.gateway.schedule.ScheduledTask
-import com.zoffl.mybot.stateful.schedule.ScheduleState
-import com.zoffl.mybot.stateful.schedule.ScheduleTasks
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.isActive
-import androidx.navigation3.runtime.NavBackStack
-import androidx.navigation3.runtime.NavKey
-import com.zoffl.mybot.ui.Destination
-import com.zoffl.mybot.ui.rememberAppBackStack
-import com.zoffl.mybot.stateful.chat.mockChatActions
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.koin.android.ext.koin.androidContext
 import org.koin.compose.KoinIsolatedContext
+import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.koinApplication
 import org.koin.dsl.module
-import com.zoffl.mybot.fixtures.mockConversation
-import com.zoffl.mybot.fixtures.mockDeviceControl
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
-import org.koin.core.module.dsl.singleOf
-import org.koin.android.ext.koin.androidContext
-import androidx.compose.ui.platform.LocalContext
-import android.content.Context
-import com.zoffl.mybot.di.sharedModule
-import com.zoffl.mybot.di.deviceModule
-import com.zoffl.mybot.di.viewModelModule
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.mapNotNull
-import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withContext
-import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.ui.App
-import com.zoffl.mybot.stateful.readiness.Readiness
-import java.io.File
-import java.util.UUID
-import com.zoffl.mybot.gateway.settings.BackupConnection
-import com.zoffl.mybot.gateway.settings.CredentialKind
-import com.zoffl.mybot.gateway.settings.normalized
-import com.zoffl.mybot.stateful.settings.BackupSettings
-import com.zoffl.mybot.stateful.settings.BackupSettingsState
-import com.zoffl.mybot.stateful.settings.backupConnectionOf
-import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderCatalog
-import com.zoffl.mybot.gateway.settings.modelRefOf
-import com.zoffl.mybot.gateway.settings.ProviderQuery
-import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
-import com.zoffl.mybot.stateful.settings.ProviderAuthState
-import com.zoffl.mybot.stateful.settings.ProviderAuthentication
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.settings.ProviderSetupState
-import com.zoffl.mybot.stateful.settings.ProviderState
-import com.zoffl.mybot.stateful.settings.availableDefaultModel
-import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.stateful.chat.data
 
 fun interface ProviderLogin {
     suspend operator fun invoke(provider: String, method: String): Result<ProviderCatalog, String>
@@ -129,7 +104,7 @@ fun interface AuthResponse {
     operator fun invoke(value: String): Result<Unit, String>
 }
 
-private class TestAppActions(
+class TestAppActions(
     val load: suspend () -> Result<ProviderCatalog, String>,
     val query: (suspend (ProviderQuery) -> Result<ProviderCatalog, String>)?,
     val refresh: (suspend () -> Result<ProviderCatalog, String>)?,
@@ -158,7 +133,7 @@ private class TestAppActions(
     val removeCredential: suspend () -> Result<Unit, String>,
 )
 
-private class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: StoredWebSearch?) : ViewModel() {
+class TestAppDependencies(val service: TestComponents, initial: TestAppActions, context: Context, fixtureSearch: StoredWebSearch?) : ViewModel() {
     var actions = initial
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val authentication = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
@@ -300,7 +275,7 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     val search = fixtureSearch ?: StoredWebSearch(
         searchStore,
         fixtureSearchCatalogue(searchSettings?.providers.orEmpty()),
-    mockDispatchers(),
+        mockDispatchers(),
     )
     private fun webSearch() = search
     private fun appPermissions() = service.permissions
@@ -326,190 +301,6 @@ private class TestAppDependencies(val service: TestComponents, initial: TestAppA
     }
     val container = koinApplication { androidContext(context); modules(sharedModule(), deviceModule(), viewModelModule(), module) }
     override fun onCleared() { scope.cancel(); container.close() }
-}
-
-private class ProviderScenario(private val dependencies: TestAppDependencies, private val scope: CoroutineScope) {
-    val state = MutableStateFlow(dependencies.service.providers.value)
-    val mock = mockk<ProviderModelsClient> {
-        every { state } returns this@ProviderScenario.state
-        coEvery { load() } coAnswers { this@ProviderScenario.load() }
-        coEvery { query(any()) } coAnswers { this@ProviderScenario.query(firstArg()) }
-        coEvery { refresh() } coAnswers { this@ProviderScenario.refresh() }
-        coEvery { setDefault(any()) } coAnswers { this@ProviderScenario.setDefault(firstArg()) }
-        coEvery { selectProviderDefault(any()) } coAnswers {
-            val provider = firstArg<String>()
-            val current = catalog()
-            if (current?.availableDefaultModel()?.provider == provider) Result.Success(Unit)
-            else {
-                val model = current?.models?.firstOrNull { it.provider == provider }
-                if (model == null) Result.Failure("This provider has no available models supporting images.")
-                else this@ProviderScenario.setDefault(modelRefOf(model))
-            }
-        }
-        coEvery { saveProvider(any()) } coAnswers { this@ProviderScenario.saveProvider(firstArg()) }
-        coEvery { discardProvider(any()) } coAnswers { this@ProviderScenario.discardProvider(firstArg()) }
-    }
-    private val authState = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
-    val authMock = mockk<ProviderAuthentication> {
-        every { state } returns authState
-        coEvery { signIn(any(), any(), any(), any()) } coAnswers {
-            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg(), arg(3))
-        }
-        coEvery { previewPrompt(any(), any()) } coAnswers {
-            this@ProviderScenario.previewPrompt(firstArg(), secondArg())
-        }
-        every { respond(any()) } answers {
-            val result = dependencies.actions.respond(firstArg())
-            if (result is Result.Failure) {
-                (authState.value as? ProviderAuthState.Active)?.let { authState.value = it.copy(error = result.error) }
-            }
-            result
-        }
-        every { choose(any()) } answers {
-            val optionId = firstArg<String>()
-            val active = authState.value as? ProviderAuthState.Active
-            val prompt = active?.prompt
-            if (prompt != null && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
-                val result = dependencies.actions.respond(optionId)
-                if (result is Result.Failure) authState.value = active.copy(error = result.error)
-                result
-            } else Result.Success(Unit)
-        }
-    }
-    private var working = false
-    private var providerDraft: Pair<String, ProviderCatalog>? = null
-    private var pendingLoad: Deferred<Result<Unit, String>>? = null
-    init { scope.launch { dependencies.service.providers.collect { value -> publishState(value) } } }
-
-    private fun publishState(value: ProviderState) {
-        state.value = when (value) {
-            is Readiness.Ready -> Readiness.Ready(value.state.copy(working = working))
-            is Readiness.Partial -> Readiness.Partial(value.state.copy(working = working))
-            Readiness.Loading -> Readiness.Loading
-            Readiness.NotSetUp -> Readiness.NotSetUp
-        }
-    }
-
-    private fun catalog(): ProviderCatalog? = when (val current = state.value) {
-        is Readiness.Ready -> current.state.catalog
-        is Readiness.Partial -> current.state.catalog
-        Readiness.Loading, Readiness.NotSetUp -> null
-    }
-
-    private suspend fun operation(publish: Boolean = true, action: suspend () -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
-        working = true
-        publishState(state.value)
-        try {
-            val result = action()
-            currentCoroutineContext().ensureActive()
-            if (publish) when (result) {
-                is Result.Success -> publishState(fixtureProvider(result.value))
-                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState(error = result.error)))
-            }
-            return result
-        } finally {
-            working = false
-            publishState(state.value)
-        }
-    }
-
-    private suspend fun load(): Result<Unit, String> {
-        if (catalog() != null) return Result.Success(Unit)
-        pendingLoad?.takeUnless { it.isCompleted }?.let { return it.await() }
-        val previous = dependencies.service.providers.value
-        val pending = scope.async(start = CoroutineStart.LAZY) {
-            operation {
-                dependencies.actions.load().map { loaded ->
-                    if (dependencies.service.providers.value == previous) loaded else when (val current = dependencies.service.providers.value) {
-                        is Readiness.Ready -> current.state.catalog
-                        is Readiness.Partial -> current.state.catalog ?: loaded
-                        Readiness.Loading, Readiness.NotSetUp -> loaded
-                    }
-                }
-            }.map { Unit }
-        }
-        pendingLoad = pending
-        return pending.await()
-    }
-
-    private suspend fun query(query: ProviderQuery): Result<ProviderCatalog, String> =
-        operation(publish = false) { dependencies.actions.query?.invoke(query) ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load() }
-
-    private suspend fun refresh(): Result<Unit, String> = operation {
-        dependencies.actions.refresh?.invoke() ?: catalog()?.let { Result.Success(it) } ?: dependencies.actions.load()
-    }.map { Unit }
-
-    private suspend fun setDefault(model: ModelRef): Result<Unit, String> = operation { dependencies.actions.setDefault(model) }.map { Unit }
-
-    private suspend fun saveProvider(draftId: String): Result<Unit, String> = operation {
-        val draft = providerDraft?.takeIf { it.first == draftId }
-            ?: return@operation Result.Failure("No pending connection.")
-        providerDraft = null
-        Result.Success(draft.second)
-    }.map { Unit }
-
-    private suspend fun discardProvider(draftId: String): Result<Unit, String> = operation {
-        val current = catalog() ?: ProviderCatalog()
-        if (providerDraft?.first == draftId) providerDraft = null
-        Result.Success(current.copy(connectedDraftId = current.connectedDraftId?.takeUnless { it == draftId }))
-    }.map { Unit }
-
-    private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
-        val previewId = UUID.randomUUID().toString()
-        val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            authState.mapNotNull { auth -> (auth as? ProviderAuthState.Active)?.prompt }.first()
-        }
-        val attempt = async { signIn(provider, method, previewId, null) }
-        val prepared = try {
-            select {
-                prompt.onAwait { Result.Success(it) }
-                attempt.onAwait { it.map { null } }
-            }
-        } finally {
-            prompt.cancel()
-            withContext(NonCancellable) {
-                attempt.cancelAndJoin()
-                discardProvider(previewId)
-            }
-        }
-        prepared
-    }
-
-    private suspend fun signIn(provider: String, method: String, draftId: String? = null, prepared: PreparedAuthAnswer? = null): Result<Unit, String> = coroutineScope {
-        var pendingPrepared = prepared
-        val observation = launch(start = CoroutineStart.UNDISPATCHED) {
-            dependencies.authentication.collectLatest { current ->
-                val active = current as? ProviderAuthState.Active ?: ProviderAuthState.Active()
-                val incoming = active.prompt
-                val expected = pendingPrepared
-                if (incoming != null && expected != null) {
-                    pendingPrepared = null
-                    if (expected.prompt == incoming) {
-                        val result = dependencies.actions.respond(expected.answer)
-                        authState.value = active.copy(prompt = null, error = (result as? Result.Failure)?.error)
-                        return@collectLatest
-                    }
-                }
-                authState.value = active
-            }
-        }
-        val pending = scope.async {
-            operation {
-                val current = catalog()
-                dependencies.actions.login(provider, method).map { authenticated ->
-                    currentCoroutineContext().ensureActive()
-                    if (draftId == null) authenticated
-                    else {
-                        providerDraft = draftId to authenticated
-                        (current ?: ProviderCatalog()).copy(connectedDraftId = draftId)
-                    }
-                }
-            }.map { Unit }
-        }
-        try { pending.await() }
-        catch (cancelled: CancellationException) { dependencies.actions.cancelAuth(); throw cancelled }
-        finally { pending.cancel(); observation.cancel(); authState.value = ProviderAuthState.Idle }
-    }
 }
 
 @Composable

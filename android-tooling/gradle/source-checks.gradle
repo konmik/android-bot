@@ -14,6 +14,7 @@ def sourceChecks = [
     checkFullyQualifiedNames: ['check_fqn.py', 'Requires imports instead of fully qualified names in Kotlin code.'],
     checkFailureResults: ['check_failure_results.py', 'Requires Result values for application failures and bounds native exception adapters.'],
     checkComposeEffects: ['check_compose_effects.py', 'Rejects Compose effects and effect helpers outside narrowly scoped documented exemptions.'],
+    checkFileLength: ['check_file_length.py', 'Requires Kotlin files to have at most 500 lines.'],
 ]
 def moduleDirectory = ext.has('sourceCheckModule') ? ext.sourceCheckModule : null
 ext.sourceCheckTasks = sourceChecks.collect { name, definition ->
