@@ -126,17 +126,25 @@ def checkStrategyTests = tasks.register('checkStrategyTests', Exec) {
     workingDir(rootDir)
     commandLine('python', 'scripts/checks/run_unit_tests.py', localTestTimeoutSeconds, 'android-tooling/tests')
 }
+def checkCrapTests = tasks.register('checkCrapTests', Exec) {
+    group = 'verification'
+    description = 'Runs the CRAP checker unit tests.'
+    inputs.file(rootProject.file('scripts/checks/check_crap.py'))
+    inputs.file(rootProject.file('scripts/checks/test_crap.py'))
+    workingDir(rootProject.file('scripts/checks'))
+    commandLine('python', '-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py', '-q')
+}
 def normalChecks = sourceCheckTasks*.name
 gradle.projectsEvaluated {
     project(appModule).tasks.named('check') {
-        setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, 'lintDebug', 'testDebugUnitTest'])
+        setDependsOn(normalChecks.collect { ":$it" } + [checkStrategyTests, checkCrapTests, 'lintDebug', 'testDebugUnitTest'])
     }
 }
 
 tasks.register('check') {
     group = 'verification'
     description = 'Runs all normal checks and tests.'
-    dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests,
+    dependsOn(normalChecks.collect { ":$it" }, checkStrategyTests, checkCrapTests,
         "${appModule}:lintDebug", "${appModule}:testDebugUnitTest", "${appModule}:connectedDebugAndroidTest")
 }
 
@@ -256,15 +264,6 @@ def appCoverageVerification = tasks.register('appCoverageVerification', JacocoCo
     }
 }
 
-def checkCrapTests = tasks.register('checkCrapTests', Exec) {
-    group = 'verification'
-    description = 'Runs the CRAP checker unit tests.'
-    inputs.file(rootProject.file('scripts/checks/check_crap.py'))
-    inputs.file(rootProject.file('scripts/checks/test_crap.py'))
-    workingDir(rootProject.file('scripts/checks'))
-    commandLine('python', '-m', 'unittest', 'discover', '-s', '.', '-p', 'test_*.py', '-q')
-}
-
 def checkCrap = tasks.register('checkCrap', Exec) {
     group = 'verification'
     description = 'Fails when method CRAP exceeds 6 for Kotlin or 8 for Compose.'
@@ -287,8 +286,8 @@ def checkCrap = tasks.register('checkCrap', Exec) {
 
 def requiredChecks = normalChecks.collect { ":$it" } + [
     ':coverageCompatibility:test', ':coverageCompatibility:patchedJacocoCore',
-    ':checkStrategyTests', ':checkRuntimeTests', ':checkBuildConfiguration', ':checkCoverageClasses',
-    ':checkAppCoverageData', ':appCoverageReportFromResults', ':appCoverageVerification',
+    ':checkStrategyTests', ':checkRuntimeTests', ':checkCrapTests', ':checkBuildConfiguration', ':checkCoverageClasses',
+    ':checkAppCoverageData', ':appCoverageReportFromResults', ':appCoverageVerification', ':checkCrap',
     "${appModule}:assembleDebug", "${appModule}:assembleRelease", "${appModule}:lintDebug", "${appModule}:lintRelease",
 ] + appCoverageTests
 
@@ -316,7 +315,7 @@ allprojects {
 }
 tasks.register('checkAll') {
     group = 'verification'
-    description = 'Builds both APK variants and runs every check, test suite, and coverage requirement.'
+    description = 'Builds both APK variants and runs every check, test suite, coverage requirement, and CRAP check.'
     dependsOn(prepareCheckAll, requiredChecks)
     usesService(results)
 }

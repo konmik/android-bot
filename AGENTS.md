@@ -15,17 +15,18 @@ The Android rewrite lives in `:rewrite`, a Compose app that builds and installs 
 Run from the repository root:
 
 - `.\gradlew.bat :androidApp:assembleDebug` builds the APK and prepares runtime assets; preparation requires Python and Node.js.
-- `.\gradlew.bat :rewrite:assembleDebug` builds the rewrite APK.
-- `.\gradlew.bat gateway:checkAll` runs source checks, `checkInspections`, lint, and tests for the rewrite only.
-- `.\gradlew.bat :shared:connectedAndroidDeviceTest` tests shared Android code.
+- `.\gradlew.bat check` runs source checks, strategy/CRAP/runtime tests, debug lint, debug unit tests, and debug Android tests.
+- `.\gradlew.bat checkAll` builds debug and release APKs and runs every source check, inspection, lint, unit test, Android test, slow test, coverage verification, and CRAP check.
 - `.\gradlew.bat :androidApp:connectedDebugAndroidTest` tests the app UI.
 - `node --test "tests/runtime/*.test.mjs"` tests runtime scripts.
 
-Run `.\gradlew.bat verify` before merging changes. Fix any failures before merging.
+Run `.\gradlew.bat checkAll` before merging changes or when all checks, tests, coverage verification, and CRAP checks are required. Fix any failures before merging.
+
+Run `.\gradlew.bat verify` for fast source checks only.
 
 VERIFY IS NOT A TEST DO NOT RUN IT WHEN ALL TESTS ARE REQUIRED TO RUN
 
-Run `checkSlow` only when the user explicitly requests it.
+Run `checkSlow` on its own only when the user explicitly requests it, or as part of `checkAll` before merging.
 
 When starting the Android emulator is necessary, use `Start-Process -WindowStyle Hidden`.
 
