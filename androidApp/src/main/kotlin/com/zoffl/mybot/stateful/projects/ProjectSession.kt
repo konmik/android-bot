@@ -32,7 +32,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
-import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -344,7 +343,6 @@ class ProjectSession(
 
     private fun startWorker(origin: ConversationOrigin): Worker {
         val workerLocation = location.copy(origin = origin)
-        val directory = projectFolder?.let(::File)
         val gateway = PiSessionGateway(host, dispatchers.io)
         val lease = ConversationDeviceLease(device, workerLocation, dispatchers)
         val worker = Worker(gateway, lease, origin)
@@ -372,7 +370,7 @@ class ProjectSession(
         worker.runner = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 when (owner) {
-                    is Result.Success -> gateway.open(directory, location.id, location.cwd, owner.value, lease.state.value.displayPolicy)
+                    is Result.Success -> gateway.open(location.id, location.cwd, owner.value, lease.state.value.displayPolicy)
                         .collect { receive(worker, it) }
                     is Result.Failure -> failWorker(worker, owner.error)
                 }

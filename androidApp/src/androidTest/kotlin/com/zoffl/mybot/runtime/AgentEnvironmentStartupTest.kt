@@ -97,13 +97,15 @@ class AgentEnvironmentStartupTest {
         val host = dependencies.get<AgentHostGateway>()
         val deviceControl = dependencies.get<AndroidDeviceControl>()
         val id = UUID.randomUUID().toString()
-        val project = File(storage.projectsDirectory(), "environment-contract-$id")
+        val projectFolder = "environment-contract-$id"
+        val projectCwd = "/projects/$projectFolder"
+        val project = File(storage.projectsDirectory(), projectFolder)
         val session = File(storage.sessionsDirectory(), id)
         val retention = host.retain().assertSuccess()
-        suspend fun expectOpenFailure(message: String, directory: File? = null) {
+        suspend fun expectOpenFailure(message: String, cwd: String) {
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
             try {
-                assertEquals(message, host.openSession(id, "/workspace", owner, DisplayPolicy.VirtualOnly, directory = directory).assertFailure())
+                assertEquals(message, host.openSession(id, cwd, owner, DisplayPolicy.VirtualOnly).assertFailure())
             } finally {
                 deviceControl.unregister(owner)
             }
@@ -112,19 +114,21 @@ class AgentEnvironmentStartupTest {
             assertFalse(project.exists())
             assertFalse(session.exists())
             project.writeText("owned project blocker")
-            expectOpenFailure("Could not create the workspace.", project)
+            expectOpenFailure("Could not create the workspace.", projectCwd)
             assertEquals("owned project blocker", project.readText())
             assertFalse(session.exists())
+            assertTrue(project.delete())
             session.writeText("owned session blocker")
-            expectOpenFailure("Could not create the session.")
+            expectOpenFailure("Could not create the session.", projectCwd)
             assertEquals("owned session blocker", session.readText())
             assertTrue(session.delete())
             val owner = deviceControl.register(DisplayPolicy.VirtualOnly)
-            val worker = host.openSession(id, "/workspace", owner, DisplayPolicy.VirtualOnly).assertSuccess()
+            val worker = host.openSession(id, projectCwd, owner, DisplayPolicy.VirtualOnly).assertSuccess()
             try {
                 val state = awaitWorkerSnapshot(host, worker)
                 assertFalse(state.isBusy)
                 assertTrue(state.messages.isEmpty())
+                assertTrue(project.isDirectory)
                 assertTrue(session.isDirectory)
             } finally {
                 host.closeSession(worker)
@@ -135,7 +139,7 @@ class AgentEnvironmentStartupTest {
             }
         } finally {
             host.release(retention)
-            project.delete()
+            project.deleteRecursively()
             check(session.parentFile!!.canonicalFile == storage.sessionsDirectory().canonicalFile)
             session.deleteRecursively()
         }

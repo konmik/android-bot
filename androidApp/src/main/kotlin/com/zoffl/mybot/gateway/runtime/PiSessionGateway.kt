@@ -4,7 +4,6 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
-import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -37,11 +36,11 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
     private var failure: String? = null
     private var closure: Result<Unit, String> = Result.Success(Unit)
 
-    fun open(directory: File?, savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy): Flow<PiSessionEvent> = flow {
+    fun open(savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy): Flow<PiSessionEvent> = flow {
         val active = synchronized(lock) {
             if (closing || started) return@flow
             started = true
-            val job = scope.launch(start = CoroutineStart.LAZY) { serve(directory, savedId, cwd, owner, displayPolicy) }
+            val job = scope.launch(start = CoroutineStart.LAZY) { serve(savedId, cwd, owner, displayPolicy) }
             run = job
             startupDeadline = scope.launch {
                 delay(60_000)
@@ -58,10 +57,10 @@ class PiSessionGateway(private val host: AgentHostGateway, dispatcher: Coroutine
         }
     }
 
-    private suspend fun serve(directory: File?, savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy) {
+    private suspend fun serve(savedId: String, cwd: String, owner: String, displayPolicy: DisplayPolicy) {
         var acquired: HostSessionKey? = null
         try {
-            val opened = host.openSession(savedId, cwd, owner, displayPolicy, directory = directory).getOrElse {
+            val opened = host.openSession(savedId, cwd, owner, displayPolicy).getOrElse {
                 synchronized(lock) { stop(it) }
                 return
             }

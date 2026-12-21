@@ -284,7 +284,7 @@ class ProjectCommandsBehaviorTest {
         private val store = ProjectStore(app, storage, mockDispatchers(dispatcher))
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
+            coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Failure("Offline runtime")
         }
         private val lock = ProjectLock(mockDispatchers())
         private val registry = ProjectSessionRegistry(host, device, store, mockDispatchers(dispatcher), lock)

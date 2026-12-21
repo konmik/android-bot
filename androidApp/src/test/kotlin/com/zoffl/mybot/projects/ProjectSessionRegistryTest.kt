@@ -264,7 +264,7 @@ class ProjectSessionRegistryTest {
         val ids = mutableMapOf<HostSessionKey, String>()
         var nextKey = 0L
         val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 val worker = HostSessionKey(++nextKey)
                 ids[worker] = firstArg()
                 owners[worker] = thirdArg()

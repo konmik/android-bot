@@ -93,7 +93,7 @@ class ProviderInitializationTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         var connections = 0
         val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 connections++
                 Result.Failure("Gateway unavailable")
             }
@@ -862,7 +862,7 @@ class ProviderInitializationTest {
             context: suspend () -> Result<ProviderContext, String> = { Result.Success(ProviderContext()) },
         ): ProviderTestClient {
             val agentHost = mockk<AgentHostGateway> {
-                coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                     connections.incrementAndGet()
                     var resourceClosed = false
                     val worker = HostSessionKey(++nextKey)

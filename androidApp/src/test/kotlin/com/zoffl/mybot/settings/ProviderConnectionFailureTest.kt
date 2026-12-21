@@ -49,7 +49,7 @@ class ProviderConnectionFailureTest {
         val cancellation = FactoryCancellation("factory cancelled")
         var owner = ""
         val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 throw cancellation
             }
@@ -77,7 +77,7 @@ class ProviderConnectionFailureTest {
         val deviceControl = testDeviceControl(ioDispatcher)
         val owners = mutableListOf<String>()
         val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 owners.add(thirdArg())
                 Result.Failure("unavailable")
             }
@@ -107,7 +107,7 @@ class ProviderConnectionFailureTest {
         var closures = 0
         val worker = HostSessionKey(1L)
         val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 release.await()
                 Result.Success(worker)
@@ -148,7 +148,7 @@ class ProviderConnectionFailureTest {
         var closures = 0
         val worker = HostSessionKey(1L)
         val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 attempts++
                 owner = thirdArg()
                 if (attempts == 1) {

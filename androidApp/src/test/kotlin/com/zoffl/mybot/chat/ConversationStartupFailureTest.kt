@@ -40,7 +40,7 @@ class ConversationStartupFailureTest {
                 deviceControl = deviceControl,
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                    coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                         owner = thirdArg()
                         throw IllegalStateException(message)
                     }
@@ -66,7 +66,7 @@ class ConversationStartupFailureTest {
             deviceControl = deviceControl,
             ioDispatcher = dispatcher,
             host = mockk<AgentHostGateway> {
-                coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                     owner = thirdArg()
                     released.await()
                     throw IllegalStateException("Factory finished after close")
@@ -95,7 +95,7 @@ class ConversationStartupFailureTest {
                 deviceControl = deviceControl,
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+                    coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                         owner.complete(thirdArg())
                         if (cancelled) throw CancellationException("factory cancelled")
                         Result.Failure("factory failed")

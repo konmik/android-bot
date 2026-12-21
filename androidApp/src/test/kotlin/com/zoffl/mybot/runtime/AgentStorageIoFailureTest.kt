@@ -26,19 +26,44 @@ class AgentStorageIoFailureTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
-    fun aRelativeWorkspaceIsCreatedUnderProjectsAndCanBeRetried() = runTest {
+    fun aProjectWorkspaceIsCreatedUnderProjectsAndCanBeRetried() = runTest {
         val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
         val workspace = File(storage.projectsDirectory(), "notes")
         val sessionId = UUID.randomUUID().toString()
         check(storage.projectsDirectory().mkdirs())
         workspace.writeText("workspace blocker")
-        storage.prepareSession(sessionId, workspace).assertFailure()
+        storage.prepareSession(sessionId, "/projects/notes").assertFailure()
         assertFalse(File(storage.sessionsDirectory(), sessionId).exists())
 
         check(workspace.delete())
-        storage.prepareSession(sessionId, workspace).assertSuccess()
+        storage.prepareSession(sessionId, "/projects/notes").assertSuccess()
         assertTrue(workspace.isDirectory)
         assertTrue(File(storage.sessionsDirectory(), sessionId).isDirectory)
+    }
+
+    @Test
+    fun nestedMountedAndUnmountedDirectoriesAreHandledSafely() = runTest {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val sessionId = UUID.randomUUID().toString()
+        storage.prepareSession(sessionId, "/projects/notes/sub").assertSuccess()
+        assertTrue(File(storage.projectsDirectory(), "notes/sub").isDirectory)
+
+        storage.prepareSession(sessionId, "/workspace/scratch").assertSuccess()
+        assertTrue(File(storage.workspaceDirectory(), "scratch").isDirectory)
+
+        storage.prepareSession(sessionId, "/other").assertSuccess()
+        assertFalse(File(storage.projectsDirectory(), "other").exists())
+        assertTrue(File(storage.sessionsDirectory(), sessionId).isDirectory)
+    }
+
+    @Test
+    fun invalidConversationFoldersAreRejectedBeforeCreatingStorage() = runTest {
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, mockDispatchers(StandardTestDispatcher(testScheduler)))
+        val sessionId = UUID.randomUUID().toString()
+        for (cwd in listOf("notes", "/projects/../escape", "/projects/./notes", "/projects/a\\b", "/projects/bad\u0000name")) {
+            storage.prepareSession(sessionId, cwd).assertFailure()
+        }
+        assertFalse(File(temporary.root, "linux").exists())
     }
 
     @Test

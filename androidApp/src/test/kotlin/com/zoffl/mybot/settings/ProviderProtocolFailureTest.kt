@@ -220,7 +220,7 @@ class ProviderProtocolFailureTest {
         }
         private var nextKey = 0L
         private val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 connections++
                 owner = thirdArg()
                 val worker = HostSessionKey(++nextKey)

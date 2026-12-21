@@ -37,7 +37,7 @@ class ConversationSessionFactoryTest {
         val policies = mutableMapOf<String, DisplayPolicy>()
         val directories = mutableMapOf<String, String?>()
         val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 policies[firstArg()] = arg(3)
                 directories[firstArg()] = device.ownerContext(thirdArg()).assertSuccess().cwd
                 Result.Failure("The external process is unavailable.")

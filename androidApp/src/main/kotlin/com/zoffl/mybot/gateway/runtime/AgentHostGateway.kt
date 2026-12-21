@@ -6,7 +6,6 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -101,9 +100,8 @@ class AgentHostGateway(
         owner: String,
         displayPolicy: DisplayPolicy,
         settings: Boolean = false,
-        directory: File? = null,
     ): Result<HostSessionKey, String> {
-        storage.prepareSession(sessionId, directory).getOrElse { return Result.Failure(it) }
+        storage.prepareSession(sessionId, cwd).getOrElse { return Result.Failure(it) }
         val command = buildJsonObject {
             put("type", "open"); put("sessionId", sessionId); put("cwd", cwd)
             put("settings", settings); put("deviceOwner", owner); put("displayPolicy", displayPolicy.name)

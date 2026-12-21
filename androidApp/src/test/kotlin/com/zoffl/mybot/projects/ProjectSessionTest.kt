@@ -2,14 +2,18 @@ package com.zoffl.mybot.projects
 
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
+import android.content.Context
 import com.zoffl.mybot.DeviceTestOwners
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.ChatContent
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
+import com.zoffl.mybot.gateway.runtime.LinuxProcessId
+import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -21,10 +25,13 @@ import com.zoffl.mybot.stateful.projects.ProjectSession
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -55,7 +62,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -64,6 +73,59 @@ import org.robolectric.annotation.Config
 @Config(application = Application::class)
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProjectSessionTest {
+    @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun openingAProjectSessionCreatesWorkspaceUnderProjectsDirectory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dispatchers = mockDispatchers(dispatcher)
+        val storage = AgentStorage(mockk<Context> { every { filesDir } returns temporary.root }, dispatchers)
+        val process = LinuxProcessId(UUID.randomUUID())
+        val output = Channel<Result<String?, String>>(Channel.UNLIMITED)
+        val diagnostics = Channel<Result<String?, String>>(Channel.UNLIMITED)
+        val commands = mutableListOf<JsonObject>()
+        val processes = mockk<LinuxProcesses> {
+            coEvery { openHost() } returns Result.Success(process)
+            coEvery { nextLine(process) } coAnswers { output.receive() }
+            coEvery { nextDiagnostic(process) } coAnswers { diagnostics.receive() }
+            coEvery { send(process, any(), false) } coAnswers {
+                val parsed = appJson.parseToJsonElement(secondArg()).jsonObject
+                commands.add(parsed)
+                if (parsed.getValue("type").jsonPrimitive.content == "close") {
+                    val closed = buildJsonObject {
+                        put("sessionId", parsed.getValue("sessionId").jsonPrimitive.content)
+                        putJsonObject("event") { put("type", "closed") }
+                    }
+                    output.trySend(Result.Success(closed.toString()))
+                }
+                Result.Success(Unit)
+            }
+            coEvery { release(process) } returns Result.Success(Unit)
+        }
+        val host = AgentHostGateway(processes, storage, dispatchers)
+        val device = DeviceTestOwners(dispatcher).deviceControl
+        val store = mockk<ProjectStore> { coEvery { readInstructions(any()) } returns Result.Success(null) }
+        val sessionId = UUID.randomUUID().toString()
+        val folder = "project-workspace-$sessionId"
+        val strayRelative = File(folder)
+        val session = ProjectSession(host, device, store, dispatchers, SessionLocation(sessionId, "/projects/$folder", ConversationOrigin.Bot))
+        try {
+            session.open().assertSuccess()
+            runCurrent()
+            assertNull(session.state.value.chat.data.error)
+            assertFalse(strayRelative.exists())
+            assertTrue(File(storage.projectsDirectory(), folder).isDirectory)
+            assertTrue(File(storage.sessionsDirectory(), sessionId).isDirectory)
+            val openCommand = commands.single { it.getValue("type").jsonPrimitive.content == "open" }
+            assertEquals("/projects/$folder", openCommand.getValue("cwd").jsonPrimitive.content)
+            assertEquals(sessionId, openCommand.getValue("sessionId").jsonPrimitive.content)
+        } finally {
+            session.unload().assertSuccess()
+            runCurrent()
+            strayRelative.deleteRecursively()
+        }
+    }
+
     @Test
     fun historyIsEmptyOnlyAfterTheWorkerConfirmsThereAreNoMessagesOrOlderPages() = runTest {
         val fixture = Fixture(testScheduler, finishStartupAutomatically = false)
@@ -566,7 +628,7 @@ class ProjectSessionTest {
         private val device = DeviceTestOwners(dispatcher).deviceControl
         private var nextKey = 0L
         private val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 policies.add(arg(3))
                 val worker = HostSessionKey(++nextKey)
                 workers[worker] = Channel(Channel.UNLIMITED)

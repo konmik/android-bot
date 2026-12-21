@@ -80,7 +80,7 @@ class ProviderModelsClientTest {
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                         val owner = thirdArg<String>()
                         connections++
                         if (connections == 1) first.connection(this@mockk, owner) else second.connection(this@mockk, owner)
@@ -118,7 +118,7 @@ class ProviderModelsClientTest {
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -172,7 +172,7 @@ class ProviderModelsClientTest {
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -207,7 +207,7 @@ class ProviderModelsClientTest {
                 deviceControl = testDeviceControl(),
                 ioDispatcher = dispatcher,
                 host = mockk<AgentHostGateway> {
-                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                    coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                         val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                     }
                 })
@@ -246,7 +246,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -281,7 +281,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                      Result.Failure("Unexpected connection.")
                 }
             })
@@ -299,7 +299,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
                 transport.connection(this@mockk, owner)
@@ -328,7 +328,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -357,7 +357,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 connections++
                 transport.connection(this@mockk, owner)
@@ -397,7 +397,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -427,7 +427,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -462,7 +462,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -497,7 +497,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -528,7 +528,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -557,7 +557,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
                 release.await()
@@ -601,7 +601,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -657,7 +657,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); transport.connection(this@mockk, owner)
                 }
             })
@@ -699,7 +699,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 entered.complete(cwd)
                 release.await()
@@ -730,7 +730,7 @@ class ProviderModelsClientTest {
             deviceControl = testDeviceControl(),
             ioDispatcher = Dispatchers.IO,
             host = mockk<AgentHostGateway> {
-                coEvery { this@mockk.openSession(any(), any(), any(), any(), true, null) } coAnswers {
+                coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>(); val cwd = secondArg<String>();
                 opened.complete(cwd)
                 transport.connection(this@mockk, owner)

@@ -153,7 +153,7 @@ class ConversationSessionTransitionsTest {
         }
         private val worker = HostSessionKey(1L)
         private val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Success(worker)
             every { events(worker) } returns events.receiveAsFlow()
             every { send(worker, any()) } answers {
                 sent.add(secondArg())

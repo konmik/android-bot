@@ -472,7 +472,7 @@ class ConversationCommandsTest {
         private var owner = ""
         private val worker = HostSessionKey(1L)
         private val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
                 Result.Success(worker)
             }

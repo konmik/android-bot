@@ -567,7 +567,7 @@ class SessionServiceRecoveryTest {
         val host = mockk<AgentHostGateway> {
             coEvery { retain() } returns Result.Success(retention)
             every { release(any()) } returns Unit
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } coAnswers {
+            coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 val id = HostSessionKey(workers.size.toLong() + 1L)
                 val events = Channel<Result<JsonObject, String>>(Channel.UNLIMITED)
                 workers[id] = events

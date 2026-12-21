@@ -122,7 +122,7 @@ class ProviderLoginCancellationTest {
         val commands = Channel<JsonObject>(Channel.UNLIMITED)
         private val worker = HostSessionKey(1L)
         private val agentHost = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Success(worker)
             every { events(worker) } returns events.receiveAsFlow()
             every { send(worker, any()) } answers {
                 check(commands.trySend(secondArg()).isSuccess)

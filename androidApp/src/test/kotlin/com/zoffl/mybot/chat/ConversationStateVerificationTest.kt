@@ -189,7 +189,7 @@ class ConversationStateVerificationTest {
         var replyToClear = false
         private val worker = HostSessionKey(1L)
         val host = mockk<AgentHostGateway> {
-            coEvery { openSession(any(), any(), any(), any(), any(), any()) } returns Result.Success(worker)
+            coEvery { openSession(any(), any(), any(), any(), any()) } returns Result.Success(worker)
             every { events(worker) } returns received.receiveAsFlow()
             every { send(worker, any()) } answers {
                 val command = secondArg<JsonObject>()
