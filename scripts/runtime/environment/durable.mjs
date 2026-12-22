@@ -3,9 +3,8 @@ import { mkdir, readdir, readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { Type } from "typebox";
 import { DefaultResourceLoader, formatSkillsForPrompt, getDocsPath } from "@earendil-works/pi-coding-agent";
-import { AssistantEntry, configure, createRegistry, defineExtension, defineTool, Harness, section } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, Harness, section } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { createPiImages } from "@earendil-works/pi-durable/images/pi-images";
@@ -32,38 +31,6 @@ function createLazyImageProcessor() {
       return processor.prepare(bytes, mimeType, limits);
     },
   };
-}
-
-function subagentExtension() {
-  const extension = defineExtension({
-    name: "subagent",
-    tools: [defineTool({
-      name: "subagent",
-      description: "Delegate a self-contained task to a subagent and receive its answer.",
-      parameters: Type.Object({ task: Type.String() }),
-      replay: "safe",
-      execute: async ({ task }, api, context) => {
-        const extensions = (await api.agent(context)).extensions.filter(item => item.name !== extension.name);
-        const id = await api.commit(async tx => {
-          const owned = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
-          if (owned) return owned.id;
-          const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
-          await configure(tx, created.id, { extensions });
-          return created.id;
-        }, context);
-        await api.details({ conversationId: id }, context);
-        const child = await api.conversation(id, context);
-        if (!child) throw new Error("The subagent conversation is unavailable.");
-        const settled = await (await child.submit({ type: "input", content: task, requestId: `subagent:${api.taskId}` }, context)).wait(context);
-        if (settled.status !== "done" || settled.type !== "input") throw new Error(`The subagent did not finish its task (${settled.status}).`);
-        const entry = await api.commit(tx => tx.entry(AssistantEntry, settled.answer), context);
-        const answer = entry?.model?.findLast(message => message.role === "assistant");
-        if (!answer) throw new Error("The subagent finished without an answer.");
-        return { output: answer.content.filter(block => block.type === "text" || block.type === "image") };
-      },
-    })],
-  });
-  return extension;
 }
 
 function promptExtension(loader) {
@@ -117,7 +84,7 @@ export async function openConversation({ cwd, sessionDir, shellEnv, settings, mo
   await loader.reload();
   const images = createLazyImageProcessor();
   const registry = createRegistry();
-  const installed = [createCodingTools({ images }), promptExtension(loader), subagentExtension(), ...extensions];
+  const installed = [createCodingTools({ images }), promptExtension(loader), ...extensions];
   for (const extension of installed) registry.install(extension);
   const environments = new Map();
   const storage = await openNodeSqliteStorage(join(directory, "session.sqlite"));

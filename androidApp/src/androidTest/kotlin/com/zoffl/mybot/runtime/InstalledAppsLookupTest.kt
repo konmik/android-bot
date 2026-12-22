@@ -87,6 +87,7 @@ class InstalledAppsLookupTest {
                 try {
                   const agent = await durable.conversation.agent(durable.context);
                   assert.equal(agent.tools.some(tool => tool.name === 'phone'), false, JSON.stringify(agent.tools.map(tool => tool.name)));
+                  assert.equal(agent.tools.some(tool => tool.name === 'subagent'), false, JSON.stringify(agent.tools.map(tool => tool.name)));
                   assert.equal(agent.tools.some(tool => tool.name === 'bash'), true, JSON.stringify(agent.tools.map(tool => tool.name)));
                   faux.setResponses([
                     fauxAssistantMessage([fauxToolCall('bash', { command: control + ' apps' })], { stopReason: 'toolUse' }),

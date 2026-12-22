@@ -22,7 +22,7 @@ The runtime routes commands and events by conversation ID. Each Pi session runs 
 ### Inactivity
 
 - Unload a session after 10 minutes of inactivity.
-- Keep sessions loaded while they have pending work, including tools, retries, compaction, or subagents.
+- Keep sessions loaded while they have pending work, including tools, retries, or compaction.
 - Preserve saved history when a session unloads.
 - Restore an unloaded session when the user returns to it or sends another message.
 - Deliver the first message after restoration.
