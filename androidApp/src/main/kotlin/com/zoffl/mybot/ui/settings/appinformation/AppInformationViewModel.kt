@@ -1,7 +1,9 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.monitor.AndroidAppVersion
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -10,6 +12,8 @@ import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.components.formatDiskReading
 import com.zoffl.mybot.ui.components.formatMibFromKib
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
@@ -20,7 +24,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
-data class UsageRow(val label: String, val value: String)
+data class UsageRow(@StringRes val labelRes: Int, val value: UiText?)
 
 sealed interface UsageSectionState {
     data class Loading(val rows: List<UsageRow>) : UsageSectionState
@@ -28,7 +32,7 @@ sealed interface UsageSectionState {
 }
 
 data class AppInformationUiState(
-    val version: String = "Unavailable",
+    val version: UiText = UiText.Resource(R.string.common_unavailable),
     val ram: UsageSectionState = UsageSectionState.Loading(formatRamRows(null)),
     val disk: UsageSectionState = UsageSectionState.Loading(formatDiskRows(null)),
 )
@@ -55,7 +59,10 @@ class AppInformationViewModel(
 
     init {
         viewModelScope.launch {
-            val loadedVersion = appVersion.read().getOrElse { "Unavailable" }
+            val loadedVersion = appVersion.read().fold(
+                onSuccess = { UiText.Literal(it) },
+                onFailure = { UiText.Resource(R.string.common_unavailable) },
+            )
             currentCoroutineContext().ensureActive()
             stateful.update { copy(version = loadedVersion) }
         }
@@ -67,29 +74,38 @@ class AppInformationViewModel(
     }
 }
 
-private fun formatRamReading(reading: RamReading): String = when (reading) {
+private fun formatRamReading(reading: RamReading): UiText = when (reading) {
     is RamReading.Resident -> formatMibFromKib(reading.kibibytes)
-    RamReading.Stopped -> "Stopped"
-    RamReading.Unavailable -> "Unavailable"
+    RamReading.Stopped -> UiText.Resource(R.string.app_info_ram_stopped)
+    RamReading.Unavailable -> UiText.Resource(R.string.common_unavailable)
 }
 
 private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> = if (snapshot == null) {
-    listOf(UsageRow("App", ""), UsageRow("Runtime", ""), UsageRow("Other", ""))
+    listOf(
+        UsageRow(R.string.app_info_row_app, null),
+        UsageRow(R.string.app_info_row_runtime, null),
+        UsageRow(R.string.app_info_row_other, null),
+    )
 } else {
     listOf(
-        UsageRow("App", formatRamReading(snapshot.app)),
-        UsageRow("Runtime", formatRamReading(snapshot.pi)),
-        UsageRow("Other", formatRamReading(snapshot.other)),
+        UsageRow(R.string.app_info_row_app, formatRamReading(snapshot.app)),
+        UsageRow(R.string.app_info_row_runtime, formatRamReading(snapshot.pi)),
+        UsageRow(R.string.app_info_row_other, formatRamReading(snapshot.other)),
     )
 }
 
 private fun formatDiskRows(disk: DiskSnapshot?): List<UsageRow> = if (disk == null) {
-    listOf(UsageRow("Bots", ""), UsageRow("Runtime", ""), UsageRow("Sandbox", ""), UsageRow("Other", ""))
+    listOf(
+        UsageRow(R.string.app_info_row_bots, null),
+        UsageRow(R.string.app_info_row_runtime, null),
+        UsageRow(R.string.app_info_row_sandbox, null),
+        UsageRow(R.string.app_info_row_other, null),
+    )
 } else {
     listOf(
-        UsageRow("Bots", formatDiskReading(disk.bots)),
-        UsageRow("Runtime", formatDiskReading(disk.pi)),
-        UsageRow("Sandbox", formatDiskReading(disk.sandbox)),
-        UsageRow("Other", formatDiskReading(disk.other)),
+        UsageRow(R.string.app_info_row_bots, formatDiskReading(disk.bots)),
+        UsageRow(R.string.app_info_row_runtime, formatDiskReading(disk.pi)),
+        UsageRow(R.string.app_info_row_sandbox, formatDiskReading(disk.sandbox)),
+        UsageRow(R.string.app_info_row_other, formatDiskReading(disk.other)),
     )
 }

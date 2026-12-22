@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings.providers
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -14,6 +15,7 @@ import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
@@ -29,9 +31,9 @@ data class ConfiguredProviderRow(
 
 sealed interface ProvidersUiState {
     data object Loading : ProvidersUiState
-    data class Failed(val error: String) : ProvidersUiState
+    data class Failed(val error: UiText) : ProvidersUiState
     data class Loaded(
-        val defaultModelName: String,
+        val defaultModelName: UiText,
         val defaultProviderName: String,
         val effort: ModelEffort?,
         val configuredProviders: List<ConfiguredProviderRow>,
@@ -45,12 +47,12 @@ private fun unavailableProvidersState(source: ProviderState): ProvidersUiState {
     return if (error != null) ProvidersUiState.Failed(error) else ProvidersUiState.Loading
 }
 
-private fun defaultModelNameOf(catalog: ProviderCatalog, selected: ModelRef?): String {
-    if (selected == null) return "No default model"
+private fun defaultModelNameOf(catalog: ProviderCatalog, selected: ModelRef?): UiText {
+    if (selected == null) return UiText.Resource(R.string.providers_no_default_model)
     for (model in catalog.displayModels) {
-        if (modelRefOf(model) == selected) return model.name
+        if (modelRefOf(model) == selected) return UiText.Literal(model.name)
     }
-    return selected.modelId
+    return UiText.Literal(selected.modelId)
 }
 
 private fun defaultProviderNameOf(catalog: ProviderCatalog, selected: ModelRef?): String {

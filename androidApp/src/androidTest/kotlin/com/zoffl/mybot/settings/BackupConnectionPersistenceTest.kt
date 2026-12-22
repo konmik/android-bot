@@ -29,6 +29,7 @@ class BackupConnectionPersistenceTest {
 
     private fun app(directory: File = temporary.root) = mockk<Application> {
         every { noBackupFilesDir } returns directory
+        every { getString(any()) } answers { InstrumentationRegistry.getInstrumentation().targetContext.getString(firstArg()) }
     }
 
     @Test

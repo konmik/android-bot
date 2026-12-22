@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings.providerauth
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthPrompt
@@ -14,8 +15,10 @@ import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineStart
@@ -34,8 +37,8 @@ data class ProviderAuthProgress(
     val active: Boolean = false,
     val loaded: Boolean = false,
     val finished: Boolean = false,
-    val error: String? = null,
-    val linkError: String? = null,
+    val error: UiText? = null,
+    val linkError: UiText? = null,
 )
 
 sealed interface ProviderAuthUiState {
@@ -46,18 +49,18 @@ sealed interface ProviderAuthUiState {
 
     data class Active(
         val providerName: String,
-        val message: String? = null,
+        val message: UiText? = null,
         val url: String? = null,
         val userCode: String? = null,
         val prompt: AuthPrompt? = null,
-        val error: String? = null,
-        val linkError: String? = null,
+        val error: UiText? = null,
+        val linkError: UiText? = null,
         val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
     data class Failed(
         val providerName: String,
-        val error: String,
+        val error: UiText,
         val progress: ProviderAuthProgress = ProviderAuthProgress(),
     ) : ProviderAuthUiState
 
@@ -104,12 +107,12 @@ private fun activeAuthFor(flow: ProviderAuthProgress, auth: ProviderAuthState): 
 private fun hasAuthContent(auth: ProviderAuthState.Active): Boolean =
     auth.url != null || auth.userCode != null || auth.prompt != null
 
-private fun resolveAuthError(activeAuth: ProviderAuthState.Active?, flow: ProviderAuthProgress): String? =
-    activeAuth?.error ?: flow.error
+private fun resolveAuthError(activeAuth: ProviderAuthState.Active?, flow: ProviderAuthProgress): UiText? =
+    activeAuth?.error?.let(UiText::Literal) ?: flow.error
 
 private fun nonActiveAuthState(
     name: String,
-    error: String?,
+    error: UiText?,
     flow: ProviderAuthProgress,
 ): ProviderAuthUiState = if (error != null) {
     ProviderAuthUiState.Failed(name, error, flow)
@@ -170,7 +173,7 @@ class ProviderAuthViewModel(
             flow = ProviderAuthProgress(
                 finished = savedState.get<Boolean>("finished") == true,
                 error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true) {
-                    "Sign-in was interrupted. Go back and try again."
+                    UiText.Resource(R.string.provider_auth_interrupted)
                 } else null,
             ),
         ),
@@ -195,7 +198,9 @@ class ProviderAuthViewModel(
     private suspend fun runSignIn() {
         try {
             session.load().handleFailure { error ->
-                updateProgress { it.copy(error = error) }
+                val uiError = error.takeIf(String::isNotBlank)?.let(UiText::Literal)
+                    ?: UiText.Resource(R.string.provider_selection_error_load)
+                updateProgress { it.copy(error = uiError) }
                 return
             }
             updateProgress { it.copy(loaded = true, active = true, error = null) }
@@ -209,8 +214,11 @@ class ProviderAuthViewModel(
                         }
                 }
                 try {
-                    captureResult({ it.message ?: "Sign-in failed." }) {
-                        authentication.signIn(providerId, method, draftId)
+                    captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_auth_failed) }) {
+                        authentication.signIn(providerId, method, draftId).fold(
+                            onSuccess = { Result.Success(it) },
+                            onFailure = { Result.Failure(UiText.Literal(it)) },
+                        )
                     }.flatMap { it }
                 } finally {
                     urlOpener.cancel()
@@ -233,7 +241,7 @@ class ProviderAuthViewModel(
         recordLinkError(openBrowser(url))
     }
 
-    private fun recordLinkError(opened: Result<Unit, String>) {
+    private fun recordLinkError(opened: Result<Unit, UiText>) {
         if (opened is Result.Failure) updateProgress { it.copy(linkError = opened.error) }
     }
 
@@ -249,8 +257,13 @@ class ProviderAuthViewModel(
 
     fun choose(optionId: String): Result<Unit, String> = authentication.choose(optionId)
 
-    suspend fun openBrowser(url: String): Result<Unit, String> =
-        captureResult("Could not open the browser.") { browser.openBrowser(url) }.flatMap { it }
+    suspend fun openBrowser(url: String): Result<Unit, UiText> =
+        captureResult({ UiText.Resource(R.string.provider_auth_open_browser_error) }) {
+            browser.openBrowser(url).fold(
+                onSuccess = { Result.Success(it) },
+                onFailure = { Result.Failure(UiText.Literal(it)) },
+            )
+        }.flatMap { it }
 
     suspend fun copy(value: String): Result<Unit, String> = clipboard.copy(value)
 }

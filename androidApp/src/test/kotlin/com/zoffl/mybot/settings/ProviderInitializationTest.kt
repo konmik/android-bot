@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.settings.AvailableModel
@@ -20,6 +21,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlin.test.assertIs
@@ -139,7 +141,7 @@ class ProviderInitializationTest {
                 assertEquals("Unavailable", failed.await())
                 assertNull(assertProviderPartial(client).catalog)
                 assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertEquals("Unavailable", assertProviderPartial(client).error)
+                assertEquals(UiText.Literal("Unavailable"), assertProviderPartial(client).error)
                 val retried = backgroundScope.async { client.load().assertSuccess() }
                 val retryCommand = transport.command()
                 assertTrue(assertProviderPartial(client).working)
@@ -164,7 +166,7 @@ class ProviderInitializationTest {
                 transport.fail(transport.command(), "")
                 pending.await()
                 assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertEquals("Could not load provider settings.", assertProviderPartial(client).error)
+                assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertProviderPartial(client).error)
             } finally { client.close() }
         }
     }

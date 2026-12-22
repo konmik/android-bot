@@ -31,6 +31,7 @@ import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -103,7 +104,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         if (state.value.providers != Readiness.Loading) return
         when (result) {
             is Result.Success -> Unit
-            is Result.Failure -> update { it.copy(providers = Readiness.Partial(ProviderSetupState(error = result.error))) }
+            is Result.Failure -> update { it.copy(providers = Readiness.Partial(ProviderSetupState(error = UiText.Literal(result.error)))) }
         }
     }
 }

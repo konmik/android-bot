@@ -49,6 +49,7 @@ import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import com.zoffl.mybot.util.UiText
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -62,7 +63,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun pairingActionsStayAboveNavigationControls() {
-        val source = MutableStateFlow<AdbSetupUiState>(AdbSetupUiState.Disconnected("", AdbSetupStatusKind.Info, true, null))
+        val source = MutableStateFlow<AdbSetupUiState>(AdbSetupUiState.Disconnected(null, AdbSetupStatusKind.Info, true, null))
         val model = mockk<AdbSetupViewModel>(relaxed = true) { every { state } returns source }
         open { AdbSetupScreen({}, model) }
         assertNavigationSpacing("Start pairing")
@@ -89,7 +90,7 @@ class BottomActionSpacingTest {
     @Test
     fun searchEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
         val source = MutableStateFlow<SearchEngineUiState>(SearchEngineUiState.Loaded(
-            SearchEngine("test", "Test", true, false), emptySet(), null, "", false, "test", false, ""))
+            SearchEngine("test", "Test", true, false), emptySet(), null, "", false, "test", false, UiText.Literal("")))
         val model = mockk<SearchEngineViewModel>(relaxed = true) { every { state } returns source }
         open { SearchEngineScreen(SettingsDestination.SearchEditor("test", false), {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)

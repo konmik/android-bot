@@ -23,15 +23,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun LoadingPill(
     loading: Boolean,
     modifier: Modifier = Modifier,
-    label: String = "Loading",
+    label: String = stringResource(R.string.common_loading),
     containerColor: Color = Color.Transparent,
     testTag: String = "content-reload-progress",
 ) {
@@ -57,7 +59,7 @@ fun LoadingPill(
 @Composable
 fun TopBarLoadingSlot(
     loading: Boolean,
-    label: String = "Loading",
+    label: String = stringResource(R.string.common_loading),
     reservedLabel: String = label,
     testTag: String = "loading-layer",
 ) {

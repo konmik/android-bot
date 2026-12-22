@@ -17,6 +17,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.map
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -124,7 +125,7 @@ class ConversationSessionTransitionsTest {
             transport.ready()
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
-            assertEquals("Original failure", transport.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Original failure"), transport.session.state.value.chat.data.error)
             coVerify(exactly = 1) { transport.device.unregister("owner") }
         } finally {
             transport.cleanup.complete(Unit)

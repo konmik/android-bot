@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -31,6 +32,7 @@ import coil3.compose.rememberAsyncImagePainter
 import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.ui.components.LoadingPill
 
@@ -50,7 +52,7 @@ fun ChatImagePreview(
     ChatImageRenderer(
         image = image,
         modifier = modifier.size(width = 320.dp, height = 240.dp),
-        contentDescription = "Attached image",
+        contentDescription = stringResource(R.string.chat_attached_image),
         maxDimension = 512,
     )
 }
@@ -66,9 +68,9 @@ fun ChatImageThumbnail(
     Box(modifier, contentAlignment = Alignment.Center) {
         when (state) {
             is AsyncImagePainter.State.Success -> {
-                Image(painter, contentDescription = "Attached image", modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Image(painter, contentDescription = stringResource(R.string.chat_attached_image), modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
-            is AsyncImagePainter.State.Error -> Text("Could not load image.", color = MaterialTheme.colorScheme.error)
+            is AsyncImagePainter.State.Error -> Text(stringResource(R.string.chat_image_load_error), color = MaterialTheme.colorScheme.error)
             else -> Unit
         }
     }
@@ -81,14 +83,15 @@ fun ToolScreenshot(
     modifier: Modifier,
 ) {
     val markerColor = MaterialTheme.colorScheme.primary
+    val clickLocationDescription = stringResource(R.string.chat_click_location)
     ChatImageRenderer(
         image = image,
         modifier = modifier.height(560.dp),
-        contentDescription = "Device screenshot",
+        contentDescription = stringResource(R.string.chat_device_screenshot),
         maxDimension = 1536,
         overlay = ImageOverlay { imageWidth, imageHeight ->
             if (normalizedClickPosition != null) {
-                Canvas(Modifier.fillMaxSize().semantics { contentDescription = "Click location" }) {
+                Canvas(Modifier.fillMaxSize().semantics { contentDescription = clickLocationDescription }) {
                     val scale = minOf(size.width / imageWidth, size.height / imageHeight)
                     val width = imageWidth * scale
                     val height = imageHeight * scale
@@ -122,7 +125,7 @@ private fun ChatImageRenderer(
                 val loaded = current.result.image
                 overlay?.Content(loaded.width, loaded.height)
             }
-            is AsyncImagePainter.State.Error -> Text("Could not load image.", color = MaterialTheme.colorScheme.error)
+            is AsyncImagePainter.State.Error -> Text(stringResource(R.string.chat_image_load_error), color = MaterialTheme.colorScheme.error)
             else -> Unit
         }
         val loading = state is AsyncImagePainter.State.Loading || state == AsyncImagePainter.State.Empty

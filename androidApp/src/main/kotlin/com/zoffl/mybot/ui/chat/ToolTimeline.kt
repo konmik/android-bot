@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -41,8 +42,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.asString
 
 private val TimelineCardShape = RoundedCornerShape(16.dp)
 private val TimelineThumbnailShape = RoundedCornerShape(5.dp)
@@ -102,15 +105,19 @@ private fun toolStepHeaderPadding(groupedCall: Boolean): PaddingValues =
 private fun shouldShowToolStatus(status: ChatToolStatus, expanded: Boolean): Boolean =
     status != ChatToolStatus.Failed || expanded
 
+@Composable
 private fun failedStatusText(statusCount: Int?): String =
-    if (statusCount != null) "$statusCount failed" else "Failed"
+    if (statusCount != null) stringResource(R.string.tool_status_failed_count, statusCount) else stringResource(R.string.tool_status_failed)
 
+@Composable
 private fun runningStatusText(statusCount: Int?): String =
-    if (statusCount != null) "$statusCount running" else "Running"
+    if (statusCount != null) stringResource(R.string.tool_status_running_count, statusCount) else stringResource(R.string.tool_status_running)
 
+@Composable
 private fun completeStatusText(statusCount: Int?, hasThumbnail: Boolean): String =
-    if (statusCount == null && hasThumbnail) "Image" else "Done"
+    if (statusCount == null && hasThumbnail) stringResource(R.string.tool_status_image) else stringResource(R.string.tool_status_done)
 
+@Composable
 private fun toolStepStatusText(status: ChatToolStatus, statusCount: Int?, hasThumbnail: Boolean): String =
     when (status) {
         ChatToolStatus.Failed -> failedStatusText(statusCount)
@@ -161,7 +168,7 @@ fun ToolTimeline(timeline: ToolTimelineState) {
         Dialog(onDismissRequest = { selectedImage = null }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
             Surface(Modifier.fillMaxWidth().padding(16.dp), shape = TimelineDialogShape) {
                 Column(Modifier.padding(12.dp)) {
-                    AppOutlinedButton(onClick = { selectedImage = null }) { Text("Close preview") }
+                    AppOutlinedButton(onClick = { selectedImage = null }) { Text(stringResource(R.string.tool_close_preview)) }
                     ToolScreenshot(selection.image, selection.normalizedClickPosition, Modifier.fillMaxWidth().heightIn(max = 600.dp))
                 }
             }
@@ -258,7 +265,7 @@ private fun ToolStepHeader(
         if (!groupedCall) ToolStepLeading(header)
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(
-                header.label,
+                header.label.asString(),
                 Modifier.weight(1f, fill = false),
                 fontSize = labelFontSize,
                 lineHeight = 18.sp,
@@ -358,7 +365,7 @@ private fun ToolStepRow(
             Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 step.preview?.let { preview ->
                     AppOutlinedButton(onClick = { onSelectImage(preview) }) {
-                        Text(if (step.header.kind == ToolStepKind.Click) "View click" else "Open screenshot")
+                        Text(stringResource(if (step.header.kind == ToolStepKind.Click) R.string.tool_view_click else R.string.tool_open_screenshot))
                     }
                 }
                 step.header.thumbnail?.let { thumbnail ->
@@ -370,8 +377,8 @@ private fun ToolStepRow(
                         )
                     }
                 }
-                step.arguments?.let { ToolDetail("Arguments", it) }
-                step.output?.let { ToolDetail("Output", it) }
+                step.arguments?.let { ToolDetail(stringResource(R.string.tool_arguments), it) }
+                step.output?.let { ToolDetail(stringResource(R.string.tool_output), it) }
                 step.attachments.forEach { image ->
                     Box(Modifier.clickable { onSelectImage(ToolImage(image)) }) {
                         ChatImageThumbnail(

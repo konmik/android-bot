@@ -1,19 +1,21 @@
 package com.zoffl.mybot.ui.settings.search
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchState
+import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import com.zoffl.mybot.stateful.search.StoredWebSearch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-data class SearchEngineRow(val id: String, val name: String, val description: String)
+data class SearchEngineRow(val id: String, val name: String, @StringRes val descriptionRes: Int)
 
 sealed interface SearchScreenState {
     data object Loading : SearchScreenState
@@ -31,22 +33,23 @@ private fun searchScreenState(source: SearchState): SearchScreenState = when (so
     is Readiness.Partial -> partialSearchScreenState(source.state.settings, source.state.error)
 }
 
-private fun searchEngineDescription(
+@StringRes
+private fun searchEngineDescriptionRes(
     engine: SearchEngine,
     configuredKeys: Set<String>,
     defaultEngine: String?,
-): String = when {
-    defaultEngine == engine.id -> "Default search engine"
-    engine.id in configuredKeys -> "API key saved"
-    engine.requiresKey -> "API key required"
-    engine.hasApiKey -> "API key optional"
-    else -> "No API key needed"
+): Int = when {
+    defaultEngine == engine.id -> R.string.search_engine_description_default
+    engine.id in configuredKeys -> R.string.search_engine_description_key_saved
+    engine.requiresKey -> R.string.search_engine_description_key_required
+    engine.hasApiKey -> R.string.search_engine_description_key_optional
+    else -> R.string.search_engine_description_no_key
 }
 
 private fun searchRows(settings: SearchSettings, defaultEngine: String?): SearchScreenState.Loaded =
     SearchScreenState.Loaded(
         settings.providers.map { engine ->
-            SearchEngineRow(engine.id, engine.displayName, searchEngineDescription(engine, settings.configuredKeys, defaultEngine))
+            SearchEngineRow(engine.id, engine.displayName, searchEngineDescriptionRes(engine, settings.configuredKeys, defaultEngine))
         },
         defaultEngine,
     )

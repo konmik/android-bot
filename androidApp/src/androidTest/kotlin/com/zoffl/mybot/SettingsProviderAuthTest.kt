@@ -36,6 +36,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -301,7 +302,7 @@ class SettingsProviderAuthTest {
         compose.runOnIdle {
             auth.value = ProviderAuthState.Active(
                 eventType = "device_code", userCode = "ABCD-1234", url = url,
-                message = "Approve the code on the provider website.")
+                message = UiText.Literal("Approve the code on the provider website."))
         }
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onAllNodes(hasText("ABCD-1234")).assertCountEquals(1)
@@ -312,7 +313,7 @@ class SettingsProviderAuthTest {
             .getSystemService(ClipboardManager::class.java)
         compose.runOnIdle {
             assertEquals(url, clipboard.primaryClip!!.getItemAt(0).text.toString())
-            auth.value = (auth.value as ProviderAuthState.Active).copy(message = "Checking approval...")
+            auth.value = (auth.value as ProviderAuthState.Active).copy(message = UiText.Literal("Checking approval..."))
         }
         compose.onNodeWithText("Checking approval...").assertIsDisplayed()
         compose.onAllNodes(hasText("ABCD-1234")).assertCountEquals(1)

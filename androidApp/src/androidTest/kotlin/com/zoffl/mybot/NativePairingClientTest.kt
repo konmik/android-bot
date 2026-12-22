@@ -58,7 +58,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlin.time.Duration.Companion.seconds
 import com.zoffl.mybot.stateful.device.generation
 import com.zoffl.mybot.stateful.device.kind
-import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.messageRes
 
 @LargeTest
 class NativePairingClientTest {
@@ -148,7 +148,7 @@ class NativePairingClientTest {
                             val completed = withTimeout(80.seconds) {
                                 pairing.state.first { it.kind == AdbSetupStatusKind.Success || it.kind == AdbSetupStatusKind.Error }
                             }
-                            assertEquals(completed.message, AdbSetupStatusKind.Success, completed.kind)
+                            assertEquals(completed.messageRes?.let(app::getString).orEmpty(), AdbSetupStatusKind.Success, completed.kind)
                             withTimeout(1_000) {
                                 while (notifications.activeNotifications.any { it.key == notification.key }) delay(10)
                             }

@@ -36,6 +36,7 @@ import com.zoffl.mybot.ui.createChatViewModel
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -178,7 +179,7 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, mockChatActions(sent::add, null, {}))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            assertEquals("Project name", model.conversation().topBar.title)
+            assertEquals(UiText.Literal("Project name"), model.conversation().topBar.title)
             assertFalse(model.conversation().history.isStarting)
             assertTrue(model.conversation().opening)
             runCurrent()
@@ -201,9 +202,9 @@ class ChatViewModelTest {
         val service = TestComponents(TestComponentState(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/first"))))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         service.update { it.copy(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/second"))) }
-        service.updateChat("/projects/first") { ChatState.Responding(it.data.copy(error = "Background progress")) }
+        service.updateChat("/projects/first") { ChatState.Responding(it.data.copy(error = UiText.Literal("Background progress"))) }
         assertTrue(model.conversation().topBar.showStop)
-        assertEquals("Background progress", model.conversation().composer.chatError)
+        assertEquals(UiText.Literal("Background progress"), model.conversation().composer.chatError)
         assertEquals("/projects/first", model.conversation().history.cwd)
         assertFalse(model.conversation().composer.sendEnabled)
     }
@@ -216,7 +217,7 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}),
             chat = Result.Failure("The chat context is unavailable."))
-        assertEquals(ChatUiState.Failed("/projects/first", "The chat context is unavailable."), model.state.value)
+        assertEquals(ChatUiState.Failed("/projects/first", UiText.Literal("The chat context is unavailable.")), model.state.value)
     }
 
     @Test

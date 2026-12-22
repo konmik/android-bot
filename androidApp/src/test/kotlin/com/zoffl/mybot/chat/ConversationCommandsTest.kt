@@ -11,6 +11,7 @@ import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -123,7 +124,7 @@ class ConversationCommandsTest {
             assertEquals(ChatPhase.Responding, chatPhaseOf(transport.session.state.value.chat))
             assertEquals(listOf("Original instruction"), transport.session.state.value.chat.data.messages.map(::chatMessageText))
             assertFalse((transport.session.state.value.chat as ChatState.Responding).stopping)
-            assertEquals("Stop rejected", transport.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Stop rejected"), transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
@@ -166,7 +167,7 @@ class ConversationCommandsTest {
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
             assertTrue(transport.session.state.value.chat is ChatState.Failed)
-            assertEquals("The chat control request timed out.", transport.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("The chat control request timed out."), transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
@@ -229,7 +230,7 @@ class ConversationCommandsTest {
             runCurrent()
             val rejected = transport.session.state.value.chat
             assertEquals("Recover this instruction", rejectedPrompts.lastOrNull()?.text)
-            assertEquals("Steering rejected", rejected.data.error)
+            assertEquals(UiText.Literal("Steering rejected"), rejected.data.error)
             assertEquals(ChatPhase.Responding, chatPhaseOf(rejected))
             assertTrue(rejected.data.agentBusy)
             assertEquals(listOf("Original instruction"), rejected.data.messages.map(::chatMessageText))

@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.projects.SessionAvailability
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -81,7 +82,7 @@ class ProjectSessionMessagingAndInstructionsTest {
             fixture.fail("Startup failed")
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(session.state.value.chat))
-            assertEquals("Startup failed", session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Startup failed"), session.state.value.chat.data.error)
             assertEquals(draft, rejected.lastOrNull())
             assertTrue(session.state.value.chat.data.messages.isEmpty())
             assertFalse(session.state.value.pending)
@@ -104,7 +105,7 @@ class ProjectSessionMessagingAndInstructionsTest {
             runCurrent()
             fixture.ready()
             runCurrent()
-            assertEquals("Could not send prompt", session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Could not send prompt"), session.state.value.chat.data.error)
             assertEquals(draft, rejected.lastOrNull())
             assertFalse(session.state.value.pending)
         } finally {

@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.main
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -61,7 +62,16 @@ class MainViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val store = ViewModelStore()
     private val catalogue = listOf(SearchEngine("free", "Free Engine", false, false))
-    private val searchStore by lazy { SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)) }
+    private val searchStore by lazy {
+        SearchSettingsStore(
+            mockk<Application> {
+                every { noBackupFilesDir } returns directory.root
+                every { getString(R.string.search_settings_error_load) } returns "Could not load search settings."
+                every { getString(R.string.search_settings_error_save) } returns "Could not save search engine settings."
+            },
+            mockDispatchers(dispatcher),
+        )
+    }
     private val settings by lazy { StoredWebSearch(searchStore, fixtureSearchCatalogue(catalogue), mockDispatchers()) }
 
     @Before fun prepare() { Dispatchers.setMain(dispatcher) }

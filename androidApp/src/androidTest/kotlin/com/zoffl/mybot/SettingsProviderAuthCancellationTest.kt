@@ -31,6 +31,7 @@ import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -115,7 +116,7 @@ class SettingsProviderAuthCancellationTest {
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
                         auth.value = ProviderAuthState.Active(
-                            message = "Complete authentication in your browser. ".repeat(30),
+                            message = UiText.Literal("Complete authentication in your browser. ".repeat(30)),
                             url = "https://example.com/authenticate?token=" + "a".repeat(250),
                             prompt = AuthPrompt("input", "Enter the code from your browser"))
                         result.await()

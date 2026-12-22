@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.adb
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.device.AdbPairingLauncher
@@ -32,7 +33,7 @@ import org.junit.Test
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.ui.settings.adbsetup.kind
-import com.zoffl.mybot.ui.settings.adbsetup.status
+import com.zoffl.mybot.ui.settings.adbsetup.statusRes
 import com.zoffl.mybot.ui.settings.adbsetup.timeoutDisabled
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -49,7 +50,7 @@ class AdbSetupViewModelTest {
     fun aConnectedDeviceRemainsIncompleteUntilAuthorizationTimeoutIsDisabled() = runTest(dispatcher) {
         val service = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val timeout = MutableStateFlow(AdbAuthorizationTimeoutState())
-        val model = fixtureAdb(service, MutableStateFlow(AdbSetupState()), MutableStateFlow<PairingStatus>(PairingStatus.Ready("")), timeout)
+        val model = fixtureAdb(service, MutableStateFlow(AdbSetupState()), MutableStateFlow<PairingStatus>(PairingStatus.Ready()), timeout)
         assertIs<AdbSetupUiState.TimeoutRequired>(model.state.value)
         runCurrent()
         timeout.value = AdbAuthorizationTimeoutState(disabled = true)
@@ -64,7 +65,7 @@ class AdbSetupViewModelTest {
     fun permissionFailuresRemainVisibleAfterRecreationUntilPairingStarts() = runTest(dispatcher) {
         val service = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val enabled = MutableStateFlow(AdbSetupState(enabled = true))
-        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready("Connecting", kind = AdbSetupStatusKind.Progress))
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready(R.string.adb_pairing_status_connecting, kind = AdbSetupStatusKind.Progress))
         val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.LocalNetwork)))
         val permissions = mockPermissions(permissionsState)
         val launcher = mockk<AdbPairingLauncher>(relaxed = true)
@@ -73,30 +74,30 @@ class AdbSetupViewModelTest {
         runCurrent()
         val restored = fixtureAdb(service, enabled, pairing, permissions = permissions, pairingLauncher = launcher)
         val blocked = assertIs<AdbSetupUiState.Waiting>(restored.state.value)
-        assertEquals("Allow local network access in Android Settings to pair this phone.", blocked.missingPermission?.message)
+        assertEquals(R.string.adb_setup_permission_local_network, blocked.missingPermission?.messageRes)
         permissionsState.value = AppPermissionState(emptyList())
         restored.requestPairing().assertSuccess()
         runCurrent()
         val ready = assertIs<AdbSetupUiState.Waiting>(restored.state.value)
         assertEquals(null, ready.missingPermission)
-        assertEquals("Connecting", ready.status)
+        assertEquals(R.string.adb_pairing_status_connecting, ready.statusRes)
     }
 
     @Test
     fun observesConnectionAndPairingStatusWithoutScreenParameters() = runTest(dispatcher) {
         val service = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val enabled = MutableStateFlow(AdbSetupState())
-        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready("Background notice", showOnScreen = false))
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready(R.string.adb_pairing_status_checking, showOnScreen = false))
         val model = fixtureAdb(service, enabled, pairing)
         assertIs<AdbSetupUiState.Connected>(model.state.value)
-        assertEquals("", model.state.value.status)
+        assertEquals(null, model.state.value.statusRes)
         runCurrent()
         service.value = Readiness.NotSetUp
         enabled.value = AdbSetupState(enabled = true)
-        pairing.value = PairingStatus.Ready("Enter the six-digit pairing code.", kind = AdbSetupStatusKind.Error)
+        pairing.value = PairingStatus.Ready(R.string.adb_pairing_status_enter_code, kind = AdbSetupStatusKind.Error)
         runCurrent()
         assertIs<AdbSetupUiState.Waiting>(model.state.value)
-        assertEquals("Enter the six-digit pairing code.", model.state.value.status)
+        assertEquals(R.string.adb_pairing_status_enter_code, model.state.value.statusRes)
         assertEquals(AdbSetupStatusKind.Error, model.state.value.kind)
     }
 
@@ -107,7 +108,7 @@ class AdbSetupViewModelTest {
         val model = fixtureAdb(
             MutableStateFlow<DeviceState>(Readiness.NotSetUp),
             MutableStateFlow(AdbSetupState()),
-            MutableStateFlow<PairingStatus>(PairingStatus.Ready("")),
+            MutableStateFlow<PairingStatus>(PairingStatus.Ready()),
             permissions = mockPermissions(permissionsState),
             pairingLauncher = launcher,
         )

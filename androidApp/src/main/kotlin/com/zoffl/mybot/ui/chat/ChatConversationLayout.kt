@@ -32,10 +32,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.node.Ref
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.rememberMarkdownState
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -374,7 +376,7 @@ fun ChatConversationLayout(
             )
             LoadingPill(
                 shouldShowStartingPill(opening, history),
-                label = "Starting",
+                label = stringResource(R.string.chat_starting),
                 containerColor = MaterialTheme.colorScheme.background,
                 testTag = "loading-layer",
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = metrics.topClearance + 8.dp),

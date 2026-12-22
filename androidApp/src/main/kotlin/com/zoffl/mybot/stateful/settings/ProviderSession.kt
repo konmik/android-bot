@@ -5,12 +5,13 @@ import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.UiText
 
 typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
 
 data class ProviderSessionState(val catalog: ProviderCatalog, val defaultModel: AvailableModel, val working: Boolean = false)
 
-data class ProviderSetupState(val catalog: ProviderCatalog? = null, val error: String? = null, val working: Boolean = false)
+data class ProviderSetupState(val catalog: ProviderCatalog? = null, val error: UiText? = null, val working: Boolean = false)
 
 fun ProviderState.catalog(): ProviderCatalog? = when (this) {
     is Readiness.Ready -> state.catalog

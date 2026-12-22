@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providers
 
+import androidx.annotation.StringRes
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,10 +18,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
@@ -30,36 +33,38 @@ import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingPill
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import org.koin.compose.viewmodel.koinViewModel
 
 sealed interface ProviderDialogUiState {
-    data class Loading(val title: String, val closeLabel: String) : ProviderDialogUiState
+    data class Loading(val title: UiText, @StringRes val closeLabelRes: Int) : ProviderDialogUiState
     data class ChooseMethod(
-        val title: String,
+        val title: UiText,
         val providerId: String,
         val methods: List<ProviderMethod>,
-        val closeLabel: String = "Cancel",
+        @StringRes val closeLabelRes: Int = R.string.common_cancel,
     ) : ProviderDialogUiState
     data class SetupInfo(
-        val title: String,
+        val title: UiText,
         val methodName: String,
         val methodStatus: String,
-        val closeLabel: String = "Close",
+        @StringRes val closeLabelRes: Int = R.string.common_close,
     ) : ProviderDialogUiState
     data class Unavailable(
-        val title: String,
-        val message: String,
-        val closeLabel: String,
+        val title: UiText,
+        val message: UiText?,
+        @StringRes val closeLabelRes: Int,
     ) : ProviderDialogUiState
 }
 
-val ProviderDialogUiState.title: String
+val ProviderDialogUiState.title: UiText
     get() = when (this) {
         is ProviderDialogUiState.Loading -> title
         is ProviderDialogUiState.ChooseMethod -> title
@@ -67,18 +72,17 @@ val ProviderDialogUiState.title: String
         is ProviderDialogUiState.Unavailable -> title
     }
 
-val ProviderDialogUiState.closeLabel: String
+@get:StringRes
+val ProviderDialogUiState.closeLabelRes: Int
     get() = when (this) {
-        is ProviderDialogUiState.Loading -> closeLabel
-        is ProviderDialogUiState.ChooseMethod -> closeLabel
-        is ProviderDialogUiState.SetupInfo -> closeLabel
-        is ProviderDialogUiState.Unavailable -> closeLabel
+        is ProviderDialogUiState.Loading -> closeLabelRes
+        is ProviderDialogUiState.ChooseMethod -> closeLabelRes
+        is ProviderDialogUiState.SetupInfo -> closeLabelRes
+        is ProviderDialogUiState.Unavailable -> closeLabelRes
     }
 
-private fun nonNullError(error: String?): String = error ?: ""
-
-private fun partialProviderError(source: ProviderState): String =
-    if (source is Readiness.Partial) nonNullError(source.state.error) else ""
+private fun partialProviderError(source: ProviderState): UiText? =
+    if (source is Readiness.Partial) source.state.error?.takeIf { it != UiText.Literal("") } else null
 
 private fun findDialogProvider(catalog: ProviderCatalog, providerId: String?): ModelProvider? {
     if (providerId == null) return null
@@ -96,24 +100,36 @@ private fun findDialogMethod(provider: ModelProvider, methodId: String?): Provid
     return null
 }
 
-private fun buildChooseMethodState(provider: ModelProvider?, closeLabel: String): ProviderDialogUiState =
+private fun buildChooseMethodState(provider: ModelProvider?, @StringRes closeLabelRes: Int): ProviderDialogUiState =
     if (provider == null) {
-        ProviderDialogUiState.Unavailable("Provider settings", "This provider is no longer available.", closeLabel)
+        ProviderDialogUiState.Unavailable(
+            UiText.Resource(R.string.providers_dialog_settings_title),
+            UiText.Resource(R.string.providers_dialog_unavailable),
+            closeLabelRes,
+        )
     } else {
-        ProviderDialogUiState.ChooseMethod("Select authentication method for ${provider.name}:", provider.id, provider.methods)
+        ProviderDialogUiState.ChooseMethod(
+            UiText.Resource(R.string.providers_dialog_choose_method, listOf(provider.name)),
+            provider.id,
+            provider.methods,
+        )
     }
 
 private fun buildSetupInfoState(
     provider: ModelProvider?,
     methodId: String?,
-    closeLabel: String,
+    @StringRes closeLabelRes: Int,
 ): ProviderDialogUiState {
     if (provider == null) {
-        return ProviderDialogUiState.Unavailable("Provider settings", "This provider setup is no longer available.", closeLabel)
+        return ProviderDialogUiState.Unavailable(
+            UiText.Resource(R.string.providers_dialog_settings_title),
+            UiText.Resource(R.string.providers_dialog_setup_unavailable),
+            closeLabelRes,
+        )
     }
-    val title = "${provider.name} setup"
+    val title = UiText.Resource(R.string.providers_dialog_setup_title, listOf(provider.name))
     val method = findDialogMethod(provider, methodId)
-        ?: return ProviderDialogUiState.Unavailable(title, "This provider setup is no longer available.", closeLabel)
+        ?: return ProviderDialogUiState.Unavailable(title, UiText.Resource(R.string.providers_dialog_setup_unavailable), closeLabelRes)
     return ProviderDialogUiState.SetupInfo(title, method.name, method.status)
 }
 
@@ -122,13 +138,13 @@ private fun resolveCatalogDialog(
     providerId: String?,
     methodId: String?,
     isSetup: Boolean,
-    closeLabel: String,
+    @StringRes closeLabelRes: Int,
 ): ProviderDialogUiState {
     val provider = findDialogProvider(catalog, providerId)
     return if (isSetup) {
-        buildSetupInfoState(provider, methodId, closeLabel)
+        buildSetupInfoState(provider, methodId, closeLabelRes)
     } else {
-        buildChooseMethodState(provider, closeLabel)
+        buildChooseMethodState(provider, closeLabelRes)
     }
 }
 
@@ -138,11 +154,12 @@ private fun buildDialogState(
     isSetup: Boolean,
     source: ProviderState,
 ): ProviderDialogUiState {
-    val closeLabel = if (isSetup) "Close" else "Cancel"
-    if (source == Readiness.Loading) return ProviderDialogUiState.Loading("Provider settings", closeLabel)
+    val closeLabelRes = if (isSetup) R.string.common_close else R.string.common_cancel
+    val settingsTitle = UiText.Resource(R.string.providers_dialog_settings_title)
+    if (source == Readiness.Loading) return ProviderDialogUiState.Loading(settingsTitle, closeLabelRes)
     val catalog = source.catalog()
-        ?: return ProviderDialogUiState.Unavailable("Provider settings", partialProviderError(source), closeLabel)
-    return resolveCatalogDialog(catalog, providerId, methodId, isSetup, closeLabel)
+        ?: return ProviderDialogUiState.Unavailable(settingsTitle, partialProviderError(source), closeLabelRes)
+    return resolveCatalogDialog(catalog, providerId, methodId, isSetup, closeLabelRes)
 }
 
 class ProviderDialogViewModel(session: ProviderModelsClient, savedState: SavedStateHandle) : ViewModel() {
@@ -194,14 +211,14 @@ fun ProviderDialogs(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title, Modifier.weight(1f)) }
+                ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title.asString(), Modifier.weight(1f)) }
                 LoadingPill(state is ProviderDialogUiState.Loading, testTag = "loading-layer")
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                     when (val current = state) {
                         is ProviderDialogUiState.Loading -> Unit
-                        is ProviderDialogUiState.Unavailable -> if (current.message.isNotEmpty()) Text(current.message)
+                        is ProviderDialogUiState.Unavailable -> current.message?.let { Text(it.asString()) }
                         is ProviderDialogUiState.ChooseMethod -> Column {
                             current.methods.forEach { option ->
                                 ProviderChoice(option.name, option.status) {
@@ -220,7 +237,7 @@ fun ProviderDialogs(
                 }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }) { Text(state.closeLabel) }
+                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }) { Text(stringResource(state.closeLabelRes)) }
             }
         }
     }

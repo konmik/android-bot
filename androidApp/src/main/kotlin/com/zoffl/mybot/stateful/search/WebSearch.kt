@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.search
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
@@ -8,7 +9,9 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
@@ -39,7 +42,7 @@ class StoredWebSearch(
     suspend fun readApiKey(id: String): Result<String, String> =
         readAndPublishSettings().map { it.configuration.apiKeys[id].orEmpty() }
 
-    suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, String> =
+    suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> =
         updateSettings { loaded -> buildSavedConfiguration(loaded, id, apiKey, useAsDefault) }
 
     private fun buildSavedConfiguration(
@@ -47,8 +50,8 @@ class StoredWebSearch(
         id: String,
         apiKey: String,
         useAsDefault: Boolean,
-    ): Result<SearchConfiguration, String> {
-        val engine = findEngine(id) ?: return Result.Failure("Unknown search engine.")
+    ): Result<SearchConfiguration, UiText> {
+        val engine = findEngine(id) ?: return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
         val current = loaded.configuration
         return Result.Success(
             current.copy(
@@ -74,8 +77,10 @@ class StoredWebSearch(
         useAsDefault: Boolean,
     ): String? = if (useAsDefault || searchEngineIds(settings).isEmpty()) id else currentDefault
 
-    suspend fun deleteEngine(id: String): Result<Unit, String> = updateSettings { (current, settings) ->
-        if (findEngine(id) == null) return@updateSettings Result.Failure("Unknown search engine.")
+    suspend fun deleteEngine(id: String): Result<Unit, UiText> = updateSettings { (current, settings) ->
+        if (findEngine(id) == null) {
+            return@updateSettings Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
+        }
         Result.Success(current.copy(
             engines = current.engines.orEmpty() - id,
             apiKeys = current.apiKeys - id,
@@ -102,14 +107,17 @@ class StoredWebSearch(
         return Result.Failure(error)
     }
 
-    private suspend fun updateSettings(transform: (LoadedSearch) -> Result<SearchConfiguration, String>): Result<Unit, String> {
-        val current = store.read().map(::projectSettings).getOrElse { return failedLoad(it) }
+    private suspend fun updateSettings(transform: (LoadedSearch) -> Result<SearchConfiguration, UiText>): Result<Unit, UiText> {
+        val current = store.read().map(::projectSettings).getOrElse {
+            failedLoad(it)
+            return Result.Failure(UiText.Literal(it))
+        }
         val saved = transform(current).flatMap { writeSettings(it) }
         publishSettings(saved.getOrElse { current })
         return saved.map {}
     }
 
-    private suspend fun writeSettings(configuration: SearchConfiguration): Result<LoadedSearch, String> {
+    private suspend fun writeSettings(configuration: SearchConfiguration): Result<LoadedSearch, UiText> {
         val updated = projectSettings(configuration)
         val ids = searchEngineIds(updated.settings)
         val keys = configuration.apiKeys.filterKeys { findEngine(it) != null }
@@ -118,7 +126,10 @@ class StoredWebSearch(
             apiKeys = keys,
             defaultEngine = configuration.defaultEngine?.takeIf { findEngine(it) != null },
         ).validate((ids + keys.keys).mapNotNull(catalogue::find)).getOrElse { return Result.Failure(it) }
-        return store.write(configuration).map { updated }
+        return store.write(configuration).fold(
+            onSuccess = { Result.Success(updated) },
+            onFailure = { Result.Failure(UiText.Literal(it)) },
+        )
     }
 
     private fun projectSettings(configuration: SearchConfiguration): LoadedSearch {

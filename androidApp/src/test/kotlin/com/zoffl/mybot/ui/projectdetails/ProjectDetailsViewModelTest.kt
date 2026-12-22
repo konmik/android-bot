@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.projectdetails
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
@@ -16,6 +17,7 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.schedule.ScheduleState
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -89,8 +91,8 @@ class ProjectDetailsViewModelTest {
             task("nested-earlier", "/projects/alpha/sub", "2026-06-10T14:30:00Z"),
         )
 
-        assertEquals("Today, 14:30", nextScheduledRunSummary(tasks, "alpha", now, zone, Locale.US))
-        assertEquals("Not scheduled", nextScheduledRunSummary(tasks, "beta", now, zone, Locale.US))
+        assertEquals(UiText.Resource(R.string.project_details_today, listOf("14:30")), nextScheduledRunSummary(tasks, "alpha", now, zone, Locale.US))
+        assertEquals(UiText.Resource(R.string.project_details_not_scheduled), nextScheduledRunSummary(tasks, "beta", now, zone, Locale.US))
     }
 
     @Test
@@ -100,25 +102,25 @@ class ProjectDetailsViewModelTest {
 
         val tomorrow = Instant.parse("2026-06-11T08:05:00Z")
         assertEquals(
-            "Tomorrow, 08:05",
+            UiText.Resource(R.string.project_details_tomorrow, listOf("08:05")),
             nextScheduledRunSummary(listOf(task("1", "/projects/alpha", tomorrow.toString())), "alpha", now, zone, Locale.US),
         )
 
         val withinWeek = Instant.parse("2026-06-14T16:45:00Z")
         assertEquals(
-            "Sun, 16:45",
+            UiText.Literal("Sun, 16:45"),
             nextScheduledRunSummary(listOf(task("2", "/projects/alpha", withinWeek.toString())), "alpha", now, zone, Locale.US),
         )
 
         val sameYear = Instant.parse("2026-08-20T07:15:00Z")
         assertEquals(
-            "Aug 20, 07:15",
+            UiText.Literal("Aug 20, 07:15"),
             nextScheduledRunSummary(listOf(task("3", "/projects/alpha", sameYear.toString())), "alpha", now, zone, Locale.US),
         )
 
         val nextYear = Instant.parse("2027-01-05T21:00:00Z")
         assertEquals(
-            "Jan 5, 2027, 21:00",
+            UiText.Literal("Jan 5, 2027, 21:00"),
             nextScheduledRunSummary(listOf(task("4", "/projects/alpha", nextYear.toString())), "alpha", now, zone, Locale.US),
         )
     }
@@ -161,7 +163,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDetailReading.Loading,
-                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
         )
@@ -171,8 +173,8 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
-                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
         )
@@ -185,7 +187,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
+                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
                 nextScheduledRun = ProjectDetailReading.Loaded(expected),
             ),
             model.state.value,
@@ -196,8 +198,8 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded("1.5 MiB"),
-                nextScheduledRun = ProjectDetailReading.Loaded("Unavailable"),
+                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable)),
             ),
             model.state.value,
         )
@@ -242,8 +244,8 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded("Unavailable"),
-                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable)),
+                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             failingModel.state.value,
         )
@@ -290,7 +292,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDetailReading.Loading,
-                nextScheduledRun = ProjectDetailReading.Loaded("Not scheduled"),
+                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
         )

@@ -59,7 +59,7 @@ class DeviceControlSettingsTest {
         val model = fixtureAdb(
             service.device,
             MutableStateFlow(AdbSetupState()),
-            MutableStateFlow<PairingStatus>(PairingStatus.Ready("")),
+            MutableStateFlow<PairingStatus>(PairingStatus.Ready()),
             permissions = mockPermissions(permissionsState),
             pairingLauncher = launcher,
         )
@@ -85,7 +85,7 @@ class DeviceControlSettingsTest {
 
     @Test
     fun pairingProgressBecomesAnActionableError() {
-        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Pairing("token", "Pairing with this phone...", showOnScreen = true, kind = AdbSetupStatusKind.Progress))
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Pairing("token", R.string.adb_pairing_status_pairing, showOnScreen = true, kind = AdbSetupStatusKind.Progress))
         val model = fixtureAdb(TestComponents().device, MutableStateFlow(AdbSetupState(enabled = true)), pairing)
         compose.setContent {
             MaterialTheme {
@@ -95,7 +95,7 @@ class DeviceControlSettingsTest {
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertIsDisplayed()
         compose.onNodeWithText("Pairing with this phone...").assertDoesNotExist()
         compose.runOnIdle {
-            pairing.value = PairingStatus.Waiting("token", "Enter the six-digit pairing code.", showOnScreen = true, kind = AdbSetupStatusKind.Error)
+            pairing.value = PairingStatus.Waiting("token", R.string.adb_pairing_status_enter_code, showOnScreen = true, kind = AdbSetupStatusKind.Error)
         }
         compose.onNode(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)).assertDoesNotExist()
         compose.onNodeWithText("Enter the six-digit pairing code.").performScrollTo().assertIsDisplayed()
@@ -111,7 +111,7 @@ class DeviceControlSettingsTest {
         val model = fixtureAdb(
             service.device,
             enabled,
-            MutableStateFlow<PairingStatus>(PairingStatus.Ready("")),
+            MutableStateFlow<PairingStatus>(PairingStatus.Ready()),
             pairingLauncher = launcher,
         )
         compose.setContent {

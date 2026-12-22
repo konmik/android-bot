@@ -27,6 +27,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
@@ -86,7 +87,10 @@ class BackupSettingsReadFailureTest {
         assertEquals("backup-user", settings.load().assertSuccess().username)
     }
 
-    private fun app() = mockk<Application> { every { noBackupFilesDir } returns directory.root }
+    private fun app() = mockk<Application> {
+        every { noBackupFilesDir } returns directory.root
+        every { getString(any()) } answers { RuntimeEnvironment.getApplication().getString(firstArg()) }
+    }
 
     private fun savedFile() = File(directory.root, "backup-connection.json").apply {
         writeText("""{"host":"backup.example.test","port":"22","username":"backup-user","password":"secret","folder":"/archives"}""")

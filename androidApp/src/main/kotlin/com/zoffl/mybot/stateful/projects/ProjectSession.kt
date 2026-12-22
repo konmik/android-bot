@@ -18,6 +18,7 @@ import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import java.util.UUID
@@ -168,7 +169,7 @@ class ProjectSession(
     }
 
     private fun publishFailure(message: String) {
-        updateLocal { it.copy(chat = it.chat.withData(it.chat.data.copy(error = message))) }
+        updateLocal { it.copy(chat = it.chat.withData(it.chat.data.copy(error = UiText.Literal(message)))) }
     }
 
     private fun available(): Result<Unit, String> =
@@ -335,7 +336,7 @@ class ProjectSession(
         if (synchronized(lock) { activeWorker !== current }) return Result.Success(Unit)
         val result = currentLocal().workerClosure
         if (result is Result.Failure) {
-            updateLocal { it.copy(chat = it.chat.withData(it.chat.data.copy(error = it.chat.data.error ?: result.error))) }
+            updateLocal { it.copy(chat = it.chat.withData(it.chat.data.copy(error = it.chat.data.error ?: UiText.Literal(result.error)))) }
             return result
         }
         synchronized(lock) { activeWorker = null }

@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings.adbsetup
 
 import android.content.Intent
 import android.provider.Settings as AndroidSettings
+import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.zoffl.mybot.ui.components.AppIconButton
@@ -50,12 +51,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
@@ -65,7 +68,7 @@ import kotlinx.coroutines.launch
 
 private data class AdbStatusDisplay(
     val activeBlocker: AdbPairingPermission?,
-    val status: String,
+    @StringRes val statusRes: Int?,
     val kind: AdbSetupStatusKind,
 )
 
@@ -81,21 +84,23 @@ private fun resolveStatusDisplay(
 ): AdbStatusDisplay {
     val missing = missingPermissionFor(state)
     if (permissionBlocker != null && permissionBlocker == missing) {
-        return AdbStatusDisplay(permissionBlocker, permissionBlocker.message, AdbSetupStatusKind.Error)
+        return AdbStatusDisplay(permissionBlocker, permissionBlocker.messageRes, AdbSetupStatusKind.Error)
     }
-    return AdbStatusDisplay(null, state.status, state.kind)
+    return AdbStatusDisplay(null, state.statusRes, state.kind)
 }
 
-private fun adbStatusTitle(state: AdbSetupUiState): String = when (state) {
-    is AdbSetupUiState.Connected -> "Connected"
-    is AdbSetupUiState.TimeoutRequired -> "Authorization timeout enabled"
-    is AdbSetupUiState.Waiting -> "Waiting for Wireless debugging"
-    is AdbSetupUiState.Disconnected -> "Disconnected"
+@StringRes
+private fun adbStatusTitleRes(state: AdbSetupUiState): Int = when (state) {
+    is AdbSetupUiState.Connected -> R.string.common_connected
+    is AdbSetupUiState.TimeoutRequired -> R.string.adb_setup_status_timeout_enabled
+    is AdbSetupUiState.Waiting -> R.string.adb_setup_status_waiting
+    is AdbSetupUiState.Disconnected -> R.string.common_disconnected
 }
 
-private fun adbStatusSummary(state: AdbSetupUiState): String = when (state) {
-    is AdbSetupUiState.TimeoutRequired -> "Connected. Turn on Disable adb authorization timeout in Developer options."
-    else -> ""
+@StringRes
+private fun adbStatusSummaryRes(state: AdbSetupUiState): Int? = when (state) {
+    is AdbSetupUiState.TimeoutRequired -> R.string.adb_setup_status_timeout_summary
+    else -> null
 }
 
 private fun adbStatusIcon(state: AdbSetupUiState): ImageVector = when (state) {
@@ -148,14 +153,14 @@ fun AdbSetupScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Android debugging", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(R.string.device_control_android_debugging), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = onDone) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(display.kind == AdbSetupStatusKind.Progress, label = "Pairing")
+                    TopBarLoadingSlot(display.kind == AdbSetupStatusKind.Progress, label = stringResource(R.string.adb_setup_pairing))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
@@ -194,7 +199,7 @@ fun AdbSetupScreen(
             }
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text("The app connects automatically. Return here and check that the status says Connected.",
+                Text(stringResource(R.string.adb_setup_footer),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
@@ -222,7 +227,7 @@ private fun TimeoutRequiredBottomBar(onOpenDeveloperOptions: () -> Unit) {
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,
     ) {
-        Button(onClick = onOpenDeveloperOptions) { Text("Open Developer options") }
+        Button(onClick = onOpenDeveloperOptions) { Text(stringResource(R.string.adb_setup_open_developer_options)) }
     }
 }
 
@@ -236,9 +241,9 @@ private fun PairingBottomBar(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,
     ) {
-        if (display.activeBlocker != null) {
+        if (display.activeBlocker != null && display.statusRes != null) {
             Text(
-                display.status,
+                stringResource(display.statusRes),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
@@ -246,17 +251,17 @@ private fun PairingBottomBar(
             )
         }
         if (display.activeBlocker == AdbPairingPermission.Notifications) {
-            AppOutlinedButton(onClick = onOpenNotificationSettings) { Text("Open notification settings") }
+            AppOutlinedButton(onClick = onOpenNotificationSettings) { Text(stringResource(R.string.adb_setup_open_notification_settings)) }
         }
-        Button(onClick = onStartPairing) { Text("Start pairing") }
+        Button(onClick = onStartPairing) { Text(stringResource(R.string.adb_setup_start_pairing)) }
     }
 }
 
 @Composable
 private fun AdbStatusRow(state: AdbSetupUiState) {
     SettingsRow(
-        title = adbStatusTitle(state),
-        summary = adbStatusSummary(state),
+        title = stringResource(adbStatusTitleRes(state)),
+        summary = adbStatusSummaryRes(state)?.let { stringResource(it) }.orEmpty(),
         icon = adbStatusIcon(state),
         iconContainerColor = adbStatusContainerColor(state),
         iconColor = adbStatusIconColor(state),
@@ -265,43 +270,41 @@ private fun AdbStatusRow(state: AdbSetupUiState) {
 
 @Composable
 private fun PairingStepsCategory(timeoutDisabled: Boolean) {
-    SettingsCategory("Pair this phone") {
+    SettingsCategory(stringResource(R.string.adb_setup_category_steps)) {
         PairingStep(
             1,
-            "Enable Developer options",
-            "If needed, find Build number in Settings > About phone (under Software information on Samsung phones). " +
-                "Tap it seven times and confirm your screen lock if asked.",
+            stringResource(R.string.adb_setup_step_developer_title),
+            stringResource(R.string.adb_setup_step_developer_summary),
         )
         PairingStep(
             2,
-            "Start in the app",
-            "Connect to Wi-Fi, then return here and tap Start pairing. The app opens Developer options and posts a notification.",
+            stringResource(R.string.adb_setup_step_start_title),
+            stringResource(R.string.adb_setup_step_start_summary),
         )
         PairingStep(
             3,
-            "Disable authorization timeout",
-            "In Developer options, turn on Disable adb authorization timeout so Android does not revoke pairing after seven days.",
+            stringResource(R.string.adb_setup_step_timeout_title),
+            stringResource(R.string.adb_setup_step_timeout_summary),
             completed = timeoutDisabled,
         )
         PairingStep(
             4,
-            "Show the pairing code",
-            "Turn on Wireless debugging and tap Allow if asked. Tap Wireless debugging to open its settings, " +
-                "then tap Pair device with pairing code.",
+            stringResource(R.string.adb_setup_step_code_title),
+            stringResource(R.string.adb_setup_step_code_summary),
         )
         PairingStep(
             5,
-            "Send the code from the notification",
-            "Note the six-digit code and leave the dialog open. Swipe down from the top of the screen and expand the " +
-                "Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.",
+            stringResource(R.string.adb_setup_step_send_title),
+            stringResource(R.string.adb_setup_step_send_summary),
         )
     }
 }
 
 @Composable
 private fun AdbStatusNotice(display: AdbStatusDisplay) {
-    if (display.activeBlocker == null && display.status.isNotEmpty() && display.kind != AdbSetupStatusKind.Progress) {
-        AdbStatusNoticeCard(display.status, display.kind)
+    val statusRes = display.statusRes
+    if (display.activeBlocker == null && statusRes != null && display.kind != AdbSetupStatusKind.Progress) {
+        AdbStatusNoticeCard(stringResource(statusRes), display.kind)
     }
 }
 
@@ -343,7 +346,7 @@ private fun PairingStep(number: Int, title: String, summary: String, completed: 
                 if (completed) {
                     Icon(
                         Icons.Outlined.Check,
-                        contentDescription = "Completed",
+                        contentDescription = stringResource(R.string.adb_setup_step_completed),
                         modifier = Modifier.size(16.dp),
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )

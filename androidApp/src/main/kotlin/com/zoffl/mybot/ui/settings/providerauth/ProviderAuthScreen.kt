@@ -31,19 +31,23 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.TopBarLoadingSlot
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -63,10 +67,10 @@ fun ProviderAuthScreen(
     val active = state as? ProviderAuthUiState.Active
     val scope = rememberCoroutineScope()
     var response by remember(active?.prompt) { mutableStateOf("") }
-    var linkError by remember(active?.url, active?.userCode) { mutableStateOf<String?>(null) }
-    var copyStatus by remember(active?.url, active?.userCode) { mutableStateOf<String?>(null) }
+    var linkError by remember(active?.url, active?.userCode) { mutableStateOf<UiText?>(null) }
+    var copyStatus by remember(active?.url, active?.userCode) { mutableStateOf<UiText?>(null) }
     var cancelling by remember { mutableStateOf(false) }
-    var cancelError by remember { mutableStateOf<String?>(null) }
+    var cancelError by remember { mutableStateOf<UiText?>(null) }
 
     val cancel: () -> Unit = {
         if (!cancelling) {
@@ -76,7 +80,7 @@ fun ProviderAuthScreen(
                 when (val result = model.cancel()) {
                     is Result.Success -> onBack()
                     is Result.Failure -> {
-                        cancelError = result.error
+                        cancelError = UiText.Literal(result.error)
                         cancelling = false
                     }
                 }
@@ -84,11 +88,11 @@ fun ProviderAuthScreen(
         }
     }
 
-    fun copyValue(value: String, message: String) {
+    fun copyValue(value: String, message: UiText) {
         scope.launch {
             when (val result = model.copy(value)) {
                 is Result.Success -> copyStatus = message
-                is Result.Failure -> linkError = result.error
+                is Result.Failure -> linkError = UiText.Literal(result.error)
             }
         }
     }
@@ -107,14 +111,14 @@ fun ProviderAuthScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Sign in", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(R.string.provider_auth_title), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = cancel, enabled = !cancelling) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(starting, label = "Connecting")
+                    TopBarLoadingSlot(starting, label = stringResource(R.string.provider_auth_connecting))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -128,12 +132,12 @@ fun ProviderAuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
                 AppOutlinedButton(onClick = cancel, enabled = !cancelling) {
-                    LoadingButtonContent(cancelling) { Text("Cancel") }
+                    LoadingButtonContent(cancelling) { Text(stringResource(R.string.common_cancel)) }
                 }
                 Button(
                     onClick = { model.respond(response) },
                     enabled = !cancelling && active?.prompt != null && active.prompt.type != "select",
-                ) { Text("Continue") }
+                ) { Text(stringResource(R.string.provider_auth_continue)) }
             }
         },
     ) { insets ->
@@ -142,7 +146,7 @@ fun ProviderAuthScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             Text(state.providerName, style = MaterialTheme.typography.headlineMedium)
-            visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            visibleError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
             if (active != null) {
                 ActiveProviderAuthContent(
                     active = active,
@@ -150,13 +154,13 @@ fun ProviderAuthScreen(
                     copyStatus = copyStatus,
                     displayedLinkError = displayedLinkError,
                     onOpenBrowser = { url ->
-                        active.userCode?.let { copyValue(it, "Code copied to clipboard") }
+                        active.userCode?.let { copyValue(it, UiText.Resource(R.string.provider_auth_code_copied)) }
                         scope.launch {
                             val result = model.openBrowser(url)
                             if (result is Result.Failure) linkError = result.error
                         }
                     },
-                    onCopyUrl = { url -> copyValue(url, "URL copied to clipboard") },
+                    onCopyUrl = { url -> copyValue(url, UiText.Resource(R.string.provider_auth_url_copied)) },
                     onEditResponse = { response = it },
                     onSubmitResponse = { model.respond(response) },
                     onChooseOption = { optionId -> model.choose(optionId) },
@@ -170,15 +174,15 @@ fun ProviderAuthScreen(
 private fun ActiveProviderAuthContent(
     active: ProviderAuthUiState.Active,
     response: String,
-    copyStatus: String?,
-    displayedLinkError: String?,
+    copyStatus: UiText?,
+    displayedLinkError: UiText?,
     onOpenBrowser: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onEditResponse: (String) -> Unit,
     onSubmitResponse: () -> Unit,
     onChooseOption: (String) -> Unit,
 ) {
-    active.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+    active.message?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium) }
     active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
     active.url?.let { url ->
         ProviderAuthUrlSection(
@@ -212,8 +216,8 @@ private fun ProviderAuthUrlSection(
         overflow = TextOverflow.Ellipsis,
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AppOutlinedButton(onClick = onOpenBrowser) { Text("Open browser") }
-        AppOutlinedButton(onClick = onCopyUrl) { Text("Copy URL") }
+        AppOutlinedButton(onClick = onOpenBrowser) { Text(stringResource(R.string.provider_auth_open_browser)) }
+        AppOutlinedButton(onClick = onCopyUrl) { Text(stringResource(R.string.provider_auth_copy_url)) }
     }
 }
 
@@ -221,14 +225,14 @@ private fun ProviderAuthUrlSection(
 private fun ProviderAuthPromptSection(
     prompt: AuthPrompt?,
     response: String,
-    copyStatus: String?,
-    displayedLinkError: String?,
+    copyStatus: UiText?,
+    displayedLinkError: UiText?,
     onEditResponse: (String) -> Unit,
     onSubmitResponse: () -> Unit,
     onChooseOption: (String) -> Unit,
 ) {
-    copyStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-    displayedLinkError?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+    copyStatus?.let { Text(it.asString(), style = MaterialTheme.typography.bodySmall) }
+    displayedLinkError?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
     prompt?.let { activePrompt ->
         ProviderAuthPrompt(
             prompt = activePrompt,

@@ -1,6 +1,8 @@
 package com.zoffl.mybot.ui.settings
 
+import android.content.res.Resources
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.ComponentLayer
 import com.zoffl.mybot.gateway.settings.LicenseCatalog
@@ -15,6 +17,7 @@ import com.zoffl.mybot.ui.settings.licenses.layerDisplayName
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
@@ -145,9 +148,18 @@ class LicensesViewModelTest {
         coVerify(exactly = 1) { clipboard.copy("license notice") }
     }
 
+    private val resources = mockk<Resources> {
+        every { getString(R.string.licenses_layer_android_app) } returns "Android app"
+        every { getString(R.string.licenses_layer_agent_runtime) } returns "Agent runtime"
+        every { getString(R.string.licenses_layer_linux_environment) } returns "Linux environment"
+        every { getString(R.string.licenses_copy_license_line, any()) } answers { "License: ${secondArg<Array<Any>>().first()}" }
+        every { getString(R.string.licenses_copy_layer_line, any()) } answers { "Layer: ${secondArg<Array<Any>>().first()}" }
+        every { getString(R.string.licenses_source_line, any()) } answers { "Source: ${secondArg<Array<Any>>().first()}" }
+    }
+
     @Test
     fun groupsByLayerInLayerOrder() {
-        val groups = filterAndGroupLicenses(sampleCatalog, "")
+        val groups = filterAndGroupLicenses(sampleCatalog, "", resources)
         assertEquals(listOf("Android app", "Agent runtime", "Linux environment"), groups.map { it.title })
         assertEquals(listOf("Koin"), groups[0].items.map { it.name })
         assertEquals(listOf("Node.js"), groups[1].items.map { it.name })
@@ -158,28 +170,28 @@ class LicensesViewModelTest {
     fun filtersByNameSpdxLayerCopyrightAndHandlesNoMatches() {
         assertEquals(
             listOf("Koin"),
-            filterAndGroupLicenses(sampleCatalog, "koin").flatMap { it.items }.map { it.name },
+            filterAndGroupLicenses(sampleCatalog, "koin", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("libtalloc"),
-            filterAndGroupLicenses(sampleCatalog, "LGPL-3.0").flatMap { it.items }.map { it.name },
+            filterAndGroupLicenses(sampleCatalog, "LGPL-3.0", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("Node.js"),
-            filterAndGroupLicenses(sampleCatalog, "agent runtime").flatMap { it.items }.map { it.name },
+            filterAndGroupLicenses(sampleCatalog, "agent runtime", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("Koin"),
-            filterAndGroupLicenses(sampleCatalog, "Kotzilla").flatMap { it.items }.map { it.name },
+            filterAndGroupLicenses(sampleCatalog, "Kotzilla", resources).flatMap { it.items }.map { it.name },
         )
-        assertTrue(filterAndGroupLicenses(sampleCatalog, "nonexistent-package").isEmpty())
+        assertTrue(filterAndGroupLicenses(sampleCatalog, "nonexistent-package", resources).isEmpty())
     }
 
     @Test
     fun formatsComponentNoticeWithOptionalNoticeAndFamilyText() {
         val proot = sampleCatalog.components.first()
         val gpl = sampleCatalog.families.first()
-        val formatted = formatComponentNotice(proot, gpl)
+        val formatted = formatComponentNotice(proot, gpl, resources)
         assertTrue(formatted.contains("PRoot 5.1.107.105"))
         assertTrue(formatted.contains("License: GPL-2.0"))
         assertTrue(formatted.contains("Layer: Linux environment"))
@@ -190,10 +202,10 @@ class LicensesViewModelTest {
 
         val koin = sampleCatalog.components.first { it.id == "koin" }
         assertNull(koin.notice)
-        val formattedWithoutFamily = formatComponentNotice(koin, null)
+        val formattedWithoutFamily = formatComponentNotice(koin, null, resources)
         assertTrue(formattedWithoutFamily.contains("Koin 4.2.2"))
-        assertEquals("Android app", layerDisplayName(ComponentLayer.AndroidApp))
-        assertEquals("Agent runtime", layerDisplayName(ComponentLayer.AgentRuntime))
-        assertEquals("Linux environment", layerDisplayName(ComponentLayer.LinuxEnvironment))
+        assertEquals("Android app", layerDisplayName(ComponentLayer.AndroidApp, resources))
+        assertEquals("Agent runtime", layerDisplayName(ComponentLayer.AgentRuntime, resources))
+        assertEquals("Linux environment", layerDisplayName(ComponentLayer.LinuxEnvironment, resources))
     }
 }

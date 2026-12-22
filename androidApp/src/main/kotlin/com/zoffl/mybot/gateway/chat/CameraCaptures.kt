@@ -3,6 +3,7 @@ package com.zoffl.mybot.gateway.chat
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -19,9 +20,9 @@ class CameraCaptures(private val context: Context, private val dispatchers: AppD
         context.cacheDir.listFiles().orEmpty()
             .filter { it.isFile && it.name.startsWith("camera-") && it.name.endsWith(".jpg") }
             .forEach { captureResult({}) { it.delete() }.handleFailure { } }
-        val file = captureResult("Could not open the camera.") { File.createTempFile("camera-", ".jpg", context.cacheDir) }
+        val file = captureResult({ context.getString(R.string.chat_error_open_camera) }) { File.createTempFile("camera-", ".jpg", context.cacheDir) }
             .getOrElse { return@withContext Result.Failure(it) }
-        val uri = captureResult("Could not open the camera.") { FileProvider.getUriForFile(context, "${context.packageName}.images", file) }
+        val uri = captureResult({ context.getString(R.string.chat_error_open_camera) }) { FileProvider.getUriForFile(context, "${context.packageName}.images", file) }
             .getOrElse { captureResult({}) { file.delete() }.handleFailure { }; return@withContext Result.Failure(it) }
         Result.Success(PreparedCameraCapture(file.name, uri))
     }

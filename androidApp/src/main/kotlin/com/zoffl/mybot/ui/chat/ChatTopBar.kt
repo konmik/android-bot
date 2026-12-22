@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -46,13 +48,15 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.components.buttonFrameBorder
+import com.zoffl.mybot.util.UiText
 
-private fun chatTopBarBanner(requestError: String?, scheduledRuns: Int): String? {
-    if (requestError != null) return requestError
+@Composable
+private fun chatTopBarBanner(requestError: UiText?, scheduledRuns: Int): String? {
+    if (requestError != null) return requestError.asString()
     if (scheduledRuns <= 0) return null
-    val suffix = if (scheduledRuns == 1) "" else "s"
-    return "$scheduledRuns scheduled task$suffix"
+    return pluralStringResource(R.plurals.chat_scheduled_tasks, scheduledRuns, scheduledRuns)
 }
 
 @Composable
@@ -61,7 +65,7 @@ fun ChatTopBar(
     virtualScreenPreview: VirtualScreenPreviewState,
     stopEnabled: Boolean,
     clearEnabled: Boolean,
-    requestError: String?,
+    requestError: UiText?,
     onBack: () -> Unit,
     onTogglePreview: () -> Unit,
     onAttachPreviewSurface: (Surface) -> Unit,
@@ -83,7 +87,7 @@ fun ChatTopBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ChatTopBarButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.common_back))
                 }
                 ChatTopBarTitle(state = state, modifier = Modifier.weight(1f))
                 ChatTopBarActions(
@@ -113,7 +117,7 @@ private fun ChatTopBarTitle(state: ChatTopBarState, modifier: Modifier) {
     val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier) {
         Text(
-            state.title,
+            state.title.asString(),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleLarge,
@@ -164,7 +168,7 @@ private fun ChatTopBarActions(
             modifier = Modifier.semantics { selected = state.previewVisible },
             containerColor = previewColor,
         ) {
-            Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = "Virtual screen preview")
+            Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = stringResource(R.string.chat_virtual_screen_preview))
         }
         if (state.showStop) {
             ChatTopBarButton(
@@ -172,11 +176,11 @@ private fun ChatTopBarActions(
                 enabled = stopEnabled,
                 containerColor = MaterialTheme.colorScheme.errorContainer,
             ) {
-                Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = "Stop")
+                Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.device_control_stop))
             }
         } else {
             ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
-                Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = "Clear")
+                Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = stringResource(R.string.chat_clear))
             }
         }
     }

@@ -1,7 +1,8 @@
 package com.zoffl.mybot.gateway.search
 
-import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
+import com.zoffl.mybot.R
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -24,7 +25,7 @@ class SearchSettingsStore(
 
     suspend fun read(): Result<SearchConfiguration, String> = withContext(dispatchers.io) {
         fileLock.withLock {
-            captureResult("Could not load search settings.") {
+            captureResult({ app.getString(R.string.search_settings_error_load) }) {
                 val file = File(app.noBackupFilesDir, "search.json")
                 if (!file.exists()) SearchConfiguration() else appJson.decodeFromString<SearchConfiguration>(file.readText())
             }
@@ -33,9 +34,9 @@ class SearchSettingsStore(
 
     suspend fun write(configuration: SearchConfiguration): Result<Unit, String> = withContext(dispatchers.io) {
         fileLock.withLock {
-            captureResult("Could not save search engine settings.") {
+            captureResult({ app.getString(R.string.search_settings_error_save) }) {
                 val directory = app.noBackupFilesDir
-                if (!directory.isDirectory && !directory.mkdirs()) return@withLock Result.Failure("Could not save search engine settings.")
+                if (!directory.isDirectory && !directory.mkdirs()) return@withLock Result.Failure(app.getString(R.string.search_settings_error_save))
                 val temporary = File(directory, "search.json.tmp")
                 temporary.writeText(appJson.encodeToString(configuration))
                 Files.move(temporary.toPath(), File(directory, "search.json").toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)

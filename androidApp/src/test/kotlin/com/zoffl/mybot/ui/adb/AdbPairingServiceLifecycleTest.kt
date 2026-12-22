@@ -56,7 +56,7 @@ import org.robolectric.annotation.Config
 import kotlin.time.Duration.Companion.minutes
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.kind
-import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.showOnScreen
 
 @RunWith(RobolectricTestRunner::class)
@@ -86,7 +86,7 @@ class AdbPairingServiceLifecycleTest {
             assertFalse(shadowOf(service).isStoppedBySelf)
             advanceTimeBy(5.minutes)
             runCurrent()
-            assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+            assertEquals("Pairing timed out. Start setup again.", pairingMessage(pairing))
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertTrue(pairingListeners().isEmpty())
@@ -104,11 +104,11 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             advanceTimeBy(1.minutes)
             runCurrent()
-            assertEquals("Enter the six-digit pairing code.", pairing.state.value.message)
+            assertEquals("Enter the six-digit pairing code.", pairingMessage(pairing))
             assertFalse(shadowOf(service).isStoppedBySelf)
             advanceTimeBy(4.minutes)
             runCurrent()
-            assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+            assertEquals("Pairing timed out. Start setup again.", pairingMessage(pairing))
             assertTrue(shadowOf(service).isStoppedBySelf)
         }
     }
@@ -132,7 +132,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             deliver(controller.get(), action(controller.get(), "Cancel"))
             runCurrent()
-            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertEquals("Pairing cancelled.", pairingMessage(pairing))
             assertTrue(pairing.state.value is PairingStatus.Finished)
             assertTrue(shadowOf(controller.get()).isStoppedBySelf)
             assertEquals(AdbSetupState(enabled = true), setup.state.value)
@@ -155,7 +155,7 @@ class AdbPairingServiceLifecycleTest {
             val oldCancel = action(service, "Cancel")
             deliver(service, pair)
             runCurrent()
-            assertEquals("Enter the six-digit pairing code.", pairing.state.value.message)
+            assertEquals("Enter the six-digit pairing code.", pairingMessage(pairing))
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertNotEquals(pair.actionIntent, action(service, "Enter pairing code").actionIntent)
             deliver(service, oldCancel)
@@ -163,7 +163,7 @@ class AdbPairingServiceLifecycleTest {
             assertFalse(shadowOf(service).isStoppedBySelf)
             deliver(service, action(service, "Cancel"))
             runCurrent()
-            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertEquals("Pairing cancelled.", pairingMessage(pairing))
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertFalse(setup.state.value.enabled)
         }
@@ -181,7 +181,7 @@ class AdbPairingServiceLifecycleTest {
             assertEquals(1, pairingListeners().size)
             pairing
         }
-        assertEquals("Pairing cancelled.", status.state.value.message)
+        assertEquals("Pairing cancelled.", pairingMessage(status))
         assertEquals(AdbSetupStatusKind.Info, status.state.value.kind)
         assertTrue(pairingListeners().isEmpty())
     }
@@ -195,7 +195,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             pairingListeners().single().onStartDiscoveryFailed("_adb-tls-pairing._tcp.", NsdManager.FAILURE_INTERNAL_ERROR)
             runCurrent()
-            assertEquals("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.", pairing.state.value.message)
+            assertEquals("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.", pairingMessage(pairing))
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertEquals(listOf("Enter pairing code", "Cancel"), notification(service).actions.map { it.title.toString() })
             assertFalse(shadowOf(service).isStoppedBySelf)
@@ -244,7 +244,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             assertTrue(pairingListeners().isEmpty())
             assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
-            assertEquals("Open Wireless debugging and choose Pair device with pairing code.", pairing.state.value.message)
+            assertEquals("Open Wireless debugging and choose Pair device with pairing code.", pairingMessage(pairing))
             assertFalse(pairing.state.value.showOnScreen)
             assertFalse(shadowOf(service).isStoppedBySelf)
         }
@@ -275,7 +275,7 @@ class AdbPairingServiceLifecycleTest {
                 assertTrue(pairingListeners().isEmpty())
                 advanceTimeBy(5.minutes)
                 runCurrent()
-                assertEquals("Pairing timed out. Start setup again.", pairing.state.value.message)
+                assertEquals("Pairing timed out. Start setup again.", pairingMessage(pairing))
                 assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
                 assertTrue(shadowOf(second.get()).isStoppedBySelf)
             } finally {
@@ -299,6 +299,9 @@ class AdbPairingServiceLifecycleTest {
             }
         }
     }
+
+    private fun pairingMessage(pairing: AdbPairing): String =
+        pairing.state.value.messageRes?.let(app::getString).orEmpty()
 
     private fun start(service: AdbPairingService) {
         assertEquals(Service.START_NOT_STICKY, service.onStartCommand(Intent(AdbPairingService.START), 0, 1))

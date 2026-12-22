@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -19,6 +20,7 @@ import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
@@ -27,11 +29,11 @@ import kotlinx.coroutines.launch
 
 sealed interface BackupRowState {
     data object Loading : BackupRowState
-    data class Ready(val hostSummary: String, val backupSummary: String, val canRun: Boolean) : BackupRowState
+    data class Ready(val hostSummary: UiText?, val backupSummary: UiText, val canRun: Boolean) : BackupRowState
 }
 
 data class SettingsHomeUiState(
-    val defaultModelSummary: String = "",
+    val defaultModelSummary: UiText? = null,
     val deviceConnected: Boolean = false,
     val backingUp: Boolean = false,
     val backup: BackupRowState = BackupRowState.Loading,
@@ -51,46 +53,46 @@ private fun findProviderName(catalog: ProviderCatalog, providerId: String): Stri
     return providerId
 }
 
-private fun defaultModelSummaryOf(provider: ProviderState): String {
-    val catalog = provider.catalog() ?: return ""
-    val ref = catalog.defaultModel ?: return ""
-    return "${findDisplayModelName(catalog, ref)} / ${findProviderName(catalog, ref.provider)}"
+private fun defaultModelSummaryOf(provider: ProviderState): UiText? {
+    val catalog = provider.catalog() ?: return null
+    val ref = catalog.defaultModel ?: return null
+    return UiText.Resource(R.string.common_pair_slash, listOf(findDisplayModelName(catalog, ref), findProviderName(catalog, ref.provider)))
 }
 
 private fun isDeviceConnected(device: DeviceState): Boolean =
     device is Readiness.Ready && device.state.connected
 
-private fun backupFailureMessage(connection: BackupConnection?): String =
+private fun backupFailureMessage(connection: BackupConnection?): UiText =
     if (connection != null && connection.host.isBlank()) {
-        "Open Connection to set up backups."
+        UiText.Resource(R.string.settings_home_backup_not_configured)
     } else {
-        "Could not complete the backup. Check the saved connection and try again."
+        UiText.Resource(R.string.settings_home_backup_failed)
     }
 
 private fun backupErrorOf(
     settings: BackupSettingsState,
     backup: ProjectBackupState,
     connection: BackupConnection?,
-): String? = when {
-    settings is BackupSettingsState.Failed -> "Could not load the backup settings."
+): UiText? = when {
+    settings is BackupSettingsState.Failed -> UiText.Resource(R.string.backup_error_load)
     backup is ProjectBackupState.Failed && backup.connection == connection -> backupFailureMessage(connection)
     else -> null
 }
 
-private fun backupNoticeOf(backup: ProjectBackupState): String? =
-    if (backup is ProjectBackupState.Saved) "Backup saved as ${backup.fileName}." else null
+private fun backupNoticeOf(backup: ProjectBackupState): UiText? =
+    if (backup is ProjectBackupState.Saved) UiText.Resource(R.string.settings_home_backup_saved, listOf(backup.fileName)) else null
 
 private fun backupSummaryOf(
     settings: BackupSettingsState,
     backup: ProjectBackupState,
     connection: BackupConnection?,
-): String = backupErrorOf(settings, backup, connection)
+): UiText = backupErrorOf(settings, backup, connection)
     ?: backupNoticeOf(backup)
-    ?: "Conversations and projects"
+    ?: UiText.Resource(R.string.settings_home_backup_summary_default)
 
-private fun backupHostSummaryOf(connection: BackupConnection?): String {
-    if (connection == null) return ""
-    return if (connection.host.isBlank()) "Not configured" else connection.host
+private fun backupHostSummaryOf(connection: BackupConnection?): UiText? {
+    if (connection == null) return null
+    return if (connection.host.isBlank()) UiText.Resource(R.string.common_not_configured) else UiText.Literal(connection.host)
 }
 
 private fun backupRowOf(

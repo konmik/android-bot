@@ -1,5 +1,8 @@
 package com.zoffl.mybot.gateway.settings
 
+import androidx.annotation.StringRes
+import com.zoffl.mybot.R
+
 data class BackupConnection(
     val host: String = "",
     val port: String = "22",
@@ -11,16 +14,18 @@ data class BackupConnection(
 fun BackupConnection.normalized(): BackupConnection =
     copy(host = host.trim(), port = port.trim(), username = username.trim(), folder = folder.trim())
 
-fun BackupConnection.validationError(): String? {
-    if (!isValidBackupHost(host)) return "Enter a valid backup host."
-    if (!isValidBackupPort(port)) return "Enter a backup port between 1 and 65535."
-    if (!isValidBackupUsername(username)) return "Enter a backup username."
+@StringRes
+fun BackupConnection.validationError(): Int? {
+    if (!isValidBackupHost(host)) return R.string.backup_error_invalid_host
+    if (!isValidBackupPort(port)) return R.string.backup_error_invalid_port
+    if (!isValidBackupUsername(username)) return R.string.backup_error_invalid_username
     return validatePasswordAndFolder(password, folder)
 }
 
-private fun validatePasswordAndFolder(password: String, folder: String): String? {
-    if (password.isBlank()) return "Enter a backup password."
-    if (!isValidBackupFolder(folder)) return "Enter an absolute backup folder starting with /."
+@StringRes
+private fun validatePasswordAndFolder(password: String, folder: String): Int? {
+    if (password.isBlank()) return R.string.backup_error_invalid_password
+    if (!isValidBackupFolder(folder)) return R.string.backup_error_invalid_folder
     return null
 }
 

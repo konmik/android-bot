@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -13,6 +14,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.ui.settings.providers.ProvidersUiState
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import kotlinx.coroutines.CompletableDeferred
@@ -51,7 +53,7 @@ class ProvidersViewModelTest {
         var attempts = 0
         val catalog = ProviderCatalog()
         val session = ProviderScenario().apply {
-            state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
+            state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Startup failed")))
             loadAction = {
                 if (++attempts == 1) Result.Failure("Still unavailable") else Result.Success(catalog)
             }
@@ -60,14 +62,14 @@ class ProvidersViewModelTest {
         store.put("providers", firstEntry)
         runCurrent()
         assertEquals(1, attempts)
-        assertEquals(ProvidersUiState.Failed("Startup failed"), firstEntry.state.value)
+        assertEquals(ProvidersUiState.Failed(UiText.Literal("Startup failed")), firstEntry.state.value)
 
         val secondEntry = ProvidersViewModel(session.mock)
         store.put("providers", secondEntry)
         runCurrent()
         assertEquals(2, attempts)
         val loaded = assertIs<ProvidersUiState.Loaded>(secondEntry.state.value)
-        assertEquals("No default model", loaded.defaultModelName)
+        assertEquals(UiText.Resource(R.string.providers_no_default_model), loaded.defaultModelName)
     }
 
     @Test fun leavingProvidersCancelsItsWaitForTheCatalogue() = test { store ->
@@ -102,7 +104,7 @@ class ProvidersViewModelTest {
         runCurrent()
         assertFalse(saving.isCompleted)
         val whileSaving = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals("First", whileSaving.defaultModelName)
+        assertEquals(UiText.Literal("First"), whileSaving.defaultModelName)
         assertEquals(firstEffort, whileSaving.effort)
 
         saved.complete(Unit)

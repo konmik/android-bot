@@ -18,9 +18,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
@@ -47,8 +49,8 @@ fun SearchCatalogueScreen(
     }
     SettingsPage(SettingsDestination.SearchCatalogue(), loading = busy, loadingTestTag = "content-reload-progress") {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            SettingsSearchField(query, { query = it }, "Search engines")
-            message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            SettingsSearchField(query, { query = it }, stringResource(R.string.search_catalogue_search_label))
+            message?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(top = 8.dp),
@@ -57,7 +59,7 @@ fun SearchCatalogueScreen(
                 itemsIndexed(rows, key = { _, engine -> engine.id }) { index, engine ->
                     SettingsRow(
                         engine.displayName,
-                        engine.summary,
+                        stringResource(engine.summaryRes),
                         enabled = !busy,
                         icon = engineIcon,
                         shape = RoundedCornerShape(
@@ -69,7 +71,7 @@ fun SearchCatalogueScreen(
                         onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) },
                     )
                 }
-                if (!busy && message == null && rows.isEmpty()) item { Text("No matching engines") }
+                if (!busy && message == null && rows.isEmpty()) item { Text(stringResource(R.string.search_catalogue_empty)) }
             }
         }
     }

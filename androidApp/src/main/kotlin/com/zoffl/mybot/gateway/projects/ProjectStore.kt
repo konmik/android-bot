@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.projects
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.content.SharedPreferences
@@ -98,7 +99,7 @@ class ProjectStore(
     suspend fun readInstructions(folder: String): Result<String?, String> = withContext(dispatchers.io) {
         val directory = checkedDirectoryLocked(folder).getOrElse { return@withContext Result.Failure(it) }
         val path = directory.toPath().resolve("AGENTS.md")
-        val error = "Could not read AGENTS.md."
+        val error = context.getString(R.string.projects_error_read_agents)
         captureResult(error) {
             try {
                 if (!Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS).isRegularFile) {
@@ -113,7 +114,7 @@ class ProjectStore(
         gate.withLock {
             val directory = checkedDirectoryLocked(folder).getOrElse { return@withLock Result.Failure(it) }
             if (!directory.exists()) return@withLock Result.Success(Unit)
-            captureResult({ it.message ?: "Could not delete the project folder." }) {
+            captureResult({ it.message ?: context.getString(R.string.projects_error_delete_folder) }) {
                 Files.walkFileTree(directory.toPath(), object : SimpleFileVisitor<Path>() {
                     override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
                         Files.delete(file); return FileVisitResult.CONTINUE
@@ -144,7 +145,7 @@ class ProjectStore(
         val preferences = projectPreferences()
         val existingIds = existingSessionIds(decodeStoredProjects(preferences))
         val serialized = state.projects.map { preserveSessionId(it, existingIds) }
-        return preferences.commitChanges("Could not save projects.") {
+        return preferences.commitChanges(context.getString(R.string.projects_error_save)) {
             putString("items", appJson.encodeToString(serialized))
             putString("selected-folder", state.selectedFolder)
         }
@@ -160,7 +161,7 @@ class ProjectStore(
         item.copy(sessionId = item.sessionId ?: existingIds[item.folder])
 
     private fun readChatSessionIdLocked(): Result<String?, String> =
-        captureResult("Could not read the chat identity.") {
+        captureResult(context.getString(R.string.projects_error_read_chat_identity)) {
             blankToNull(chatPreferences().getString("session-id", null))
         }
 
@@ -193,7 +194,7 @@ class ProjectStore(
         val id = UUID.randomUUID().toString()
         val updated = items.toMutableList()
         updated[index] = updated[index].copy(sessionId = id)
-        val saved = preferences.commitChanges("Could not save projects.") {
+        val saved = preferences.commitChanges(context.getString(R.string.projects_error_save)) {
             putString("items", appJson.encodeToString(updated))
         }
         return if (saved is Result.Failure) saved else Result.Success(id)
@@ -249,9 +250,9 @@ class ProjectStore(
     }
 
     private fun validateProjectCreation(cleanName: String, cleanFolder: String, existingFolders: Set<String>): String? {
-        if (cleanName.isEmpty()) return "Enter a project name."
-        if (!isValidProjectFolderName(cleanFolder)) return "Enter a single folder name."
-        if (cleanFolder in existingFolders) return "This folder already belongs to a project."
+        if (cleanName.isEmpty()) return context.getString(R.string.projects_error_enter_name)
+        if (!isValidProjectFolderName(cleanFolder)) return context.getString(R.string.projects_error_single_folder)
+        if (cleanFolder in existingFolders) return context.getString(R.string.projects_error_folder_belongs)
         return null
     }
 
@@ -296,9 +297,9 @@ class ProjectStore(
     private fun blankToNull(value: String?): String? =
         if (value != null && value.isNotBlank()) value else null
 
-    private fun readProjectsError(error: Exception): String = error.message ?: "Could not read projects."
+    private fun readProjectsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read)
 
-    private fun saveProjectsError(error: Exception): String = error.message ?: "Could not save projects."
+    private fun saveProjectsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_save)
 
     private fun ensureChatSessionIdLocked(): Result<String, String> =
         captureResult(::readChatIdentityError) { ensureChatSessionIdInPreferences() }.getOrElse { Result.Failure(it) }
@@ -312,11 +313,11 @@ class ProjectStore(
 
     private fun createChatSessionId(preferences: SharedPreferences): Result<String, String> {
         val id = UUID.randomUUID().toString()
-        val saved = preferences.commitChanges("Could not save the chat identity.") { putString("session-id", id) }
+        val saved = preferences.commitChanges(context.getString(R.string.projects_error_save_chat_identity)) { putString("session-id", id) }
         return if (saved is Result.Failure) saved else Result.Success(id)
     }
 
-    private fun readChatIdentityError(error: Exception): String = error.message ?: "Could not read the chat identity."
+    private fun readChatIdentityError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_chat_identity)
 
     private fun ensureFolderSessionIdLocked(cwd: String): Result<String, String> {
         val ids = folderSessions().getOrElse { return Result.Failure(it) }
@@ -330,12 +331,12 @@ class ProjectStore(
 
     private fun createDirectoryLocked(folder: String): Result<File, String> {
         val directory = checkedDirectoryLocked(folder).getOrElse { return Result.Failure(it) }
-        return captureResult({ it.message ?: "Could not create the project folder." }) {
+        return captureResult({ it.message ?: context.getString(R.string.projects_error_create_folder) }) {
             Files.createDirectories(root.toPath())
             try {
                 Files.createDirectory(directory.toPath())
             } catch (_: FileAlreadyExistsException) {
-                return Result.Failure("This folder already exists.")
+                return Result.Failure(context.getString(R.string.projects_error_folder_exists))
             }
             directory
         }
@@ -343,8 +344,8 @@ class ProjectStore(
 
     private fun ensureDirectoryLocked(folder: String): Result<File, String> {
         val directory = checkedDirectoryLocked(folder).getOrElse { return Result.Failure(it) }
-        return captureResult({ it.message ?: "Could not create the project folder." }) {
-            if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure("Could not create the project folder.")
+        return captureResult({ it.message ?: context.getString(R.string.projects_error_create_folder) }) {
+            if (!directory.isDirectory && !directory.mkdirs()) return Result.Failure(context.getString(R.string.projects_error_create_folder))
             directory
         }
     }
@@ -353,13 +354,13 @@ class ProjectStore(
         captureResult(::readProjectFolderError) { resolveCheckedDirectory(folder) }.getOrElse { Result.Failure(it) }
 
     private fun resolveCheckedDirectory(folder: String): Result<File, String> {
-        if (Files.isSymbolicLink(root.toPath())) return Result.Failure("The projects root must not be a symbolic link.")
+        if (Files.isSymbolicLink(root.toPath())) return Result.Failure(context.getString(R.string.projects_error_root_symlink))
         val directory = File(root, folder)
         return validateProjectDirectory(directory)
     }
 
     private fun validateProjectDirectory(directory: File): Result<File, String> {
-        if (isOutsideProjectsRoot(directory)) return Result.Failure("The project folder must be directly inside the projects root.")
+        if (isOutsideProjectsRoot(directory)) return Result.Failure(context.getString(R.string.projects_error_folder_outside_root))
         return Result.Success(directory)
     }
 
@@ -368,7 +369,7 @@ class ProjectStore(
         return Files.isSymbolicLink(directory.toPath())
     }
 
-    private fun readProjectFolderError(error: Exception): String = error.message ?: "Could not read the project folder."
+    private fun readProjectFolderError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_folder)
 
     private fun projectPreferences() = context.getSharedPreferences("linux-projects", Context.MODE_PRIVATE)
     private fun chatPreferences() = context.getSharedPreferences("agent-environment", Context.MODE_PRIVATE)
@@ -397,10 +398,10 @@ class ProjectStore(
         return File(folderSessionsFile.baseFile.path + ".bak").exists()
     }
 
-    private fun readFolderSessionsError(error: Exception): String = error.message ?: "Could not read folder sessions."
+    private fun readFolderSessionsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_folder_sessions)
 
     private fun saveFolderSessions(ids: Map<String, String>): Result<Unit, String> =
-        folderSessionsFile.writeAtomically({ it.message ?: "Could not save folder sessions." }) { output ->
+        folderSessionsFile.writeAtomically({ it.message ?: context.getString(R.string.projects_error_save_folder_sessions) }) { output ->
             output.write(appJson.encodeToString(ids).toByteArray(Charsets.UTF_8))
         }
 }

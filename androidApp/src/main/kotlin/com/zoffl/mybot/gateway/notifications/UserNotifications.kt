@@ -34,7 +34,13 @@ class UserNotifications(private val app: Application, private val dispatchers: A
     ): Result<Unit, NotificationFailure> = captureResult(::postFailure) {
         val manager = app.getSystemService(NotificationManager::class.java)
         val channel = "user-notifications"
-        manager.createNotificationChannel(NotificationChannel(channel, "${BuildConfig.APP_NAME} notifications", NotificationManager.IMPORTANCE_DEFAULT))
+        manager.createNotificationChannel(
+            NotificationChannel(
+                channel,
+                app.getString(R.string.user_notifications_channel_name, BuildConfig.APP_NAME),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ),
+        )
         if (!canPostNotifications(manager, channel)) return Result.Failure(NotificationFailure.PermissionRequired)
         val notification = buildNotification(channel, id, title, body, projectFolder)
         notifySafely(manager, id, notification)

@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.toChatItems
+import com.zoffl.mybot.util.UiText
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -70,7 +71,7 @@ class ChatImageTest {
         val state = observation.chat
         assertEquals(emptyList<ChatRow>(), state.data.messages.toChatItems().map { it.row })
         assertEquals(ChatPhase.Ready, chatPhaseOf(state))
-        assertEquals("Image file missing", state.data.error)
+        assertEquals(UiText.Literal("Image file missing"), state.data.error)
         assertTrue(observation.rejected)
         assertEquals(true, turn.complete)
     }

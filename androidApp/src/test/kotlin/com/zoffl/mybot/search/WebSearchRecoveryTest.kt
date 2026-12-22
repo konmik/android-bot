@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 
@@ -41,6 +42,9 @@ class WebSearchRecoveryTest {
         val app = mockk<Application> {
             every { assets } returns bundledAssets
             every { noBackupFilesDir } returns directory.root
+            every { getString(R.string.search_catalogue_error_load) } returns "Could not load search engines."
+            every { getString(R.string.search_settings_error_load) } returns "Could not load search settings."
+            every { getString(R.string.search_settings_error_save) } returns "Could not save search engine settings."
         }
         val catalogue = SearchEngineCatalogue(app, mockDispatchers(dispatcher))
         val search = StoredWebSearch(SearchSettingsStore(app, mockDispatchers(dispatcher)), catalogue, mockDispatchers())

@@ -1,7 +1,9 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.normalized
 import com.zoffl.mybot.gateway.settings.validationError
@@ -18,17 +20,17 @@ import kotlinx.coroutines.launch
 
 sealed interface BackupConnectionUiState {
     data object Loading : BackupConnectionUiState
-    data class Loaded(val connection: BackupConnection, val error: String? = null) : BackupConnectionUiState
-    data class Failed(val error: String) : BackupConnectionUiState
+    data class Loaded(val connection: BackupConnection, @StringRes val errorRes: Int? = null) : BackupConnectionUiState
+    data class Failed(@StringRes val errorRes: Int) : BackupConnectionUiState
 }
 
 private fun backupConnectionUiState(state: BackupSettingsState): BackupConnectionUiState = when (state) {
     BackupSettingsState.Unloaded -> BackupConnectionUiState.Loading
     is BackupSettingsState.Loaded -> BackupConnectionUiState.Loaded(state.connection)
     is BackupSettingsState.Failed -> if (state.connection != null) {
-        BackupConnectionUiState.Loaded(state.connection, "Could not load the backup settings.")
+        BackupConnectionUiState.Loaded(state.connection, R.string.backup_error_load)
     } else {
-        BackupConnectionUiState.Failed("Could not load the backup settings.")
+        BackupConnectionUiState.Failed(R.string.backup_error_load)
     }
 }
 
@@ -45,15 +47,15 @@ class BackupConnectionViewModel(private val store: BackupSettings) : ViewModel()
         viewModelScope.launch { store.load().handleFailure { } }
     }
 
-    suspend fun save(draft: BackupConnection): Result<BackupConnection, String> {
+    suspend fun save(draft: BackupConnection): Result<BackupConnection, Int> {
         val connection = draft.normalized()
         connection.validationError()?.let { return Result.Failure(it) }
-        return captureResult("Could not save the backup settings. Try again.") {
+        return captureResult({ R.string.backup_error_save }) {
             store.save(connection)
         }.flatMap { saved ->
             when (saved) {
                 is Result.Success -> Result.Success(connection)
-                is Result.Failure -> Result.Failure("Could not save the backup settings. Try again.")
+                is Result.Failure -> Result.Failure(R.string.backup_error_save)
             }
         }
     }

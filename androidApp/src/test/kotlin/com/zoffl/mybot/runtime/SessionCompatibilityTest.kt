@@ -1,5 +1,6 @@
 package com.zoffl.mybot.runtime
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.gateway.runtime.CompactionReason
 import com.zoffl.mybot.gateway.runtime.DecodedWireEvent
@@ -19,6 +20,7 @@ import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.toChatItems
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.appJson
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -116,7 +118,7 @@ class SessionCompatibilityTest {
         val failed = initial.receive(event("""{"id":"test-response","type":"response","command":"load_history","success":false}"""))
 
         assertFalse(failed.data.loadingHistory)
-        assertEquals("Could not load older messages.", failed.data.historyError)
+        assertEquals(UiText.Resource(R.string.chat_error_load_older_messages), failed.data.historyError)
         assertEquals(listOf(ChatRow.Message(ChatRole.Assistant, "Current answer")), failed.data.messages.toChatItems().map { it.row })
         assertEquals("recent", failed.data.historyCursor)
         assertTrue(failed.data.hasOlderMessages)

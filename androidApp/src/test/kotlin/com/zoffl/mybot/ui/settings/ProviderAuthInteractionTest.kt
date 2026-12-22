@@ -16,6 +16,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -162,7 +163,7 @@ class ProviderAuthInteractionTest {
         session.auth.value = ProviderAuthState.Active(prompt = prompt, error = "Could not deliver the reply")
         runCurrent()
         val active = assertIs<ProviderAuthUiState.Active>(model.state.value)
-        assertEquals("Could not deliver the reply", active.error)
+        assertEquals(UiText.Literal("Could not deliver the reply"), active.error)
         model.respond("retry reply")
         runCurrent()
         assertEquals(listOf("first reply", "retry reply"), session.responses)

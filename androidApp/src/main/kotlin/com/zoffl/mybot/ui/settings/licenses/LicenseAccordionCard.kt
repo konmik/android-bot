@@ -17,7 +17,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.LicenseFamily
 import com.zoffl.mybot.gateway.settings.LicensedComponent
 import com.zoffl.mybot.ui.components.AppOutlinedButton
@@ -34,7 +37,7 @@ fun LicenseAccordionCard(
     onToggleComponent: (String) -> Unit,
     onCopyComponent: (LicensedComponent, LicenseFamily?) -> Unit,
 ) {
-    val countLabel = if (group.items.size == 1) "1 component" else "${group.items.size} components"
+    val countLabel = pluralStringResource(R.plurals.licenses_component_count, group.items.size, group.items.size)
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
@@ -61,7 +64,7 @@ fun LicenseAccordionCard(
                     }
                     Icon(
                         imageVector = if (expanded) Icons.Outlined.KeyboardArrowUp else Icons.Outlined.KeyboardArrowDown,
-                        contentDescription = if (expanded) "Collapse ${group.title}" else "Expand ${group.title}",
+                        contentDescription = stringResource(if (expanded) R.string.licenses_collapse_group else R.string.licenses_expand_group, group.title),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -135,7 +138,7 @@ private fun LicenseComponentHeader(component: LicensedComponent, expanded: Boole
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(component.name, style = MaterialTheme.typography.titleSmall)
             Text(
-                "${component.version} - ${component.spdx}",
+                stringResource(R.string.common_pair_dash, component.version, component.spdx),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -154,8 +157,9 @@ private fun LicenseExpandIcon(componentName: String, expanded: Boolean) {
     )
 }
 
+@Composable
 private fun expandIconDescription(componentName: String, expanded: Boolean): String =
-    if (expanded) "Hide $componentName details" else "Show $componentName details"
+    stringResource(if (expanded) R.string.licenses_hide_details else R.string.licenses_show_details, componentName)
 
 @Composable
 private fun LicenseComponentDetails(
@@ -167,7 +171,7 @@ private fun LicenseComponentDetails(
 ) {
     Text(component.copyright, style = MaterialTheme.typography.bodySmall)
     Text(
-        "Source: ${component.sourceUrl}",
+        stringResource(R.string.licenses_source_line, component.sourceUrl),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -218,11 +222,11 @@ private fun LicenseComponentActions(
     ) {
         if (family != null) {
             AppOutlinedButton(onClick = onOpenFamily) {
-                Text("Full $licenseId text")
+                Text(stringResource(R.string.licenses_full_text_button, licenseId))
             }
         }
         AppOutlinedButton(onClick = onCopy) {
-            Text("Copy")
+            Text(stringResource(R.string.common_copy))
         }
     }
 }

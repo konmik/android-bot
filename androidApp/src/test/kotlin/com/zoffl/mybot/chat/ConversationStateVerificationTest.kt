@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.map
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -90,7 +91,7 @@ class ConversationStateVerificationTest {
             fixture.session.send(ChatPrompt("Keep this draft", emptyList())).assertFailure()
             val failed = fixture.session.state.value
             assertEquals(ChatPhase.Failed, chatPhaseOf(failed.chat))
-            assertEquals("The session rejected admission.", failed.chat.data.error)
+            assertEquals(UiText.Literal("The session rejected admission."), failed.chat.data.error)
             assertTrue(failed.chat.data.messages.isEmpty())
         } finally { fixture.session.retire(); runCurrent() }
     }
@@ -134,7 +135,7 @@ class ConversationStateVerificationTest {
             runCurrent()
             val failed = fixture.session.state.value
             assertEquals(ChatPhase.Failed, chatPhaseOf(failed.chat))
-            assertEquals("First failure", failed.chat.data.error)
+            assertEquals(UiText.Literal("First failure"), failed.chat.data.error)
             fixture.ready()
             fixture.emit(fixture.snapshot(isBusy = true, isStreaming = true, activity = "working"))
             fixture.emit(fixture.fatal("Later failure"))

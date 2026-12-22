@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings.defaultmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
@@ -12,6 +13,7 @@ import com.zoffl.mybot.ui.settings.components.ProviderQueryCoordinator
 import com.zoffl.mybot.ui.settings.components.ProviderQueryState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
@@ -23,13 +25,13 @@ sealed interface DefaultModelUiState {
 
     data class Loaded(
         val catalog: ProviderCatalog,
-        val error: String? = null,
+        val error: UiText? = null,
         val search: String = "",
         val scope: String? = null,
         val querying: Boolean = false,
     ) : DefaultModelUiState
 
-    data class Failed(val error: String) : DefaultModelUiState
+    data class Failed(val error: UiText) : DefaultModelUiState
 }
 
 private fun ProviderCatalog.withCanonical(canonical: ProviderCatalog?): ProviderCatalog = if (canonical == null) this else copy(
@@ -57,7 +59,7 @@ private fun defaultModelUiState(provider: ProviderState, query: ProviderQuerySta
 }
 
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val queries = ProviderQueryCoordinator(session, "Could not load model settings.", viewModelScope)
+    private val queries = ProviderQueryCoordinator(session, R.string.default_model_error_load, viewModelScope)
     private val stateful: Stateful<DefaultModelUiState> = stateful(
         scope = viewModelScope,
         initial = defaultModelUiState(session.state.value, queries.state.value),

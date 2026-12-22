@@ -13,6 +13,7 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -45,7 +46,7 @@ class ChatHistoryRecoveryTest {
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithText("Message 20").assertIsDisplayed()
         val error = "The history connection is unavailable."
-        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = error)) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = UiText.Literal(error))) }
         compose.onNodeWithText("Message 20").assertIsDisplayed()
         history.performScrollToNode(hasText(error))
         compose.onNodeWithText(error).assertIsDisplayed()

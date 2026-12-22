@@ -16,6 +16,7 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
@@ -95,10 +96,10 @@ class ProviderDefaultSelectionTest {
         val model = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("editor", model)
         runCurrent()
-        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure("Could not save")
-        assertEquals("Could not save", model.save(draftConnected = false, shouldSetDefault = true).assertFailure())
+        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure(UiText.Literal("Could not save"))
+        assertEquals(UiText.Literal("Could not save"), model.save(draftConnected = false, shouldSetDefault = true).assertFailure())
         runCurrent()
-        assertEquals("Could not save", assertIs<ProviderEditorUiState.Ready>(model.state.value).error)
+        assertEquals(UiText.Literal("Could not save"), assertIs<ProviderEditorUiState.Ready>(model.state.value).error)
 
         val persisted = CompletableDeferred<Unit>()
         coEvery { session.mock.selectProviderDefault("added") } coAnswers { persisted.await(); Result.Success(Unit) }
@@ -139,14 +140,14 @@ class ProviderDefaultSelectionTest {
             session.state.value = providerFixtureState(configured)
             Result.Success(Unit)
         }
-        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure("Could not save default")
+        coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure(UiText.Literal("Could not save default"))
         val model = editor(session, store)
         runCurrent()
-        assertEquals("Could not save default", model.save(draftConnected = true, shouldSetDefault = true).assertFailure())
+        assertEquals(UiText.Literal("Could not save default"), model.save(draftConnected = true, shouldSetDefault = true).assertFailure())
         runCurrent()
         val afterFirstSave = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertFalse(afterFirstSave.draftConnected)
-        assertEquals("Could not save default", afterFirstSave.error)
+        assertEquals(UiText.Literal("Could not save default"), afterFirstSave.error)
 
         coEvery { session.mock.selectProviderDefault("added") } returns Result.Success(Unit)
         model.save(draftConnected = false, shouldSetDefault = true).assertSuccess()

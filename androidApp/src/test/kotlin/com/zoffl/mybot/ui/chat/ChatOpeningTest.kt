@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.chat
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockVirtualScreenPreview
 import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
@@ -12,6 +13,7 @@ import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -194,7 +196,7 @@ class ChatOpeningTest {
     @Test fun anUnexpectedSelectionFailureIsShownAndANewEntryCanOpen() = runTest {
         val projects = ProjectsScenario().apply { selectionFailure = IllegalStateException() }
         val model = createOpeningModel("project", projects.mock)
-        assertEquals("Could not open the project.", assertIs<ChatUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Resource(R.string.chat_error_open_project), assertIs<ChatUiState.Failed>(model.state.value).error)
         projects.selectionFailure = null
         val opened = createOpeningModel("project", projects.mock)
         assertEquals("/projects/project", opened.conversation().history.cwd)

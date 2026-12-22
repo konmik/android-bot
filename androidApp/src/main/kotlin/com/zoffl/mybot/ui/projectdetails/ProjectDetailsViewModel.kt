@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.projectdetails
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
@@ -15,6 +16,7 @@ import com.zoffl.mybot.stateful.schedule.canonicalScheduleDirectory
 import com.zoffl.mybot.ui.components.formatDiskReading
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
@@ -32,7 +34,7 @@ import kotlinx.coroutines.launch
 
 sealed interface ProjectDetailReading {
     data object Loading : ProjectDetailReading
-    data class Loaded(val text: String) : ProjectDetailReading
+    data class Loaded(val text: UiText) : ProjectDetailReading
 }
 
 sealed interface ProjectDetailsUiState {
@@ -72,10 +74,10 @@ private fun scheduledRunPattern(days: Long, sameYear: Boolean): String = when {
     else -> "MMM d, yyyy, HH:mm"
 }
 
-private fun formatScheduledRunDay(days: Long, formatted: String): String = when (days) {
-    0L -> "Today, $formatted"
-    1L -> "Tomorrow, $formatted"
-    else -> formatted
+private fun formatScheduledRunDay(days: Long, formatted: String): UiText = when (days) {
+    0L -> UiText.Resource(R.string.project_details_today, listOf(formatted))
+    1L -> UiText.Resource(R.string.project_details_tomorrow, listOf(formatted))
+    else -> UiText.Literal(formatted)
 }
 
 fun nextScheduledRunSummary(
@@ -84,8 +86,8 @@ fun nextScheduledRunSummary(
     now: Instant,
     zone: ZoneId,
     locale: Locale,
-): String {
-    val earliest = earliestScheduledRun(tasks, projectCwd(folder)) ?: return "Not scheduled"
+): UiText {
+    val earliest = earliestScheduledRun(tasks, projectCwd(folder)) ?: return UiText.Resource(R.string.project_details_not_scheduled)
     val nowDate = now.atZone(zone).toLocalDate()
     val target = earliest.atZone(zone)
     val targetDate = target.toLocalDate()
@@ -118,7 +120,7 @@ private fun projectDetailsState(
         is ScheduleState.Ready -> ProjectDetailReading.Loaded(
             nextScheduledRunSummary(schedules.tasks.values, folder, snapshot.now, snapshot.zone, snapshot.locale)
         )
-        is ScheduleState.Failed -> ProjectDetailReading.Loaded("Unavailable")
+        is ScheduleState.Failed -> ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable))
     }
     return ProjectDetailsUiState.Ready(
         name = project.name,

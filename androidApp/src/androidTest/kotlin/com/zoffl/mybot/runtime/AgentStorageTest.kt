@@ -48,6 +48,7 @@ class AgentStorageTest {
             every { filesDir } answers { directory }
             every { noBackupFilesDir } answers { File(directory, "no-backup").apply { mkdirs() } }
             every { getSharedPreferences(any(), any()) } answers { val name = arg<String>(0); val mode = arg<Int>(1); preferences }
+            every { getString(any()) } answers { base.getString(firstArg()) }
         }
         try {
             val store = ProjectStore(app, AgentStorage(app, mockDispatchers(Dispatchers.IO)), mockDispatchers(Dispatchers.IO))

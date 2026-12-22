@@ -1,5 +1,6 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import io.mockk.every
 
@@ -51,7 +52,12 @@ class WebSearchTest {
         SearchEngine("new paid engine", "New Paid Engine", true, true),
         SearchEngine("optional key engine", "Optional Key Engine", true, false),
     )
-    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+    private fun mockApp(dir: File): Application = mockk {
+        every { noBackupFilesDir } returns dir
+        every { getString(R.string.search_settings_error_load) } returns "Could not load search settings."
+        every { getString(R.string.search_settings_error_save) } returns "Could not save search engine settings."
+    }
+    private val search by lazy { StoredWebSearch(SearchSettingsStore(mockApp(directory.root), mockDispatchers(dispatcher)),
         fixtureSearchCatalogue(catalogue), mockDispatchers()) }
     private fun assertReady(service: StoredWebSearch = search): SearchPreferences =
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
@@ -221,7 +227,7 @@ class WebSearchTest {
     }
 
     @Test fun aFileInPlaceOfTheSettingsDirectoryReturnsAWriteFailure() = runTest(dispatcher) {
-        val local = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.newFile() }, mockDispatchers(dispatcher)),
+        val local = StoredWebSearch(SearchSettingsStore(mockApp(directory.newFile()), mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(catalogue), mockDispatchers())
         local.saveEngine("new free engine", "", true).assertFailure()
         assertTrue(searchEngineIds(assertNotNull(assertPartial(local).settings)).isEmpty())

@@ -38,6 +38,7 @@ import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule
@@ -332,7 +333,7 @@ class PiStatusTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
-        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = "Could not load history")) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(loadingHistory = false, historyError = UiText.Literal("Could not load history"))) }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
         compose.onNodeWithText("Existing message").assertIsDisplayed()
         compose.onNodeWithText("Could not load history").assertIsDisplayed()

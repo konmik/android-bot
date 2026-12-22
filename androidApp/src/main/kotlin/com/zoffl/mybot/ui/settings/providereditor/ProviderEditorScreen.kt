@@ -43,19 +43,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.TopBarLoadingSlot
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -77,7 +81,7 @@ fun ProviderEditorScreen(
     var saving by remember { mutableStateOf(false) }
     var discarding by remember { mutableStateOf(false) }
     var showDiscardDialog by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<UiText?>(null) }
 
     val ready = state as? ProviderEditorUiState.Ready
     val loading = state is ProviderEditorUiState.Loading
@@ -134,7 +138,7 @@ fun ProviderEditorScreen(
             when (val result = model.discard(draftConnected)) {
                 is Result.Success -> onBack()
                 is Result.Failure -> {
-                    actionError = result.error
+                    actionError = UiText.Literal(result.error)
                     discarding = false
                 }
             }
@@ -155,12 +159,12 @@ fun ProviderEditorScreen(
 
     fun submitActiveKey() {
         val res = model.respond(keyAnswer)
-        if (res is Result.Failure) actionError = res.error
+        if (res is Result.Failure) actionError = UiText.Literal(res.error)
     }
 
     fun chooseActiveOption(optionId: String) {
         val res = model.choose(optionId)
-        if (res is Result.Failure) actionError = res.error
+        if (res is Result.Failure) actionError = UiText.Literal(res.error)
     }
 
     fun chooseIfActive(optionId: String) {
@@ -197,10 +201,10 @@ fun ProviderEditorScreen(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text("Add provider", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(R.string.providers_add), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = ::requestBack, enabled = !leaving) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
                     }
                 },
                 actions = {
@@ -225,7 +229,7 @@ fun ProviderEditorScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { LoadingButtonContent(discarding) { Text("Cancel") } }
+                ) { LoadingButtonContent(discarding) { Text(stringResource(R.string.common_cancel)) } }
                 Button(
                     onClick = {
                         if (!canSave) return@Button
@@ -245,7 +249,7 @@ fun ProviderEditorScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { LoadingButtonContent(saving) { Text("Save") } }
+                ) { LoadingButtonContent(saving) { Text(stringResource(R.string.common_save)) } }
             }
         },
     ) { insets ->
@@ -273,8 +277,8 @@ fun ProviderEditorScreen(
                                 RadioButton(selected = selected, onClick = null, enabled = canChooseMethod)
                                 Text(
                                     when (option.id) {
-                                        "oauth" -> "Sign in with an account"
-                                        "api_key" -> "Sign in with an API key"
+                                        "oauth" -> stringResource(R.string.provider_editor_method_oauth)
+                                        "api_key" -> stringResource(R.string.provider_editor_method_api_key)
                                         else -> option.name
                                     },
                                     style = MaterialTheme.typography.bodyMedium,
@@ -293,7 +297,7 @@ fun ProviderEditorScreen(
                                     onEdit = { keyAnswer = it },
                                     onSubmit = ::submitKey,
                                     onChoose = { optionId -> chooseKeyOption(currentMethod.id, optionId) },
-                                    label = if (activeOrPreparedPrompt.type == "secret") "API key" else "Response",
+                                    label = stringResource(if (activeOrPreparedPrompt.type == "secret") R.string.common_api_key else R.string.provider_auth_response_label),
                                 )
                             }
                             if (activeOrPreparedPrompt?.type != "select") {
@@ -308,13 +312,13 @@ fun ProviderEditorScreen(
                                     },
                                     enabled = canConnect,
                                     modifier = if (activeOrPreparedPrompt != null) Modifier.padding(top = 24.dp) else Modifier,
-                                ) { LoadingButtonContent(visiblePrompt == ProviderKeyPrompt.Waiting) { Text("Connect") } }
+                                ) { LoadingButtonContent(visiblePrompt == ProviderKeyPrompt.Waiting) { Text(stringResource(R.string.provider_editor_connect)) } }
                             }
                         } else {
                             Text(currentMethod.name, style = MaterialTheme.typography.bodyLarge)
                         }
                     }
-                    val status = if (draftConnected) "Connected" else currentMethod.status
+                    val status = if (draftConnected) stringResource(R.string.common_connected) else currentMethod.status
                     if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Surface(
                         modifier = Modifier.toggleable(
@@ -335,30 +339,32 @@ fun ProviderEditorScreen(
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text("Select as default provider", Modifier.weight(1f))
+                            Text(stringResource(R.string.provider_editor_default_toggle), Modifier.weight(1f))
                             Switch(checked = useAsDefault, onCheckedChange = null, enabled = selectable)
                         }
                     }
                     Text(
-                        when {
-                            currentDefault -> "This is your default provider. Select another provider to replace it."
-                            firstProvider -> "Your first provider will be selected as the default."
-                            else -> "When selected, a model from this provider will be used by default."
-                        },
+                        stringResource(
+                            when {
+                                currentDefault -> R.string.provider_editor_default_current
+                                firstProvider -> R.string.provider_editor_default_first
+                                else -> R.string.provider_editor_default_hint
+                            },
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 val visibleError = actionError ?: (state as? ProviderEditorUiState.Unavailable)?.error
                     ?: ready?.error ?: ready?.keyLoadError.takeIf { apiKeySelected }
-                visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                visibleError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
         }
     }
     if (showDiscardDialog) AlertDialog(
         onDismissRequest = { showDiscardDialog = false },
-        title = { Text("Discard changes?") },
-        text = { Text("Your changes have not been saved.") },
-        dismissButton = { AppOutlinedButton(onClick = { showDiscardDialog = false }) { Text("Keep editing") } },
-        confirmButton = { AppOutlinedButton(onClick = ::performDiscard) { Text("Discard") } },
+        title = { Text(stringResource(R.string.common_discard_changes_title)) },
+        text = { Text(stringResource(R.string.common_discard_changes_message)) },
+        dismissButton = { AppOutlinedButton(onClick = { showDiscardDialog = false }) { Text(stringResource(R.string.common_keep_editing)) } },
+        confirmButton = { AppOutlinedButton(onClick = ::performDiscard) { Text(stringResource(R.string.common_discard)) } },
     )
 }

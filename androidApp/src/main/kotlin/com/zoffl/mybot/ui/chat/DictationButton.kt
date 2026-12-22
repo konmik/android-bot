@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
@@ -35,20 +36,21 @@ fun DictationButton(
             onCancel()
         }
     }
+    val dictationStateDescription = when (state) {
+        is DictationState.Idle -> stringResource(R.string.dictation_ready)
+        is DictationState.Listening -> stringResource(R.string.dictation_listening)
+        is DictationState.Finishing -> stringResource(R.string.dictation_finishing)
+    }
     AppIconButton(
         onClick = onToggle,
         enabled = enabled && state !is DictationState.Finishing,
         modifier = Modifier.size(36.dp).semantics {
-            stateDescription = when (state) {
-                is DictationState.Idle -> "Ready"
-                is DictationState.Listening -> "Listening"
-                is DictationState.Finishing -> "Finishing dictation"
-            }
+            stateDescription = dictationStateDescription
         },
     ) {
         Icon(
             painterResource(R.drawable.ic_mic),
-            contentDescription = "Dictate",
+            contentDescription = stringResource(R.string.dictation_action),
             tint = if (state is DictationState.Listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp),
         )

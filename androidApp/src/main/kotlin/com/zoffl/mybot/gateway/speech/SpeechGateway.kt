@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -25,12 +26,12 @@ sealed interface SpeechEvent {
 
 class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     private val speechErrorMessages = mapOf(
-        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to "Allow microphone access to use dictation.",
-        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED to "Offline dictation does not support this language.",
-        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE to "Download the offline speech language in Android settings.",
-        SpeechRecognizer.ERROR_NO_MATCH to "No speech was recognized. Try again.",
-        SpeechRecognizer.ERROR_SPEECH_TIMEOUT to "No speech was recognized. Try again.",
-        SpeechRecognizer.ERROR_AUDIO to "Could not record from the microphone.",
+        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS to R.string.dictation_error_allow_microphone,
+        SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED to R.string.dictation_error_language_unsupported,
+        SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE to R.string.dictation_error_download_language,
+        SpeechRecognizer.ERROR_NO_MATCH to R.string.dictation_error_no_speech,
+        SpeechRecognizer.ERROR_SPEECH_TIMEOUT to R.string.dictation_error_no_speech,
+        SpeechRecognizer.ERROR_AUDIO to R.string.dictation_error_record_audio,
     )
     private val applicationContext = context.applicationContext
     private var activeId = 0L
@@ -39,7 +40,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     val events: Flow<SpeechEvent> = eventStream.asSharedFlow()
 
     suspend fun isAvailable(): Result<Boolean, String> = withContext(dispatchers.mainImmediate) {
-        captureResult("Could not check offline dictation availability.") {
+        captureResult({ applicationContext.getString(R.string.dictation_error_check_availability) }) {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(applicationContext)
         }
     }
@@ -51,7 +52,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     private fun startOnMain(): Result<Unit, String> {
         cancelOnMain().handleFailure { }
         val requestId = ++activeId
-        val result = captureResult("Could not start offline dictation.") {
+        val result = captureResult({ applicationContext.getString(R.string.dictation_error_start) }) {
             beginListening(requestId)
         }
         cleanupFailedStart(result, requestId)
@@ -89,7 +90,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     }
 
     private fun stopRecognizer(current: SpeechRecognizer): Result<Unit, String> {
-        val result = captureResult("Could not finish dictation.") { current.stopListening() }
+        val result = captureResult({ applicationContext.getString(R.string.dictation_error_finish) }) { current.stopListening() }
         if (result is Result.Failure) {
             activeId++
             destroyRecognizer()
@@ -107,8 +108,8 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
 
     private fun cancelAndDestroy(current: SpeechRecognizer): Result<Unit, String> {
         recognizer = null
-        val cancelled = captureResult("Could not cancel dictation.") { current.cancel() }
-        val destroyed = captureResult("Could not finish dictation.") { current.destroy() }
+        val cancelled = captureResult({ applicationContext.getString(R.string.dictation_error_cancel) }) { current.cancel() }
+        val destroyed = captureResult({ applicationContext.getString(R.string.dictation_error_finish) }) { current.destroy() }
         return firstFailure(cancelled, destroyed)
     }
 
@@ -118,7 +119,7 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     private fun destroyRecognizer(): Result<Unit, String> {
         val current = recognizer ?: return Result.Success(Unit)
         recognizer = null
-        return captureResult("Could not finish dictation.") { current.destroy() }
+        return captureResult({ applicationContext.getString(R.string.dictation_error_finish) }) { current.destroy() }
     }
 
     private fun listenerFor(requestId: Long): RecognitionListener = object : RecognitionListener {
@@ -177,10 +178,10 @@ class SpeechGateway(context: Context, private val dispatchers: AppDispatchers) {
     }
 
     private fun emitTranscriptOrEmpty(text: String?, cleanupError: String?) {
-        if (text == null) eventStream.tryEmit(SpeechEvent.Error("No speech was recognized. Try again."))
+        if (text == null) eventStream.tryEmit(SpeechEvent.Error(applicationContext.getString(R.string.dictation_error_no_speech)))
         else eventStream.tryEmit(SpeechEvent.Transcript(text, cleanupError))
     }
 
     private fun speechErrorMessage(error: Int): String =
-        speechErrorMessages[error] ?: "Offline dictation failed. Try again."
+        applicationContext.getString(speechErrorMessages[error] ?: R.string.dictation_error_failed)
 }

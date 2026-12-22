@@ -14,6 +14,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.appJson
 import io.mockk.coEvery
@@ -89,10 +90,10 @@ class ProviderAuthenticationEventsTest {
             harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
             harness.notify("""{"message":"Open your browser","instructions":"Ignored instructions"}""")
             runCurrent()
-            assertEquals("Open your browser", harness.active().message)
+            assertEquals(UiText.Literal("Open your browser"), harness.active().message)
             harness.notify("""{"instructions":"Enter the displayed code"}""")
             runCurrent()
-            assertEquals("Enter the displayed code", harness.active().message)
+            assertEquals(UiText.Literal("Enter the displayed code"), harness.active().message)
             harness.notify("{}")
             runCurrent()
             assertNull(harness.active().message)

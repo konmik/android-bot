@@ -1,5 +1,6 @@
 package com.zoffl.mybot.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -11,6 +12,7 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -88,13 +90,13 @@ class ProviderDefaultModelTest {
         val dispatchers = mockDispatchers(StandardTestDispatcher(testScheduler))
         val client = ProviderModelsClient(mockCoordinator, dispatchers)
         runCurrent()
-        assertTrue(client.selectProviderDefault("added") is Result.Failure)
+        assertEquals(Result.Failure(UiText.Resource(R.string.provider_editor_error_no_image_models)), client.selectProviderDefault("added"))
         coVerify(exactly = 0) { mockCoordinator.setDefault(any()) }
         coordState.value = coordState.value.copy(catalog = catalog, catalogVersion = 2L)
         runCurrent()
         coEvery { mockCoordinator.query(any()) } returns Result.Success(catalog)
         coEvery { mockCoordinator.setDefault(modelRefOf(added)) } returns Result.Failure("Disk full")
-        assertEquals(Result.Failure("Disk full"), client.selectProviderDefault("added"))
+        assertEquals(Result.Failure(UiText.Literal("Disk full")), client.selectProviderDefault("added"))
         assertEquals(modelRefOf(old), client.state.value.catalog()?.defaultModel)
         coordState.value = coordState.value.copy(available = false)
         runCurrent()

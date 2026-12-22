@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
@@ -8,6 +9,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlin.test.assertIs
@@ -52,7 +54,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals("Catalogue unavailable", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
         assertEquals(0, signIns)
     }
 
@@ -66,7 +68,7 @@ class ProviderAuthFailureTest {
         runCurrent()
         val failed = assertIs<ProviderAuthUiState.Failed>(model.state.value)
         assertEquals("provider", failed.providerName)
-        assertEquals("Credentials rejected", failed.error)
+        assertEquals(UiText.Literal("Credentials rejected"), failed.error)
     }
 
     @Test
@@ -77,7 +79,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals("Provider process stopped", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Literal("Provider process stopped"), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
     }
 
     @Test
@@ -88,7 +90,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals("Sign-in failed.", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Resource(R.string.provider_auth_failed), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
     }
 
     @Test
@@ -98,9 +100,9 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
         interaction.browser = { Result.Failure("No browser installed") }
-        assertEquals("No browser installed", model.openBrowser("https://example.test/sign-in").assertFailure())
+        assertEquals(UiText.Literal("No browser installed"), model.openBrowser("https://example.test/sign-in").assertFailure())
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
-        assertEquals("Could not open the browser.", model.openBrowser("https://example.test/sign-in").assertFailure())
+        assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), model.openBrowser("https://example.test/sign-in").assertFailure())
         assertFalse(model.state.value is ProviderAuthUiState.Finished)
     }
 

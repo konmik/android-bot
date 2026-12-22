@@ -5,6 +5,7 @@ import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.displayPolicy
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import java.util.UUID
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -102,7 +103,7 @@ class ProjectSessionScheduledTurn(
         if (ready is Result.Failure) return ready
         val current = host.currentDetails()
         if (host.isWorkerChangedOrTerminal(worker, current.workerPhase)) {
-            return Result.Failure(current.chat.data.error ?: "The conversation stopped.")
+            return Result.Failure((current.chat.data.error as? UiText.Literal)?.value ?: "The conversation stopped.")
         }
         return Result.Success(Unit)
     }

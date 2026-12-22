@@ -69,7 +69,7 @@ class ScheduleService(
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("schedule", "Scheduled tasks", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel("schedule", getString(R.string.schedule_channel_name), NotificationManager.IMPORTANCE_LOW)
         )
         scope.launch {
             schedules.state.collect { state ->
@@ -92,7 +92,7 @@ class ScheduleService(
         startForeground(
             2,
             Notification.Builder(this, "schedule").setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(BuildConfig.APP_NAME).setContentText("Running scheduled tasks").setOngoing(true)
+                .setContentTitle(BuildConfig.APP_NAME).setContentText(getString(R.string.schedule_notification_running)).setOngoing(true)
                 .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build(),
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
         )

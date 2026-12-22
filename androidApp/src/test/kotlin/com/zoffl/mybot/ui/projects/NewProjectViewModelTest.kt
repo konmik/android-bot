@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.projects
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -16,6 +17,7 @@ import com.zoffl.mybot.ui.createNewProjectViewModel
 import com.zoffl.mybot.ui.readyProvider
 import com.zoffl.mybot.ui.readySearch
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
@@ -71,7 +73,7 @@ class NewProjectViewModelTest {
                 if (++attempts == 1) Result.Failure("Folder exists") else Result.Success(Project("Created", "created"))
             }
         })
-        assertEquals("Folder exists", model.create("Project", "project").assertFailure())
+        assertEquals(UiText.Literal("Folder exists"), model.create("Project", "project").assertFailure())
         assertEquals("created", model.create("Project", "project").assertSuccess())
         assertEquals(2, attempts)
     }
@@ -100,7 +102,10 @@ class NewProjectViewModelTest {
                     Result.Success(Project("Created", "created"))
                 }
             })
-            assertEquals(message ?: "Could not create the project.", model.create("Project", "project").assertFailure())
+            assertEquals(
+                message?.let(UiText::Literal) ?: UiText.Resource(R.string.new_project_error_create),
+                model.create("Project", "project").assertFailure(),
+            )
             assertEquals("created", model.create("Project", "project").assertSuccess())
         }
     }

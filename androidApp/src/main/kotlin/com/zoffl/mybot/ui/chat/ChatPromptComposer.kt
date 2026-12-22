@@ -36,6 +36,7 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -48,11 +49,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.stateful.speech.error
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingPill
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.components.buttonFrameBorder
 
 @Composable
@@ -82,8 +85,8 @@ fun ChatPromptComposer(
             .navigationBarsPadding()
             .padding(composerPadding),
     ) {
-        state.chatError?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
-        state.dictation.error?.let { Text(it, modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        state.chatError?.let { Text(it.asString(), modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
+        state.dictation.error?.let { Text(it.asString(), modifier = Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error) }
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = chatShape,
@@ -97,7 +100,7 @@ fun ChatPromptComposer(
                         items(attachments, key = { it.path }) { image ->
                             Column {
                                 ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                AppOutlinedButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
+                                AppOutlinedButton(onClick = { onRemoveAttachment(image) }) { Text(stringResource(R.string.common_remove)) }
                             }
                         }
                     }
@@ -120,7 +123,7 @@ fun ChatPromptComposer(
                         keyboardActions = KeyboardActions(onSend = { onSendPrompt() }),
                         decorationBox = { inner ->
                             Box {
-                                if (editorValue.text.isEmpty()) Text("Message", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
+                                if (editorValue.text.isEmpty()) Text(stringResource(R.string.chat_message_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 16.sp, fontFamily = FontFamily.Default)
                                 inner()
                             }
                         },
@@ -130,12 +133,13 @@ fun ChatPromptComposer(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle && it.isNotEmpty() }
                     Row(Modifier.weight(1f).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LoadingPill(isImporting, label = "Importing")
+                        LoadingPill(isImporting, label = stringResource(R.string.chat_importing))
                         if (!isImporting && statusMessage != null) {
+                            val statusDescription = stringResource(R.string.chat_status_content_description, BuildConfig.APP_NAME, statusMessage)
                             PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
                             Text(
                                 statusMessage,
-                                modifier = Modifier.semantics { contentDescription = "${BuildConfig.APP_NAME} status: $statusMessage" },
+                                modifier = Modifier.semantics { contentDescription = statusDescription },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.labelSmall,
@@ -144,7 +148,7 @@ fun ChatPromptComposer(
                         }
                     }
                     if (state.showSteer) {
-                        AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text("Steer") }
+                        AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text(stringResource(R.string.chat_steer)) }
                         Spacer(Modifier.width(4.dp))
                     }
                     attachmentMenu()
@@ -157,7 +161,7 @@ fun ChatPromptComposer(
                     )
                     Spacer(Modifier.width(15.dp))
                     FilledIconButton(onClick = onSendPrompt, enabled = sendEnabled, shape = chatShape, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = stringResource(R.string.chat_send), modifier = Modifier.size(18.dp))
                     }
                 }
             }

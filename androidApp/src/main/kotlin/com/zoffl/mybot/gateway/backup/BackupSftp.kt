@@ -29,7 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-class BackupSftp(app: Application, private val dispatchers: AppDispatchers) {
+class BackupSftp(private val app: Application, private val dispatchers: AppDispatchers) {
     private val cache = app.cacheDir
     private val knownHosts = AtomicFile(File(app.noBackupFilesDir, "backup-known-hosts"))
     private val uploads = Mutex()
@@ -47,7 +47,7 @@ class BackupSftp(app: Application, private val dispatchers: AppDispatchers) {
     }
 
     private fun validateUpload(connection: BackupConnection, artifact: BackupArtifact): Result<File, String> {
-        connection.validationError()?.let { return Result.Failure(it) }
+        connection.validationError()?.let { return Result.Failure(app.getString(it)) }
         val name = artifact.name
         val archive = File(cache, name)
         if (!isValidArchiveFile(name, archive)) return Result.Failure("Invalid backup archive.")

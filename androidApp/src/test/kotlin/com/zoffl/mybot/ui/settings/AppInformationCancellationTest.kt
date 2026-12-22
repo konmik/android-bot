@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureInformation
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
@@ -8,6 +9,7 @@ import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.UsageSectionState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -54,7 +56,7 @@ class AppInformationCancellationTest {
             val polling = launch { model.ramUpdates.collect {} }
             runCurrent()
             assertEquals(1, reads)
-            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
             polling.cancel()
         } finally {
             store.clear()
@@ -83,7 +85,7 @@ class AppInformationCancellationTest {
             pending.await().resume(Result.Success(MonitorSnapshot(app = RamReading.Resident(2048))))
             runCurrent()
             assertIs<UsageSectionState.Loading>(model.state.value.ram)
-            assertEquals("1.0", model.state.value.version)
+            assertEquals(UiText.Literal("1.0"), model.state.value.version)
         } finally {
             store.clear()
             Dispatchers.resetMain()

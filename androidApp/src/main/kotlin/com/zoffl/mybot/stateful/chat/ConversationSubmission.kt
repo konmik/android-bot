@@ -7,6 +7,7 @@ import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.chatMessageText
+import com.zoffl.mybot.util.UiText
 
 data class SubmissionStatus(val phase: ChatPhase, val busy: Boolean, val activity: PiActivity, val message: String?)
 
@@ -143,7 +144,7 @@ private fun stateForPhase(chat: ChatState, phase: ChatPhase, data: ChatConversat
 }
 
 private fun failedState(data: ChatConversationData): ChatState =
-    ChatState.Failed(data, data.error ?: "The session failed.")
+    ChatState.Failed(data, (data.error as? UiText.Literal)?.value ?: "The session failed.")
 
 private fun isAcknowledged(accepted: Boolean, event: PiSessionEvent): Boolean =
     accepted || isAcceptedPromptReply(event)

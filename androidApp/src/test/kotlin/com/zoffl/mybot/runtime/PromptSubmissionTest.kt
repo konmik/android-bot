@@ -20,6 +20,7 @@ import com.zoffl.mybot.stateful.chat.conversationSubmission
 import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.stateful.chat.restoreDraft
 import com.zoffl.mybot.stateful.chat.showIn
+import com.zoffl.mybot.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -103,7 +104,7 @@ class PromptSubmissionTest {
 
         assertTrue(observation.rejected)
         assertEquals(history, rejected.data.messages)
-        assertEquals("Provider unavailable", rejected.data.error)
+        assertEquals(UiText.Literal("Provider unavailable"), rejected.data.error)
         assertEquals(ChatPhase.Ready, chatPhaseOf(rejected))
         assertEquals(PiActivity.Idle, rejected.data.activity)
         assertTrue(turn.complete)

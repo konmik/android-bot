@@ -19,10 +19,15 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BackupSettingsTest {
+    private fun mockApp(directory: File) = mockk<Application> {
+        every { noBackupFilesDir } returns directory
+        every { getString(any()) } answers { InstrumentationRegistry.getInstrumentation().targetContext.getString(firstArg()) }
+    }
+
     @Test
     fun savesAcrossOwnersAndRejectsInvalidChanges() = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
-        val app = mockk<Application> { every { noBackupFilesDir } returns directory }
+        val app = mockApp(directory)
         try {
             val settings = BackupSettings(BackupSettingsStore(app, mockDispatchers(Dispatchers.IO)), mockDispatchers())
             assertEquals(BackupConnection(), settings.load().assertSuccess())
@@ -53,7 +58,7 @@ class BackupSettingsTest {
     @Test
     fun malformedSettingsAreReported(): Unit = runBlocking {
         val directory = File(InstrumentationRegistry.getInstrumentation().targetContext.noBackupFilesDir, "backup-test-${System.nanoTime()}")
-        val app = mockk<Application> { every { noBackupFilesDir } returns directory }
+        val app = mockApp(directory)
         try {
             directory.mkdirs()
             File(directory, "backup-connection.json").writeText("malformed")

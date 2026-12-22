@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings.providereditor
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -16,8 +17,10 @@ import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import java.util.UUID
@@ -40,9 +43,9 @@ data class ProviderEditorLocal(
     val loading: Boolean = true,
     val connectingKey: Boolean = false,
     val connectingKeyToken: String? = null,
-    val error: String? = null,
+    val error: UiText? = null,
     val initialKeyPrompt: AuthPrompt? = null,
-    val keyLoadError: String? = null,
+    val keyLoadError: UiText? = null,
 )
 
 sealed interface ProviderEditorUiState {
@@ -59,14 +62,14 @@ sealed interface ProviderEditorUiState {
         val currentDefault: Boolean,
         val draftConnected: Boolean,
         val keyPrompt: ProviderKeyPrompt,
-        val error: String? = null,
-        val keyLoadError: String? = null,
+        val error: UiText? = null,
+        val keyLoadError: UiText? = null,
         val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 
     data class Unavailable(
         val draftId: String,
-        val error: String,
+        val error: UiText,
         val local: ProviderEditorLocal = ProviderEditorLocal(),
     ) : ProviderEditorUiState
 }
@@ -122,8 +125,8 @@ private fun resolveKeyPrompt(
 private fun resolveEditorError(
     local: ProviderEditorLocal,
     activeAuth: ProviderAuthState.Active?,
-): String? {
-    val authError = if (local.connectingKey) activeAuth?.error else null
+): UiText? {
+    val authError = if (local.connectingKey) activeAuth?.error?.let(UiText::Literal) else null
     return authError ?: local.error
 }
 
@@ -132,7 +135,7 @@ private fun unavailableEditorState(
     local: ProviderEditorLocal,
 ): ProviderEditorUiState.Unavailable = ProviderEditorUiState.Unavailable(
     draftId,
-    local.error ?: "This provider setup is no longer available.",
+    local.error ?: UiText.Resource(R.string.providers_dialog_setup_unavailable),
     local,
 )
 
@@ -198,8 +201,8 @@ private fun resolvePreviewKeyMethodId(provider: ModelProvider?, connected: Boole
     return findInteractiveApiKeyMethod(provider.methods)?.id
 }
 
-private fun unavailableProviderError(provider: ModelProvider?): String? =
-    if (provider == null || provider.methods.isEmpty()) "This provider setup is no longer available." else null
+private fun unavailableProviderError(provider: ModelProvider?): UiText? =
+    if (provider == null || provider.methods.isEmpty()) UiText.Resource(R.string.providers_dialog_setup_unavailable) else null
 
 private fun isDraftConnected(catalog: ProviderCatalog?, draftId: String): Boolean =
     catalog != null && catalog.connectedDraftId == draftId
@@ -207,7 +210,7 @@ private fun isDraftConnected(catalog: ProviderCatalog?, draftId: String): Boolea
 private fun applyInitialLoadResult(
     current: ProviderEditorLocal,
     provider: ModelProvider?,
-    prompt: Result<AuthPrompt?, String>,
+    prompt: Result<AuthPrompt?, UiText>,
 ): ProviderEditorLocal {
     val unavailableError = unavailableProviderError(provider)
     return when (prompt) {
@@ -250,14 +253,16 @@ class ProviderEditorViewModel(
     private suspend fun loadInitialKeyPrompt(
         provider: ModelProvider?,
         connected: Boolean,
-    ): Result<AuthPrompt?, String> {
+    ): Result<AuthPrompt?, UiText> {
         val methodId = resolvePreviewKeyMethodId(provider, connected) ?: return Result.Success(null)
         return authentication.previewPrompt(providerId, methodId)
     }
 
     private suspend fun loadInitialState() {
         session.load().handleFailure { error ->
-            updateLocal { it.copy(loading = false, error = error) }
+            val uiError = error.takeIf(String::isNotBlank)?.let(UiText::Literal)
+                ?: UiText.Resource(R.string.provider_selection_error_load)
+            updateLocal { it.copy(loading = false, error = uiError) }
             return
         }
         val catalog = session.state.value.catalog()
@@ -272,7 +277,7 @@ class ProviderEditorViewModel(
         stateful.update { buildEditorState(providerId, draftId, source, auth, transform(local)) }
     }
 
-    suspend fun connectApiKey(methodId: String, prepared: PreparedAuthAnswer? = null): Result<Unit, String> {
+    suspend fun connectApiKey(methodId: String, prepared: PreparedAuthAnswer? = null): Result<Unit, UiText> {
         val token = UUID.randomUUID().toString()
         updateLocal { current ->
             if (current.loading || current.connectingKeyToken != null) current
@@ -281,8 +286,11 @@ class ProviderEditorViewModel(
         if (state.value.local.connectingKeyToken != token) return Result.Success(Unit)
         return try {
             keyGate.withLock {
-                val result = captureResult({ it.message ?: "Sign-in failed." }) {
-                    authentication.signIn(providerId, methodId, draftId, prepared)
+                val result = captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_auth_failed) }) {
+                    authentication.signIn(providerId, methodId, draftId, prepared).fold(
+                        onSuccess = { Result.Success(it) },
+                        onFailure = { Result.Failure(UiText.Literal(it)) },
+                    )
                 }.flatMap { it }
                 currentCoroutineContext().ensureActive()
                 if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
@@ -299,15 +307,16 @@ class ProviderEditorViewModel(
 
     fun choose(optionId: String): Result<Unit, String> = authentication.choose(optionId)
 
-    suspend fun save(draftConnected: Boolean, shouldSetDefault: Boolean): Result<Unit, String> {
+    suspend fun save(draftConnected: Boolean, shouldSetDefault: Boolean): Result<Unit, UiText> {
         val saved = if (draftConnected) {
             keyGate.withLock { session.saveProvider(draftId) }
         } else {
             discard(draftConnected = false)
         }
         saved.handleFailure { error ->
-            updateLocal { it.copy(error = error) }
-            return Result.Failure(error)
+            val uiError = UiText.Literal(error)
+            updateLocal { it.copy(error = uiError) }
+            return Result.Failure(uiError)
         }
         if (shouldSetDefault) {
             session.selectProviderDefault(providerId).handleFailure { error ->
@@ -322,7 +331,7 @@ class ProviderEditorViewModel(
     suspend fun discard(draftConnected: Boolean): Result<Unit, String> {
         if (!draftConnected && !state.value.local.connectingKey) return Result.Success(Unit)
         val result = session.discardProvider(draftId)
-        if (result is Result.Failure) updateLocal { it.copy(error = result.error) }
+        if (result is Result.Failure) updateLocal { it.copy(error = UiText.Literal(result.error)) }
         return result
     }
 }

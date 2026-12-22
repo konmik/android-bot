@@ -13,7 +13,7 @@ import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.device.kind
-import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.replyToken
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -162,11 +162,11 @@ class AdbPairingAttemptTest {
         val pairing = AdbPairing(mockAdbConnection(connectionState), setup, mockAdbAuthorizationTimeout(timeoutState), mockDispatchers(StandardTestDispatcher(testScheduler)))
         pairing.start()
         runCurrent()
-        assertTrue(pairing.state.value.message.startsWith("Turn on Disable adb authorization timeout"))
+        assertEquals(R.string.adb_pairing_status_disable_timeout_and_pair, pairing.state.value.messageRes)
         timeoutState.value = AdbAuthorizationTimeoutState(disabled = true)
         runCurrent()
         assertTrue(pairing.state.value is PairingStatus.Waiting)
-        assertEquals("Open Wireless debugging and choose Pair device with pairing code.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_open_wireless_debugging, pairing.state.value.messageRes)
         connectionState.value = AdbConnectionState.Connected()
         runCurrent()
         assertEquals(AdbSetupStatusKind.Success, pairing.state.value.kind)
@@ -284,7 +284,7 @@ class AdbPairingAttemptTest {
         runCurrent()
 
         assertTrue(pairing.state.value is PairingStatus.Finished)
-        assertEquals("Pairing cancelled.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_cancelled, pairing.state.value.messageRes)
         coVerify(exactly = 0) { setup.disconnect() }
     }
 

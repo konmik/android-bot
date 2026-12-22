@@ -79,8 +79,7 @@ class ProjectBackup(
     }
 
     private suspend fun createAndUploadBackup(connection: BackupConnection): Result<String, String> {
-        val validationError = connection.validationError()
-        if (validationError != null) return Result.Failure(validationError)
+        if (connection.validationError() != null) return Result.Failure("Invalid backup connection.")
         return runBackupWithCleanup(connection)
     }
 

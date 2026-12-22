@@ -11,7 +11,7 @@ import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.device.kind
-import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.replyToken
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
@@ -101,7 +101,7 @@ class AdbPairingConnectionAndRetryTest {
             runCurrent()
             assertTrue(cancelled)
             assertTrue(operation.isCancelled)
-            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertEquals(R.string.adb_pairing_status_cancelled, pairing.state.value.messageRes)
             assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
         }
     }
@@ -124,7 +124,7 @@ class AdbPairingConnectionAndRetryTest {
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "000000")
         runCurrent()
-        assertEquals("Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_failed, pairing.state.value.messageRes)
         coVerify(exactly = 0) { setup.connect(any()) }
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "000000")
         runCurrent()
@@ -144,7 +144,7 @@ class AdbPairingConnectionAndRetryTest {
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
         runCurrent()
         assertEquals(30_000L, testScheduler.currentTime)
-        assertEquals("Pairing timed out. Keep the pairing code dialog open and enter its current code again.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_timeout, pairing.state.value.messageRes)
         assertTrue(pairing.state.value is PairingStatus.Waiting)
     }
 
@@ -162,7 +162,7 @@ class AdbPairingConnectionAndRetryTest {
         runCurrent()
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
         runCurrent()
-        assertEquals("Paired, but connection failed. Check Wireless debugging is on, then start pairing again.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_connection_failed, pairing.state.value.messageRes)
         assertTrue(pairing.state.value is PairingStatus.Waiting)
     }
 
@@ -181,7 +181,7 @@ class AdbPairingConnectionAndRetryTest {
         pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
         runCurrent()
         assertEquals(45_000L, testScheduler.currentTime)
-        assertEquals("Paired, but connection timed out. Check Wireless debugging is on, then start pairing again.", pairing.state.value.message)
+        assertEquals(R.string.adb_pairing_status_connection_timeout, pairing.state.value.messageRes)
         assertTrue(pairing.state.value is PairingStatus.Waiting)
     }
 
@@ -202,9 +202,9 @@ class AdbPairingConnectionAndRetryTest {
             runCurrent()
             pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456")
             runCurrent()
-            val expected = if (stage == "pair") "Pairing timed out. Keep the pairing code dialog open and enter its current code again."
-            else "Paired, but connection timed out. Check Wireless debugging is on, then start pairing again."
-            assertEquals(expected, pairing.state.value.message)
+            val expected = if (stage == "pair") R.string.adb_pairing_status_timeout
+            else R.string.adb_pairing_status_connection_timeout
+            assertEquals(expected, pairing.state.value.messageRes)
             assertEquals(AdbSetupStatusKind.Error, pairing.state.value.kind)
             assertTrue(pairing.state.value is PairingStatus.Waiting)
         }
@@ -230,7 +230,7 @@ class AdbPairingConnectionAndRetryTest {
             }
             runCurrent()
             assertNull(result)
-            assertEquals("Pairing cancelled.", pairing.state.value.message)
+            assertEquals(R.string.adb_pairing_status_cancelled, pairing.state.value.messageRes)
             assertEquals(AdbSetupStatusKind.Info, pairing.state.value.kind)
         }
     }

@@ -23,10 +23,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ModelEffort
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
@@ -52,13 +55,13 @@ fun ProvidersScreen(
 
     SettingsPage(SettingsDestination.Providers(), loading = state is ProvidersUiState.Loading) {
         when (val current = state) {
-            ProvidersUiState.Loading -> Text("Preparing provider settings...")
-            is ProvidersUiState.Failed -> Text(current.error)
+            ProvidersUiState.Loading -> Text(stringResource(R.string.providers_preparing))
+            is ProvidersUiState.Failed -> Text(current.error.asString())
             is ProvidersUiState.Loaded -> {
                 Column {
-                    SettingsCategory("Default model") {
+                    SettingsCategory(stringResource(R.string.settings_default_model_title)) {
                         SettingsRow(
-                            current.defaultModelName,
+                            current.defaultModelName.asString(),
                             current.defaultProviderName,
                             enabled = enabled,
                             onClick = onDefaultModel,
@@ -87,14 +90,22 @@ fun ProvidersScreen(
                         )
                     }
                 }
-                SettingsCategory("Providers", loading = refreshing, loadingLabel = "Refreshing") {
-                    if (current.configuredProviders.isEmpty()) SettingsRow("No configured providers")
+                SettingsCategory(
+                    stringResource(R.string.providers_category_providers),
+                    loading = refreshing,
+                    loadingLabel = stringResource(R.string.providers_refreshing),
+                ) {
+                    if (current.configuredProviders.isEmpty()) SettingsRow(stringResource(R.string.providers_none_configured))
                     current.configuredProviders.forEach { provider ->
                         SettingsRow(provider.name, provider.status, enabled = provider.enabled) {
                             onNavigate(provider.destination)
                         }
                     }
-                    SettingsRow("Add provider", "Use an account or API key", enabled = enabled) {
+                    SettingsRow(
+                        stringResource(R.string.providers_add),
+                        stringResource(R.string.providers_add_summary),
+                        enabled = enabled,
+                    ) {
                         onNavigate(ProviderRoute.Selection)
                     }
                 }
@@ -114,10 +125,11 @@ fun ProvidersScreen(
 @Composable
 private fun EffortSelector(effort: ModelEffort, enabled: Boolean, onSelect: (String) -> Unit) {
     var showDialog by remember(effort.model, enabled) { mutableStateOf(false) }
-    SettingsRow("Effort", effort.level.replaceFirstChar { it.uppercase() }, enabled = enabled) { showDialog = true }
+    val effortTitle = stringResource(R.string.providers_effort)
+    SettingsRow(effortTitle, effort.level.replaceFirstChar { it.uppercase() }, enabled = enabled) { showDialog = true }
     if (showDialog && enabled) AlertDialog(
         onDismissRequest = { showDialog = false },
-        title = { Text("Effort") },
+        title = { Text(effortTitle) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).selectableGroup()) {
                 effort.supportedLevels.forEach { level ->
@@ -141,7 +153,7 @@ private fun EffortSelector(effort: ModelEffort, enabled: Boolean, onSelect: (Str
                 }
             }
         },
-        dismissButton = { AppOutlinedButton(onClick = { showDialog = false }) { Text("Cancel") } },
+        dismissButton = { AppOutlinedButton(onClick = { showDialog = false }) { Text(stringResource(R.string.common_cancel)) } },
         confirmButton = {},
     )
 }

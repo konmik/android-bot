@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
@@ -13,6 +14,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -40,6 +42,12 @@ class SearchEngineRecoveryTest {
     private val dispatcher = StandardTestDispatcher()
     @get:Rule val directory = TemporaryFolder()
     private val engines = listOf(SearchEngine("free", "Free", false, false), SearchEngine("keyed", "Keyed", true, true))
+
+    private fun mockApp() = mockk<Application> {
+        every { noBackupFilesDir } returns directory.root
+        every { getString(R.string.search_settings_error_load) } returns "Could not load search settings."
+        every { getString(R.string.search_settings_error_save) } returns "Could not save search engine settings."
+    }
 
     @Test fun leavingTheEditorCancelsItsSettingsLoad() = runTest(dispatcher) {
         Dispatchers.setMain(dispatcher)
@@ -70,7 +78,7 @@ class SearchEngineRecoveryTest {
         val store = ViewModelStore()
         val saved = File(directory.root, "search.json").apply { writeText("invalid JSON") }
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+            SearchSettingsStore(mockApp(), mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
         mockDispatchers(),
         )
@@ -80,7 +88,7 @@ class SearchEngineRecoveryTest {
             model.state.first { it !is SearchEngineUiState.Loading }
 
             model.delete().assertFailure()
-            assertEquals("Could not load search settings.", assertIs<SearchEngineUiState.Failed>(model.state.value).error)
+            assertEquals(UiText.Literal("Could not load search settings."), assertIs<SearchEngineUiState.Failed>(model.state.value).error)
             assertEquals("invalid JSON", saved.readText())
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
@@ -89,7 +97,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+            SearchSettingsStore(mockApp(), mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
         mockDispatchers(),
         )
@@ -112,7 +120,7 @@ class SearchEngineRecoveryTest {
         Dispatchers.setMain(dispatcher)
         val store = ViewModelStore()
         val search = StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+            SearchSettingsStore(mockApp(), mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(engines),
         mockDispatchers(),
         )

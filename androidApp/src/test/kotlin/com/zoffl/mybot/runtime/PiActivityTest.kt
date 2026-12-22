@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.receive
+import com.zoffl.mybot.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.zoffl.mybot.stateful.chat.data
@@ -45,7 +46,7 @@ class PiActivityTest {
     fun durableSnapshotErrorsAreVisibleWithoutLosingHistory() {
         val state = ChatState.NotStarted().event("""{"type":"snapshot","error":"Provider unavailable","data":{"historyCursor":null,"hasOlderMessages":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","isStreaming":false,"messages":[{"role":"user","content":"Hello"}]}}""")
         assertEquals(ChatPhase.Ready, chatPhaseOf(state))
-        assertEquals("Provider unavailable", state.data.error)
+        assertEquals(UiText.Literal("Provider unavailable"), state.data.error)
         assertEquals("Hello", chatMessageText(state.data.messages.single()))
         assertEquals(null, state.event("""{"type":"snapshot","data":{"messages":[],"historyCursor":null,"hasOlderMessages":false,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working...","isStreaming":true}}""").data.error)
     }
@@ -85,7 +86,7 @@ class PiActivityTest {
         assertEquals(busy.data.agentBusy, rejected.data.agentBusy)
         assertEquals(busy.data.model, rejected.data.model)
         assertEquals(busy.data.messages, rejected.data.messages)
-        assertEquals("Unknown model", rejected.data.error)
+        assertEquals(UiText.Literal("Unknown model"), rejected.data.error)
     }
 
     @Test

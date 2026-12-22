@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
@@ -18,6 +19,7 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionUiState
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import io.mockk.coEvery
 import io.mockk.every
@@ -70,7 +72,7 @@ class SettingsPageViewModelTest {
         store.put("backup", model)
         runCurrent()
         assertEquals(saved, assertIs<BackupConnectionUiState.Loaded>(model.state.value).connection)
-        assertEquals("Could not save the backup settings. Try again.", model.save(updated).assertFailure())
+        assertEquals(R.string.backup_error_save, model.save(updated).assertFailure())
         assertNull(written)
         writeFailure = false
         assertEquals(updated, model.save(updated).assertSuccess())
@@ -144,7 +146,7 @@ class SettingsPageViewModelTest {
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
-        assertNotNull(assertIs<BackupConnectionUiState.Failed>(model.state.value).error)
+        assertNotNull(assertIs<BackupConnectionUiState.Failed>(model.state.value).errorRes)
     }
 
     @Test
@@ -211,6 +213,6 @@ class SettingsPageViewModelTest {
         )
         store.put("auth", model); runCurrent()
         assertEquals(0, logins)
-        assertEquals("Sign-in was interrupted. Go back and try again.", assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Resource(R.string.provider_auth_interrupted), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.node.Ref
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.util.UiText
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -208,7 +209,7 @@ class ChatReplyRevealAndPagingTest {
         )
         assertEquals(
             HistoryAnchorAction.Clear,
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = "failed"), row1.key, rows),
+            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")), row1.key, rows),
         )
         assertEquals(
             HistoryAnchorAction.Clear,
@@ -221,8 +222,8 @@ class ChatReplyRevealAndPagingTest {
         assertEquals(
             HistoryAnchorAction.Keep,
             decideHistoryAnchorAction(
-                anchor.copy(previousHistoryError = "failed"),
-                ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = "failed"),
+                anchor.copy(previousHistoryError = UiText.Literal("failed")),
+                ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")),
                 row1.key,
                 rows,
             ),

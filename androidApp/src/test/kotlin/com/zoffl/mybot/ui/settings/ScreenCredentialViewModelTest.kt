@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -70,7 +71,7 @@ class ScreenCredentialViewModelTest {
         val saving = async { model.save(CredentialKind.Pin, "1234") }
         runCurrent()
         completion.complete(Unit)
-        assertEquals("Screen credential saved.", saving.await().assertSuccess())
+        assertEquals(R.string.screen_credential_saved, saving.await().assertSuccess())
     }
 
     @Test
@@ -82,10 +83,10 @@ class ScreenCredentialViewModelTest {
             val model = ScreenCredentialViewModel(credentials.mock)
 
             val error = model.save(CredentialKind.Password, "secret").assertFailure()
-            assertTrue(error.startsWith("Could not save."))
+            assertEquals(R.string.screen_credential_error_save, error)
 
             credentials.saveAction = { _, _ -> Result.Success(Unit) }
-            assertEquals("Screen credential saved.", model.save(CredentialKind.None, "").assertSuccess())
+            assertEquals(R.string.screen_credential_saved, model.save(CredentialKind.None, "").assertSuccess())
         }
     }
 
@@ -98,10 +99,10 @@ class ScreenCredentialViewModelTest {
             }
             val model = ScreenCredentialViewModel(credentials.mock)
 
-            assertEquals("Could not remove the screen credential.", model.remove().assertFailure())
+            assertEquals(R.string.screen_credential_error_remove, model.remove().assertFailure())
 
             credentials.removeAction = { removals++; Result.Success(Unit) }
-            assertEquals("Screen credential removed.", model.remove().assertSuccess())
+            assertEquals(R.string.screen_credential_removed, model.remove().assertSuccess())
             assertEquals(2, removals)
         }
     }

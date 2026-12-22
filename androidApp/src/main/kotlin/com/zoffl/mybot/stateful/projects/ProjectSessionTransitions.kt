@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.restoreDraft
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 
 data class SessionControlEventInfo(val kind: SessionControlKind, val accepted: Boolean, val error: String?)
 
@@ -77,7 +78,7 @@ private fun droppedPromptOnClose(data: ProjectSessionDetails): ChatPrompt? {
 }
 
 private fun closingChatData(current: ChatConversationData, error: String?): ChatConversationData = current.copy(
-    error = error ?: current.error,
+    error = error?.let(UiText::Literal) ?: current.error,
     agentBusy = false,
     loadingHistory = false,
     activity = PiActivity.Idle,
@@ -221,7 +222,7 @@ fun clearQueuedIfNotTerminal(current: ProjectSessionDetails, error: String): Pro
 }
 
 private fun clearQueuedPromptWithError(current: ProjectSessionDetails, error: String): ProjectSessionDetails {
-    val nextError = current.chat.data.error ?: error
+    val nextError = current.chat.data.error ?: UiText.Literal(error)
     return current.copy(queuedPrompt = null, chat = current.chat.withData(current.chat.data.copy(error = nextError)))
 }
 
@@ -300,7 +301,7 @@ fun availableHistoryCursor(data: ChatConversationData): String? =
 
 fun setHistoryError(current: ProjectSessionDetails, message: String): ProjectSessionDetails =
     if (isWorkerTerminal(current.workerPhase)) current
-    else current.copy(chat = current.chat.withData(current.chat.data.copy(historyError = message)))
+    else current.copy(chat = current.chat.withData(current.chat.data.copy(historyError = UiText.Literal(message))))
 
 fun markHistoryLoading(current: ProjectSessionDetails): ProjectSessionDetails =
     if (isWorkerTerminal(current.workerPhase)) current

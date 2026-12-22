@@ -2,15 +2,17 @@ package com.zoffl.mybot.ui.projects
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
-import com.zoffl.mybot.util.map
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 
@@ -34,10 +36,13 @@ class NewProjectViewModel(
     )
     val state: StateFlow<NewProjectUiState> = stateful.state
 
-    suspend fun create(name: String, folder: String): Result<String, String> {
-        if (name.isBlank() || folder.isBlank()) return Result.Failure("")
-        return captureResult({ it.message ?: "Could not create the project." }) {
-            projects.create(name, folder)
-        }.flatMap { it }.map { it.folder }
+    suspend fun create(name: String, folder: String): Result<String, UiText> {
+        if (name.isBlank() || folder.isBlank()) return Result.Failure(UiText.Literal(""))
+        return captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.new_project_error_create) }) {
+            projects.create(name, folder).fold(
+                onSuccess = { Result.Success(it.folder) },
+                onFailure = { Result.Failure(UiText.Literal(it)) },
+            )
+        }.flatMap { it }
     }
 }

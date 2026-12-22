@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings.screencredential
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialStatus
@@ -38,30 +39,25 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentials) : Vi
     )
     val state: StateFlow<ScreenCredentialUiState> = stateful.state
 
-    suspend fun save(kind: CredentialKind, secret: String): Result<String, String> {
-        val result = captureResult(SAVE_ERROR) { credentials.save(kind, secret) }.flatMap { saved ->
+    suspend fun save(kind: CredentialKind, secret: String): Result<Int, Int> {
+        val result = captureResult({ R.string.screen_credential_error_save }) { credentials.save(kind, secret) }.flatMap { saved ->
             when (saved) {
-                is Result.Success -> Result.Success("Screen credential saved.")
-                is Result.Failure -> Result.Failure(SAVE_ERROR)
+                is Result.Success -> Result.Success(R.string.screen_credential_saved)
+                is Result.Failure -> Result.Failure(R.string.screen_credential_error_save)
             }
         }
         currentCoroutineContext().ensureActive()
         return result
     }
 
-    suspend fun remove(): Result<String, String> {
-        val result = captureResult(REMOVE_ERROR) { credentials.remove() }.flatMap { removed ->
+    suspend fun remove(): Result<Int, Int> {
+        val result = captureResult({ R.string.screen_credential_error_remove }) { credentials.remove() }.flatMap { removed ->
             when (removed) {
-                is Result.Success -> Result.Success("Screen credential removed.")
-                is Result.Failure -> Result.Failure(REMOVE_ERROR)
+                is Result.Success -> Result.Success(R.string.screen_credential_removed)
+                is Result.Failure -> Result.Failure(R.string.screen_credential_error_remove)
             }
         }
         currentCoroutineContext().ensureActive()
         return result
-    }
-
-    companion object {
-        private const val SAVE_ERROR = "Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters."
-        private const val REMOVE_ERROR = "Could not remove the screen credential."
     }
 }

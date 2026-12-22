@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.device
 
 import android.content.Context
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
@@ -23,7 +24,7 @@ class AdbSettingsStore(private val context: Context, private val dispatchers: Ap
         readFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, "Could not read virtual screen settings.")
 
     suspend fun setVirtualScreenAlwaysOn(enabled: Boolean): Result<Unit, String> =
-        writeFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, enabled, "Could not save virtual screen settings.")
+        writeFlag(KEY_VIRTUAL_SCREEN_ALWAYS_ON, enabled, context.getString(R.string.device_control_error_save_virtual_screen))
 
     private suspend fun readFlag(key: String, error: String): Result<Boolean, String> = withContext(dispatchers.io) {
         captureResult(error) {

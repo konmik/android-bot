@@ -1,11 +1,13 @@
 package com.zoffl.mybot.stateful.speech
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
@@ -20,16 +22,16 @@ data class DictationTranscript(val id: String, val text: String)
 
 sealed interface DictationState {
     data class Idle(
-        val error: String? = null,
+        val error: UiText? = null,
         val transcript: DictationTranscript? = null,
         val microphoneGranted: Boolean = true,
         val consumeToken: String? = null,
     ) : DictationState
-    data class Listening(val requestId: String, val error: String? = null, val microphoneGranted: Boolean = true) : DictationState
-    data class Finishing(val requestId: String, val error: String? = null, val microphoneGranted: Boolean = true) : DictationState
+    data class Listening(val requestId: String, val error: UiText? = null, val microphoneGranted: Boolean = true) : DictationState
+    data class Finishing(val requestId: String, val error: UiText? = null, val microphoneGranted: Boolean = true) : DictationState
 }
 
-val DictationState.error: String?
+val DictationState.error: UiText?
     get() = when (this) {
         is DictationState.Idle -> error
         is DictationState.Listening -> error
@@ -81,10 +83,10 @@ class Dictation(
                     is DictationState.Finishing -> requestId
                     is DictationState.Idle -> return@update this
                 }
-                DictationState.Idle(error = event.error ?: error, transcript = DictationTranscript(id, event.text), microphoneGranted = microphoneGranted)
+                DictationState.Idle(error = event.error?.let(UiText::Literal) ?: error, transcript = DictationTranscript(id, event.text), microphoneGranted = microphoneGranted)
             }
             is SpeechEvent.Error -> stateful.update {
-                if (this is DictationState.Idle) this else DictationState.Idle(error = event.message, microphoneGranted = microphoneGranted)
+                if (this is DictationState.Idle) this else DictationState.Idle(error = UiText.Literal(event.message), microphoneGranted = microphoneGranted)
             }
         }
     }
@@ -136,20 +138,20 @@ class Dictation(
 
     private fun failFinishingState(current: DictationState, requestId: String, message: String): DictationState {
         if (!isFinishingRequest(current, requestId)) return current
-        return DictationState.Idle(error = message, microphoneGranted = current.microphoneGranted)
+        return DictationState.Idle(error = UiText.Literal(message), microphoneGranted = current.microphoneGranted)
     }
 
     private suspend fun startListening() {
         val available = gateway.isAvailable().getOrElse { message ->
-            stateful.update { if (this is DictationState.Idle) copy(error = message) else this }
+            stateful.update { if (this is DictationState.Idle) copy(error = UiText.Literal(message)) else this }
             return
         }
         if (!available) {
-            stateful.update { if (this is DictationState.Idle) copy(error = "Offline dictation is not available on this device.") else this }
+            stateful.update { if (this is DictationState.Idle) copy(error = UiText.Resource(R.string.dictation_error_unavailable)) else this }
             return
         }
         if (!state.value.microphoneGranted) {
-            stateful.update { if (this is DictationState.Idle) copy(error = "Grant microphone access on the main screen to use dictation.") else this }
+            stateful.update { if (this is DictationState.Idle) copy(error = UiText.Resource(R.string.dictation_error_grant_microphone)) else this }
             return
         }
         val id = UUID.randomUUID().toString()
@@ -160,7 +162,7 @@ class Dictation(
         if (after !is DictationState.Listening || after.requestId != id) return
         gateway.start().handleFailure { message ->
             stateful.update {
-                if (this is DictationState.Listening && requestId == id) DictationState.Idle(error = message, microphoneGranted = microphoneGranted) else this
+                if (this is DictationState.Listening && requestId == id) DictationState.Idle(error = UiText.Literal(message), microphoneGranted = microphoneGranted) else this
             }
         }
     }
@@ -171,7 +173,7 @@ class Dictation(
         if (wasActive) {
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 gateway.cancel().handleFailure { message ->
-                    stateful.update { if (this is DictationState.Idle) copy(error = message) else this }
+                    stateful.update { if (this is DictationState.Idle) copy(error = UiText.Literal(message)) else this }
                 }
             }
         }

@@ -14,6 +14,8 @@ import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
@@ -51,8 +53,11 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
             if (current?.availableDefaultModel()?.provider == provider) Result.Success(Unit)
             else {
                 val model = current?.models?.firstOrNull { it.provider == provider }
-                if (model == null) Result.Failure("This provider has no available models supporting images.")
-                else this@ProviderScenario.setDefault(modelRefOf(model))
+                if (model == null) Result.Failure(UiText.Resource(R.string.provider_editor_error_no_image_models))
+                else this@ProviderScenario.setDefault(modelRefOf(model)).fold(
+                    onSuccess = { Result.Success(Unit) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
             }
         }
         coEvery { saveProvider(any()) } coAnswers { this@ProviderScenario.saveProvider(firstArg()) }
@@ -113,7 +118,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
             currentCoroutineContext().ensureActive()
             if (publish) when (result) {
                 is Result.Success -> publishState(fixtureProvider(result.value))
-                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState(error = result.error)))
+                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState(error = UiText.Literal(result.error))))
             }
             return result
         } finally {
@@ -163,16 +168,21 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
         Result.Success(current.copy(connectedDraftId = current.connectedDraftId?.takeUnless { it == draftId }))
     }.map { Unit }
 
-    private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
+    private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, UiText> = coroutineScope {
         val previewId = UUID.randomUUID().toString()
         val prompt = async(start = CoroutineStart.UNDISPATCHED) {
             authState.mapNotNull { auth -> (auth as? ProviderAuthState.Active)?.prompt }.first()
         }
         val attempt = async { signIn(provider, method, previewId, null) }
-        val prepared = try {
+        val prepared: Result<AuthPrompt?, UiText> = try {
             select {
                 prompt.onAwait { Result.Success(it) }
-                attempt.onAwait { it.map { null } }
+                attempt.onAwait { result ->
+                    result.fold(
+                        onSuccess = { Result.Success(null) },
+                        onFailure = { Result.Failure(UiText.Literal(it)) },
+                    )
+                }
             }
         } finally {
             prompt.cancel()

@@ -2,15 +2,17 @@ package com.zoffl.mybot.ui.main
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
 fun SearchSetupCard(onSettings: () -> Unit, modifier: Modifier = Modifier) {
     SetupCard(
-        title = "Set up web search",
-        description = "Choose a default search engine to open chats and projects.",
-        detail = "Web search becomes available when an engine is set up.",
-        actionLabel = "Set up web search",
+        title = stringResource(R.string.setup_search_title),
+        description = stringResource(R.string.setup_search_description),
+        detail = stringResource(R.string.setup_search_detail),
+        actionLabel = stringResource(R.string.setup_search_action),
         onAction = onSettings,
         modifier = modifier,
     )

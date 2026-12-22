@@ -15,8 +15,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -24,11 +26,13 @@ import com.zoffl.mybot.ui.settings.components.SettingsRow
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
+@Composable
 private fun backupHostSummary(backupReady: BackupRowState.Ready?): String =
-    if (backupReady == null) "" else backupReady.hostSummary
+    backupReady?.hostSummary?.asString().orEmpty()
 
+@Composable
 private fun backupRunSummary(backupReady: BackupRowState.Ready?): String =
-    if (backupReady == null) "Conversations and projects" else backupReady.backupSummary
+    backupReady?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default)
 
 private fun canRunBackupNow(enabled: Boolean, backupReady: BackupRowState.Ready?): Boolean =
     if (enabled) isBackupReadyToRun(backupReady) else false
@@ -47,29 +51,53 @@ fun SettingsHomeScreen(
     val backingUp = state.backingUp || runningBackup
     val enabled = !backingUp
 
-    SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp, loadingLabel = "Backing up") {
+    SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp, loadingLabel = stringResource(R.string.settings_home_backing_up)) {
         BackHandler(enabled = backingUp) { }
-        SettingsCategory("Connections", home = true) {
-            SettingsRow("Providers and models", state.defaultModelSummary, enabled, ImageVector.vectorResource(R.drawable.ic_provider_ai), home = true) {
+        SettingsCategory(stringResource(R.string.settings_home_category_connections), home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_providers_title),
+                state.defaultModelSummary?.asString().orEmpty(),
+                enabled,
+                ImageVector.vectorResource(R.drawable.ic_provider_ai),
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.Providers())
             }
-            SettingsRow("Device control", if (state.deviceConnected) "Connected" else "Disconnected", enabled, Icons.Outlined.Build, home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_device_control_title),
+                stringResource(if (state.deviceConnected) R.string.common_connected else R.string.common_disconnected),
+                enabled,
+                Icons.Outlined.Build,
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.DeviceControl())
             }
-            SettingsRow("Web search", "Search engines and API keys", enabled, ImageVector.vectorResource(R.drawable.ic_search_engine), home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_web_search_title),
+                stringResource(R.string.settings_home_web_search_summary),
+                enabled,
+                ImageVector.vectorResource(R.drawable.ic_search_engine),
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.Search())
             }
-            SettingsRow("Screen unlock", "Screen PIN or password", enabled, Icons.Outlined.Lock, home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_screen_unlock_title),
+                stringResource(R.string.settings_home_screen_unlock_summary),
+                enabled,
+                Icons.Outlined.Lock,
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
         val backupReady = state.backup as? BackupRowState.Ready
-        SettingsCategory("Backup", home = true, loading = state.backup is BackupRowState.Loading) {
-            SettingsRow("Connection", backupHostSummary(backupReady), enabled, Icons.Outlined.Settings, home = true) {
+        SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = state.backup is BackupRowState.Loading) {
+            SettingsRow(stringResource(R.string.settings_connection_title), backupHostSummary(backupReady), enabled, Icons.Outlined.Settings, home = true) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
             SettingsRow(
-                "Back up now",
+                stringResource(R.string.settings_home_back_up_now),
                 backupRunSummary(backupReady),
                 canRunBackupNow(enabled, backupReady),
                 Icons.Outlined.Refresh,
@@ -86,11 +114,23 @@ fun SettingsHomeScreen(
                 }
             }
         }
-        SettingsCategory("System", home = true) {
-            SettingsRow("App information", "Version, RAM and disk usage", enabled, Icons.Outlined.Info, home = true) {
+        SettingsCategory(stringResource(R.string.settings_home_category_system), home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_app_information_title),
+                stringResource(R.string.settings_home_app_info_summary),
+                enabled,
+                Icons.Outlined.Info,
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.AppInformation())
             }
-            SettingsRow("Open-source licenses", "Third-party software notices", enabled, ImageVector.vectorResource(R.drawable.ic_licenses), home = true) {
+            SettingsRow(
+                stringResource(R.string.settings_licenses_title),
+                stringResource(R.string.settings_home_licenses_summary),
+                enabled,
+                ImageVector.vectorResource(R.drawable.ic_licenses),
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.Licenses())
             }
         }

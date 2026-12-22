@@ -1,6 +1,7 @@
 package com.zoffl.mybot.gateway.settings
 
 import android.content.Context
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -51,7 +52,7 @@ class LicenseCatalogue(
     private val dispatchers: AppDispatchers,
 ) {
     suspend fun load(): Result<LicenseCatalog, String> = withContext(dispatchers.io) {
-        captureResult("Could not load open-source licenses.") {
+        captureResult({ context.getString(R.string.licenses_error_load) }) {
             context.assets.open("licenses.json").bufferedReader().use { reader ->
                 appJson.decodeFromString<LicenseCatalog>(reader.readText())
             }

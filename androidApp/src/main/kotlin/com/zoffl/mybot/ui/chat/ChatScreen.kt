@@ -18,18 +18,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingPill
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -44,12 +48,12 @@ fun ChatScreen(
     val state by model.state.collectAsState()
     Box(Modifier.fillMaxSize()) {
         when (val current = state) {
-            is ChatUiState.Failed -> Column { Text(current.error); AppOutlinedButton(onClick = onBack) { Text("Back") } }
+            is ChatUiState.Failed -> Column { Text(current.error.asString()); AppOutlinedButton(onClick = onBack) { Text(stringResource(R.string.common_back)) } }
             is ChatUiState.Conversation -> {
                 ChatContent(state = current, onBack = onBack, chatModel = model)
                 LoadingPill(
                     current.opening,
-                    label = "Opening",
+                    label = stringResource(R.string.chat_opening),
                     containerColor = MaterialTheme.colorScheme.background,
                     testTag = "loading-layer",
                     modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp),
@@ -120,7 +124,7 @@ private fun computeChatActionFlags(
 private fun idleDictationTranscript(dictation: DictationState) =
     (dictation as? DictationState.Idle)?.transcript
 
-private fun hasChatError(chatError: String?, requestError: String?): Boolean =
+private fun hasChatError(chatError: UiText?, requestError: UiText?): Boolean =
     chatError != null || requestError != null
 
 private fun isDraftEmpty(draftText: String, savedAttachments: List<String>): Boolean =
@@ -146,10 +150,11 @@ private fun shouldRestoreRejectedPrompt(
 ): Boolean = isDraftEmpty(draftText, savedAttachments) &&
     matchesSubmittedPrompt(rejected, submittedText, submittedAttachments, editedAfterSubmit)
 
-private fun importFailureMessage(failure: Exception): String =
-    failure.message ?: "Could not attach the image."
+private fun importFailureMessage(failure: Exception, fallback: String): String =
+    failure.message ?: fallback
 
 private suspend fun runAttachmentImport(
+    fallbackError: String,
     import: suspend () -> Result<ChatImage, String>,
 ): Result<ChatImage, String> = coroutineScope {
     try {
@@ -157,7 +162,7 @@ private suspend fun runAttachmentImport(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        Result.Failure(importFailureMessage(failure))
+        Result.Failure(importFailureMessage(failure, fallbackError))
     }
 }
 
@@ -185,7 +190,7 @@ fun ChatContent(
     var steering by remember(cwd) { mutableStateOf(false) }
     var stopping by remember(cwd) { mutableStateOf(false) }
     var clearing by remember(cwd) { mutableStateOf(false) }
-    var requestError by remember(cwd) { mutableStateOf<String?>(null) }
+    var requestError by remember(cwd) { mutableStateOf<UiText?>(null) }
     var isImporting by remember(cwd) { mutableStateOf(false) }
     var attachmentError by remember(cwd) { mutableStateOf<String?>(null) }
     var importGeneration by remember(cwd) { mutableStateOf(0L) }
@@ -194,6 +199,7 @@ fun ChatContent(
     var pendingCaptureId by rememberSaveable(cwd) { mutableStateOf<String?>(null) }
     var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
     val actionScope = rememberCoroutineScope()
+    val attachFallback = stringResource(R.string.chat_error_attach_image)
 
     LaunchedEffect(chatModel, cwd) {
         chatModel.rejectedPrompts.collect { rejected ->
@@ -240,7 +246,7 @@ fun ChatContent(
         if (isSteer) steering = value else sending = value
     }
 
-    fun finishSubmit(revision: Long, result: Result<Unit, String>) {
+    fun finishSubmit(revision: Long, result: Result<Unit, UiText>) {
         when (result) {
             is Result.Success -> {
                 if (draftRevision == revision) clearDraft()
@@ -250,7 +256,7 @@ fun ChatContent(
         }
     }
 
-    suspend fun dispatchPrompt(isSteer: Boolean, prompt: ChatPrompt): Result<Unit, String> =
+    suspend fun dispatchPrompt(isSteer: Boolean, prompt: ChatPrompt): Result<Unit, UiText> =
         if (isSteer) chatModel.steer(prompt) else chatModel.send(prompt)
 
     fun submitDraft(isSteer: Boolean) {
@@ -294,7 +300,7 @@ fun ChatContent(
         attachmentError = null
         actionScope.launch {
             try {
-                finishImport(generation, runAttachmentImport(import))
+                finishImport(generation, runAttachmentImport(attachFallback, import))
             } finally {
                 clearImporting(generation)
             }
@@ -312,7 +318,7 @@ fun ChatContent(
                 awaitingImagePicker = false
                 pendingCaptureId = null
             }
-            is Result.Failure -> requestError = result.error
+            is Result.Failure -> requestError = UiText.Literal(result.error)
         }
     }
 
@@ -341,7 +347,7 @@ fun ChatContent(
                     actionScope.launch {
                         try {
                             val result = chatModel.stop()
-                            if (result is Result.Failure) requestError = result.error
+                            if (result is Result.Failure) requestError = UiText.Literal(result.error)
                         } finally {
                             stopping = false
                         }

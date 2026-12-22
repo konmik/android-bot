@@ -2,15 +2,17 @@ package com.zoffl.mybot.ui.main
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
 fun ModelSetupCard(onSetUp: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     SetupCard(
-        title = "Choose a model to start chatting",
-        description = "Sign in to a provider and choose your default model in Settings.",
-        detail = "Chat becomes available when your model is ready.",
-        actionLabel = "Set up model",
+        title = stringResource(R.string.setup_model_title),
+        description = stringResource(R.string.setup_model_description),
+        detail = stringResource(R.string.setup_model_detail),
+        actionLabel = stringResource(R.string.setup_model_action),
         onAction = onSetUp,
         modifier = modifier,
         enabled = enabled,

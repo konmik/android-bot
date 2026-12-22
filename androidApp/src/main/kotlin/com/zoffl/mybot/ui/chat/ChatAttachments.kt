@@ -22,7 +22,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.PreparedCameraCapture
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.util.Result
@@ -62,12 +64,14 @@ fun ImageAttachmentMenu(
         currentOnPendingCaptureIdChange(null)
         if (captureId != null && photoTaken) currentOnImportCameraCapture(captureId)
     }
+    val pickerFallback = stringResource(R.string.chat_error_open_image_picker)
+    val cameraFallback = stringResource(R.string.chat_error_open_camera)
     Box {
         AppIconButton(onClick = { menuExpanded = true }, enabled = enabled, modifier = Modifier.size(36.dp)) {
-            Icon(Icons.Default.Add, contentDescription = "Attach image")
+            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.chat_attach_image))
         }
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-            DropdownMenuItem(text = { Text("Pick image") }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.chat_pick_image)) }, onClick = {
                 menuExpanded = false
                 if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
                 launchImagePicker(
@@ -75,10 +79,11 @@ fun ImageAttachmentMenu(
                     launchPicker = {
                         imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
+                    fallbackError = pickerFallback,
                     onError = onError,
                 )
             })
-            DropdownMenuItem(text = { Text("Take photo") }, onClick = {
+            DropdownMenuItem(text = { Text(stringResource(R.string.chat_take_photo)) }, onClick = {
                 menuExpanded = false
                 if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
                 val launchGen = getClearGeneration()
@@ -90,6 +95,7 @@ fun ImageAttachmentMenu(
                         onCreateCameraCapture = onCreateCameraCapture,
                         onPendingCaptureIdChange = onPendingCaptureIdChange,
                         launchCamera = { uri -> cameraLauncher.launch(uri) },
+                        fallbackError = cameraFallback,
                         onError = onError,
                         onFinished = { preparingCamera = false },
                     )
@@ -119,6 +125,7 @@ private fun hasPendingCapture(pendingCaptureId: String?): Boolean = pendingCaptu
 private fun launchImagePicker(
     onAwaitingImagePickerChange: (Boolean) -> Unit,
     launchPicker: () -> Unit,
+    fallbackError: String,
     onError: (String) -> Unit,
 ) {
     onAwaitingImagePickerChange(true)
@@ -126,7 +133,7 @@ private fun launchImagePicker(
         launchPicker()
     } catch (failure: Exception) {
         onAwaitingImagePickerChange(false)
-        onError(errorMessage(failure, "Could not open the image picker."))
+        onError(errorMessage(failure, fallbackError))
     }
 }
 
@@ -136,6 +143,7 @@ private suspend fun runCameraCapture(
     onCreateCameraCapture: suspend () -> Result<PreparedCameraCapture, String>,
     onPendingCaptureIdChange: (String?) -> Unit,
     launchCamera: (Uri) -> Unit,
+    fallbackError: String,
     onError: (String) -> Unit,
     onFinished: () -> Unit,
 ) {
@@ -152,7 +160,7 @@ private suspend fun runCameraCapture(
         throw cancelled
     } catch (failure: Exception) {
         onPendingCaptureIdChange(null)
-        onError(errorMessage(failure, "Could not open the camera."))
+        onError(errorMessage(failure, fallbackError))
     } finally {
         onFinished()
     }

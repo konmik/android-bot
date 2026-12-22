@@ -25,37 +25,43 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.annotation.StringRes
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.SettingsDestination
 
 private val fixedDestinationTitles = mapOf(
-    SettingsDestination.Home::class to "Settings",
-    SettingsDestination.Providers::class to "Providers and models",
-    SettingsDestination.DefaultModel::class to "Default model",
-    SettingsDestination.Search::class to "Web search",
-    SettingsDestination.SearchCatalogue::class to "Add search engine",
-    SettingsDestination.DeviceControl::class to "Device control",
-    SettingsDestination.ScreenCredential::class to "Screen unlock",
-    SettingsDestination.BackupConnection::class to "Connection",
-    SettingsDestination.AppInformation::class to "App information",
-    SettingsDestination.Licenses::class to "Open-source licenses",
+    SettingsDestination.Home::class to R.string.settings_title,
+    SettingsDestination.Providers::class to R.string.settings_providers_title,
+    SettingsDestination.DefaultModel::class to R.string.settings_default_model_title,
+    SettingsDestination.Search::class to R.string.settings_web_search_title,
+    SettingsDestination.SearchCatalogue::class to R.string.settings_add_search_engine_title,
+    SettingsDestination.DeviceControl::class to R.string.settings_device_control_title,
+    SettingsDestination.ScreenCredential::class to R.string.settings_screen_unlock_title,
+    SettingsDestination.BackupConnection::class to R.string.settings_connection_title,
+    SettingsDestination.AppInformation::class to R.string.settings_app_information_title,
+    SettingsDestination.Licenses::class to R.string.settings_licenses_title,
 )
 
+@StringRes
+private fun settingsDestinationTitleRes(destination: SettingsDestination): Int? =
+    if (destination is SettingsDestination.SearchEditor) searchEditorTitleRes(destination.adding)
+    else fixedDestinationTitles[destination::class]
+
+@StringRes
+private fun searchEditorTitleRes(adding: Boolean): Int =
+    if (adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title
+
+@Composable
 private fun settingsDestinationTitle(destination: SettingsDestination): String =
-    if (destination is SettingsDestination.SearchEditor) searchEditorTitle(destination.adding)
-    else fixedDestinationTitle(destination)
-
-private fun searchEditorTitle(adding: Boolean): String =
-    if (adding) "Add search engine" else "Edit search engine"
-
-private fun fixedDestinationTitle(destination: SettingsDestination): String =
-    fixedDestinationTitles[destination::class].orEmpty()
+    settingsDestinationTitleRes(destination)?.let { stringResource(it) }.orEmpty()
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,7 +69,7 @@ fun SettingsPage(
     displayedPage: SettingsDestination,
     backEnabled: Boolean = true,
     loading: Boolean = false,
-    loadingLabel: String = "Loading",
+    loadingLabel: String = stringResource(R.string.common_loading),
     loadingTestTag: String = "loading-layer",
     content: @Composable () -> Unit,
 ) {
@@ -85,7 +91,7 @@ fun SettingsPage(
         topBar = {
             val navigationIcon: @Composable () -> Unit = {
                 AppIconButton(onClick = back, enabled = backEnabled) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                 }
             }
             val actions: @Composable RowScope.() -> Unit = {

@@ -17,10 +17,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.device.VIRTUAL_SCREEN_PREVIEW_LINEAR_SCALE
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.ui.components.buttonFrameBorder
@@ -44,11 +46,13 @@ fun VirtualScreenPreviewOverlay(
     } else {
         DefaultPreviewAspectRatio
     }
+    val panelDescription = stringResource(R.string.chat_virtual_screen_preview_panel)
+    val surfaceDescription = stringResource(R.string.chat_virtual_screen_preview_surface)
     Surface(
         modifier = modifier
             .fillMaxWidth(PreviewWidthFraction)
             .aspectRatio(aspectRatio)
-            .semantics { contentDescription = "Virtual screen preview panel" },
+            .semantics { contentDescription = panelDescription },
         shape = RoundedCornerShape(10.dp),
         shadowElevation = 6.dp,
         border = buttonFrameBorder(),
@@ -58,7 +62,7 @@ fun VirtualScreenPreviewOverlay(
             AndroidEmbeddedExternalSurface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .semantics { contentDescription = "Virtual screen preview surface" },
+                    .semantics { contentDescription = surfaceDescription },
             ) {
                 onSurface { surface, _, _ ->
                     currentAttach(surface)
@@ -68,8 +72,8 @@ fun VirtualScreenPreviewOverlay(
             when (state) {
                 VirtualScreenPreviewState.Hidden -> Unit
                 is VirtualScreenPreviewState.Active -> Unit
-                VirtualScreenPreviewState.Inactive -> PreviewPlaceholder("Virtual screen inactive")
-                VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder("Device control disconnected")
+                VirtualScreenPreviewState.Inactive -> PreviewPlaceholder(stringResource(R.string.chat_virtual_screen_inactive))
+                VirtualScreenPreviewState.Disconnected -> PreviewPlaceholder(stringResource(R.string.chat_virtual_screen_disconnected))
             }
         }
     }

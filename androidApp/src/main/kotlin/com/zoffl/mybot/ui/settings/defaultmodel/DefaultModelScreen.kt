@@ -27,16 +27,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -61,21 +65,21 @@ fun DefaultModelScreen(
         loadingTestTag = if (initialLoading) "loading-layer" else "content-reload-progress",
     ) {
         if (catalog == null) {
-            (saveError ?: (state as? DefaultModelUiState.Failed)?.error)?.let { Text(it) }
+            (saveError?.let(UiText::Literal) ?: (state as? DefaultModelUiState.Failed)?.error)?.let { Text(it.asString()) }
             return@SettingsPage
         }
-        val error = saveError ?: loaded.error ?: catalog.selectionError
+        val error = saveError?.let(UiText::Literal) ?: loaded.error ?: catalog.selectionError?.let(UiText::Literal)
         val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsSearchField(loaded.search, { saveError = null; model.setQuery(it, loaded.scope) }, "Search models", enabled)
+            SettingsSearchField(loaded.search, { saveError = null; model.setQuery(it, loaded.scope) }, stringResource(R.string.default_model_search_label), enabled)
             Column {
                 Text(
-                    "Only showing models from configured providers.",
+                    stringResource(R.string.default_model_hint_configured),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    "Only models supporting images can be selected.",
+                    stringResource(R.string.default_model_hint_images),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -83,17 +87,17 @@ fun DefaultModelScreen(
             if (catalog.hasScopes) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "all") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "all", onClick = null)
-                    Text("All models")
+                    Text(stringResource(R.string.default_model_scope_all))
                 }
                 AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "scoped") }, enabled = enabled) {
                     RadioButton(selected = catalog.scope == "scoped", onClick = null)
-                    Text("Scoped models")
+                    Text(stringResource(R.string.default_model_scope_scoped))
                 }
             }
             catalog.refreshError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             catalog.diagnostics.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
             error?.let {
-                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+                Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
             LazyColumn(
                 Modifier.fillMaxWidth().weight(1f).selectableGroup(),
@@ -131,7 +135,7 @@ fun DefaultModelScreen(
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(choice.name, style = MaterialTheme.typography.bodyLarge)
                                     Text(
-                                        "${choice.provider} / ${choice.modelId}",
+                                        stringResource(R.string.common_pair_slash, choice.provider, choice.modelId),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2,
@@ -143,7 +147,7 @@ fun DefaultModelScreen(
                     }
                     if (catalog.models.isEmpty()) item {
                         Text(
-                            "No models found.",
+                            stringResource(R.string.default_model_empty),
                             modifier = Modifier.padding(vertical = 16.dp),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

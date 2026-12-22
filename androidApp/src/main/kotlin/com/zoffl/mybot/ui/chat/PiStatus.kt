@@ -16,9 +16,11 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 
@@ -38,7 +40,8 @@ fun PiStatus(
     val label = nonEmptyLabel(activityMessage) ?: return
     val frame = rememberSpinnerFrame(activity)
     val spinnerColor = spinnerColor(activity, thinkingLevel, dark)
-    Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = "${BuildConfig.APP_NAME} status: $label" }) {
+    val statusDescription = stringResource(R.string.chat_status_content_description, BuildConfig.APP_NAME, label)
+    Canvas(modifier.size(24.dp).clearAndSetSemantics { contentDescription = statusDescription }) {
         val dots = SpinnerFrames[frame].code - 0x2800
         repeat(6) { dot ->
             if (dots and (1 shl dot) != 0) {

@@ -8,6 +8,7 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
@@ -88,7 +89,7 @@ class ProviderAuthenticationPromptTest {
                 client.authentication.state.first { (it as? ProviderAuthState.Active)?.prompt == secondPrompt }
                 transport.lateAuthentication(firstCommand.getValue("id").jsonPrimitive.content, "first-prompt", firstPrompt)
                 transport.progress(secondCommand.getValue("id").jsonPrimitive.content, "Current login")
-                client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == "Current login" }
+                client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Current login") }
                 val active = client.authentication.state.value as ProviderAuthState.Active
                 assertEquals(secondPrompt, active.prompt)
                 assertNull(active.url)

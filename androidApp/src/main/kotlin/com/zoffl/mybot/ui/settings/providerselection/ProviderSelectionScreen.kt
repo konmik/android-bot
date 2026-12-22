@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,6 +25,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.TopBarLoadingSlot
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
@@ -64,17 +67,17 @@ fun ProviderSelectionScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Add provider", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = { Text(stringResource(R.string.providers_add), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = stringResource(R.string.common_back))
                     }
                 },
                 actions = {
                     TopBarLoadingSlot(
                         loading = isProviderSelectionLoading(initialLoading, searching),
-                        label = providerSelectionLoadingLabel(initialLoading),
-                        reservedLabel = "Searching",
+                        label = stringResource(providerSelectionLoadingLabelRes(initialLoading)),
+                        reservedLabel = stringResource(R.string.provider_selection_searching),
                         testTag = providerSelectionLoadingTag(initialLoading),
                     )
                 },
@@ -86,8 +89,8 @@ fun ProviderSelectionScreen(
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
-                SettingsSearchField(search, model::setSearch, "Search providers")
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                SettingsSearchField(search, model::setSearch, stringResource(R.string.provider_selection_search_label))
+                error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
                 LazyColumn(
                     Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
@@ -111,7 +114,7 @@ fun ProviderSelectionScreen(
                         }
                         if (filtered.isEmpty() && !initialLoading && !searching) item {
                             Text(
-                                "No matching providers",
+                                stringResource(R.string.provider_selection_empty),
                                 modifier = Modifier.padding(16.dp),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -125,8 +128,9 @@ fun ProviderSelectionScreen(
 private fun isProviderSelectionLoading(initialLoading: Boolean, searching: Boolean): Boolean =
     initialLoading || searching
 
-private fun providerSelectionLoadingLabel(initialLoading: Boolean): String =
-    if (initialLoading) "Loading" else "Searching"
+@StringRes
+private fun providerSelectionLoadingLabelRes(initialLoading: Boolean): Int =
+    if (initialLoading) R.string.common_loading else R.string.provider_selection_searching
 
 private fun providerSelectionLoadingTag(initialLoading: Boolean): String =
     if (initialLoading) "loading-layer" else "content-reload-progress"

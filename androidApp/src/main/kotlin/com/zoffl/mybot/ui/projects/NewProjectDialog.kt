@@ -21,11 +21,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -37,7 +41,7 @@ fun NewProjectDialog(
     val ui by model.state.collectAsState()
     var projectName by rememberSaveable { mutableStateOf("") }
     var projectFolder by rememberSaveable { mutableStateOf("") }
-    var projectError by remember { mutableStateOf<String?>(null) }
+    var projectError by remember { mutableStateOf<UiText?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val canCreateProject = projectName.isNotBlank() && projectFolder.isNotBlank()
@@ -50,12 +54,12 @@ fun NewProjectDialog(
         tonalElevation = 6.dp,
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("New project", style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(R.string.new_project_title), style = MaterialTheme.typography.headlineSmall)
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     projectName,
                     { projectName = it },
-                    label = { Text("Project name") },
+                    label = { Text(stringResource(R.string.new_project_name_label)) },
                     singleLine = true,
                     enabled = !saving,
                     modifier = Modifier.fillMaxWidth(),
@@ -63,16 +67,16 @@ fun NewProjectDialog(
                 OutlinedTextField(
                     projectFolder,
                     { projectFolder = it; projectError = null },
-                    label = { Text("Folder name") },
+                    label = { Text(stringResource(R.string.new_project_folder_label)) },
                     singleLine = true,
                     enabled = !saving,
                     modifier = Modifier.fillMaxWidth(),
-                    supportingText = { Text("Created in the app's projects folder.") },
+                    supportingText = { Text(stringResource(R.string.new_project_folder_supporting)) },
                 )
-                projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                projectError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
+                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
                 AppOutlinedButton(
                     onClick = {
                         if (saving || ui !is NewProjectUiState.Ready || !canCreateProject) return@AppOutlinedButton
@@ -84,7 +88,7 @@ fun NewProjectDialog(
                                     is Result.Success -> if (ui is NewProjectUiState.Ready) {
                                         onCreated(Destination.Chat(result.value))
                                     }
-                                    is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error
+                                    is Result.Failure -> if (result.error != UiText.Literal("")) projectError = result.error
                                 }
                             } finally {
                                 saving = false
@@ -92,7 +96,7 @@ fun NewProjectDialog(
                         }
                     },
                     enabled = !saving && canCreateProject,
-                ) { LoadingButtonContent(saving) { Text("Create") } }
+                ) { LoadingButtonContent(saving) { Text(stringResource(R.string.new_project_create)) } }
             }
         }
     }

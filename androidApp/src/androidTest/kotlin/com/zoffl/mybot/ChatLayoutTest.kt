@@ -42,6 +42,7 @@ import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -225,7 +226,7 @@ class ChatLayoutTest {
         compose.setContent { ChatScreen(state.value, {}) }
         val initialTail = compose.tailAboveComposer("Reply in progress.")
 
-        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = "A request failed. Try again.")) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = UiText.Literal("A request failed. Try again."))) }
         val tailNode = compose.onNodeWithText("Reply in progress.").assertIsDisplayed().fetchSemanticsNode()
         val notice = compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         assertTrue("The reply tail must remain fully above the expanded composer. Tail=${tailNode.boundsInRoot} Notice=$notice",
@@ -297,7 +298,7 @@ class ChatLayoutTest {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(10)
         val before = compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
 
-        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = "A request failed. Try again.")) }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(error = UiText.Literal("A request failed. Try again."))) }
         compose.onNodeWithText("A request failed. Try again.").assertIsDisplayed()
         assertEquals("Growing the composer must preserve the history being read", before,
             compose.onNodeWithText("Message 10").assertIsDisplayed().fetchSemanticsNode().boundsInRoot)

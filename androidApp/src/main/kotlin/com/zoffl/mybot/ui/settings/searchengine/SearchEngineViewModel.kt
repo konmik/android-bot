@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings.searchengine
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
@@ -11,6 +12,8 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,10 +32,10 @@ sealed interface SearchEngineUiState {
         val savedDefault: Boolean,
         val engineId: String,
         val adding: Boolean,
-        val deleteDescription: String,
+        val deleteDescription: UiText,
     ) : SearchEngineUiState
 
-    data class Failed(val adding: Boolean, val error: String) : SearchEngineUiState
+    data class Failed(val adding: Boolean, val error: UiText) : SearchEngineUiState
 }
 
 val SearchEngineUiState.adding: Boolean
@@ -59,44 +62,43 @@ private fun replacementEngineOf(preferences: SearchSettings?, engineId: String):
     return null
 }
 
-private fun deleteSuffix(
+private fun deleteDescriptionText(
     engineId: String,
     defaultEngine: String?,
     replacement: SearchEngine?,
-): String = when {
-    defaultEngine != engineId -> ""
-    replacement == null -> " You will need to add an engine before searching again."
-    else -> " ${replacement.displayName} will become the default search engine."
+): UiText = when {
+    defaultEngine != engineId -> UiText.Resource(R.string.search_engine_delete_detail)
+    replacement == null -> UiText.Resource(R.string.search_engine_delete_detail_last)
+    else -> UiText.Resource(R.string.search_engine_delete_detail_replacement, listOf(replacement.displayName))
 }
 
 private fun engineIdsOf(preferences: SearchSettings?): Set<String> =
     if (preferences == null) emptySet() else searchEngineIds(preferences)
 
-private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<String>, String?, String> {
+private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<String>, String?, UiText> {
     val preferences = searchPreferencesOf(source)
     val defaultEngine = defaultEngineOf(source)
     val replacement = replacementEngineOf(preferences, engineId)
-    val detail = deleteSuffix(engineId, defaultEngine, replacement)
-    return Triple(engineIdsOf(preferences), defaultEngine, "This removes the engine and its saved API key.$detail")
+    return Triple(engineIdsOf(preferences), defaultEngine, deleteDescriptionText(engineId, defaultEngine, replacement))
 }
 
-private fun loadSearchSettingsError(error: String?): String =
-    error ?: "Could not load search engine settings."
+private fun loadSearchSettingsError(error: String?): UiText =
+    error?.let(UiText::Literal) ?: UiText.Resource(R.string.search_engine_error_load)
 
 private fun partialPreferencesResult(
     settings: SearchSettings?,
     error: String?,
-): Result<Pair<SearchSettings, String?>, String> = if (settings != null) {
+): Result<Pair<SearchSettings, String?>, UiText> = if (settings != null) {
     Result.Success(settings to null)
 } else {
     Result.Failure(loadSearchSettingsError(error))
 }
 
-private fun resolveLoadedPreferences(source: SearchState): Result<Pair<SearchSettings, String?>, String> = when (source) {
+private fun resolveLoadedPreferences(source: SearchState): Result<Pair<SearchSettings, String?>, UiText> = when (source) {
     is Readiness.Ready -> Result.Success(source.state.settings to source.state.defaultEngine)
     is Readiness.Partial -> partialPreferencesResult(source.state.settings, source.state.error)
     Readiness.NotSetUp -> Result.Success(SearchSettings() to null)
-    Readiness.Loading -> Result.Failure("Could not load search engine settings.")
+    Readiness.Loading -> Result.Failure(UiText.Resource(R.string.search_engine_error_load))
 }
 
 class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
@@ -127,7 +129,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         stateful.update { loadedOrFailedState(result) }
     }
 
-    private suspend fun loadEngineSafely(): Result<SearchEngineUiState.Loaded, String> = try {
+    private suspend fun loadEngineSafely(): Result<SearchEngineUiState.Loaded, UiText> = try {
         loadEngine()
     } catch (cancelled: CancellationException) {
         throw cancelled
@@ -135,17 +137,20 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         Result.Failure(loadExceptionMessage(error))
     }
 
-    private fun loadExceptionMessage(error: Exception): String =
+    private fun loadExceptionMessage(error: Exception): UiText =
         if (error is IllegalArgumentException) loadSearchSettingsError(error.message)
-        else "Could not load search engine settings."
+        else UiText.Resource(R.string.search_engine_error_load)
 
-    private fun loadedOrFailedState(result: Result<SearchEngineUiState.Loaded, String>): SearchEngineUiState =
+    private fun loadedOrFailedState(result: Result<SearchEngineUiState.Loaded, UiText>): SearchEngineUiState =
         if (result is Result.Success) result.value
         else SearchEngineUiState.Failed(adding, (result as Result.Failure).error)
 
-    private suspend fun readSavedKey(engine: SearchEngine): Result<String, String> {
+    private suspend fun readSavedKey(engine: SearchEngine): Result<String, UiText> {
         if (adding || !engine.hasApiKey) return Result.Success("")
-        return settings.readApiKey(engineId)
+        return settings.readApiKey(engineId).fold(
+            onSuccess = { Result.Success(it) },
+            onFailure = { Result.Failure(UiText.Literal(it)) },
+        )
     }
 
     private fun buildLoadedState(
@@ -166,7 +171,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         preferences: SearchSettings,
         defaultEngine: String?,
         engine: SearchEngine,
-    ): Result<SearchEngineUiState.Loaded, String> = when (val keyResult = readSavedKey(engine)) {
+    ): Result<SearchEngineUiState.Loaded, UiText> = when (val keyResult = readSavedKey(engine)) {
         is Result.Success -> Result.Success(buildLoadedState(source, preferences, defaultEngine, engine, keyResult.value))
         is Result.Failure -> keyResult
     }
@@ -175,24 +180,24 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         source: SearchState,
         preferences: SearchSettings,
         defaultEngine: String?,
-    ): Result<SearchEngineUiState.Loaded, String> {
-        val engine = settings.findEngine(engineId) ?: return Result.Failure("This search engine is unavailable.")
+    ): Result<SearchEngineUiState.Loaded, UiText> {
+        val engine = settings.findEngine(engineId) ?: return Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
         return loadSavedKeyAndBuild(source, preferences, defaultEngine, engine)
     }
 
-    private suspend fun loadEngineWithSource(source: SearchState): Result<SearchEngineUiState.Loaded, String> =
+    private suspend fun loadEngineWithSource(source: SearchState): Result<SearchEngineUiState.Loaded, UiText> =
         when (val prefs = resolveLoadedPreferences(source)) {
             is Result.Success -> loadEngineDetails(source, prefs.value.first, prefs.value.second)
             is Result.Failure -> prefs
         }
 
-    private suspend fun loadEngine(): Result<SearchEngineUiState.Loaded, String> =
+    private suspend fun loadEngine(): Result<SearchEngineUiState.Loaded, UiText> =
         when (val loaded = settings.load()) {
             is Result.Success -> loadEngineWithSource(settings.state.value)
-            is Result.Failure -> loaded
+            is Result.Failure -> Result.Failure(UiText.Literal(loaded.error))
         }
 
-    suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, String> {
+    suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> {
         val result = settings.saveEngine(engineId, apiKey, useAsDefault)
         if (result is Result.Success) {
             stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }
@@ -200,8 +205,8 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         return result
     }
 
-    suspend fun delete(): Result<Unit, String> {
-        if (adding) return Result.Failure("")
+    suspend fun delete(): Result<Unit, UiText> {
+        if (adding) return Result.Failure(UiText.Literal(""))
         val result = settings.deleteEngine(engineId)
         if (result is Result.Success) {
             stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }

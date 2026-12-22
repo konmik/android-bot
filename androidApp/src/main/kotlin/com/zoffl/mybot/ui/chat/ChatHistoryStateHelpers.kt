@@ -6,6 +6,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.node.Ref
 import com.mikepenz.markdown.model.State
 import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.coroutineScope
 
 data class HistoryViewportAnchor(
@@ -13,7 +14,7 @@ data class HistoryViewportAnchor(
     val viewportOffset: Int,
     val firstLoadedItemKey: String?,
     val previousPageRevision: Long,
-    val previousHistoryError: String?,
+    val previousHistoryError: UiText?,
 )
 
 data class SubmittedTurnPlacement(val turnKey: String, val listIndex: Int, val isFirstTurn: Boolean, val bubbleHeight: Int?)

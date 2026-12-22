@@ -1,15 +1,21 @@
 package com.zoffl.mybot.stateful.search
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 
-fun SearchConfiguration.validate(catalogue: List<SearchEngine>): Result<Unit, String> {
+fun SearchConfiguration.validate(catalogue: List<SearchEngine>): Result<Unit, UiText> {
     val available = indexCatalogue(catalogue)
     val configured = engines.orEmpty()
-    if (hasUnconfiguredDefault(defaultEngine, configured)) return Result.Failure("Select a configured search engine as default.")
-    if (hasUnknownEngine(configured, available)) return Result.Failure("Unknown search engine.")
+    if (hasUnconfiguredDefault(defaultEngine, configured)) {
+        return Result.Failure(UiText.Resource(R.string.search_validation_select_default))
+    }
+    if (hasUnknownEngine(configured, available)) {
+        return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
+    }
     return validateKeys(configured, apiKeys, available)
 }
 
@@ -20,9 +26,13 @@ private fun validateKeys(
     configured: Collection<String>,
     apiKeys: Map<String, String>,
     available: Map<String, SearchEngine>,
-): Result<Unit, String> {
-    if (hasInvalidApiKey(apiKeys, available)) return Result.Failure("Invalid search API key.")
-    if (hasMissingRequiredKey(configured, apiKeys, available)) return Result.Failure("Enter an API key for each selected API engine.")
+): Result<Unit, UiText> {
+    if (hasInvalidApiKey(apiKeys, available)) {
+        return Result.Failure(UiText.Resource(R.string.search_validation_invalid_key))
+    }
+    if (hasMissingRequiredKey(configured, apiKeys, available)) {
+        return Result.Failure(UiText.Resource(R.string.search_validation_missing_key))
+    }
     return Result.Success(Unit)
 }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -101,7 +102,7 @@ class ChatDraftRecoveryTest {
     private fun readyConversation() = ChatUiState.Conversation(
         opening = false,
         routeReady = true,
-        topBar = ChatTopBarState(title = "Chat"),
+        topBar = ChatTopBarState(title = UiText.Literal("Chat")),
         history = ChatHistoryState(isStarting = false),
         composer = ChatComposerState(inputEnabled = true, sendEnabled = true),
     )

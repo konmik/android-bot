@@ -12,6 +12,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
@@ -54,7 +55,7 @@ class ConversationProtocolFailureTest {
             runCurrent()
             val failed = fixture.session.state.value.chat
             assertEquals(ChatPhase.Failed, chatPhaseOf(failed))
-            assertEquals(error, failed.data.error)
+            assertEquals(UiText.Literal(error), failed.data.error)
             fixture.assertReleased()
         } finally { fixture.session.retire() }
     }
@@ -66,10 +67,10 @@ class ConversationProtocolFailureTest {
             fixture.session.open().assertSuccess()
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(fixture.session.state.value.chat))
-            assertEquals("Pipe is closed", fixture.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Pipe is closed"), fixture.session.state.value.chat.data.error)
             fixture.assertReleased()
             fixture.session.unload().assertFailure()
-            assertEquals("Pipe is closed", fixture.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Pipe is closed"), fixture.session.state.value.chat.data.error)
         } finally { fixture.session.retire() }
     }
 
@@ -81,7 +82,7 @@ class ConversationProtocolFailureTest {
                 fixture.session.open().assertSuccess()
                 runCurrent()
                 assertEquals(ChatPhase.Failed, chatPhaseOf(fixture.session.state.value.chat))
-                assertEquals(message ?: "Could not start the session.", fixture.session.state.value.chat.data.error)
+                assertEquals(UiText.Literal(message ?: "Could not start the session."), fixture.session.state.value.chat.data.error)
                 fixture.assertReleased()
             } finally { fixture.session.retire() }
         }
@@ -94,7 +95,7 @@ class ConversationProtocolFailureTest {
             fixture.session.open().assertSuccess()
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(fixture.session.state.value.chat))
-            assertEquals("The agent session stopped.", fixture.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("The agent session stopped."), fixture.session.state.value.chat.data.error)
             fixture.assertReleased()
         } finally { fixture.session.retire() }
     }

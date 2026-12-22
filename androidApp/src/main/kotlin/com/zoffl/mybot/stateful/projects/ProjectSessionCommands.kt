@@ -5,6 +5,7 @@ import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import java.util.UUID
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -240,7 +241,7 @@ class ProjectSessionCommands(private val host: SessionCommandHost) {
     private fun resolveControlOutcome(worker: SessionWorkerHandle, controlId: Long): Result<Unit, String> {
         val current = host.currentDetails()
         if (host.isWorkerChangedOrTerminal(worker, current.workerPhase)) {
-            return Result.Failure(current.chat.data.error ?: "The conversation is closed.")
+            return Result.Failure((current.chat.data.error as? UiText.Literal)?.value ?: "The conversation is closed.")
         }
         val avail = host.available()
         if (avail is Result.Failure) return avail

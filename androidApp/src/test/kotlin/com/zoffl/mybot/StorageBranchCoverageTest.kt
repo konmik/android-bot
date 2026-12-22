@@ -221,11 +221,17 @@ class StorageBranchCoverageTest {
         }
     }
 
+    private fun mockProjectContext(dir: File, configure: Context.() -> Unit = {}): Context = mockk {
+        every { filesDir } returns dir
+        every { getString(any()) } answers { RuntimeEnvironment.getApplication().getString(firstArg()) }
+        configure()
+    }
+
     @Test
     fun projectStoreCreateValidatesNamesFoldersDuplicatesAndRootCollisions() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val filesDir = temporary.newFolder()
-        val context = mockk<Context> { every { this@mockk.filesDir } returns filesDir }
+        val context = mockProjectContext(filesDir)
         val storage = AgentStorage(context, mockDispatchers(dispatcher))
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 
@@ -294,8 +300,7 @@ class StorageBranchCoverageTest {
             every { getString("items", "[]") } returns null
             every { getString("selected-folder", null) } returns null
         }
-        val nullItemsContext = mockk<Context> {
-            every { this@mockk.filesDir } returns filesDir
+        val nullItemsContext = mockProjectContext(filesDir) {
             every { getSharedPreferences("linux-projects", Context.MODE_PRIVATE) } returns nullItemsPrefs
         }
         val nullItemsStore = ProjectStore(nullItemsContext, AgentStorage(nullItemsContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
@@ -304,8 +309,7 @@ class StorageBranchCoverageTest {
         val corruptPrefs = mockk<SharedPreferences> {
             every { getString("items", "[]") } returns "not-json"
         }
-        val corruptContext = mockk<Context> {
-            every { this@mockk.filesDir } returns filesDir
+        val corruptContext = mockProjectContext(filesDir) {
             every { getSharedPreferences("linux-projects", Context.MODE_PRIVATE) } returns corruptPrefs
         }
         val corruptStore = ProjectStore(corruptContext, AgentStorage(corruptContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
@@ -323,8 +327,7 @@ class StorageBranchCoverageTest {
             every { getString("session-id", null) } returns null
             every { edit() } returns failingEditor
         }
-        val commitFailContext = mockk<Context> {
-            every { this@mockk.filesDir } returns filesDir
+        val commitFailContext = mockProjectContext(filesDir) {
             every { getSharedPreferences("linux-projects", Context.MODE_PRIVATE) } returns failingProjectPrefs
             every { getSharedPreferences("agent-environment", Context.MODE_PRIVATE) } returns failingChatPrefs
         }
@@ -333,8 +336,7 @@ class StorageBranchCoverageTest {
         assertEquals("Could not save the chat identity.", commitFailStore.ensureOpenChatSessionId().assertFailure())
 
         var chatThrows = 0
-        val throwingContext = mockk<Context> {
-            every { this@mockk.filesDir } returns filesDir
+        val throwingContext = mockProjectContext(filesDir) {
             every { getSharedPreferences("linux-projects", Context.MODE_PRIVATE) } throws RuntimeException()
             every { getSharedPreferences("agent-environment", Context.MODE_PRIVATE) } answers {
                 if (chatThrows++ == 0) throw RuntimeException("chat read failed")
@@ -348,7 +350,7 @@ class StorageBranchCoverageTest {
         assertEquals("Could not read the chat identity.", throwingStore.ensureOpenChatSessionId().assertFailure())
 
         val folderDir = temporary.newFolder()
-        val folderContext = mockk<Context> { every { this@mockk.filesDir } returns folderDir }
+        val folderContext = mockProjectContext(folderDir)
         val folderStorage = AgentStorage(folderContext, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         File(folderStorage.sessionsDirectory(), "folders.json").writeText("corrupt")
         val corruptFolderStore = ProjectStore(folderContext, folderStorage, mockDispatchers(dispatcher))
@@ -356,7 +358,7 @@ class StorageBranchCoverageTest {
         assertTrue(corruptFolderStore.checkFolderSessionsWithin("/projects/alpha").assertFailure().isNotBlank())
 
         val saveFailDir = temporary.newFolder()
-        val saveFailContext = mockk<Context> { every { this@mockk.filesDir } returns saveFailDir }
+        val saveFailContext = mockProjectContext(saveFailDir)
         val saveFailStorage = AgentStorage(saveFailContext, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         val saveFailStore = ProjectStore(saveFailContext, saveFailStorage, mockDispatchers(dispatcher))
         saveFailStore.checkFolderSessionsWithin("/workspace").assertSuccess()
@@ -373,7 +375,7 @@ class StorageBranchCoverageTest {
     fun projectStoreHandlesDirectoryValidationCanonicalErrorsAndDeletion() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val filesDir = temporary.newFolder()
-        val context = mockk<Context> { every { this@mockk.filesDir } returns filesDir }
+        val context = mockProjectContext(filesDir)
         val storage = AgentStorage(context, mockDispatchers(dispatcher)).also { it.prepare().assertSuccess() }
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 

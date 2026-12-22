@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureInformation
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
@@ -10,6 +11,7 @@ import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.settings.appinformation.UsageRow
 import com.zoffl.mybot.ui.settings.appinformation.UsageSectionState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -80,19 +82,19 @@ class AppInformationViewModelTest {
             assertEquals(1, diskLoads)
             val first = launch { model.ramUpdates.collect {} }
             runCurrent()
-            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
             assertEquals(1, loads)
             assertEquals(1, diskLoads)
             advanceTimeBy(2000)
             runCurrent()
             assertEquals(2, loads)
-            assertEquals("2.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("2", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
             first.cancel()
             advanceTimeBy(4000)
             runCurrent()
             assertEquals(2, loads)
             assertEquals(1, diskLoads)
-            assertEquals("2.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("2", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
             val resumed = launch { model.ramUpdates.collect {} }
             runCurrent()
             assertEquals(2, loads)
@@ -120,8 +122,8 @@ class AppInformationViewModelTest {
             runCurrent()
             val previous = model.state.value
             runCurrent()
-            assertEquals("1.0", previous.version)
-            assertEquals("1.0", model.state.value.version)
+            assertEquals(UiText.Literal("1.0"), previous.version)
+            assertEquals(UiText.Literal("1.0"), model.state.value.version)
             assertEquals(previous.ram, model.state.value.ram)
             assertEquals(previous.disk, model.state.value.disk)
             polling.cancel()
@@ -154,7 +156,7 @@ class AppInformationViewModelTest {
             reading.complete(DiskSnapshot(bots = DiskReading.Used(1048576)))
             runCurrent()
             assertTrue(diskFinished)
-            assertEquals("1.0 MiB", assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.first().value)
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.first().value)
             polling.cancel()
             store.clear()
             runCurrent()
@@ -178,16 +180,28 @@ class AppInformationViewModelTest {
             }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
-            assertEquals("Unavailable", model.state.value.version)
-            assertEquals(listOf(UsageRow("App", ""), UsageRow("Runtime", ""), UsageRow("Other", "")), assertIs<UsageSectionState.Loading>(model.state.value.ram).rows)
-            assertEquals(listOf(UsageRow("Bots", ""), UsageRow("Runtime", ""), UsageRow("Sandbox", ""), UsageRow("Other", "")), assertIs<UsageSectionState.Loading>(model.state.value.disk).rows)
+            assertEquals(UiText.Resource(R.string.common_unavailable), model.state.value.version)
+            assertEquals(
+                listOf(UsageRow(R.string.app_info_row_app, null), UsageRow(R.string.app_info_row_runtime, null), UsageRow(R.string.app_info_row_other, null)),
+                assertIs<UsageSectionState.Loading>(model.state.value.ram).rows,
+            )
+            assertEquals(
+                listOf(UsageRow(R.string.app_info_row_bots, null), UsageRow(R.string.app_info_row_runtime, null), UsageRow(R.string.app_info_row_sandbox, null), UsageRow(R.string.app_info_row_other, null)),
+                assertIs<UsageSectionState.Loading>(model.state.value.disk).rows,
+            )
             val polling = launch { model.ramUpdates.collect {} }
             runCurrent()
             ramReady.complete(MonitorSnapshot(app = RamReading.Resident(1536), pi = RamReading.Stopped))
             diskReady.complete(DiskSnapshot(bots = DiskReading.Used(1572864), sandbox = DiskReading.Used(0), other = DiskReading.Used(2097152)))
             runCurrent()
-            assertEquals(listOf("1.5 MiB", "Stopped", "Unavailable"), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.map { it.value })
-            assertEquals(listOf("1.5 MiB", "Unavailable", "0.0 MiB", "2.0 MiB"), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value })
+            assertEquals(
+                listOf(UiText.Resource(R.string.usage_mib, listOf("1", "5")), UiText.Resource(R.string.app_info_ram_stopped), UiText.Resource(R.string.common_unavailable)),
+                assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.map { it.value },
+            )
+            assertEquals(
+                listOf(UiText.Resource(R.string.usage_mib, listOf("1", "5")), UiText.Resource(R.string.common_unavailable), UiText.Resource(R.string.usage_mib, listOf("0", "0")), UiText.Resource(R.string.usage_mib, listOf("2", "0"))),
+                assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value },
+            )
             polling.cancel()
         } finally {
             store.clear()
@@ -206,8 +220,9 @@ class AppInformationViewModelTest {
             val model = fixtureInformation("2.3", monitor.mock)
             store.put("information", model)
             runCurrent()
-            assertEquals("2.3", model.state.value.version)
-            assertEquals(listOf("Unavailable", "Unavailable", "Unavailable", "Unavailable"), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value })
+            assertEquals(UiText.Literal("2.3"), model.state.value.version)
+            val unavailable = UiText.Resource(R.string.common_unavailable)
+            assertEquals(listOf(unavailable, unavailable, unavailable, unavailable), assertIs<UsageSectionState.Loaded>(model.state.value.disk).rows.map { it.value })
         } finally {
             store.clear()
             Dispatchers.resetMain()

@@ -22,6 +22,7 @@ import org.hamcrest.Matchers.allOf
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -116,7 +117,7 @@ class ProviderUiBoundaryTest {
                     loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                     loginProvider = { _, _ ->
                         auth.value = ProviderAuthState.Active(eventType = "device_code", userCode = "ABCD-1234",
-                            url = url, message = "Approve the displayed code.")
+                            url = url, message = UiText.Literal("Approve the displayed code."))
                         Result.Success(pending.await())
                     },
                     initialDestination = Destination.Settings(SettingsDestination.Providers()))

@@ -1,8 +1,10 @@
 package com.zoffl.mybot.stateful.chat
 
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.SessionSnapshot
+import com.zoffl.mybot.util.UiText
 
 fun ChatState.receive(event: PiSessionEvent): ChatState =
     receivePrimaryEvent(event) ?: receiveControlEvent(event)
@@ -24,7 +26,7 @@ private fun ChatState.receiveControlEvent(event: PiSessionEvent): ChatState = wh
 
 private fun ChatState.receiveHistoryReply(event: PiSessionEvent.HistoryReply): ChatState {
     if (event.accepted) return withData(data.copy(loadingHistory = false, historyError = null))
-    val error = event.error ?: "Could not load older messages."
+    val error = event.error?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_error_load_older_messages)
     return withData(data.copy(loadingHistory = false, historyError = error))
 }
 
@@ -56,18 +58,18 @@ private fun ChatState.rejectClear(error: String?): ChatState =
     else reject(error)
 
 private fun ChatState.receiveFatal(event: PiSessionEvent.Fatal): ChatState =
-    ChatState.Failed(data.copy(agentBusy = false, loadingHistory = false, error = event.error), event.error)
+    ChatState.Failed(data.copy(agentBusy = false, loadingHistory = false, error = UiText.Literal(event.error)), event.error)
 
 private fun busyOrReady(next: ChatConversationData): ChatState =
     if (next.agentBusy) ChatState.Responding(next) else ChatState.Ready(next)
 
-private fun rejectionMessage(error: String?): String =
-    error ?: "${BuildConfig.APP_NAME} rejected the request."
+private fun rejectionMessage(error: String?): UiText =
+    error?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_error_rejected_request, listOf(BuildConfig.APP_NAME))
 
 private fun ChatState.reject(error: String?): ChatState {
     val message = rejectionMessage(error)
     val next = data.copy(error = message)
-    return if (this is ChatState.Starting) ChatState.Failed(next, message) else withData(next)
+    return if (this is ChatState.Starting) ChatState.Failed(next, error ?: "Request rejected.") else withData(next)
 }
 
 private fun ChatState.receiveSnapshot(snapshot: SessionSnapshot, error: String?): ChatState {
@@ -91,7 +93,7 @@ private fun snapshotData(
     thinkingLevel = snapshot.thinkingLevel,
     activity = snapshot.activity,
     activityMessage = snapshot.activityMessage,
-    error = error,
+    error = error?.let(UiText::Literal),
 )
 
 private fun nextHistoryPageRevision(current: ChatConversationData, snapshot: SessionSnapshot): Long =

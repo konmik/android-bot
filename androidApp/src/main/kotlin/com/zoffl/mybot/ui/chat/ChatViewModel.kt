@@ -5,6 +5,7 @@ import android.view.Surface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.chat.PreparedCameraCapture
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
@@ -28,6 +29,8 @@ import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
@@ -43,7 +46,7 @@ import kotlinx.coroutines.launch
 data class BotChatDetails(val workingFolder: String, val instructions: String?)
 
 data class ChatTopBarState(
-    val title: String = "Chat",
+    val title: UiText = UiText.Resource(R.string.chat_title_default),
     val modelName: String? = null,
     val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
     val showStop: Boolean = false,
@@ -62,7 +65,7 @@ data class ChatHistoryState(
     val pageRevision: Long = 0,
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
-    val historyError: String? = null,
+    val historyError: UiText? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
     val botDetails: BotChatDetails? = null,
 )
@@ -78,11 +81,11 @@ data class ChatComposerState(
     val attachEnabled: Boolean = false,
     val dictation: DictationState = DictationState.Idle(),
     val dictationEnabled: Boolean = false,
-    val chatError: String? = null,
+    val chatError: UiText? = null,
 )
 
 sealed interface ChatUiState {
-    data class Failed(val cwd: String, val error: String) : ChatUiState
+    data class Failed(val cwd: String, val error: UiText) : ChatUiState
     data class Conversation(
         val opening: Boolean,
         val routeReady: Boolean,
@@ -96,7 +99,7 @@ sealed interface ChatUiState {
 private sealed interface OpenPhase {
     data object Opening : OpenPhase
     data object Ready : OpenPhase
-    data class Failed(val error: String) : OpenPhase
+    data class Failed(val error: UiText) : OpenPhase
 }
 
 private data class ChatSources(
@@ -221,7 +224,8 @@ private fun botDetailsFor(project: Project?, session: ProjectSessionState?): Bot
     return BotChatDetails(projectCwd(project), session.botInstructions)
 }
 
-private fun projectTitle(project: Project?): String = project?.name ?: "Chat"
+private fun projectTitle(project: Project?): UiText =
+    project?.name?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_title_default)
 
 private fun scheduledCount(session: ProjectSessionState?): Int = session?.scheduled ?: 0
 
@@ -380,7 +384,7 @@ class ChatViewModel(
         try {
             projectChats.select(projectFolder).getOrElse { error ->
                 currentCoroutineContext().ensureActive()
-                publishOpenPhase(OpenPhase.Failed(error))
+                publishOpenPhase(OpenPhase.Failed(UiText.Literal(error)))
                 return
             }
             currentCoroutineContext().ensureActive()
@@ -389,20 +393,26 @@ class ChatViewModel(
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            publishOpenPhase(OpenPhase.Failed(error.message ?: "Could not open the project."))
+            publishOpenPhase(OpenPhase.Failed(error.message?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_error_open_project)))
         }
     }
 
     suspend fun loadOlder(): Result<Unit, String> = projectChats.loadOlder(cwd)
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, String> {
-        if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure("Enter a message or attach an image.")
-        return projectChats.send(cwd, prompt)
+    suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> {
+        if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure(UiText.Resource(R.string.chat_error_empty_input))
+        return projectChats.send(cwd, prompt).fold(
+            onSuccess = { Result.Success(it) },
+            onFailure = { Result.Failure(UiText.Literal(it)) },
+        )
     }
 
-    suspend fun steer(prompt: ChatPrompt): Result<Unit, String> {
-        if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure("Enter a message or attach an image.")
-        return projectChats.steer(cwd, prompt)
+    suspend fun steer(prompt: ChatPrompt): Result<Unit, UiText> {
+        if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure(UiText.Resource(R.string.chat_error_empty_input))
+        return projectChats.steer(cwd, prompt).fold(
+            onSuccess = { Result.Success(it) },
+            onFailure = { Result.Failure(UiText.Literal(it)) },
+        )
     }
 
     suspend fun stop(): Result<Unit, String> = projectChats.stop(cwd)

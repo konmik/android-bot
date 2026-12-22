@@ -16,6 +16,7 @@ import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.stateful.settings.configuredDefaultModel
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -26,7 +27,7 @@ sealed interface MainUiState {
         val permissions: AppPermissionState,
         val loading: Boolean,
         val showModelSetup: Boolean,
-        val modelSetupError: String?,
+        val modelSetupError: UiText?,
         val searchSetupError: String?,
         val showDeviceControlSetup: Boolean,
         val showScreenCredentialSetup: Boolean,

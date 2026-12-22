@@ -1,7 +1,8 @@
 package com.zoffl.mybot.gateway.search
 
-import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
+import com.zoffl.mybot.R
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -31,7 +32,7 @@ class SearchEngineCatalogue(
     private val dispatchers: AppDispatchers,
 ) {
     suspend fun load(): Result<List<SearchEngine>, String> = withContext(dispatchers.io) {
-        captureResult("Could not load search engines.") {
+        captureResult({ context.getString(R.string.search_catalogue_error_load) }) {
             context.assets.open("search-providers.json").bufferedReader().use { reader ->
                 appJson.decodeFromString<List<BundledSearchEngine>>(reader.readText()).map(BundledSearchEngine::engine)
             }

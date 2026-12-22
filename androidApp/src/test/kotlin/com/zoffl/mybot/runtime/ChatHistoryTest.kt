@@ -23,6 +23,7 @@ import com.zoffl.mybot.stateful.chat.observe
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.showIn
 import com.zoffl.mybot.stateful.chat.toChatItems
+import com.zoffl.mybot.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -57,7 +58,7 @@ class ChatHistoryTest {
 
     @Test
     fun historySnapshotReplacesTheWindowBeforeAcknowledgementCompletesTheRequest() {
-        val published = ChatState.Responding(ChatConversationData(activity = PiActivity.Working, loadingHistory = true, historyError = "Retry")).receive(
+        val published = ChatState.Responding(ChatConversationData(activity = PiActivity.Working, loadingHistory = true, historyError = UiText.Literal("Retry"))).receive(
             event("""{"type":"snapshot","data":{"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[{"id":"old","role":"user","content":"Earlier"},{"id":"new","role":"assistant","content":"Streaming"}],"historyCursor":"old","hasOlderMessages":true}}"""),
         )
         assertTrue(published.data.loadingHistory)
@@ -84,7 +85,7 @@ class ChatHistoryTest {
         assertEquals(ChatPhase.Responding, chatPhaseOf(failed))
         assertEquals(PiActivity.Working, failed.data.activity)
         assertEquals(null, failed.data.error)
-        assertEquals("Read failed", failed.data.historyError)
+        assertEquals(UiText.Literal("Read failed"), failed.data.historyError)
         assertEquals(false, failed.data.loadingHistory)
     }
 

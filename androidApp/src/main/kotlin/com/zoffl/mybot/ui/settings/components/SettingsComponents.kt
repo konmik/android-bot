@@ -26,11 +26,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.LoadingPill
 
 @Composable
@@ -44,7 +46,7 @@ fun SettingsCategory(
     title: String,
     home: Boolean = false,
     loading: Boolean = false,
-    loadingLabel: String = "Loading",
+    loadingLabel: String = stringResource(R.string.common_loading),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

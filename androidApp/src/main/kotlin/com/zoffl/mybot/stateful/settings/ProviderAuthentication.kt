@@ -1,12 +1,15 @@
 package com.zoffl.mybot.stateful.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
 import kotlin.uuid.ExperimentalUuidApi
@@ -35,7 +38,7 @@ sealed interface ProviderAuthState {
         val prompt: AuthPrompt? = null,
         val submitting: Boolean = false,
         val error: String? = null,
-        val message: String? = null,
+        val message: UiText? = null,
         val url: String? = null,
         val eventType: String? = null,
         val userCode: String? = null,
@@ -113,7 +116,7 @@ class ProviderAuthentication(
     private fun applyProgressUpdate(current: ProviderAuthState, event: ProviderAuthUpdate.Progress): ProviderAuthState {
         if (current !is ProviderAuthState.Active) return current
         return current.copy(
-            message = event.message,
+            message = event.message?.let(UiText::Literal),
             url = event.url ?: current.url,
             eventType = resolveProgressEventType(event.type, current.eventType),
             userCode = event.userCode ?: current.userCode,
@@ -154,10 +157,10 @@ class ProviderAuthentication(
         }
     }
 
-    suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, String> = coroutineScope {
+    suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, UiText> = coroutineScope {
         val previewId = Uuid.random().toString()
         val previewToken = Uuid.random().toString()
-        val outcomes = Channel<Result<AuthPrompt?, String>>(2)
+        val outcomes = Channel<Result<AuthPrompt?, UiText>>(2)
         val prompt = launch(start = CoroutineStart.UNDISPATCHED) {
             val next = state.mapNotNull { current ->
                 (current as? ProviderAuthState.Active)?.takeIf { it.sessionToken == previewToken }?.prompt
@@ -165,20 +168,26 @@ class ProviderAuthentication(
             outcomes.trySend(Result.Success(next))
         }
         val attempt = launch {
-            val result = captureResult({ it.message ?: "Could not load API key setup." }) {
-                runSignIn(provider, method, previewId, null, previewToken)
+            val result = captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_editor_error_load_key_setup) }) {
+                runSignIn(provider, method, previewId, null, previewToken).fold(
+                    onSuccess = { Result.Success(it) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
             }.flatMap { it }
             outcomes.trySend(result.map { null })
         }
-        val cleanup: Result<Unit, String>
-        val prepared: Result<AuthPrompt?, String> = try {
+        val cleanup: Result<Unit, UiText>
+        val prepared: Result<AuthPrompt?, UiText> = try {
             outcomes.receive()
         } finally {
             prompt.cancel()
             outcomes.close()
             cleanup = withContext(NonCancellable) {
                 attempt.cancelAndJoin()
-                coordinator.discardProvider(previewId).map { }
+                coordinator.discardProvider(previewId).fold(
+                    onSuccess = { Result.Success(Unit) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
             }
         }
         prepared.flatMap { value -> cleanup.map { value } }
@@ -234,7 +243,7 @@ class ProviderAuthentication(
     }
 
     private fun finishSubmitting(active: ProviderAuthState.Active, sent: Result<Unit, String>): ProviderAuthState = when (sent) {
-        is Result.Success -> active.copy(submitting = false, prompt = null, message = "Submitting response...", error = null)
+        is Result.Success -> active.copy(submitting = false, prompt = null, message = UiText.Resource(R.string.provider_auth_submitting_response), error = null)
         is Result.Failure -> active.copy(submitting = false, error = sent.error)
     }
 }

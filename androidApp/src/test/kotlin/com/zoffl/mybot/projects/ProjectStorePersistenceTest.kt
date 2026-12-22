@@ -32,10 +32,15 @@ import org.robolectric.annotation.Config
 class ProjectStorePersistenceTest {
     @get:Rule val temporary = TemporaryFolder()
 
+    private fun mockContext(): Context = mockk {
+        every { filesDir } returns temporary.root
+        every { getString(any()) } answers { RuntimeEnvironment.getApplication().getString(firstArg()) }
+    }
+
     @Test
     fun instructionsAreOptionalAndFollowTheProjectFile() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val context = mockk<Context> { every { filesDir } returns temporary.root }
+        val context = mockContext()
         val storage = AgentStorage(context, mockDispatchers(dispatcher))
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
         store.ensureProjectDirectory("notes").assertSuccess()
@@ -65,7 +70,7 @@ class ProjectStorePersistenceTest {
     @Test
     fun creatingProjectStoreDoesNotReadPreferencesOrFolderSessions() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val context = mockk<Context> { every { filesDir } returns temporary.root }
+        val context = mockContext()
         val storage = AgentStorage(context, mockDispatchers(dispatcher))
         storage.sessionsDirectory().mkdirs()
         val index = File(storage.sessionsDirectory(), "folders.json").apply { writeText("corrupt") }
@@ -80,7 +85,7 @@ class ProjectStorePersistenceTest {
     @Test
     fun createCreatesFolderAtomicallyAndRejectsExistingDirectory() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val context = mockk<Context> { every { filesDir } returns temporary.root }
+        val context = mockContext()
         val storage = AgentStorage(context, mockDispatchers(dispatcher))
         val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
 

@@ -3,6 +3,7 @@ package com.zoffl.mybot
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.resolve
 
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.TaskAction
@@ -277,6 +279,7 @@ class MainScreenTest {
             nextRunAt = nextRun.toString(),
         )
         val expectedSchedule = nextScheduledRunSummary(listOf(task), "first", Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
+            .resolve(InstrumentationRegistry.getInstrumentation().targetContext)
         compose.setContent {
             App(
                 components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),

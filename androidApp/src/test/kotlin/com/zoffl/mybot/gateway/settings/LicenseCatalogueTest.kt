@@ -51,6 +51,7 @@ class LicenseCatalogueTest {
         }
         val context = mockk<Context> {
             every { this@mockk.assets } returns assets
+            every { getString(any()) } answers { RuntimeEnvironment.getApplication().getString(firstArg()) }
         }
         val catalogue = LicenseCatalogue(context, mockDispatchers())
         val failure = assertIs<Result.Failure<String>>(catalogue.load())

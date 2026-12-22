@@ -11,6 +11,7 @@ import com.zoffl.mybot.gateway.runtime.ScreenshotSize
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.util.UiText
 
 enum class ChatPhase { NotStarted, Starting, Ready, Responding, Finishing, Failed }
 
@@ -48,10 +49,10 @@ data class ChatConversationData(
     val historyPageRevision: Long = 0,
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
-    val historyError: String? = null,
+    val historyError: UiText? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
     val agentBusy: Boolean = false,
-    val error: String? = null,
+    val error: UiText? = null,
 )
 
 sealed interface ChatState {

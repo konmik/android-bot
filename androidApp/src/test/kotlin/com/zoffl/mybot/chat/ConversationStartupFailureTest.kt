@@ -10,6 +10,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
@@ -51,7 +52,7 @@ class ConversationStartupFailureTest {
                 session.open().assertSuccess()
                 runCurrent()
                 assertEquals(ChatPhase.Failed, chatPhaseOf(session.state.value.chat))
-                assertEquals(message ?: "Could not start the session.", session.state.value.chat.data.error)
+                assertEquals(UiText.Literal(message ?: "Could not start the session."), session.state.value.chat.data.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner).assertFailure().code)
             } finally { session.retire() }
         }
@@ -108,7 +109,7 @@ class ConversationStartupFailureTest {
                 runCurrent()
                 val failed = session.state.value.chat
                 assertEquals(ChatPhase.Failed, chatPhaseOf(failed))
-                assertEquals(if (cancelled) "factory cancelled" else "factory failed", failed.data.error)
+                assertEquals(UiText.Literal(if (cancelled) "factory cancelled" else "factory failed"), failed.data.error)
                 assertEquals("invalid_owner", deviceControl.displayPolicy(owner.await()).assertFailure().code)
                 session.retire().assertSuccess()
                 session.send(ChatPrompt("prompt", emptyList())).assertFailure()

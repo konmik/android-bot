@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
@@ -18,6 +19,7 @@ import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueUiState
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -51,7 +53,11 @@ class SearchEngineViewModelTest {
     )
     private val search by lazy {
         StoredWebSearch(
-            SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(dispatcher)),
+            SearchSettingsStore(mockk<Application> {
+                every { noBackupFilesDir } returns directory.root
+                every { getString(R.string.search_settings_error_load) } returns "Could not load search settings."
+                every { getString(R.string.search_settings_error_save) } returns "Could not save search engine settings."
+            }, mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(catalogue),
         mockDispatchers(),
         )
@@ -95,7 +101,7 @@ class SearchEngineViewModelTest {
             assertEquals("original", initial.savedKey)
 
             File(directory.root, "search.json.tmp").mkdir()
-            assertEquals("Could not save search engine settings.", model.save("discarded", false).assertFailure())
+            assertEquals(UiText.Literal("Could not save search engine settings."), model.save("discarded", false).assertFailure())
             assertEquals("original", search.readApiKey("keyed").assertSuccess())
             File(directory.root, "search.json.tmp").delete()
 
@@ -155,7 +161,7 @@ class SearchEngineViewModelTest {
             val model = fixtureSearchEngine(search, "removed", false)
             store.put("editor", model)
             val failed = assertIs<SearchEngineUiState.Failed>(model.state.first { it !is SearchEngineUiState.Loading })
-            assertEquals("This search engine is unavailable.", failed.error)
+            assertEquals(UiText.Resource(R.string.search_engine_error_unavailable), failed.error)
             model.save("any", false).assertFailure()
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
@@ -207,7 +213,7 @@ class SearchEngineViewModelTest {
             val model = SearchCatalogueViewModel(search, fixtureSearchCatalogue(catalogue))
             store.put("picker", model)
             val failed = assertIs<SearchCatalogueUiState.Failed>(model.state.first { it !is SearchCatalogueUiState.Loading })
-            assertEquals("Could not load search engines.", failed.message)
+            assertEquals(UiText.Resource(R.string.search_catalogue_error_load), failed.message)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

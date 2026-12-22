@@ -14,10 +14,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.compose.components.MarkdownComponents
 import com.mikepenz.markdown.model.State
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.runtime.ChatRole
 
 private val UserBubbleShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 6.dp, bottomStart = 18.dp)
@@ -362,7 +364,7 @@ private fun UserMessageRow(
         ) {
             SelectionContainer {
                 Text(
-                    text.ifEmpty { "..." },
+                    text.ifEmpty { stringResource(R.string.chat_empty_message_fallback) },
                     modifier = Modifier.padding(horizontal = 15.dp, vertical = 12.dp),
                     style = textStyle,
                 )

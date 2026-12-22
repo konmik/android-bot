@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureProviderSelection
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -19,6 +20,7 @@ import com.zoffl.mybot.ui.settings.providers.ProvidersUiState
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionUiState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -59,14 +61,14 @@ class RetainedProviderQueryTest {
             store.put("models", models)
             store.put("providers", providers)
             runCurrent()
-            assertEquals("Could not load model settings.", assertIs<DefaultModelUiState.Failed>(models.state.value).error)
-            assertEquals("Could not load provider settings.", assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
+            assertEquals(UiText.Resource(R.string.default_model_error_load), assertIs<DefaultModelUiState.Failed>(models.state.value).error)
+            assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
 
             failure = IllegalStateException("Catalogue unavailable")
             models.query("next")
             providers.load("account")
-            assertEquals("Catalogue unavailable", assertIs<DefaultModelUiState.Failed>(models.state.value).error)
-            assertEquals("Catalogue unavailable", assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
+            assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<DefaultModelUiState.Failed>(models.state.value).error)
+            assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderSelectionUiState.Failed>(providers.state.value).error)
 
             failure = null
             models.query("")
@@ -277,8 +279,8 @@ class RetainedProviderQueryTest {
             val fresh = ProviderCatalog(scope = "scoped")
             service.state.value = providerFixtureState(fresh); runCurrent()
             assertIs<ProvidersUiState.Loaded>(model.state.value)
-            service.state.value = Readiness.Partial(ProviderSetupState(error = "Disconnected")); runCurrent()
-            assertEquals(ProvidersUiState.Failed("Disconnected"), model.state.value)
+            service.state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Disconnected"))); runCurrent()
+            assertEquals(ProvidersUiState.Failed(UiText.Literal("Disconnected")), model.state.value)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
@@ -288,7 +290,7 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val service = ProviderScenario()
-            service.state.value = Readiness.Partial(ProviderSetupState(error = "Startup failed"))
+            service.state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Startup failed")))
             val choice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(
                 providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
@@ -300,7 +302,7 @@ class RetainedProviderQueryTest {
             service.state.value = providerFixtureState(catalog); runCurrent()
             assertIs<Readiness.Ready<ProviderSessionState>>(service.state.value)
             val loaded = assertIs<ProvidersUiState.Loaded>(model.state.value)
-            assertEquals("Model", loaded.defaultModelName)
+            assertEquals(UiText.Literal("Model"), loaded.defaultModelName)
             assertEquals("Test", loaded.defaultProviderName)
         } finally { store.clear(); Dispatchers.resetMain() }
     }

@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -283,7 +284,7 @@ class ProviderModelsClientConcurrencyTest {
                         put("type", "auth_event")
                         put("event", buildJsonObject { put("type", "progress"); put("message", "Native step $index") })
                     })
-                    val state = withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == "Native step $index" } } as ProviderAuthState.Active
+                    val state = withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Native step $index") } } as ProviderAuthState.Active
                     assertEquals(next, state.prompt)
                     assertTrue(transport.commands.isEmpty())
                 }
@@ -292,7 +293,7 @@ class ProviderModelsClientConcurrencyTest {
                     put("type", "auth_event")
                     put("event", buildJsonObject { put("type", "progress"); put("message", "Native callback completed") })
                 })
-                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == "Native callback completed" } }
+                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Native callback completed") } }
                 assertNull((client.authentication.state.value as ProviderAuthState.Active).prompt)
                 client.respond("late-callback").assertSuccess()
                 assertTrue(transport.commands.isEmpty())

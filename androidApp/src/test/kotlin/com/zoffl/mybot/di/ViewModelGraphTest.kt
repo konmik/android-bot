@@ -8,6 +8,7 @@ import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
@@ -35,6 +36,8 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.resolve
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -89,11 +92,18 @@ class ViewModelGraphTest {
             val connection = BackupConnection("backup.example", "2222", "user", "secret", "/backups")
             koin.get<BackupSettings>().save(connection).assertSuccess()
             runCurrent()
-            assertEquals(BackupRowState.Ready("backup.example", "Conversations and projects", canRun = true), home.state.value.backup)
-            assertEquals("", home.state.value.defaultModelSummary)
+            assertEquals(
+                BackupRowState.Ready(
+                    UiText.Literal("backup.example"),
+                    UiText.Resource(R.string.settings_home_backup_summary_default),
+                    canRun = true,
+                ),
+                home.state.value.backup,
+            )
+            assertEquals(null, home.state.value.defaultModelSummary)
             assertEquals(false, home.state.value.deviceConnected)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
-                information.state.value.version)
+                information.state.value.version.resolve(owner))
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
             assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
             assertSame(koin.get<DeviceSocketServer>(), koin.get<DeviceSocketServer>())
@@ -129,7 +139,7 @@ class ViewModelGraphTest {
             runCurrent()
             val conversation = composer.state.value as ChatUiState.Conversation
             assertEquals(cwd, conversation.history.cwd)
-            assertEquals("Graph project", conversation.topBar.title)
+            assertEquals(UiText.Literal("Graph project"), conversation.topBar.title)
         }
     }
 

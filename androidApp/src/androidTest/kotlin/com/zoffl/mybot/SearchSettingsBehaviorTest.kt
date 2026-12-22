@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.ViewModelStore
+import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.gateway.search.SearchEngine
@@ -44,6 +45,11 @@ class SearchSettingsBehaviorTest {
         compose.runOnIdle { models.clear() }
     }
 
+    private fun mockApp(): Application = mockk {
+        every { noBackupFilesDir } returns directory.root
+        every { getString(any()) } answers { InstrumentationRegistry.getInstrumentation().targetContext.getString(firstArg()) }
+    }
+
     @Test
     fun savedEnginesExplainTheirCurrentKeyRequirementsAndOpenTheirOwnEditor() {
         val original = listOf(
@@ -54,7 +60,7 @@ class SearchSettingsBehaviorTest {
             SearchEngine("removed", "Removed engine", false, false),
             SearchEngine("free", "Free engine", false, false),
         )
-        val initial = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+        val initial = StoredWebSearch(SearchSettingsStore(mockApp(), mockDispatchers(Dispatchers.IO)),
             fixtureSearchCatalogue(original), mockDispatchers())
         runBlocking {
             for (engine in original) {
@@ -65,7 +71,7 @@ class SearchSettingsBehaviorTest {
         val current = original.filterNot { it.id == "removed" }.map {
             if (it.id == "changed") it.copy(hasApiKey = true, requiresKey = true) else it
         }
-        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+        val search = StoredWebSearch(SearchSettingsStore(mockApp(), mockDispatchers(Dispatchers.IO)),
             fixtureSearchCatalogue(current), mockDispatchers())
         runBlocking { search.load().assertSuccess() }
         val edits = mutableListOf<SettingsDestination.SearchEditor>()
@@ -91,7 +97,7 @@ class SearchSettingsBehaviorTest {
     @Test
     fun failedSearchSettingsLoadAgainWhenReopened() {
         val settings = File(directory.root, "search.json").apply { writeText("invalid JSON") }
-        val search = StoredWebSearch(SearchSettingsStore(mockk<Application> { every { noBackupFilesDir } returns directory.root }, mockDispatchers(Dispatchers.IO)),
+        val search = StoredWebSearch(SearchSettingsStore(mockApp(), mockDispatchers(Dispatchers.IO)),
             fixtureSearchCatalogue(emptyList()), mockDispatchers())
         val model = mutableStateOf(SearchViewModel(search).also { models.put("search", it) })
         compose.setContent {

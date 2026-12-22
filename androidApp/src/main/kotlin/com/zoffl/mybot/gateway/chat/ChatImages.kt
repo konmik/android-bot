@@ -1,5 +1,6 @@
 package com.zoffl.mybot.gateway.chat
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import android.content.Context
 import android.graphics.Bitmap
@@ -28,7 +29,7 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
     }
 
     private fun importBlocking(sessionId: String, uri: Uri): Result<ChatImage, String> {
-        if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
+        if (!sessionId.matches(SESSION_ID)) return Result.Failure(context.getString(R.string.chat_images_error_invalid_conversation))
         return captureResult(::importError) {
             importFromUri(sessionId, uri)
         }.getOrElse { Result.Failure(it) }
@@ -47,13 +48,13 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
 
     private fun copyUriToFile(uri: Uri, target: File): Result<Unit, String> =
         context.contentResolver.openInputStream(uri).use { input ->
-            if (input == null) return Result.Failure("Could not open the image.")
+            if (input == null) return Result.Failure(context.getString(R.string.chat_images_error_open))
             target.outputStream().use { input.copyTo(it) }
             Result.Success(Unit)
         }
 
     private fun importFile(sessionId: String, source: File): Result<ChatImage, String> {
-        if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
+        if (!sessionId.matches(SESSION_ID)) return Result.Failure(context.getString(R.string.chat_images_error_invalid_conversation))
         return captureResult(::importError) {
             decodeAndSave(sessionId, source)
         }.getOrElse { Result.Failure(it) }
@@ -103,7 +104,7 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         bitmap: Bitmap,
         state: DecodeState,
     ): Result<ChatImage, String> {
-        if (state.oversized) return Result.Failure("The image is too large to import.")
+        if (state.oversized) return Result.Failure(context.getString(R.string.chat_images_error_too_large))
         val keepOriginal = shouldKeepOriginal(state, bitmap)
         val (extension, mimeType) = outputFormat(state.mimeType, keepOriginal)
         val pending = File.createTempFile("image-encode-", ".tmp", context.cacheDir)
@@ -141,7 +142,7 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         val scaled = scaleBitmapIfNeeded(bitmap)
         return try {
             val compressed = pending.outputStream().use { scaled.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            if (compressed) Result.Success(Unit) else Result.Failure("Could not encode the image.")
+            if (compressed) Result.Success(Unit) else Result.Failure(context.getString(R.string.chat_images_error_encode))
         } finally {
             recycleIfDistinct(scaled, bitmap)
         }
@@ -157,19 +158,19 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         if (scaled !== original) scaled.recycle()
     }
 
-    private fun importError(error: Exception): String = error.message ?: "Could not import the image."
+    private fun importError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_import)
 
     suspend fun save(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> =
         withContext(dispatchers.io) { saveBlocking(sessionId, pending, extension, mimeType) }
 
     private fun saveBlocking(sessionId: String, pending: File, extension: String, mimeType: String): Result<ChatImage, String> {
-        if (!sessionId.matches(SESSION_ID)) return Result.Failure("Invalid conversation ID.")
+        if (!sessionId.matches(SESSION_ID)) return Result.Failure(context.getString(R.string.chat_images_error_invalid_conversation))
         return captureResult(::saveError) {
             writeAttachmentFile(sessionId, pending, extension, mimeType)
         }.getOrElse { Result.Failure(it) }
     }
 
-    private fun saveError(error: Exception): String = error.message ?: "Could not save the image."
+    private fun saveError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_save)
 
     private fun writeAttachmentFile(
         sessionId: String,
@@ -177,10 +178,10 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         extension: String,
         mimeType: String,
     ): Result<ChatImage, String> {
-        val directory = ensureAttachmentsDirectory(sessionId) ?: return Result.Failure("Could not save the image.")
+        val directory = ensureAttachmentsDirectory(sessionId) ?: return Result.Failure(context.getString(R.string.chat_images_error_save))
         val filename = sha256Hex(pending) + ".$extension"
         val output = File(directory, filename)
-        if (!ensureOutputFile(pending, output)) return Result.Failure("Could not save the image.")
+        if (!ensureOutputFile(pending, output)) return Result.Failure(context.getString(R.string.chat_images_error_save))
         return Result.Success(ChatImage("/sessions/$sessionId/attachments/$filename", mimeType))
     }
 
@@ -214,13 +215,13 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
 
     private fun resolveFileBlocking(image: ChatImage): Result<File, String> {
         if (image.path.startsWith("/run-images/")) return resolveRunImage(image.path)
-        if (!image.path.startsWith("/sessions/")) return Result.Failure("Invalid image path.")
+        if (!image.path.startsWith("/sessions/")) return Result.Failure(context.getString(R.string.chat_images_error_invalid_path))
         return resolveSessionImage(image.path)
     }
 
     private fun resolveRunImage(path: String): Result<File, String> {
         val name = path.removePrefix("/run-images/")
-        if (!name.matches(RUN_IMAGE_HASH)) return Result.Failure("Invalid image path.")
+        if (!name.matches(RUN_IMAGE_HASH)) return Result.Failure(context.getString(R.string.chat_images_error_invalid_path))
         return Result.Success(File(context.cacheDir, "run-images/$name"))
     }
 
@@ -228,11 +229,11 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         captureResult(::openError) {
             val root = File(context.filesDir, "linux/data/sessions").canonicalFile
             val file = File(root, path.removePrefix("/sessions/")).canonicalFile
-            if (!file.path.startsWith(root.path + File.separator)) Result.Failure("Invalid image path.")
+            if (!file.path.startsWith(root.path + File.separator)) Result.Failure(context.getString(R.string.chat_images_error_invalid_path))
             else Result.Success(file)
         }.getOrElse { Result.Failure(it) }
 
-    private fun openError(error: Exception): String = error.message ?: "Could not open the image."
+    private fun openError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_open)
 
     private fun scaledEdge(edge: Int, longest: Int): Int = (edge * MAX_DIMENSION.toLong() / longest).toInt().coerceAtLeast(1)
 
@@ -257,7 +258,7 @@ class StoredChatImages(private val context: Context, private val dispatchers: Ap
         file.inputStream().buffered().use(::readAnimatedPngStream)
     }
 
-    private fun readError(error: Exception): String = error.message ?: "Could not read the image."
+    private fun readError(error: Exception): String = error.message ?: context.getString(R.string.chat_images_error_read)
 
     private fun readAnimatedPngStream(input: InputStream): Boolean {
         if (!hasPngHeader(input)) return false

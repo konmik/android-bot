@@ -1,12 +1,15 @@
 package com.zoffl.mybot.ui.settings.components
 
+import androidx.annotation.StringRes
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.canonicalCatalog
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -23,7 +26,7 @@ import kotlinx.coroutines.launch
 
 data class ProviderQueryState(
     val catalog: ProviderCatalog? = null,
-    val error: String? = null,
+    val error: UiText? = null,
     val query: ProviderQuery = ProviderQuery(),
     val querying: Boolean = false,
     val generation: Long = 0L,
@@ -31,7 +34,7 @@ data class ProviderQueryState(
 
 class ProviderQueryCoordinator(
     private val session: ProviderModelsClient,
-    private val fallbackError: String,
+    @StringRes private val fallbackErrorRes: Int,
     private val scope: CoroutineScope,
 ) {
     private val jobLock = Any()
@@ -69,7 +72,7 @@ class ProviderQueryCoordinator(
     }
 
     fun recordError(message: String) {
-        mutableState.update { it.copy(error = message) }
+        mutableState.update { it.copy(error = UiText.Literal(message)) }
     }
 
     private fun cancelActiveJob() {
@@ -95,18 +98,21 @@ class ProviderQueryCoordinator(
         replaced?.cancel()
     }
 
-    private fun queryErrorMessage(error: Exception): String =
-        error.message ?: fallbackError
+    private fun queryErrorMessage(error: Exception): UiText =
+        error.message?.let(UiText::Literal) ?: UiText.Resource(fallbackErrorRes)
 
-    private suspend fun runQuery(query: ProviderQuery): Result<ProviderCatalog, String> =
+    private suspend fun runQuery(query: ProviderQuery): Result<ProviderCatalog, UiText> =
         captureResult(::queryErrorMessage) {
-            session.query(query)
+            session.query(query).fold(
+                onSuccess = { Result.Success(it) },
+                onFailure = { Result.Failure(UiText.Literal(it)) },
+            )
         }.flatMap { it }
 
     private fun reduceQueryResult(
         current: ProviderQueryState,
         requestGeneration: Long,
-        result: Result<ProviderCatalog, String>,
+        result: Result<ProviderCatalog, UiText>,
     ): ProviderQueryState {
         if (current.generation != requestGeneration) return current
         return when (result) {
@@ -122,7 +128,7 @@ class ProviderQueryCoordinator(
         }
     }
 
-    private fun applyQueryResult(requestGeneration: Long, result: Result<ProviderCatalog, String>) {
+    private fun applyQueryResult(requestGeneration: Long, result: Result<ProviderCatalog, UiText>) {
         mutableState.update { current -> reduceQueryResult(current, requestGeneration, result) }
     }
 

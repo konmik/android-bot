@@ -15,6 +15,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
@@ -32,7 +33,7 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
     SettingsPage(SettingsDestination.Search(), loading = loading) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            item { Text(stringResource(R.string.search_intro), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (message != null) item { Text(message, color = MaterialTheme.colorScheme.error) }
             if (preferences != null) item {
                 SearchEnginesCard(preferences, engineIcon, onAdd, onEdit)
@@ -54,19 +55,21 @@ private fun SearchEnginesCard(
     onAdd: () -> Unit,
     onEdit: (SettingsDestination.SearchEditor) -> Unit,
 ) {
-    SettingsCategory("Your engines") {
-        if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+    SettingsCategory(stringResource(R.string.search_category_engines)) {
+        if (preferences.engines.isEmpty()) SettingsRow(stringResource(R.string.search_empty_engines))
         preferences.engines.forEach { engine ->
-            SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
+            SettingsRow(engine.name, stringResource(engine.descriptionRes), icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
         }
-        SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
+        SettingsRow(stringResource(R.string.settings_add_search_engine_title), icon = Icons.Outlined.Add, onClick = onAdd)
     }
 }
 
 @Composable
 private fun SearchDefaultEngineNote(preferences: SearchScreenState.Loaded?) {
     if (preferences == null) return
-    val text = if (preferences.defaultEngine == null) "Select a default engine to use web search."
-        else "Only the default engine is used for web searches."
+    val text = stringResource(
+        if (preferences.defaultEngine == null) R.string.search_note_select_default
+        else R.string.search_note_default_only,
+    )
     Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }

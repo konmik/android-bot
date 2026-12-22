@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
+import com.zoffl.mybot.R
 
 @Composable
 fun EmptyChatContent(
@@ -38,8 +40,8 @@ fun EmptyChatContent(
             isGeneralChat -> GeneralChatInvitation()
             botDetails != null -> BotChatIntroduction(botDetails)
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Start a conversation", style = MaterialTheme.typography.titleLarge)
-                Text("Your messages stay in this conversation.", style = MaterialTheme.typography.bodyMedium)
+                Text(stringResource(R.string.empty_chat_title), style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.empty_chat_subtitle), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -52,7 +54,7 @@ private fun BotChatIntroduction(details: BotChatDetails) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Working folder", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.empty_chat_working_folder), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             SelectionContainer {
                 Text(details.workingFolder, style = MaterialTheme.typography.bodyMedium, fontFamily = FontFamily.Monospace)
             }
@@ -60,7 +62,7 @@ private fun BotChatIntroduction(details: BotChatDetails) {
         details.instructions?.let { instructions ->
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("AGENTS.md", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+                Text(stringResource(R.string.empty_chat_agents_file), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
                 val typography = MaterialTheme.typography
                 SelectionContainer {
                     Markdown(
@@ -88,29 +90,29 @@ private fun GeneralChatInvitation() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            "What would you like to do?",
+            stringResource(R.string.empty_chat_invitation_title),
             modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
         )
         Text(
-            "Ask a question, get help with an app, or tell me to create a bot.",
+            stringResource(R.string.empty_chat_invitation_body),
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
         Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text("Your bot can:", modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            Text(stringResource(R.string.empty_chat_capabilities_heading), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             val color = MaterialTheme.colorScheme.onSurfaceVariant
             for (capability in listOf(
-                "Use apps (in the background by default).",
-                "Search the web",
-                "Send you notifications.",
-                "Repeat its action on a schedule.",
-                "Save and look up records.",
+                R.string.empty_chat_capability_apps,
+                R.string.empty_chat_capability_search,
+                R.string.empty_chat_capability_notifications,
+                R.string.empty_chat_capability_schedule,
+                R.string.empty_chat_capability_records,
             )) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.alignBy { it.measuredHeight }.padding(bottom = 3.dp).size(4.dp).background(color, CircleShape))
-                    Text(capability, Modifier.alignByBaseline(), color = color, style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(capability), Modifier.alignByBaseline(), color = color, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

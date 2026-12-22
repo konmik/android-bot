@@ -32,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -42,6 +43,7 @@ import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ButtonFrameWidth
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.LoadingPill
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.viewModelArguments
@@ -134,18 +136,18 @@ private fun DeleteProjectConfirmationDialog(
     AlertDialog(
         onDismissRequest = { if (!deleting) onDismiss() },
         properties = DialogProperties(dismissOnBackPress = !deleting, dismissOnClickOutside = !deleting),
-        title = { Text("Delete $projectName?") },
+        title = { Text(stringResource(R.string.project_details_delete_title, projectName)) },
         text = {
             Column(Modifier.fillMaxWidth()) {
-                Text("This permanently deletes the project's chat, files, and schedules.")
+                Text(stringResource(R.string.project_details_delete_message))
                 deleteError?.let { Text(it, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
             }
         },
-        dismissButton = { AppOutlinedButton(onClick = onDismiss, enabled = !deleting) { Text("Cancel") } },
+        dismissButton = { AppOutlinedButton(onClick = onDismiss, enabled = !deleting) { Text(stringResource(R.string.common_cancel)) } },
         confirmButton = {
             AppOutlinedButton(onClick = onConfirm, enabled = !deleting) {
                 LoadingButtonContent(deleting) {
-                    Text("Delete", color = if (!deleting) MaterialTheme.colorScheme.error else Color.Unspecified)
+                    Text(stringResource(R.string.common_delete), color = if (!deleting) MaterialTheme.colorScheme.error else Color.Unspecified)
                 }
             }
         },
@@ -175,18 +177,18 @@ private fun ProjectDetailsReadyContent(
                 colors = IconButtonDefaults.outlinedIconButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 border = BorderStroke(ButtonFrameWidth, MaterialTheme.colorScheme.error.copy(alpha = 0.30f)),
             ) {
-                Icon(Icons.Outlined.Delete, contentDescription = "Delete project", modifier = Modifier.size(20.dp))
+                Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.project_details_delete_project), modifier = Modifier.size(20.dp))
             }
         }
         Box(Modifier.fillMaxWidth()) {
             SettingsGroup {
                 SettingsRow(
-                    title = "Disk usage",
+                    title = stringResource(R.string.project_details_disk_usage),
                     summary = readingSummary(state.diskUsage),
                     icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
                 )
                 SettingsRow(
-                    title = "Next scheduled run",
+                    title = stringResource(R.string.project_details_next_scheduled_run),
                     summary = readingSummary(state.nextScheduledRun),
                     icon = ImageVector.vectorResource(R.drawable.ic_schedule),
                 )
@@ -212,9 +214,9 @@ private fun ProjectDetailsMissingContent(
         if (activeName != null) {
             ProjectHeaderText(activeName)
         } else {
-            Text("This project is no longer available.", style = MaterialTheme.typography.bodyMedium)
+            Text(stringResource(R.string.project_details_missing), style = MaterialTheme.typography.bodyMedium)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AppOutlinedButton(onClick = onDismiss) { Text("Close") }
+                AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
             }
         }
     }
@@ -228,8 +230,9 @@ private fun canDismissProjectDetailsSheet(deleting: Boolean, confirmingDeleteNam
 private fun isNoDeleteConfirmation(confirmingDeleteName: String?): Boolean =
     confirmingDeleteName == null
 
+@Composable
 private fun readingSummary(reading: ProjectDetailReading): String = when (reading) {
-    is ProjectDetailReading.Loaded -> reading.text
+    is ProjectDetailReading.Loaded -> reading.text.asString()
     ProjectDetailReading.Loading -> ""
 }
 

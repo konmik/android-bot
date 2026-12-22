@@ -14,6 +14,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -92,7 +93,7 @@ class ProviderConnectionFailureTest {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
             assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-            assertEquals("unavailable", assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.error)
+            assertEquals(UiText.Literal("unavailable"), assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.error)
             owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
             assertFalse(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.working)
         } finally { client.close() }

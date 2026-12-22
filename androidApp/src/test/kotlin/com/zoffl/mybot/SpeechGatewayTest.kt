@@ -28,16 +28,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
 class SpeechGatewayTest {
+    private fun mockAppContext(): Context = mockk {
+        every { getString(any()) } answers { RuntimeEnvironment.getApplication().getString(firstArg()) }
+    }
+
     @Test
     fun availabilityStartStopCancelAndCleanupHandleSuccessAndFailures() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val appContext = mockk<Context>()
+        val appContext = mockAppContext()
         val context = mockk<Context> { every { applicationContext } returns appContext }
         mockkStatic(SpeechRecognizer::class)
         try {
@@ -89,7 +94,7 @@ class SpeechGatewayTest {
     @Test
     fun recognitionListenerEmitsEventsHandlesResultsErrorsAndIgnoresStaleCallbacks() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val appContext = mockk<Context>()
+        val appContext = mockAppContext()
         val context = mockk<Context> { every { applicationContext } returns appContext }
         mockkStatic(SpeechRecognizer::class)
         try {

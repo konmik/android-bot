@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.model.State
 import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.ui.components.LoadingPill
+import com.zoffl.mybot.ui.components.asString
+import com.zoffl.mybot.util.UiText
 
 private enum class ChatRowContentType {
     UserMessage,
@@ -185,9 +187,9 @@ private fun ChatHistoryLazyColumn(
 }
 
 @Composable
-private fun HistoryStatus(loading: Boolean, error: String?) {
+private fun HistoryStatus(loading: Boolean, error: UiText?) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-        if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        if (error != null) Text(error.asString(), color = MaterialTheme.colorScheme.error)
         else LoadingPill(loading)
     }
 }

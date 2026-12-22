@@ -1,7 +1,9 @@
 package com.zoffl.mybot.ui.settings.searchcatalogue
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.stateful.readiness.Readiness
@@ -10,8 +12,10 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
+import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
@@ -22,7 +26,7 @@ import kotlinx.coroutines.launch
 data class SearchCatalogueRow(
     val id: String,
     val displayName: String,
-    val summary: String,
+    @StringRes val summaryRes: Int,
 )
 
 sealed interface SearchCatalogueUiState {
@@ -39,7 +43,7 @@ sealed interface SearchCatalogueUiState {
     ) : SearchCatalogueUiState
 
     data class Failed(
-        val message: String,
+        val message: UiText,
         val providers: List<SearchEngine>? = null,
         val settingsReady: Boolean = false,
     ) : SearchCatalogueUiState
@@ -65,10 +69,11 @@ private fun savedSearchEngineIds(search: SearchState): Set<String>? = when (sear
     else -> null
 }
 
-private fun catalogueSummary(engine: SearchEngine): String = when {
-    engine.requiresKey -> "API key required"
-    engine.hasApiKey -> "API key optional"
-    else -> "No API key needed"
+@StringRes
+private fun catalogueSummaryRes(engine: SearchEngine): Int = when {
+    engine.requiresKey -> R.string.search_engine_description_key_required
+    engine.hasApiKey -> R.string.search_engine_description_key_optional
+    else -> R.string.search_engine_description_no_key
 }
 
 private fun availableCatalogueRows(
@@ -78,7 +83,7 @@ private fun availableCatalogueRows(
     val rows = ArrayList<SearchCatalogueRow>()
     for (engine in providers) {
         if (engine.id !in saved) {
-            rows.add(SearchCatalogueRow(engine.id, engine.displayName, catalogueSummary(engine)))
+            rows.add(SearchCatalogueRow(engine.id, engine.displayName, catalogueSummaryRes(engine)))
         }
     }
     return rows
@@ -116,7 +121,12 @@ class SearchCatalogueViewModel(
 
     init {
         viewModelScope.launch {
-            val providers = captureResult("Could not load search engines.") { catalogue.load() }
+            val providers = captureResult({ UiText.Resource(R.string.search_catalogue_error_load) }) {
+                catalogue.load().fold(
+                    onSuccess = { Result.Success(it) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
+            }
                 .flatMap { it }
                 .getOrElse { error ->
                     stateful.update { SearchCatalogueUiState.Failed(error) }
@@ -125,10 +135,15 @@ class SearchCatalogueViewModel(
             stateful.update {
                 buildCatalogueState(SearchCatalogueUiState.Loading(providers = providers, settingsReady = false), settings.state.value)
             }
-            val result = captureResult("Could not load search engines.") { settings.load() }.flatMap { it }
+            val result = captureResult({ UiText.Resource(R.string.search_catalogue_error_load) }) {
+                settings.load().fold(
+                    onSuccess = { Result.Success(it) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
+            }.flatMap { it }
             currentCoroutineContext().ensureActive()
             if (result is Result.Failure) {
-                stateful.update { SearchCatalogueUiState.Failed("Could not load search engines.") }
+                stateful.update { SearchCatalogueUiState.Failed(UiText.Resource(R.string.search_catalogue_error_load)) }
             } else {
                 val search = settings.state.value
                 stateful.update {

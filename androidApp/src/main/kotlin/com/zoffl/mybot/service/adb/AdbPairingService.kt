@@ -16,7 +16,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.AdbPairing
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.stateful.device.message
+import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.replyToken
 import com.zoffl.mybot.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +40,7 @@ class AdbPairingService(
         scope.launch { setup.start() }
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Android debugging setup", NotificationManager.IMPORTANCE_HIGH)
+            NotificationChannel(CHANNEL, getString(R.string.adb_pairing_channel_name), NotificationManager.IMPORTANCE_HIGH)
         )
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
@@ -130,8 +130,8 @@ class AdbPairingService(
 
     private fun statusNotificationAction(status: PairingStatus, replyToken: String): Notification.Action? {
         if (status is PairingStatus.Waiting) {
-            return Notification.Action.Builder(null, "Enter pairing code", serviceActionIntent(REPLY, replyToken, true))
-                .addRemoteInput(RemoteInput.Builder(CODE).setLabel("Six-digit pairing code").build())
+            return Notification.Action.Builder(null, getString(R.string.adb_pairing_action_enter_code), serviceActionIntent(REPLY, replyToken, true))
+                .addRemoteInput(RemoteInput.Builder(CODE).setLabel(getString(R.string.adb_pairing_input_label)).build())
                 .build()
         }
         return timeoutNotificationAction(status)
@@ -140,22 +140,23 @@ class AdbPairingService(
     private fun timeoutNotificationAction(status: PairingStatus): Notification.Action? {
         if (status !is PairingStatus.DisablingTimeout) return null
         val settingsIntent = PendingIntent.getActivity(this, 1, developerOptionsIntent(), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Action.Builder(null, "Open Developer options", settingsIntent).build()
+        return Notification.Action.Builder(null, getString(R.string.adb_setup_open_developer_options), settingsIntent).build()
     }
 
     private fun notification(status: PairingStatus): Notification {
         val replyToken = notificationReplyToken(status)
+        val message = status.messageRes?.let(::getString).orEmpty()
         val builder = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Pair Android debugging")
-            .setContentText(status.message)
-            .setStyle(Notification.BigTextStyle().bigText(status.message))
+            .setContentTitle(getString(R.string.adb_pairing_notification_title))
+            .setContentText(message)
+            .setStyle(Notification.BigTextStyle().bigText(message))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         val extraAction = statusNotificationAction(status, replyToken)
         if (extraAction != null) builder.addAction(extraAction)
-        builder.addAction(Notification.Action.Builder(null, "Cancel", serviceActionIntent(CANCEL, replyToken, false)).build())
+        builder.addAction(Notification.Action.Builder(null, getString(R.string.common_cancel), serviceActionIntent(CANCEL, replyToken, false)).build())
         return builder.build()
     }
 

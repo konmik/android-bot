@@ -40,6 +40,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -50,6 +51,7 @@ import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.TopBarLoadingSlot
+import com.zoffl.mybot.ui.components.asString
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -168,16 +170,16 @@ fun MainScreen(
                 ),
                 title = { Text(BuildConfig.APP_NAME, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    AppIconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+                    AppIconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.main_settings)) }
                 },
                 actions = {
-                    TopBarLoadingSlot(state.loading, label = "Checking")
+                    TopBarLoadingSlot(state.loading, label = stringResource(R.string.main_checking))
                 },
             )
         },
         floatingActionButton = {
             if (state is MainUiState.Ready) {
-                FloatingActionButton(onClick = onNewProject) { Icon(Icons.Default.Add, contentDescription = "New project") }
+                FloatingActionButton(onClick = onNewProject) { Icon(Icons.Default.Add, contentDescription = stringResource(R.string.main_new_project)) }
             }
         },
     ) { insets ->
@@ -206,7 +208,7 @@ fun MainScreen(
                         item {
                             ListItem(
                                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                headlineContent = { Text("Open chat") },
+                                headlineContent = { Text(stringResource(R.string.main_open_chat)) },
                                 leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
                                 modifier = Modifier.clickable(onClick = onOpenChat),
                             )
@@ -225,7 +227,7 @@ fun MainScreen(
                     }
                     is MainUiState.Setup -> {
                         current.modelSetupError?.let { error ->
-                            item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
+                            item { Text(error.asString(), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
                         }
                         current.searchSetupError?.let { error ->
                             item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }

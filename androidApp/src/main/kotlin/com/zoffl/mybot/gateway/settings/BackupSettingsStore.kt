@@ -3,6 +3,7 @@ package com.zoffl.mybot.gateway.settings
 import com.zoffl.mybot.util.AppDispatchers
 import android.app.Application
 import android.util.AtomicFile
+import com.zoffl.mybot.R
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
 import com.zoffl.mybot.util.captureResult
@@ -22,7 +23,7 @@ private data class StoredBackupConnection(
     val host: String, val port: String, val username: String, val password: String, val folder: String,
 )
 
-class BackupSettingsStore(app: Application, private val dispatchers: AppDispatchers) {
+class BackupSettingsStore(private val app: Application, private val dispatchers: AppDispatchers) {
     private val file = AtomicFile(File(app.noBackupFilesDir, "backup-connection.json"))
     private val operations = Mutex()
 
@@ -35,13 +36,13 @@ class BackupSettingsStore(app: Application, private val dispatchers: AppDispatch
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return@withLock Result.Failure("Could not load the backup settings.")
+                return@withLock Result.Failure(app.getString(R.string.backup_error_load))
             }
-            captureResult("Could not load the backup settings.") {
+            captureResult({ app.getString(R.string.backup_error_load) }) {
                 appJson.decodeFromString<StoredBackupConnection>(bytes.toString(Charsets.UTF_8))
             }.flatMap { saved ->
                 val connection = BackupConnection(saved.host, saved.port, saved.username, saved.password, saved.folder)
-                connection.validationError()?.let { Result.Failure(it) } ?: Result.Success(connection)
+                connection.validationError()?.let { Result.Failure(app.getString(it)) } ?: Result.Success(connection)
             }
         }
     }
@@ -49,9 +50,9 @@ class BackupSettingsStore(app: Application, private val dispatchers: AppDispatch
     suspend fun write(value: BackupConnection): Result<BackupConnection, String> = withContext(dispatchers.io) {
         operations.withLock {
             val connection = value.normalized()
-            connection.validationError()?.let { return@withLock Result.Failure(it) }
+            connection.validationError()?.let { return@withLock Result.Failure(app.getString(it)) }
             val payload = StoredBackupConnection(connection.host, connection.port, connection.username, connection.password, connection.folder)
-            file.writeAtomically({ "Could not save the backup settings." }) {
+            file.writeAtomically({ app.getString(R.string.backup_error_save) }) {
                 it.write(appJson.encodeToString(payload).toByteArray(Charsets.UTF_8))
             }.map { connection }
         }

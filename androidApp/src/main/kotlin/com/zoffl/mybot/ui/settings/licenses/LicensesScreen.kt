@@ -1,5 +1,7 @@
 package com.zoffl.mybot.ui.settings.licenses
 
+import android.content.res.Resources
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +29,11 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ComponentLayer
 import com.zoffl.mybot.gateway.settings.LicenseCatalog
 import com.zoffl.mybot.gateway.settings.LicenseFamily
@@ -46,11 +51,15 @@ data class LicenseAccordionGroup(
     val items: List<LicensedComponent>,
 )
 
-fun layerDisplayName(layer: ComponentLayer): String = when (layer) {
-    ComponentLayer.AndroidApp -> "Android app"
-    ComponentLayer.AgentRuntime -> "Agent runtime"
-    ComponentLayer.LinuxEnvironment -> "Linux environment"
+@StringRes
+fun layerDisplayNameRes(layer: ComponentLayer): Int = when (layer) {
+    ComponentLayer.AndroidApp -> R.string.licenses_layer_android_app
+    ComponentLayer.AgentRuntime -> R.string.licenses_layer_agent_runtime
+    ComponentLayer.LinuxEnvironment -> R.string.licenses_layer_linux_environment
 }
+
+fun layerDisplayName(layer: ComponentLayer, resources: Resources): String =
+    resources.getString(layerDisplayNameRes(layer))
 
 private fun anyContains(values: List<String?>, trimmed: String): Boolean {
     for (value in values) {
@@ -63,6 +72,7 @@ private fun matchesComponent(
     component: LicensedComponent,
     familyName: String?,
     trimmed: String,
+    resources: Resources,
 ): Boolean = anyContains(
     listOf(
         component.name,
@@ -70,7 +80,7 @@ private fun matchesComponent(
         component.licenseId,
         component.spdx,
         component.copyright,
-        layerDisplayName(component.layer),
+        layerDisplayName(component.layer, resources),
         familyName,
         component.notice,
     ),
@@ -81,10 +91,11 @@ private fun filterMatchingComponents(
     components: List<LicensedComponent>,
     familiesById: Map<String, LicenseFamily>,
     trimmed: String,
+    resources: Resources,
 ): List<LicensedComponent> {
     val result = ArrayList<LicensedComponent>()
     for (component in components) {
-        if (matchesComponent(component, familiesById[component.licenseId]?.name, trimmed)) {
+        if (matchesComponent(component, familiesById[component.licenseId]?.name, trimmed, resources)) {
             result.add(component)
         }
     }
@@ -94,42 +105,46 @@ private fun filterMatchingComponents(
 private fun filterComponents(
     catalog: LicenseCatalog,
     trimmed: String,
+    resources: Resources,
 ): List<LicensedComponent> {
     if (trimmed.isEmpty()) return catalog.components
     val familiesById = catalog.families.associateBy { it.id }
-    return filterMatchingComponents(catalog.components, familiesById, trimmed)
+    return filterMatchingComponents(catalog.components, familiesById, trimmed, resources)
 }
 
 private fun layerGroupOrNull(
     layer: ComponentLayer,
     items: List<LicensedComponent>?,
+    resources: Resources,
 ): LicenseAccordionGroup? {
     if (items == null || items.isEmpty()) return null
     return LicenseAccordionGroup(
         key = layer.name,
-        title = layerDisplayName(layer),
+        title = layerDisplayName(layer, resources),
         items = items,
     )
 }
 
 private fun buildLayerGroups(
     grouped: Map<ComponentLayer, List<LicensedComponent>>,
+    resources: Resources,
 ): List<LicenseAccordionGroup> {
     val groups = ArrayList<LicenseAccordionGroup>()
     for (layer in ComponentLayer.entries) {
-        val group = layerGroupOrNull(layer, grouped[layer])
+        val group = layerGroupOrNull(layer, grouped[layer], resources)
         if (group != null) groups.add(group)
     }
     return groups
 }
 
-private fun groupByLayer(components: List<LicensedComponent>): List<LicenseAccordionGroup> =
-    buildLayerGroups(components.groupBy { it.layer })
+private fun groupByLayer(components: List<LicensedComponent>, resources: Resources): List<LicenseAccordionGroup> =
+    buildLayerGroups(components.groupBy { it.layer }, resources)
 
 fun filterAndGroupLicenses(
     catalog: LicenseCatalog,
     query: String,
-): List<LicenseAccordionGroup> = groupByLayer(filterComponents(catalog, query.trim()))
+    resources: Resources,
+): List<LicenseAccordionGroup> = groupByLayer(filterComponents(catalog, query.trim(), resources), resources)
 
 private fun StringBuilder.appendTrimmedParagraph(text: String?) {
     val trimmed = text?.trim()
@@ -139,18 +154,18 @@ private fun StringBuilder.appendTrimmedParagraph(text: String?) {
     }
 }
 
-fun formatComponentNotice(component: LicensedComponent, family: LicenseFamily?): String = buildString {
+fun formatComponentNotice(component: LicensedComponent, family: LicenseFamily?, resources: Resources): String = buildString {
     append(component.name)
     append(" ")
     append(component.version)
-    append("\nLicense: ")
-    append(component.spdx)
-    append("\nLayer: ")
-    append(layerDisplayName(component.layer))
+    append("\n")
+    append(resources.getString(R.string.licenses_copy_license_line, component.spdx))
+    append("\n")
+    append(resources.getString(R.string.licenses_copy_layer_line, layerDisplayName(component.layer, resources)))
     append("\n")
     append(component.copyright)
-    append("\nSource: ")
-    append(component.sourceUrl)
+    append("\n")
+    append(resources.getString(R.string.licenses_source_line, component.sourceUrl))
     appendTrimmedParagraph(component.notice)
     appendTrimmedParagraph(family?.text)
 }
@@ -163,6 +178,7 @@ private fun stringSetSaver() = listSaver<Set<String>, String>(
 @Composable
 fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var openGroups by rememberSaveable(stateSaver = stringSetSaver()) { mutableStateOf(emptySet()) }
@@ -180,7 +196,7 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
             }
             is LicensesUiState.Loaded -> {
                 val catalog = current.catalog
-                val groups = filterAndGroupLicenses(catalog, query)
+                val groups = filterAndGroupLicenses(catalog, query, resources)
                 val familiesById = catalog.families.associateBy { it.id }
                 val defaultOpen = groups.firstOrNull()?.let { setOf(it.key) }.orEmpty()
                 val effectiveOpen = when {
@@ -195,12 +211,12 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
                     contentPadding = PaddingValues(bottom = 16.dp),
                 ) {
                     item(key = "search") {
-                        SettingsSearchField(query, { query = it }, "Filter by component or license")
+                        SettingsSearchField(query, { query = it }, stringResource(R.string.licenses_filter_label))
                     }
                     if (groups.isEmpty()) {
                         item(key = "empty") {
                             Text(
-                                "No matching components",
+                                stringResource(R.string.licenses_empty),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
@@ -229,9 +245,9 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
                                 },
                                 onCopyComponent = { component, family ->
                                     scope.launch {
-                                        val result = model.copyText(formatComponentNotice(component, family))
+                                        val result = model.copyText(formatComponentNotice(component, family, resources))
                                         copyFeedback = when (result) {
-                                            is Result.Success -> component.id to "Copied ${component.name} license"
+                                            is Result.Success -> component.id to resources.getString(R.string.licenses_copied_component, component.name)
                                             is Result.Failure -> component.id to result.error
                                         }
                                     }
@@ -250,7 +266,7 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
                             scope.launch {
                                 val result = model.copyText(dialogFamily.text)
                                 dialogCopyStatus = when (result) {
-                                    is Result.Success -> "Copied ${dialogFamily.id} text"
+                                    is Result.Success -> resources.getString(R.string.licenses_copied_family, dialogFamily.id)
                                     is Result.Failure -> result.error
                                 }
                             }
@@ -275,7 +291,7 @@ private fun LicenseTextDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("${family.id} - ${family.name}") },
+        title = { Text(stringResource(R.string.common_pair_dash, family.id, family.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (status != null) {
@@ -299,12 +315,12 @@ private fun LicenseTextDialog(
         },
         dismissButton = {
             TextButton(onClick = onCopy) {
-                Text("Copy")
+                Text(stringResource(R.string.common_copy))
             }
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close")
+                Text(stringResource(R.string.common_close))
             }
         },
     )

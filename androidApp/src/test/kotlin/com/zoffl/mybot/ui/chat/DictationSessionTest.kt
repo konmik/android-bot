@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.resolve
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -35,6 +36,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 import com.zoffl.mybot.stateful.speech.error
@@ -64,7 +66,9 @@ class DictationSessionTest {
                 val wasRecognizing = previous !is DictationState.Idle
                 val recognizing = current !is DictationState.Idle
                 if (wasRecognizing != recognizing) recognitionProgressChanges += recognizing
-                if (previous.error != current.error && current.error != null) errors += current.error!!
+                if (previous.error != current.error && current.error != null) {
+                    errors += current.error!!.resolve(RuntimeEnvironment.getApplication())
+                }
                 val prevTranscript = (previous as? DictationState.Idle)?.transcript
                 val currTranscript = (current as? DictationState.Idle)?.transcript
                 if (prevTranscript != currTranscript && currTranscript != null) transcripts += currTranscript.text

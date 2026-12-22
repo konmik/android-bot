@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.screencredential
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,10 +46,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalAutofillManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
@@ -59,14 +62,18 @@ import com.zoffl.mybot.util.fold
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
-private data class ScreenLockChoice(val kind: CredentialKind, val title: String, val summary: String)
+private data class ScreenLockChoice(
+    val kind: CredentialKind,
+    @StringRes val titleRes: Int,
+    @StringRes val summaryRes: Int,
+)
 
 private enum class ScreenCredentialAction { Saving, Removing }
 
 private val screenLockChoices = listOf(
-    ScreenLockChoice(CredentialKind.Pin, "PIN", "Numbers only"),
-    ScreenLockChoice(CredentialKind.Password, "Password", "Letters, numbers and symbols"),
-    ScreenLockChoice(CredentialKind.None, "there is no PIN or password", "Wake the screen without a credential"),
+    ScreenLockChoice(CredentialKind.Pin, R.string.screen_credential_choice_pin_title, R.string.screen_credential_choice_pin_summary),
+    ScreenLockChoice(CredentialKind.Password, R.string.screen_credential_choice_password_title, R.string.screen_credential_choice_password_summary),
+    ScreenLockChoice(CredentialKind.None, R.string.screen_credential_choice_none_title, R.string.screen_credential_choice_none_summary),
 )
 
 private fun defaultCredentialKind(status: ScreenCredentialUiState): CredentialKind =
@@ -78,17 +85,19 @@ private fun fallbackCredentialKind(status: ScreenCredentialUiState): CredentialK
 private fun needsAttentionCredentialKind(status: ScreenCredentialUiState.NeedsAttention): CredentialKind =
     status.kind ?: CredentialKind.Pin
 
-private fun savedCredentialMessage(kind: CredentialKind): String = when (kind) {
-    CredentialKind.Pin -> "PIN saved."
-    CredentialKind.Password -> "Password saved."
-    CredentialKind.None -> "No PIN or password needed."
+@StringRes
+private fun savedCredentialMessageRes(kind: CredentialKind): Int = when (kind) {
+    CredentialKind.Pin -> R.string.screen_credential_status_pin_saved
+    CredentialKind.Password -> R.string.screen_credential_status_password_saved
+    CredentialKind.None -> R.string.screen_credential_status_none_saved
 }
 
-private fun credentialStatusMessage(status: ScreenCredentialUiState): String = when (status) {
-    ScreenCredentialUiState.Loading -> ""
-    ScreenCredentialUiState.NotSetUp -> "No screen unlock method saved."
-    is ScreenCredentialUiState.Saved -> savedCredentialMessage(status.kind)
-    is ScreenCredentialUiState.NeedsAttention -> "Unlock was not confirmed. Save your screen credential again."
+@StringRes
+private fun credentialStatusMessageRes(status: ScreenCredentialUiState): Int? = when (status) {
+    ScreenCredentialUiState.Loading -> null
+    ScreenCredentialUiState.NotSetUp -> R.string.screen_credential_status_none
+    is ScreenCredentialUiState.Saved -> savedCredentialMessageRes(status.kind)
+    is ScreenCredentialUiState.NeedsAttention -> R.string.screen_credential_status_unconfirmed
 }
 
 private fun isCredentialInputValid(kind: CredentialKind, inputLength: Int): Boolean =
@@ -106,25 +115,25 @@ fun ScreenCredentialScreen(
     val status by model.state.collectAsState()
     var selectedKind by remember { mutableStateOf<CredentialKind?>(null) }
     var activeAction by remember { mutableStateOf<ScreenCredentialAction?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
+    var messageRes by remember { mutableStateOf<Int?>(null) }
     val busy = activeAction != null
     val scope = rememberCoroutineScope()
     val kind = selectedKind ?: defaultCredentialKind(status)
     val feedback = remember { BringIntoViewRequester() }
     fun clear() { input.edit { replace(0, length, "") } }
-    fun runCredentialAction(actionKind: ScreenCredentialAction, action: suspend () -> Result<String, String>) {
+    fun runCredentialAction(actionKind: ScreenCredentialAction, action: suspend () -> Result<Int, Int>) {
         if (busy) return
         clear()
         focus.clearFocus()
         activeAction = actionKind
-        message = null
+        messageRes = null
         scope.launch {
             try {
-                message = action().fold({ it }, { it })
+                messageRes = action().fold({ it }, { it })
             } finally {
                 activeAction = null
             }
-            if (message != null) {
+            if (messageRes != null) {
                 withFrameNanos { }
                 feedback.bringIntoView()
             }
@@ -164,7 +173,7 @@ fun ScreenCredentialScreen(
                     kind = kind,
                     inputLength = input.text.length,
                     activeAction = activeAction,
-                    message = message,
+                    messageRes = messageRes,
                     feedback = feedback,
                     onRemove = { runCredentialAction(ScreenCredentialAction.Removing) { model.remove() } },
                     onSave = {
@@ -180,13 +189,13 @@ fun ScreenCredentialScreen(
 @Composable
 private fun ScreenLockIntroHeader() {
     Text(
-        "Choose the screen lock already set on your phone. ${BuildConfig.APP_NAME} uses it when waking the screen.",
+        stringResource(R.string.screen_credential_intro, BuildConfig.APP_NAME),
         modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
     Text(
-        "Screen lock",
+        stringResource(R.string.screen_credential_section_lock),
         modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
@@ -232,9 +241,9 @@ private fun ScreenLockChoiceRow(
     ) {
         RadioButton(selected = selected, onClick = null, enabled = enabled)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(choice.title, style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(choice.titleRes), style = MaterialTheme.typography.bodyLarge)
             Text(
-                choice.summary,
+                stringResource(choice.summaryRes),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -274,7 +283,7 @@ private fun NoCredentialNotice() {
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Text(
-            "Your phone can be woken without entering a PIN or password.",
+            stringResource(R.string.screen_credential_no_credential_notice),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -293,7 +302,7 @@ private fun CredentialSecretField(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            if (kind == CredentialKind.Pin) "Screen PIN" else "Screen password",
+            stringResource(if (kind == CredentialKind.Pin) R.string.screen_credential_input_pin else R.string.screen_credential_input_password),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -319,7 +328,7 @@ private fun CredentialSecretField(
             }
         }
         Text(
-            "Enter 4 to 64 characters.",
+            stringResource(R.string.screen_credential_input_supporting),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -332,7 +341,7 @@ private fun ScreenCredentialFooter(
     kind: CredentialKind,
     inputLength: Int,
     activeAction: ScreenCredentialAction?,
-    message: String?,
+    @StringRes messageRes: Int?,
     feedback: BringIntoViewRequester,
     onRemove: () -> Unit,
     onSave: () -> Unit,
@@ -344,12 +353,12 @@ private fun ScreenCredentialFooter(
     ) {
         Column(Modifier.bringIntoViewRequester(feedback), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text(
-                credentialStatusMessage(status),
+                credentialStatusMessageRes(status)?.let { stringResource(it) }.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            message?.let { feedbackMessage ->
-                Text(feedbackMessage, style = MaterialTheme.typography.bodyMedium)
+            messageRes?.let { feedbackMessageRes ->
+                Text(stringResource(feedbackMessageRes), style = MaterialTheme.typography.bodyMedium)
             }
         }
         Row(
@@ -359,7 +368,7 @@ private fun ScreenCredentialFooter(
         ) {
             if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
                 AppOutlinedButton(enabled = !busy, onClick = onRemove) {
-                    LoadingButtonContent(activeAction == ScreenCredentialAction.Removing) { Text("Remove") }
+                    LoadingButtonContent(activeAction == ScreenCredentialAction.Removing) { Text(stringResource(R.string.common_remove)) }
                 }
             }
             Button(
@@ -367,7 +376,7 @@ private fun ScreenCredentialFooter(
                 shape = RoundedCornerShape(28.dp),
                 enabled = canSaveCredential(busy, kind, inputLength),
                 onClick = onSave,
-            ) { LoadingButtonContent(activeAction == ScreenCredentialAction.Saving) { Text("Save") } }
+            ) { LoadingButtonContent(activeAction == ScreenCredentialAction.Saving) { Text(stringResource(R.string.common_save)) } }
         }
     }
 }

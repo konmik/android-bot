@@ -2,16 +2,18 @@ package com.zoffl.mybot.ui.main
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.zoffl.mybot.ui.components.SetupCard
+import androidx.compose.ui.res.stringResource
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.SetupCard
 
 @Composable
 fun DeviceControlAccessCard(onSetUp: () -> Unit, modifier: Modifier = Modifier) {
     SetupCard(
-        title = "Let ${BuildConfig.APP_NAME} control your phone",
-        description = "Pair with Android debugging to let ${BuildConfig.APP_NAME} tap, type, and open apps for you.",
-        detail = "Device control stays on this phone",
-        actionLabel = "Set up device control",
+        title = stringResource(R.string.setup_device_control_title, BuildConfig.APP_NAME),
+        description = stringResource(R.string.setup_device_control_description, BuildConfig.APP_NAME),
+        detail = stringResource(R.string.setup_device_control_detail),
+        actionLabel = stringResource(R.string.setup_device_control_action),
         onAction = onSetUp,
         modifier = modifier,
     )

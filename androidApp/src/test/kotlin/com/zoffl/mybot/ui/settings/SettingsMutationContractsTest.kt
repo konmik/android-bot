@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
@@ -29,6 +30,7 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.assertIs
@@ -72,7 +74,7 @@ class SettingsMutationContractsTest {
         val model = fixtureSearchEngine(search, "keyed", true)
         store.put("editor", model)
         runCurrent()
-        assertEquals("Invalid search API key.", model.save("invalid\nkey", true).assertFailure())
+        assertEquals(UiText.Resource(R.string.search_validation_invalid_key), model.save("invalid\nkey", true).assertFailure())
         assertEquals("", search.readApiKey("keyed").assertSuccess())
         model.save("corrected-key", true).assertSuccess()
         assertEquals("corrected-key", search.readApiKey("keyed").assertSuccess())
@@ -140,23 +142,22 @@ class SettingsMutationContractsTest {
     fun disabledNotificationsBlockPairingUntilTheUserRetriesWithThemEnabled() = test { store ->
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val setup = MutableStateFlow(AdbSetupState())
-        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready(""))
+        val pairing = MutableStateFlow<PairingStatus>(PairingStatus.Ready())
         val permissionsState = MutableStateFlow(AppPermissionState(listOf(AppPermission.Notifications)))
         val permissions = mockPermissions(permissionsState)
         var starts = 0
         val launcher = mockk<AdbPairingLauncher> { every { start() } answers { starts++ } }
         val model = fixtureAdb(device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("adb", model)
-        assertEquals(AdbSetupUiState.Disconnected("", AdbSetupStatusKind.Info, timeoutDisabled = true, missingPermission = AdbPairingPermission.Notifications), model.state.value)
+        assertEquals(AdbSetupUiState.Disconnected(null, AdbSetupStatusKind.Info, timeoutDisabled = true, missingPermission = AdbPairingPermission.Notifications), model.state.value)
         assertEquals(AdbPairingPermission.Notifications, model.requestPairing().assertFailure())
         runCurrent()
         assertEquals(0, starts)
-        val notice = "Allow notifications to enter the pairing code while Settings is open."
-        assertEquals(notice, assertIs<AdbSetupUiState.Disconnected>(model.state.value).missingPermission?.message)
+        assertEquals(R.string.adb_setup_permission_notifications, assertIs<AdbSetupUiState.Disconnected>(model.state.value).missingPermission?.messageRes)
         val restored = fixtureAdb(device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("restored-adb", restored)
         assertEquals(AdbPairingPermission.Notifications, assertIs<AdbSetupUiState.Disconnected>(restored.state.value).missingPermission)
-        pairing.value = PairingStatus.Ready("Ready for the pairing code", kind = AdbSetupStatusKind.Progress)
+        pairing.value = PairingStatus.Ready(R.string.adb_pairing_status_enter_code, kind = AdbSetupStatusKind.Progress)
         runCurrent()
         assertEquals(AdbPairingPermission.Notifications, assertIs<AdbSetupUiState.Disconnected>(model.state.value).missingPermission)
         permissionsState.value = AppPermissionState(emptyList())
@@ -165,7 +166,7 @@ class SettingsMutationContractsTest {
         assertEquals(1, starts)
         val ready = assertIs<AdbSetupUiState.Disconnected>(model.state.value)
         assertNull(ready.missingPermission)
-        assertEquals("Ready for the pairing code", ready.status)
+        assertEquals(R.string.adb_pairing_status_enter_code, ready.statusRes)
         assertEquals(AdbSetupStatusKind.Progress, ready.kind)
     }
 }

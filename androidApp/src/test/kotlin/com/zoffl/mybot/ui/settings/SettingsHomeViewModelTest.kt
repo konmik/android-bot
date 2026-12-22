@@ -5,8 +5,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureHome
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.gateway.backup.BackupArchive
@@ -77,15 +79,15 @@ class SettingsHomeViewModelTest {
         val model = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), store.mock)
         models.put("home", model)
         runCurrent()
-        assertEquals("first.example", assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
+        assertEquals(UiText.Literal("first.example"), assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
         store.mock.save(BackupConnection(host = "second.example"))
         runCurrent()
-        assertEquals("second.example", assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
+        assertEquals(UiText.Literal("second.example"), assertIs<BackupRowState.Ready>(model.state.value.backup).hostSummary)
 
         val reopened = fixtureHome(ProviderScenario().mock, MutableStateFlow<DeviceState>(Readiness.NotSetUp), store.mock)
         models.put("reopened", reopened)
         runCurrent()
-        assertEquals("second.example", assertIs<BackupRowState.Ready>(reopened.state.value.backup).hostSummary)
+        assertEquals(UiText.Literal("second.example"), assertIs<BackupRowState.Ready>(reopened.state.value.backup).hostSummary)
         coVerify(exactly = 1) { store.mock.load() }
     }
 
@@ -101,8 +103,8 @@ class SettingsHomeViewModelTest {
         response.complete(Result.Failure(error))
         runCurrent()
         val ready = assertIs<BackupRowState.Ready>(model.state.value.backup)
-        assertEquals(error, ready.backupSummary)
-        assertEquals("", ready.hostSummary)
+        assertEquals(UiText.Resource(R.string.backup_error_load), ready.backupSummary)
+        assertEquals(null, ready.hostSummary)
         coVerify(exactly = 1) { store.mock.load() }
     }
 
@@ -124,7 +126,7 @@ class SettingsHomeViewModelTest {
         assertEquals(1, uploads); assertTrue(model.state.value.backingUp)
         uploaded.complete(Unit); runCurrent()
         first.await(); second.await()
-        assertEquals("Backup saved as saved.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_saved, listOf("saved.zip")), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
     }
 
@@ -146,10 +148,10 @@ class SettingsHomeViewModelTest {
         models.put("home", model)
         runCurrent()
         model.runBackup(); runCurrent()
-        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_failed), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
         model.runBackup(); runCurrent()
-        assertEquals("Backup saved as backup.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_saved, listOf("backup.zip")), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
@@ -161,11 +163,11 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_failed), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
 
         store.mock.save(BackupConnection(host = "second.example", username = "user", password = "secret"))
         runCurrent()
-        assertEquals("Conversations and projects", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_summary_default), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
@@ -183,7 +185,7 @@ class SettingsHomeViewModelTest {
         providers.state.value = providerFixtureState(catalog)
         device.value = Readiness.Ready(DeviceControlState())
         runCurrent()
-        assertEquals("Model / Fixture", model.state.value.defaultModelSummary)
+        assertEquals(UiText.Resource(R.string.common_pair_slash, listOf("Model", "Fixture")), model.state.value.defaultModelSummary)
         assertTrue(model.state.value.deviceConnected)
     }
 
@@ -201,7 +203,7 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_failed), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
     }
 
@@ -224,11 +226,11 @@ class SettingsHomeViewModelTest {
         runCurrent()
         model.runBackup()
         runCurrent()
-        assertEquals("Could not complete the backup. Check the saved connection and try again.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_failed), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
         assertFalse(model.state.value.backingUp)
         model.runBackup()
         runCurrent()
-        assertEquals("Backup saved as retried.zip.", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_saved, listOf("retried.zip")), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
     @Test
@@ -252,7 +254,7 @@ class SettingsHomeViewModelTest {
         runCurrent()
         assertTrue(cancelled)
         assertFalse(model.state.value.backingUp)
-        assertEquals("Conversations and projects", assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
+        assertEquals(UiText.Resource(R.string.settings_home_backup_summary_default), assertIs<BackupRowState.Ready>(model.state.value.backup).backupSummary)
     }
 
 }

@@ -13,8 +13,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.BuildConfig
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -29,13 +31,17 @@ fun DeviceControlScreen(
 ) {
     val state by model.state.collectAsState()
     SettingsPage(SettingsDestination.DeviceControl()) {
-        SettingsCategory("Control access") {
-            SettingsRow("Android debugging", if (state.connected) "Connected" else "Disconnected", onClick = onOpen)
+        SettingsCategory(stringResource(R.string.device_control_category_access)) {
+            SettingsRow(
+                stringResource(R.string.device_control_android_debugging),
+                stringResource(if (state.connected) R.string.common_connected else R.string.common_disconnected),
+                onClick = onOpen,
+            )
         }
-        SettingsCategory("Virtual screen") {
+        SettingsCategory(stringResource(R.string.device_control_category_virtual_screen)) {
             SettingsSwitchRow(
-                title = "Keep virtual screen always on",
-                summary = "Keep the virtual screen running when idle and reconnect after app restart",
+                title = stringResource(R.string.device_control_virtual_screen_always_on_title),
+                summary = stringResource(R.string.device_control_virtual_screen_always_on_summary),
                 checked = state.virtualScreenAlwaysOn,
                 enabled = !state.savingVirtualScreenAlwaysOn,
                 onCheckedChange = model::setVirtualScreenAlwaysOn,
@@ -57,7 +63,7 @@ fun DeviceControlScreen(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                "Allow screenshots, taps, text entry, and navigation through Android debugging. Stop active control from the ${BuildConfig.APP_NAME} notification.",
+                stringResource(R.string.device_control_footer, BuildConfig.APP_NAME),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

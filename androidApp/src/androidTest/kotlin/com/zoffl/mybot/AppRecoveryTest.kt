@@ -3,6 +3,7 @@ package com.zoffl.mybot
 import com.zoffl.mybot.stateful.search.SearchPreferences
 
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -227,7 +228,7 @@ class AppRecoveryTest {
         val sent = mutableListOf<String>()
         compose.setContent { ChatScreen(state.value, sent::add) }
         compose.onNode(hasSetTextAction()).performTextInput("Keep this draft")
-        compose.runOnIdle { state.value = ChatState.Failed(state.value.data.copy(error = "Session stopped."), "Session stopped.") }
+        compose.runOnIdle { state.value = ChatState.Failed(state.value.data.copy(error = UiText.Literal("Session stopped.")), "Session stopped.") }
         compose.onNodeWithText("Session stopped.").assertIsDisplayed()
         compose.onNodeWithText("Keep this draft").assertIsNotEnabled().assertTextEquals("Keep this draft")
         compose.onNodeWithContentDescription("Send").assertIsNotEnabled()

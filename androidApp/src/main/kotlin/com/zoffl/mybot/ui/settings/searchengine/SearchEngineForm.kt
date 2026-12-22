@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -36,6 +38,8 @@ import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.asString
+import com.zoffl.mybot.util.UiText
 
 data class SearchEngineFormState(
     val loaded: SearchEngineUiState.Loaded?,
@@ -44,15 +48,15 @@ data class SearchEngineFormState(
     val apiKey: String,
     val useAsDefault: Boolean,
     val hasChanges: Boolean,
-    val message: String?,
-    val deleteDescription: String,
+    val message: UiText?,
+    val deleteDescription: UiText?,
 )
 
-private fun failedSearchError(state: SearchEngineUiState): String? =
+private fun failedSearchError(state: SearchEngineUiState): UiText? =
     if (state is SearchEngineUiState.Failed) state.error else null
 
-private fun deleteDescriptionOf(loaded: SearchEngineUiState.Loaded?): String =
-    if (loaded == null) "" else loaded.deleteDescription
+private fun deleteDescriptionOf(loaded: SearchEngineUiState.Loaded?): UiText? =
+    loaded?.deleteDescription
 
 private fun resolveApiKey(loaded: SearchEngineUiState.Loaded?, editedApiKey: String?): String =
     editedApiKey ?: loaded?.savedKey.orEmpty()
@@ -71,7 +75,7 @@ fun resolveSearchEngineForm(
     editedApiKey: String?,
     editedDefault: Boolean?,
     saving: Boolean,
-    actionError: String?,
+    actionError: UiText?,
 ): SearchEngineFormState {
     val loaded = state as? SearchEngineUiState.Loaded
     val loading = state is SearchEngineUiState.Loading
@@ -92,10 +96,11 @@ fun resolveSearchEngineForm(
 private fun isDefaultEngineSelectable(loaded: SearchEngineUiState.Loaded, busy: Boolean): Boolean =
     !busy && loaded.defaultEngine != loaded.engineId && loaded.engineIds.isNotEmpty()
 
-private fun defaultEngineDescription(loaded: SearchEngineUiState.Loaded): String = when {
-    loaded.defaultEngine == loaded.engineId -> "This is your default engine. Select another engine to replace it."
-    loaded.engineIds.isEmpty() -> "Your first engine will be selected as the default."
-    else -> "When selected, this engine will be used for web searches."
+@StringRes
+private fun defaultEngineDescriptionRes(loaded: SearchEngineUiState.Loaded): Int = when {
+    loaded.defaultEngine == loaded.engineId -> R.string.search_engine_default_current
+    loaded.engineIds.isEmpty() -> R.string.search_engine_default_first
+    else -> R.string.search_engine_default_hint
 }
 
 @Composable
@@ -144,8 +149,8 @@ private fun SearchEngineLoadedContent(
 }
 
 @Composable
-private fun SearchEngineMessageText(message: String?) {
-    if (message != null) Text(message, color = MaterialTheme.colorScheme.error)
+private fun SearchEngineMessageText(message: UiText?) {
+    if (message != null) Text(message.asString(), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -171,7 +176,7 @@ fun SearchEngineBottomBar(
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(24.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp),
-            ) { Text("Delete engine") }
+            ) { Text(stringResource(R.string.search_engine_delete)) }
         }
         Spacer(Modifier.weight(1f))
         AppOutlinedButton(
@@ -180,14 +185,14 @@ fun SearchEngineBottomBar(
             modifier = Modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
-        ) { Text("Cancel") }
+        ) { Text(stringResource(R.string.common_cancel)) }
         Button(
             onClick = onSave,
             enabled = !busy && loaded != null,
             modifier = Modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
-        ) { LoadingButtonContent(saving) { Text("Save") } }
+        ) { LoadingButtonContent(saving) { Text(stringResource(R.string.common_save)) } }
     }
 }
 
@@ -210,9 +215,9 @@ private fun SearchEngineApiKeySection(
             onToggleKeyVisibility = onToggleKeyVisibility,
         )
     } else {
-        Text("This engine does not support an API key.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.search_engine_no_key_support), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            "This engine may temporarily limit or block automated searches.",
+            stringResource(R.string.search_engine_rate_limit_notice),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -230,15 +235,15 @@ private fun SearchEngineApiKeyField(
     OutlinedTextField(
         value = apiKey,
         onValueChange = onApiKeyChange,
-        label = { Text("API key") },
-        supportingText = if (!requiresKey) ({ Text("Optional") }) else null,
+        label = { Text(stringResource(R.string.common_api_key)) },
+        supportingText = if (!requiresKey) ({ Text(stringResource(R.string.search_engine_optional)) }) else null,
         visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
         trailingIcon = {
             AppIconButton(onClick = onToggleKeyVisibility, enabled = !busy) {
                 Icon(
                     painterResource(R.drawable.ic_search_key_visibility),
-                    if (keyVisible) "Hide API key" else "Show API key",
+                    stringResource(if (keyVisible) R.string.search_engine_hide_api_key else R.string.search_engine_show_api_key),
                 )
             }
         },
@@ -270,12 +275,12 @@ private fun SearchEngineDefaultToggle(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Select as default search engine", Modifier.weight(1f))
+            Text(stringResource(R.string.search_engine_default_toggle), Modifier.weight(1f))
             Switch(checked = useAsDefault, onCheckedChange = null, enabled = selectable)
         }
     }
     Text(
-        defaultEngineDescription(loaded),
+        stringResource(defaultEngineDescriptionRes(loaded)),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

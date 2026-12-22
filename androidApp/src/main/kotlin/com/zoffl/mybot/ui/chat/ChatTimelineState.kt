@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.chat
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatMessage
 import com.zoffl.mybot.gateway.runtime.ChatRole
@@ -9,6 +10,7 @@ import com.zoffl.mybot.stateful.chat.ChatRow
 import com.zoffl.mybot.stateful.chat.ChatTool
 import com.zoffl.mybot.stateful.chat.ChatToolStatus
 import com.zoffl.mybot.stateful.chat.toChatItems
+import com.zoffl.mybot.util.UiText
 
 data class ChatTimelineState(
     val turns: List<ChatTurn> = emptyList(),
@@ -34,7 +36,7 @@ data class ToolStepGroupState(
 )
 
 data class ToolStepHeaderState(
-    val label: String,
+    val label: UiText,
     val kind: ToolStepKind,
     val status: ChatToolStatus,
     val thumbnail: ChatImage?,
@@ -52,35 +54,35 @@ data class ToolStepState(
 data class ToolImage(val image: ChatImage, val normalizedClickPosition: Pair<Float, Float>? = null)
 
 private val CommandLabels = mapOf(
-    "bash" to "Run command",
-    "read" to "Read file",
-    "write" to "Write file",
-    "edit" to "Edit file",
-    "find" to "Find files",
-    "grep" to "Search files",
-    "ls" to "List files",
+    "bash" to UiText.Resource(R.string.tool_command_run),
+    "read" to UiText.Resource(R.string.tool_command_read),
+    "write" to UiText.Resource(R.string.tool_command_write),
+    "edit" to UiText.Resource(R.string.tool_command_edit),
+    "find" to UiText.Resource(R.string.tool_command_find),
+    "grep" to UiText.Resource(R.string.tool_command_search),
+    "ls" to UiText.Resource(R.string.tool_command_list),
 )
 
 private val GroupCommandLabels = mapOf(
-    "bash" to "Run commands",
-    "read" to "Read files",
-    "write" to "Write files",
-    "edit" to "Edit files",
+    "bash" to UiText.Resource(R.string.tool_group_run),
+    "read" to UiText.Resource(R.string.tool_group_read),
+    "write" to UiText.Resource(R.string.tool_group_write),
+    "edit" to UiText.Resource(R.string.tool_group_edit),
 )
 
 private val GroupKindLabels = mapOf(
-    ToolStepKind.Screenshot to "Screenshots",
-    ToolStepKind.Click to "Clicks",
-    ToolStepKind.Phone to "Phone actions",
+    ToolStepKind.Screenshot to UiText.Resource(R.string.tool_group_screenshots),
+    ToolStepKind.Click to UiText.Resource(R.string.tool_group_clicks),
+    ToolStepKind.Phone to UiText.Resource(R.string.tool_group_phone_actions),
 )
 
-private val SimplePhoneActionLabels = mapOf<PhoneToolAction, Pair<String, String>>(
-    PhoneToolAction.LongPress to ("Long press" to "phone:long-press"),
-    PhoneToolAction.Swipe to ("Swipe" to "phone:swipe"),
-    PhoneToolAction.Type to ("Type text" to "phone:type"),
-    PhoneToolAction.EditorAction to ("Keyboard action" to "phone:editor-action"),
-    PhoneToolAction.OpenApp to ("Open app" to "phone:intent"),
-    PhoneToolAction.Wait to ("Wait" to "phone:wait"),
+private val SimplePhoneActionLabels = mapOf<PhoneToolAction, Pair<UiText, String>>(
+    PhoneToolAction.LongPress to (UiText.Resource(R.string.tool_phone_long_press) to "phone:long-press"),
+    PhoneToolAction.Swipe to (UiText.Resource(R.string.tool_phone_swipe) to "phone:swipe"),
+    PhoneToolAction.Type to (UiText.Resource(R.string.tool_phone_type) to "phone:type"),
+    PhoneToolAction.EditorAction to (UiText.Resource(R.string.tool_phone_keyboard_action) to "phone:editor-action"),
+    PhoneToolAction.OpenApp to (UiText.Resource(R.string.tool_phone_open_app) to "phone:intent"),
+    PhoneToolAction.Wait to (UiText.Resource(R.string.tool_phone_wait) to "phone:wait"),
 )
 
 private fun userMessageKey(index: Int, message: ChatMessage): String? {
@@ -123,15 +125,15 @@ fun chatTimeline(messages: List<ChatMessage>): ChatTimelineState {
 private data class ToolStep(
     val tool: ChatTool,
     val index: Int,
-    val label: String,
+    val label: UiText,
     val kind: ToolStepKind,
     val image: ChatImage? = null,
     val normalizedClickPosition: Pair<Float, Float>? = null,
     val groupingKey: String = tool.name,
 )
 
-private fun ToolStep.callLabel(): String =
-    (tool.details as? ChatToolCallDetails.Command)?.target ?: label
+private fun ToolStep.callLabel(): UiText =
+    (tool.details as? ChatToolCallDetails.Command)?.target?.let(UiText::Literal) ?: label
 
 private fun toolSteps(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?): List<ToolStep> = buildList {
     var previousScreenshotTool = precedingScreenshotTool
@@ -143,7 +145,7 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?)
 
 private fun stepsForTool(tool: ChatTool, previousScreenshotTool: ChatTool?): List<ToolStep> =
     when (val details = tool.details) {
-        ChatToolCallDetails.PhoneApps -> listOf(ToolStep(tool, 0, "Find apps", ToolStepKind.Command, groupingKey = "phone:apps"))
+        ChatToolCallDetails.PhoneApps -> listOf(ToolStep(tool, 0, UiText.Resource(R.string.tool_phone_find_apps), ToolStepKind.Command, groupingKey = "phone:apps"))
         is ChatToolCallDetails.Phone -> phoneToolSteps(tool, details, previousScreenshotTool)
         else -> listOf(fallbackToolStep(tool))
     }
@@ -157,23 +159,23 @@ private fun phoneToolSteps(
         add(phoneActionStep(tool, index, action, previousScreenshotTool))
     }
     if (details.includesScreenshot || tool.images.isNotEmpty()) {
-        add(ToolStep(tool, details.actions.size, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
+        add(ToolStep(tool, details.actions.size, UiText.Resource(R.string.tool_phone_screenshot), ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot"))
     }
     if (isEmpty()) {
-        add(ToolStep(tool, 0, "Phone", ToolStepKind.Phone))
+        add(ToolStep(tool, 0, UiText.Resource(R.string.tool_phone_generic), ToolStepKind.Phone))
     }
 }
 
 private fun fallbackToolStep(tool: ChatTool): ToolStep =
     if (isPhoneScreenshotTool(tool)) {
-        ToolStep(tool, 0, "Screenshot", ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot")
+        ToolStep(tool, 0, UiText.Resource(R.string.tool_phone_screenshot), ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot")
     } else {
         ToolStep(tool, 0, commandLabel(tool.name), ToolStepKind.Command)
     }
 
-private fun tapLabel(action: PhoneToolAction.Tap): String {
-    val location = action.location ?: return "Click"
-    return "Click at ${location.xLabel}, ${location.yLabel}"
+private fun tapLabel(action: PhoneToolAction.Tap): UiText {
+    val location = action.location ?: return UiText.Resource(R.string.tool_phone_click)
+    return UiText.Resource(R.string.tool_phone_click_at, listOf(location.xLabel, location.yLabel))
 }
 
 private fun tapClickPosition(action: PhoneToolAction.Tap, screenshotTool: ChatTool?): Pair<Float, Float>? {
@@ -197,13 +199,13 @@ private fun tapActionStep(
     groupingKey = "phone:tap",
 )
 
-private fun dynamicPhoneActionLabel(action: PhoneToolAction): Pair<String, String> = when (action) {
-    is PhoneToolAction.Press -> "Press ${action.key}" to "phone:press"
-    is PhoneToolAction.Other -> "Phone action" to "phone:${action.command}"
-    else -> "Phone action" to "phone:action"
+private fun dynamicPhoneActionLabel(action: PhoneToolAction): Pair<UiText, String> = when (action) {
+    is PhoneToolAction.Press -> UiText.Resource(R.string.tool_phone_press, listOf(action.key)) to "phone:press"
+    is PhoneToolAction.Other -> UiText.Resource(R.string.tool_phone_action) to "phone:${action.command}"
+    else -> UiText.Resource(R.string.tool_phone_action) to "phone:action"
 }
 
-private fun phoneActionLabel(action: PhoneToolAction): Pair<String, String> =
+private fun phoneActionLabel(action: PhoneToolAction): Pair<UiText, String> =
     SimplePhoneActionLabels[action] ?: dynamicPhoneActionLabel(action)
 
 private fun phoneActionStep(
@@ -223,8 +225,8 @@ private fun phoneActionStep(
     )
 }
 
-private fun commandLabel(name: String): String =
-    CommandLabels[name] ?: name.ifBlank { "Tool" }
+private fun commandLabel(name: String): UiText =
+    CommandLabels[name] ?: if (name.isBlank()) UiText.Resource(R.string.tool_default_label) else UiText.Literal(name)
 
 private fun groupToolSteps(steps: List<ToolStep>): List<List<ToolStep>> = buildList<MutableList<ToolStep>> {
     for (step in steps) {
@@ -261,10 +263,10 @@ private fun groupStatus(group: List<ToolStep>): ChatToolStatus = when {
     else -> ChatToolStatus.Complete
 }
 
-private fun groupCommandLabel(first: ToolStep): String =
+private fun groupCommandLabel(first: ToolStep): UiText =
     GroupCommandLabels[first.tool.name] ?: first.label
 
-private fun groupLabel(first: ToolStep): String =
+private fun groupLabel(first: ToolStep): UiText =
     GroupKindLabels[first.kind] ?: groupCommandLabel(first)
 
 private fun groupHeader(group: List<ToolStep>): ToolStepHeaderState {

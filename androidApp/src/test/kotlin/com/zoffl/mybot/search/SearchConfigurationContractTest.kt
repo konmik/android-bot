@@ -1,7 +1,9 @@
 package com.zoffl.mybot.search
 
+import com.zoffl.mybot.R
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.appJson
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -21,22 +23,22 @@ class SearchConfigurationContractTest {
     fun aDefaultMustBelongToTheConfiguredEngines() {
         for (source in listOf("""{"defaultEngine":"free"}""", """{"engines":[],"defaultEngine":"free"}""",
             """{"engines":["keyed"],"defaultEngine":"free"}""")) {
-            assertEquals("Select a configured search engine as default.", read(source).validate(catalogue).assertFailure())
+            assertEquals(UiText.Resource(R.string.search_validation_select_default), read(source).validate(catalogue).assertFailure())
         }
     }
 
     @Test
     fun unknownEnginesAndKeysForUnsupportedEnginesAreRejected() {
-        assertEquals("Unknown search engine.", read("""{"engines":["missing"]}""").validate(catalogue).assertFailure())
+        assertEquals(UiText.Resource(R.string.search_validation_unknown_engine), read("""{"engines":["missing"]}""").validate(catalogue).assertFailure())
         for (id in listOf("missing", "free")) {
-            assertEquals("Invalid search API key.", read("""{"apiKeys":{"$id":"saved-key"}}""").validate(catalogue).assertFailure())
+            assertEquals(UiText.Resource(R.string.search_validation_invalid_key), read("""{"apiKeys":{"$id":"saved-key"}}""").validate(catalogue).assertFailure())
         }
     }
 
     @Test
     fun blankAndControlCharactersCannotBeStoredAsAnApiKey() {
         for (key in listOf("", " ", "\\t", "prefix\\nkey", "prefix\\u0000key")) {
-            assertEquals(key, "Invalid search API key.", read("""{"apiKeys":{"keyed":"$key"}}""").validate(catalogue).assertFailure())
+            assertEquals(key, UiText.Resource(R.string.search_validation_invalid_key), read("""{"apiKeys":{"keyed":"$key"}}""").validate(catalogue).assertFailure())
         }
     }
 
@@ -44,7 +46,7 @@ class SearchConfigurationContractTest {
     fun selectedKeyedEnginesRequireTheirOwnKey() {
         for (source in listOf("""{"engines":["keyed"]}""",
             """{"engines":["keyed"],"apiKeys":{"optional":"other-key"}}""")) {
-            assertEquals("Enter an API key for each selected API engine.", read(source).validate(catalogue).assertFailure())
+            assertEquals(UiText.Resource(R.string.search_validation_missing_key), read(source).validate(catalogue).assertFailure())
         }
     }
 

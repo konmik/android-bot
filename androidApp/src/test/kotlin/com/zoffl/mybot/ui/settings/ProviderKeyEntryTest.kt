@@ -2,6 +2,7 @@ package com.zoffl.mybot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -16,6 +17,7 @@ import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderKeyPrompt
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.coVerify
 import kotlin.test.assertIs
@@ -53,12 +55,12 @@ class ProviderKeyEntryTest {
     @Test
     fun keyPreviewFailureIsPublishedSeparatelyFromGeneralErrors() = test { store ->
         val scenario = scenario()
-        coEvery { scenario.authentication.previewPrompt("added", "api_key") } returns Result.Failure("Could not load API key setup.")
+        coEvery { scenario.authentication.previewPrompt("added", "api_key") } returns Result.Failure(UiText.Resource(R.string.provider_editor_error_load_key_setup))
         val model = editor(scenario, store)
         runCurrent()
         val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertNull(ready.error)
-        assertEquals("Could not load API key setup.", ready.keyLoadError)
+        assertEquals(UiText.Resource(R.string.provider_editor_error_load_key_setup), ready.keyLoadError)
         assertEquals(ProviderKeyPrompt.Idle, ready.keyPrompt)
     }
 
@@ -141,7 +143,7 @@ class ProviderKeyEntryTest {
         runCurrent()
         val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertTrue(ready.draftConnected)
-        assertEquals("Unable to discard draft", ready.error)
+        assertEquals(UiText.Literal("Unable to discard draft"), ready.error)
         coVerify(exactly = 1) { scenario.mock.discardProvider("draft") }
     }
 

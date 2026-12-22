@@ -37,6 +37,7 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatMessage
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
 import io.mockk.every
 import io.mockk.mockk
@@ -192,7 +193,7 @@ class ChatAttachmentsTest {
                 assertEquals(768, decoded.height)
                 decoded.recycle()
                 assertTrue(context.cacheDir.listFiles().orEmpty().none { it.name.startsWith("camera-") })
-                state.value = ChatState.Ready(state.value.data.copy(error = "The selected model does not support images."))
+                state.value = ChatState.Ready(state.value.data.copy(error = UiText.Literal("The selected model does not support images.")))
                 rejected.tryEmit(ChatPrompt("", sent.toList()))
             }
             compose.onNodeWithContentDescription("Attached image").assertIsDisplayed()

@@ -10,6 +10,7 @@ import com.zoffl.mybot.stateful.chat.ChatPhase
 import com.zoffl.mybot.stateful.chat.chatPhaseOf
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -65,7 +66,7 @@ class ConversationHistoryAndFailureTest {
             runCurrent()
             assertEquals(ChatPhase.Ready, chatPhaseOf(transport.session.state.value.chat))
             assertFalse(transport.session.state.value.chat.data.loadingHistory)
-            assertEquals("Pipe is closed", transport.session.state.value.chat.data.historyError)
+            assertEquals(UiText.Literal("Pipe is closed"), transport.session.state.value.chat.data.historyError)
             transport.rejectCommands = false
             transport.session.loadOlder().assertSuccess()
             runCurrent()
@@ -82,7 +83,7 @@ class ConversationHistoryAndFailureTest {
             advanceTimeBy(60_001)
             runCurrent()
             assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
-            assertEquals("Could not start the session.", transport.session.state.value.chat.data.error)
+            assertEquals(UiText.Literal("Could not start the session."), transport.session.state.value.chat.data.error)
         } finally { transport.session.retire() }
     }
 
@@ -96,7 +97,7 @@ class ConversationHistoryAndFailureTest {
                 runCurrent()
                 transport.events.send(Result.Failure(message ?: "The agent session stopped."))
                 runCurrent()
-                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.data.error)
+                assertEquals(UiText.Literal(message ?: "The agent session stopped."), transport.session.state.value.chat.data.error)
                 assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
             } finally { transport.session.retire() }
         }
@@ -163,7 +164,7 @@ class ConversationHistoryAndFailureTest {
                 }))
                 runCurrent()
                 assertEquals(ChatPhase.Failed, chatPhaseOf(transport.session.state.value.chat))
-                assertEquals(message ?: "The agent session stopped.", transport.session.state.value.chat.data.error)
+                assertEquals(UiText.Literal(message ?: "The agent session stopped."), transport.session.state.value.chat.data.error)
             } finally { transport.session.retire() }
         }
     }

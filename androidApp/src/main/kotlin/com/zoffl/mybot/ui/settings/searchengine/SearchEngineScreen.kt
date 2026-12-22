@@ -26,16 +26,20 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.TopBarLoadingSlot
+import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -68,7 +72,7 @@ fun SearchEngineScreen(
     var editedDefault by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var keyVisible by remember { mutableStateOf(false) }
     var activeAction by remember { mutableStateOf<SearchEngineAction?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<UiText?>(null) }
     var dialog by remember { mutableStateOf<SearchEngineDialog>(SearchEngineDialog.None) }
     val mutating = activeAction != null
     val scope = rememberCoroutineScope()
@@ -82,8 +86,8 @@ fun SearchEngineScreen(
         dialog = SearchEngineDialog.None
     }
 
-    fun applyFailure(error: String) {
-        if (error.isNotEmpty()) actionError = error
+    fun applyFailure(error: UiText) {
+        if (error != UiText.Literal("")) actionError = error
     }
 
     fun handleBack() {
@@ -96,7 +100,7 @@ fun SearchEngineScreen(
         }
     }
 
-    fun runMutation(action: SearchEngineAction, operation: suspend () -> Result<Unit, String>) {
+    fun runMutation(action: SearchEngineAction, operation: suspend () -> Result<Unit, UiText>) {
         activeAction = action
         actionError = null
         scope.launch {
@@ -133,10 +137,17 @@ fun SearchEngineScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background,
                 ),
-                title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        stringResource(if (state.adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title),
+                        fontSize = 22.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !mutating) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
                     }
                 },
                 actions = {
@@ -198,8 +209,8 @@ fun SearchEngineScreen(
 @Composable
 private fun SearchEngineDialogHost(
     dialog: SearchEngineDialog,
-    deleteDescription: String,
-    message: String?,
+    deleteDescription: UiText?,
+    message: UiText?,
     busy: Boolean,
     deleting: Boolean,
     onDismiss: () -> Unit,
@@ -211,26 +222,26 @@ private fun SearchEngineDialogHost(
         SearchEngineDialog.None -> Unit
         SearchEngineDialog.Discard -> AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Discard changes?") },
-            text = { Text("Your changes have not been saved.") },
-            dismissButton = { AppOutlinedButton(onClick = onCancelDialog) { Text("Keep editing") } },
-            confirmButton = { AppOutlinedButton(onClick = onConfirmDiscard) { Text("Discard") } },
+            title = { Text(stringResource(R.string.common_discard_changes_title)) },
+            text = { Text(stringResource(R.string.common_discard_changes_message)) },
+            dismissButton = { AppOutlinedButton(onClick = onCancelDialog) { Text(stringResource(R.string.common_keep_editing)) } },
+            confirmButton = { AppOutlinedButton(onClick = onConfirmDiscard) { Text(stringResource(R.string.common_discard)) } },
         )
         is SearchEngineDialog.Delete -> AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text("Delete ${dialog.engineName}?") },
+            title = { Text(stringResource(R.string.search_engine_delete_title, dialog.engineName)) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
-                    Text(deleteDescription)
-                    message?.let { Text(it, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
+                    Text(deleteDescription?.asString().orEmpty())
+                    message?.let { Text(it.asString(), modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
                 }
             },
             dismissButton = {
-                AppOutlinedButton(onClick = onCancelDialog, enabled = !busy) { Text("Cancel") }
+                AppOutlinedButton(onClick = onCancelDialog, enabled = !busy) { Text(stringResource(R.string.common_cancel)) }
             },
             confirmButton = {
                 AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) {
-                    LoadingButtonContent(deleting) { Text("Delete") }
+                    LoadingButtonContent(deleting) { Text(stringResource(R.string.common_delete)) }
                 }
             },
         )
