@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import com.zoffl.mybot.gateway.projects.ProjectStore
+import com.zoffl.mybot.gateway.projects.StoredProject
 import com.zoffl.mybot.gateway.projects.StoredProjectsSnapshot
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
@@ -112,5 +113,47 @@ class ProjectStorePersistenceTest {
         val id = store.ensureFolderSessionId("/projects/alpha").assertSuccess()
         assertTrue(id.isNotBlank())
         assertEquals(id, store.sessionIdForCwd("/projects/alpha").assertSuccess())
+    }
+
+    @Test
+    fun sessionIdsForCwdCollectsPrimaryAndSubfolderSessionsDistinctlyAndPropagatesErrors() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val app = RuntimeEnvironment.getApplication()
+        app.getSharedPreferences("linux-projects", Context.MODE_PRIVATE).edit().clear().commit()
+        val context = spyk(ContextWrapper(app)) {
+            every { filesDir } returns temporary.root
+        }
+        val storage = AgentStorage(context, mockDispatchers(dispatcher))
+        val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
+
+        assertEquals(emptyList<String>(), store.sessionIdsForCwd("/projects/alpha").assertSuccess())
+
+        store.save(
+            StoredProjectsSnapshot(
+                projects = listOf(StoredProject("Alpha", "alpha", "primary-alpha")),
+                selectedFolder = "alpha",
+            ),
+        ).assertSuccess()
+        storage.sessionsDirectory().mkdirs()
+        File(storage.sessionsDirectory(), "folders.json").writeText(
+            """{"/projects/alpha":"primary-alpha","/projects/alpha/sub":"sub-1","/projects/alpha/sub/deep":"sub-2","/projects/alpha-other":"other"}""",
+        )
+
+        val reloaded = ProjectStore(context, storage, mockDispatchers(dispatcher))
+        assertEquals(
+            listOf("primary-alpha", "sub-1", "sub-2"),
+            reloaded.sessionIdsForCwd("/projects/alpha").assertSuccess(),
+        )
+
+        File(storage.sessionsDirectory(), "folders.json").writeText("corrupt")
+        val corruptFolderStore = ProjectStore(context, storage, mockDispatchers(dispatcher))
+        corruptFolderStore.sessionIdsForCwd("/projects/alpha").assertFailure()
+
+        val failingContext = spyk(ContextWrapper(app)) {
+            every { filesDir } returns temporary.root
+            every { getSharedPreferences(any(), any()) } throws IOException("Prefs failed")
+        }
+        val failingStore = ProjectStore(failingContext, AgentStorage(failingContext, mockDispatchers(dispatcher)), mockDispatchers(dispatcher))
+        failingStore.sessionIdsForCwd("/projects/alpha").assertFailure()
     }
 }

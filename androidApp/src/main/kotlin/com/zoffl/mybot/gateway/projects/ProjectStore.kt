@@ -73,6 +73,10 @@ class ProjectStore(
         gate.withLock { sessionIdForCwdLocked(cwd) }
     }
 
+    suspend fun sessionIdsForCwd(cwd: String): Result<List<String>, String> = withContext(dispatchers.io) {
+        gate.withLock { sessionIdsForCwdLocked(cwd) }
+    }
+
     suspend fun checkFolderSessionsWithin(cwd: String): Result<Unit, String> = withContext(dispatchers.io) {
         gate.withLock { folderSessions().let { if (it is Result.Failure) it else Result.Success(Unit) } }
     }
@@ -173,7 +177,7 @@ class ProjectStore(
     }
 
     private fun ensureProjectSessionIdLocked(folder: String): Result<String, String>? {
-        val preferences = projectPreferences()
+        val preferences = captureResult(::readProjectsError) { projectPreferences() }.getOrElse { return Result.Failure(it) }
         val itemsResult = readStoredProjects(preferences)
         if (itemsResult is Result.Failure) return itemsResult
         val items = (itemsResult as Result.Success).value
@@ -207,8 +211,20 @@ class ProjectStore(
         return lookupFolderSessionIdLocked(cwd)
     }
 
+    private fun sessionIdsForCwdLocked(cwd: String): Result<List<String>, String> {
+        val primary = sessionIdForCwdLocked(cwd).getOrElse { return Result.Failure(it) }
+        val folderIds = folderSessions().getOrElse { return Result.Failure(it) }
+        val ids = LinkedHashSet<String>()
+        if (primary != null) ids.add(primary)
+        val prefix = "$cwd/"
+        for ((path, id) in folderIds) {
+            if (path == cwd || path.startsWith(prefix)) ids.add(id)
+        }
+        return Result.Success(ids.toList())
+    }
+
     private fun findProjectSessionIdLocked(folder: String): Result<String?, String>? {
-        val itemsResult = readStoredProjects(projectPreferences())
+        val itemsResult = captureResult(::readProjectsError) { decodeStoredProjects(projectPreferences()) }
         if (itemsResult is Result.Failure) return itemsResult
         return findSessionIdInProjects((itemsResult as Result.Success).value, folder)
     }

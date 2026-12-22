@@ -71,6 +71,9 @@
     <string name="project_details_delete_message">This permanently deletes the project\'s chat, files, and schedules.</string>
     <string name="project_details_delete_project">Delete project</string>
     <string name="project_details_disk_usage">Disk usage</string>
+    <string name="project_details_disk_folder">Folder</string>
+    <string name="project_details_disk_session">Session</string>
+    <string name="project_details_disk_images">Images</string>
     <string name="project_details_next_scheduled_run">Next scheduled run</string>
     <string name="project_details_missing">This project is no longer available.</string>
     <string name="project_details_today">Today, %1$s</string>

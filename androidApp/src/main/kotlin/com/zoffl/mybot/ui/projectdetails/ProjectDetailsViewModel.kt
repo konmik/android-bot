@@ -1,11 +1,12 @@
 package com.zoffl.mybot.ui.projectdetails
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
-import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
@@ -32,6 +33,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
+data class ProjectDiskUsageRow(@StringRes val labelRes: Int, val value: UiText?)
+
+sealed interface ProjectDiskUsageState {
+    data object Loading : ProjectDiskUsageState
+    data class Loaded(val rows: List<ProjectDiskUsageRow>) : ProjectDiskUsageState
+}
+
 sealed interface ProjectDetailReading {
     data object Loading : ProjectDetailReading
     data class Loaded(val text: UiText) : ProjectDetailReading
@@ -41,10 +49,16 @@ sealed interface ProjectDetailsUiState {
     data object Missing : ProjectDetailsUiState
     data class Ready(
         val name: String,
-        val diskUsage: ProjectDetailReading,
+        val diskUsage: ProjectDiskUsageState,
         val nextScheduledRun: ProjectDetailReading,
     ) : ProjectDetailsUiState
 }
+
+fun formatProjectDiskRows(snapshot: ProjectDiskSnapshot?): List<ProjectDiskUsageRow> = listOf(
+    ProjectDiskUsageRow(R.string.project_details_disk_folder, snapshot?.folder?.let(::formatDiskReading)),
+    ProjectDiskUsageRow(R.string.project_details_disk_session, snapshot?.session?.let(::formatDiskReading)),
+    ProjectDiskUsageRow(R.string.project_details_disk_images, snapshot?.images?.let(::formatDiskReading)),
+)
 
 private fun isTaskUnderCwd(taskCwd: String, cwd: String): Boolean {
     val path = canonicalScheduleDirectory(taskCwd)
@@ -111,7 +125,7 @@ private fun captureProjectDetailsSnapshot(projects: ProjectChatsState, schedules
 private fun projectDetailsState(
     snapshot: ProjectDetailsSnapshot,
     folder: String,
-    currentDiskUsage: ProjectDetailReading,
+    currentDiskUsage: ProjectDiskUsageState,
 ): ProjectDetailsUiState {
     val project = snapshot.projects.projects.projects.firstOrNull { it.folder == folder }
         ?: return ProjectDetailsUiState.Missing
@@ -139,12 +153,12 @@ class ProjectDetailsViewModel(
 
     private val stateful: Stateful<ProjectDetailsUiState> = stateful(
         scope = viewModelScope,
-        initial = projectDetailsState(captureProjectDetailsSnapshot(projects.state.value, schedules.state.value), folder, ProjectDetailReading.Loading),
+        initial = projectDetailsState(captureProjectDetailsSnapshot(projects.state.value, schedules.state.value), folder, ProjectDiskUsageState.Loading),
         reduce = { snapshot ->
             projectDetailsState(
                 snapshot,
                 folder,
-                (this as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDetailReading.Loading,
+                (this as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading,
             )
         },
         combined = combine(projects.state, schedules.state, ::captureProjectDetailsSnapshot),
@@ -153,11 +167,11 @@ class ProjectDetailsViewModel(
 
     init {
         viewModelScope.launch {
-            val reading = monitor.projectDisk(folder).getOrElse { DiskReading.Unavailable }
+            val snapshot = monitor.projectDisk(folder).getOrElse { ProjectDiskSnapshot() }
             currentCoroutineContext().ensureActive()
-            val formatted = formatDiskReading(reading)
+            val rows = formatProjectDiskRows(snapshot)
             stateful.update {
-                if (this is ProjectDetailsUiState.Ready) copy(diskUsage = ProjectDetailReading.Loaded(formatted)) else this
+                if (this is ProjectDetailsUiState.Ready) copy(diskUsage = ProjectDiskUsageState.Loaded(rows)) else this
             }
         }
         viewModelScope.launch {

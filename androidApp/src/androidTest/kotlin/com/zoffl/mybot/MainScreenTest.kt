@@ -30,6 +30,7 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
@@ -286,7 +287,17 @@ class MainScreenTest {
                 onSend = {},
                 loadBackup = loadBackup@{ Result.Success(BackupConnection()) },
                 loadProjectDisk = { folder ->
-                    if (folder == "first") Result.Success(DiskReading.Used(1572864L)) else Result.Success(DiskReading.Used(0L))
+                    if (folder == "first") {
+                        Result.Success(
+                            ProjectDiskSnapshot(
+                                folder = DiskReading.Used(1572864L),
+                                session = DiskReading.Used(2097152L),
+                                images = DiskReading.Used(524288L),
+                            ),
+                        )
+                    } else {
+                        Result.Success(ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)))
+                    }
                 },
                 loadScheduledTasks = { Result.Success(listOf(task)) },
                 onDeleteProject = { folder ->
@@ -302,7 +313,12 @@ class MainScreenTest {
         compose.onNodeWithText("first").assertDoesNotExist()
         compose.onNodeWithText("Details").assertDoesNotExist()
         compose.onNodeWithText("Disk usage").assertIsDisplayed()
+        compose.onNodeWithText("Folder").assertIsDisplayed()
         compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
+        compose.onNodeWithText("Session").assertIsDisplayed()
+        compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
+        compose.onNodeWithText("Images").assertIsDisplayed()
+        compose.onNodeWithText("0.5 MiB").assertIsDisplayed()
         compose.onNodeWithText("Next scheduled run").assertIsDisplayed()
         compose.onNodeWithText(expectedSchedule).assertIsDisplayed()
 
@@ -315,6 +331,8 @@ class MainScreenTest {
         compose.onNodeWithText("Delete First project?").assertDoesNotExist()
         compose.onNodeWithText("Disk usage").assertIsDisplayed()
         compose.onNodeWithText("1.5 MiB").assertIsDisplayed()
+        compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
+        compose.onNodeWithText("0.5 MiB").assertIsDisplayed()
 
         compose.onNodeWithContentDescription("Delete project").performClick()
         compose.onNodeWithText("Delete First project?").assertIsDisplayed()

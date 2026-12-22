@@ -7,6 +7,12 @@ data class DiskSnapshot(
     val other: DiskReading = DiskReading.Unavailable,
 )
 
+data class ProjectDiskSnapshot(
+    val folder: DiskReading = DiskReading.Unavailable,
+    val session: DiskReading = DiskReading.Unavailable,
+    val images: DiskReading = DiskReading.Unavailable,
+)
+
 sealed interface DiskReading {
     data class Used(val bytes: Long) : DiskReading
     data object Unavailable : DiskReading

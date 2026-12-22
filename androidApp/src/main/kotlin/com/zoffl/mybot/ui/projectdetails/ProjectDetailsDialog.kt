@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
@@ -44,6 +46,7 @@ import com.zoffl.mybot.ui.components.ButtonFrameWidth
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.components.asString
+import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.viewModelArguments
@@ -161,7 +164,7 @@ private fun ProjectDetailsReadyContent(
     onRequestDelete: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(
@@ -180,13 +183,23 @@ private fun ProjectDetailsReadyContent(
                 Icon(Icons.Outlined.Delete, contentDescription = stringResource(R.string.project_details_delete_project), modifier = Modifier.size(20.dp))
             }
         }
+        SettingsCategory(
+            title = stringResource(R.string.project_details_disk_usage),
+            loading = state.diskUsage is ProjectDiskUsageState.Loading,
+        ) {
+            val diskRows = when (val disk = state.diskUsage) {
+                ProjectDiskUsageState.Loading -> formatProjectDiskRows(null)
+                is ProjectDiskUsageState.Loaded -> disk.rows
+            }
+            for (row in diskRows) {
+                SettingsRow(
+                    title = stringResource(row.labelRes),
+                    summary = row.value?.asString().orEmpty(),
+                )
+            }
+        }
         Box(Modifier.fillMaxWidth()) {
             SettingsGroup {
-                SettingsRow(
-                    title = stringResource(R.string.project_details_disk_usage),
-                    summary = readingSummary(state.diskUsage),
-                    icon = ImageVector.vectorResource(R.drawable.ic_disk_usage),
-                )
                 SettingsRow(
                     title = stringResource(R.string.project_details_next_scheduled_run),
                     summary = readingSummary(state.nextScheduledRun),
@@ -194,7 +207,7 @@ private fun ProjectDetailsReadyContent(
                 )
             }
             LoadingPill(
-                isProjectDetailsLoading(state),
+                state.nextScheduledRun is ProjectDetailReading.Loading,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
             )
@@ -235,14 +248,6 @@ private fun readingSummary(reading: ProjectDetailReading): String = when (readin
     is ProjectDetailReading.Loaded -> reading.text.asString()
     ProjectDetailReading.Loading -> ""
 }
-
-private fun isProjectDetailsLoading(state: ProjectDetailsUiState.Ready): Boolean {
-    if (state.diskUsage is ProjectDetailReading.Loading) return true
-    return isLoadingReading(state.nextScheduledRun)
-}
-
-private fun isLoadingReading(reading: ProjectDetailReading): Boolean =
-    reading is ProjectDetailReading.Loading
 
 @Composable
 private fun ProjectHeaderText(name: String, modifier: Modifier = Modifier) {

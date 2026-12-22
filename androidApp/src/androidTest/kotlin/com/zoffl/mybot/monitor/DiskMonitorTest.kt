@@ -30,6 +30,7 @@ import org.junit.Test
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
+import com.zoffl.mybot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
@@ -267,42 +268,60 @@ class DiskMonitorTest {
     }
 
     @Test
-    fun projectDiskMeasuresProjectAndSessionWithDeduplicationAndHandlesMissing() = runBlocking {
+    fun projectDiskSplitsFolderSessionAndImagesWithSubfolderSessionsAndDeduplication() = runBlocking {
         val root = directory()
         try {
             val data = File(root, "data").apply { mkdirs() }
             val projectDir = File(data, "files/linux/data/projects/alpha").apply { mkdirs() }
             val otherProjectDir = File(data, "files/linux/data/projects/beta").apply { mkdirs() }
             val sessionDir = File(data, "files/linux/data/sessions/session-alpha").apply { mkdirs() }
+            val attachmentsDir = File(sessionDir, "attachments").apply { mkdirs() }
+            val subSessionDir = File(data, "files/linux/data/sessions/session-sub").apply { mkdirs() }
+            val subAttachmentsDir = File(subSessionDir, "attachments").apply { mkdirs() }
             val projectFile = File(projectDir, "notes.txt").apply { writeBytes(ByteArray(8192)) }
             File(otherProjectDir, "other.txt").writeBytes(ByteArray(16384))
             val sessionFile = File(sessionDir, "history.jsonl").apply { writeBytes(ByteArray(4096)) }
+            val imageFile = File(attachmentsDir, "photo.png").apply { writeBytes(ByteArray(12288)) }
+            val subSessionFile = File(subSessionDir, "sub.jsonl").apply { writeBytes(ByteArray(4096)) }
+            val subImageFile = File(subAttachmentsDir, "shot.png").apply { writeBytes(ByteArray(8192)) }
 
             val store = mockk<ProjectStore> {
-                coEvery { sessionIdForCwd("/projects/alpha") } returns Result.Success("session-alpha")
-                coEvery { sessionIdForCwd("/projects/missing-project") } returns Result.Success("missing-session")
+                coEvery { sessionIdsForCwd("/projects/alpha") } returns Result.Success(listOf("session-alpha", "session-sub", "session-alpha"))
+                coEvery { sessionIdsForCwd("/projects/missing-project") } returns Result.Success(listOf("missing-session"))
             }
             val monitor = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data }, store, mockDispatchers(Dispatchers.IO))
 
             assertEquals(
-                DiskReading.Used(allocated(projectDir, projectFile, sessionDir, sessionFile)),
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(allocated(projectDir, projectFile)),
+                    session = DiskReading.Used(allocated(sessionDir, sessionFile, subSessionDir, subSessionFile)),
+                    images = DiskReading.Used(allocated(attachmentsDir, imageFile, subAttachmentsDir, subImageFile)),
+                ),
                 monitor.projectDisk("alpha").assertSuccess(),
             )
 
-            coEvery { store.sessionIdForCwd("/projects/alpha") } returns Result.Success(null)
+            coEvery { store.sessionIdsForCwd("/projects/alpha") } returns Result.Success(emptyList())
             assertEquals(
-                DiskReading.Used(allocated(projectDir, projectFile)),
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(allocated(projectDir, projectFile)),
+                    session = DiskReading.Used(0L),
+                    images = DiskReading.Used(0L),
+                ),
                 monitor.projectDisk("alpha").assertSuccess(),
             )
 
-            coEvery { store.sessionIdForCwd("/projects/alpha") } returns Result.Success("missing-session")
+            coEvery { store.sessionIdsForCwd("/projects/alpha") } returns Result.Success(listOf("missing-session"))
             assertEquals(
-                DiskReading.Used(allocated(projectDir, projectFile)),
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(allocated(projectDir, projectFile)),
+                    session = DiskReading.Used(0L),
+                    images = DiskReading.Used(0L),
+                ),
                 monitor.projectDisk("alpha").assertSuccess(),
             )
 
             assertEquals(
-                DiskReading.Used(0L),
+                ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)),
                 monitor.projectDisk("missing-project").assertSuccess(),
             )
         } finally {
@@ -317,24 +336,31 @@ class DiskMonitorTest {
             val data = File(root, "data").apply { mkdirs() }
             val projects = File(data, "files/linux/data/projects").apply { mkdirs() }
             val projectDir = File(projects, "alpha").apply { mkdirs() }
+            val sessionDir = File(data, "files/linux/data/sessions/session-alpha").apply { mkdirs() }
             val outside = File(root, "outside").apply { mkdirs() }
             File(outside, "large.bin").writeBytes(ByteArray(65536))
             val innerLink = File(projectDir, "escape")
+            val attachmentsLink = File(sessionDir, "attachments")
             Os.symlink(outside.absolutePath, innerLink.absolutePath)
+            Os.symlink(outside.absolutePath, attachmentsLink.absolutePath)
 
             val store = mockk<ProjectStore> {
-                coEvery { sessionIdForCwd(any()) } returns Result.Success(null)
+                coEvery { sessionIdsForCwd(any()) } returns Result.Success(listOf("session-alpha"))
             }
             val monitor = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns data }, store, mockDispatchers(Dispatchers.IO))
 
             for (bad in listOf("", "   ", ".", "..", "a/b", "a\\b", "bad\u0000name")) {
                 monitor.projectDisk(bad).assertFailure()
-                coEvery { store.sessionIdForCwd("/projects/alpha") } returns Result.Success(bad)
-                assertEquals(DiskReading.Unavailable, monitor.projectDisk("alpha").assertSuccess())
+                coEvery { store.sessionIdsForCwd("/projects/alpha") } returns Result.Success(listOf(bad))
+                assertEquals(ProjectDiskSnapshot(), monitor.projectDisk("alpha").assertSuccess())
             }
-            coEvery { store.sessionIdForCwd("/projects/alpha") } returns Result.Success(null)
+            coEvery { store.sessionIdsForCwd("/projects/alpha") } returns Result.Success(listOf("session-alpha"))
             assertEquals(
-                DiskReading.Used(allocated(projectDir, innerLink)),
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(allocated(projectDir, innerLink)),
+                    session = DiskReading.Used(allocated(sessionDir)),
+                    images = DiskReading.Used(allocated(attachmentsLink)),
+                ),
                 monitor.projectDisk("alpha").assertSuccess(),
             )
 
@@ -345,31 +371,76 @@ class DiskMonitorTest {
             val outsideProject = File(outside, "data/projects/alpha").apply { mkdirs() }
             File(outsideProject, "secret.bin").writeBytes(ByteArray(8192))
             val linkedMonitor = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns linkedData }, store, mockDispatchers(Dispatchers.IO))
-            assertEquals(DiskReading.Used(0L), linkedMonitor.projectDisk("alpha").assertSuccess())
+            assertEquals(
+                ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)),
+                linkedMonitor.projectDisk("alpha").assertSuccess(),
+            )
         } finally {
             File(root, "data/files/linux/data/projects/alpha/escape").delete()
+            File(root, "data/files/linux/data/sessions/session-alpha/attachments").delete()
             File(root, "linked-data/files/linux").delete()
             root.deleteRecursively()
         }
     }
 
     @Test
-    fun projectDiskReturnsUnavailableWhenUnreadableOrStoreLookupFails() = runBlocking {
+    fun projectDiskIsolatesUnreadableSourcesAndPropagatesStoreFailures() = runBlocking {
         val root = directory()
-        val projectDir = File(root, "files/linux/data/projects/alpha").apply { mkdirs() }
+        val projectsDir = File(root, "files/linux/data/projects").apply { mkdirs() }
+        val projectDir = File(projectsDir, "alpha").apply { mkdirs() }
+        val sessionsDir = File(root, "files/linux/data/sessions").apply { mkdirs() }
+        val sessionDir = File(sessionsDir, "session-alpha").apply { mkdirs() }
+        val attachmentsDir = File(sessionDir, "attachments").apply { mkdirs() }
+        val projectFile = File(projectDir, "notes.txt").apply { writeBytes(ByteArray(4096)) }
+        val sessionFile = File(sessionDir, "history.jsonl").apply { writeBytes(ByteArray(4096)) }
+        val imageFile = File(attachmentsDir, "pic.png").apply { writeBytes(ByteArray(8192)) }
         try {
             val store = mockk<ProjectStore> {
-                coEvery { sessionIdForCwd("/projects/alpha") } returns Result.Success(null)
+                coEvery { sessionIdsForCwd("/projects/alpha") } returns Result.Success(listOf("session-alpha"))
             }
-            Os.chmod(projectDir.absolutePath, 0)
             val monitor = DeviceSystemMonitor(mockk<Context> { every { dataDir } returns root }, store, mockDispatchers(Dispatchers.IO))
-            assertEquals(DiskReading.Unavailable, monitor.projectDisk("alpha").assertSuccess())
 
+            Os.chmod(projectDir.absolutePath, 0)
+            assertEquals(
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Unavailable,
+                    session = DiskReading.Used(allocated(sessionDir, sessionFile)),
+                    images = DiskReading.Used(allocated(attachmentsDir, imageFile)),
+                ),
+                monitor.projectDisk("alpha").assertSuccess(),
+            )
             Os.chmod(projectDir.absolutePath, 448)
-            coEvery { store.sessionIdForCwd("/projects/alpha") } returns Result.Failure("Corrupt session map.")
-            assertEquals(DiskReading.Unavailable, monitor.projectDisk("alpha").assertSuccess())
+
+            Os.chmod(attachmentsDir.absolutePath, 0)
+            assertEquals(
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(allocated(projectDir, projectFile)),
+                    session = DiskReading.Used(allocated(sessionDir, sessionFile)),
+                    images = DiskReading.Unavailable,
+                ),
+                monitor.projectDisk("alpha").assertSuccess(),
+            )
+            Os.chmod(attachmentsDir.absolutePath, 448)
+
+            for (blocked in listOf(sessionDir, sessionsDir)) {
+                Os.chmod(blocked.absolutePath, 0)
+                assertEquals(
+                    ProjectDiskSnapshot(
+                        folder = DiskReading.Used(allocated(projectDir, projectFile)),
+                        session = DiskReading.Unavailable,
+                        images = DiskReading.Unavailable,
+                    ),
+                    monitor.projectDisk("alpha").assertSuccess(),
+                )
+                Os.chmod(blocked.absolutePath, 448)
+            }
+
+            coEvery { store.sessionIdsForCwd("/projects/alpha") } returns Result.Failure("Corrupt session map.")
+            assertEquals(ProjectDiskSnapshot(), monitor.projectDisk("alpha").assertSuccess())
         } finally {
-            Os.chmod(projectDir.absolutePath, 448)
+            for (dir in listOf(projectsDir, projectDir, sessionsDir, sessionDir, attachmentsDir)) {
+                Os.chmod(dir.absolutePath, 448)
+            }
             root.deleteRecursively()
         }
     }

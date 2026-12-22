@@ -28,6 +28,7 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
+import com.zoffl.mybot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.mybot.gateway.projects.ProjectStore
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.search.SearchConfiguration
@@ -126,7 +127,7 @@ class TestAppActions(
     val backup: suspend () -> Result<Unit, String>,
     val monitor: suspend () -> MonitorSnapshot,
     val disk: suspend () -> DiskSnapshot,
-    val projectDisk: suspend (String) -> Result<DiskReading, String>,
+    val projectDisk: suspend (String) -> Result<ProjectDiskSnapshot, String>,
     val scheduledTasks: suspend () -> Result<List<ScheduledTask>, String>,
     val tick: suspend () -> Unit,
     val saveCredential: suspend (CredentialKind, String) -> Result<Unit, String>,
@@ -240,6 +241,7 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
     }
     val store = mockk<ProjectStore> {
         coEvery { sessionIdForCwd(any()) } returns Result.Success(null)
+        coEvery { sessionIdsForCwd(any()) } returns Result.Success(emptyList())
         coEvery { ensureSessionIdForCwd(any()) } returns Result.Success("fixture-session")
     }
     private fun providerSessions(): ProviderModelsClient = providers
@@ -332,7 +334,9 @@ fun TestApp(
     loadMonitor: suspend () -> MonitorSnapshot = { MonitorSnapshot() },
     awaitMonitorTick: suspend () -> Unit = { awaitCancellation() },
     loadDiskUsage: suspend () -> DiskSnapshot = { DiskSnapshot() },
-    loadProjectDisk: suspend (String) -> Result<DiskReading, String> = { Result.Success(DiskReading.Used(0L)) },
+    loadProjectDisk: suspend (String) -> Result<ProjectDiskSnapshot, String> = {
+        Result.Success(ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)))
+    },
     loadScheduledTasks: suspend () -> Result<List<ScheduledTask>, String> = { Result.Success(emptyList()) },
     saveScreenCredential: suspend (CredentialKind, String) -> Result<Unit, String> = { _, _ -> Result.Failure("No screen credential saver fixture.") },
     removeScreenCredential: suspend () -> Result<Unit, String> = { Result.Failure("No screen credential remover fixture.") },

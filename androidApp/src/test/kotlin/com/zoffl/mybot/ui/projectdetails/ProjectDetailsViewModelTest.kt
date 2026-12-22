@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskReading
+import com.zoffl.mybot.gateway.monitor.ProjectDiskSnapshot
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
@@ -129,7 +130,7 @@ class ProjectDetailsViewModelTest {
     fun loadsDiskAndScheduleConcurrentlyAndReactsToProjectAndScheduleUpdates() = runTest(dispatcher) {
         val projectFlow = MutableStateFlow(projectsState(Project("Alpha", "alpha")))
         val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
-        val diskGate = CompletableDeferred<Result<DiskReading, String>>()
+        val diskGate = CompletableDeferred<Result<ProjectDiskSnapshot, String>>()
         val projects = mockk<ProjectChats> { every { state } returns projectFlow }
         val monitor = mockk<DeviceSystemMonitor> {
             coEvery { projectDisk("alpha") } coAnswers { diskGate.await() }
@@ -152,7 +153,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loading,
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.Loading,
             ),
             model.state.value,
@@ -162,18 +163,33 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loading,
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
         )
 
-        diskGate.complete(Result.Success(DiskReading.Used(1572864L)))
+        val expectedRows = ProjectDiskUsageState.Loaded(
+            listOf(
+                ProjectDiskUsageRow(R.string.project_details_disk_folder, UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                ProjectDiskUsageRow(R.string.project_details_disk_session, UiText.Resource(R.string.usage_mib, listOf("2", "0"))),
+                ProjectDiskUsageRow(R.string.project_details_disk_images, UiText.Resource(R.string.common_unavailable)),
+            ),
+        )
+        diskGate.complete(
+            Result.Success(
+                ProjectDiskSnapshot(
+                    folder = DiskReading.Used(1572864L),
+                    session = DiskReading.Used(2097152L),
+                    images = DiskReading.Unavailable,
+                ),
+            ),
+        )
         runCurrent()
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                diskUsage = expectedRows,
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
@@ -187,7 +203,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                diskUsage = expectedRows,
                 nextScheduledRun = ProjectDetailReading.Loaded(expected),
             ),
             model.state.value,
@@ -198,7 +214,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.usage_mib, listOf("1", "5"))),
+                diskUsage = expectedRows,
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable)),
             ),
             model.state.value,
@@ -244,7 +260,13 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable)),
+                diskUsage = ProjectDiskUsageState.Loaded(
+                    listOf(
+                        ProjectDiskUsageRow(R.string.project_details_disk_folder, UiText.Resource(R.string.common_unavailable)),
+                        ProjectDiskUsageRow(R.string.project_details_disk_session, UiText.Resource(R.string.common_unavailable)),
+                        ProjectDiskUsageRow(R.string.project_details_disk_images, UiText.Resource(R.string.common_unavailable)),
+                    ),
+                ),
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             failingModel.state.value,
@@ -256,7 +278,7 @@ class ProjectDetailsViewModelTest {
         val projectFlow = MutableStateFlow(projectsState(Project("Alpha", "alpha")))
         val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Ready(emptyMap()))
         val started = CompletableDeferred<Unit>()
-        val gate = CompletableDeferred<Result<DiskReading, String>>()
+        val gate = CompletableDeferred<Result<ProjectDiskSnapshot, String>>()
         var diskCancelled = false
         val projects = mockk<ProjectChats> { every { state } returns projectFlow }
         val monitor = mockk<DeviceSystemMonitor> {
@@ -291,7 +313,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDetailReading.Loading,
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
@@ -305,7 +327,9 @@ class ProjectDetailsViewModelTest {
             coEvery { delete("alpha") } returns Result.Success(Unit)
         }
         val monitor = mockk<DeviceSystemMonitor> {
-            coEvery { projectDisk("alpha") } returns Result.Success(DiskReading.Used(0L))
+            coEvery { projectDisk("alpha") } returns Result.Success(
+                ProjectDiskSnapshot(DiskReading.Used(0L), DiskReading.Used(0L), DiskReading.Used(0L)),
+            )
         }
         val schedules = mockk<ScheduleTasks> {
             every { state } returns MutableStateFlow(ScheduleState.Ready(emptyMap()))

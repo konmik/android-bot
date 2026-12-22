@@ -32,6 +32,8 @@ class DeviceSystemMonitor(
 ) {
     private enum class DiskCategory { Bots, Pi, Sandbox, Other }
 
+    private enum class ProjectDiskCategory { Folder, Session, Images }
+
     private sealed interface LstatOutcome {
         data class Present(val stat: StructStat) : LstatOutcome
         data object Missing : LstatOutcome
@@ -45,6 +47,14 @@ class DeviceSystemMonitor(
         val unavailable: BooleanArray = BooleanArray(DiskCategory.entries.size),
         val visited: HashSet<Pair<Long, Long>> = HashSet(),
         val pending: ArrayDeque<Pair<File, DiskCategory>> = ArrayDeque(),
+    )
+
+    private class ProjectDiskScanState(
+        val roots: MutableMap<File, ProjectDiskCategory> = mutableMapOf(),
+        val bytes: LongArray = LongArray(ProjectDiskCategory.entries.size),
+        val unavailable: BooleanArray = BooleanArray(ProjectDiskCategory.entries.size),
+        val visited: HashSet<Pair<Long, Long>> = HashSet(),
+        val pending: ArrayDeque<Pair<File, ProjectDiskCategory>> = ArrayDeque(),
     )
 
     fun observeRam(waitFirst: Boolean = false): Flow<Result<MonitorSnapshot, String>> = flow {
@@ -75,100 +85,146 @@ class DeviceSystemMonitor(
         captureResult("Could not read storage usage.") { readDisk() }
     }
 
-    suspend fun projectDisk(folder: String): Result<DiskReading, String> {
+    suspend fun projectDisk(folder: String): Result<ProjectDiskSnapshot, String> {
         if (!isValidPathSegment(folder)) return Result.Failure("Invalid project folder.")
         return withContext(dispatchers.io) {
             readProjectDiskOnIo(folder)
         }
     }
 
-    private suspend fun readProjectDiskOnIo(folder: String): Result<DiskReading, String> {
-        val sessionId = projectStore.sessionIdForCwd(projectCwd(folder)).getOrElse {
-            return Result.Success(DiskReading.Unavailable)
+    private suspend fun readProjectDiskOnIo(folder: String): Result<ProjectDiskSnapshot, String> {
+        val sessionIds = projectStore.sessionIdsForCwd(projectCwd(folder)).getOrElse {
+            return Result.Success(ProjectDiskSnapshot())
         }
-        if (sessionId != null && !isValidPathSegment(sessionId)) {
-            return Result.Success(DiskReading.Unavailable)
+        if (sessionIds.any { !isValidPathSegment(it) }) {
+            return Result.Success(ProjectDiskSnapshot())
         }
-        return captureResult("Could not read project storage usage.") { readProjectDisk(folder, sessionId) }
+        return captureResult("Could not read project storage usage.") { readProjectDisk(folder, sessionIds) }
     }
 
-    private suspend fun readProjectDisk(folder: String, sessionId: String?): DiskReading {
+    private suspend fun readProjectDisk(folder: String, sessionIds: List<String>): ProjectDiskSnapshot {
         val coroutineContext = currentCoroutineContext()
         val dataRoot = when (val resolved = verifyDirectoryPath(context.dataDir, listOf("files", "linux", "data"), coroutineContext)) {
-            DirectoryStatus.Missing -> return DiskReading.Used(0L)
-            DirectoryStatus.Unavailable -> return DiskReading.Unavailable
+            DirectoryStatus.Missing -> return emptyProjectDiskSnapshot()
+            DirectoryStatus.Unavailable -> return ProjectDiskSnapshot()
             is DirectoryStatus.Present -> resolved.directory
         }
-        val pending = collectProjectTargets(dataRoot, folder, sessionId, coroutineContext)
-            ?: return DiskReading.Unavailable
-        return sumProjectBytes(pending, coroutineContext)
+        val state = ProjectDiskScanState()
+        seedProjectFolderPath(state, dataRoot, folder, coroutineContext)
+        seedProjectSessionPaths(state, dataRoot, sessionIds, coroutineContext)
+        while (state.pending.isNotEmpty()) {
+            coroutineContext.ensureActive()
+            processProjectDiskEntry(state)
+        }
+        return buildProjectDiskSnapshot(state)
     }
 
-    private fun collectProjectTargets(
+    private fun emptyProjectDiskSnapshot(): ProjectDiskSnapshot = ProjectDiskSnapshot(
+        folder = DiskReading.Used(0L),
+        session = DiskReading.Used(0L),
+        images = DiskReading.Used(0L),
+    )
+
+    private fun seedProjectFolderPath(
+        state: ProjectDiskScanState,
         dataRoot: File,
         folder: String,
-        sessionId: String?,
         coroutineContext: CoroutineContext,
-    ): ArrayDeque<File>? {
-        val pending = ArrayDeque<File>()
-        if (!addProjectTarget(pending, dataRoot, "projects", folder, coroutineContext)) return null
-        if (sessionId != null && !addProjectTarget(pending, dataRoot, "sessions", sessionId, coroutineContext)) return null
-        return pending
+    ) {
+        when (val parent = statDirectory(File(dataRoot, "projects"), coroutineContext)) {
+            DirectoryStatus.Missing -> Unit
+            DirectoryStatus.Unavailable -> state.unavailable[ProjectDiskCategory.Folder.ordinal] = true
+            is DirectoryStatus.Present -> state.pending.add(File(parent.directory, folder) to ProjectDiskCategory.Folder)
+        }
     }
 
-    private fun addProjectTarget(
-        pending: ArrayDeque<File>,
+    private fun seedProjectSessionPaths(
+        state: ProjectDiskScanState,
         dataRoot: File,
-        parentName: String,
-        entryName: String,
+        sessionIds: List<String>,
         coroutineContext: CoroutineContext,
-    ): Boolean = when (val parent = statDirectory(File(dataRoot, parentName), coroutineContext)) {
-        DirectoryStatus.Missing -> true
-        DirectoryStatus.Unavailable -> false
-        is DirectoryStatus.Present -> {
-            pending.add(File(parent.directory, entryName))
-            true
+    ) {
+        if (sessionIds.isEmpty()) return
+        when (val parent = statDirectory(File(dataRoot, "sessions"), coroutineContext)) {
+            DirectoryStatus.Missing -> Unit
+            DirectoryStatus.Unavailable -> markProjectSessionsUnavailable(state)
+            is DirectoryStatus.Present -> enqueueProjectSessions(state, parent.directory, sessionIds)
         }
     }
 
-    private fun sumProjectBytes(pending: ArrayDeque<File>, coroutineContext: CoroutineContext): DiskReading {
-        var bytes = 0L
-        val visited = HashSet<Pair<Long, Long>>()
-        while (pending.isNotEmpty()) {
-            coroutineContext.ensureActive()
-            val added = processProjectEntry(pending.removeFirst(), pending, visited)
-            if (added < 0L) return DiskReading.Unavailable
-            bytes += added
+    private fun markProjectSessionsUnavailable(state: ProjectDiskScanState) {
+        state.unavailable[ProjectDiskCategory.Session.ordinal] = true
+        state.unavailable[ProjectDiskCategory.Images.ordinal] = true
+    }
+
+    private fun enqueueProjectSessions(
+        state: ProjectDiskScanState,
+        sessionsDir: File,
+        sessionIds: List<String>,
+    ) {
+        for (sessionId in sessionIds) {
+            val sessionDir = File(sessionsDir, sessionId)
+            state.roots[File(sessionDir, "attachments")] = ProjectDiskCategory.Images
+            state.pending.add(sessionDir to ProjectDiskCategory.Session)
         }
-        return DiskReading.Used(bytes)
     }
 
-    private fun processProjectEntry(
-        file: File,
-        pending: ArrayDeque<File>,
-        visited: HashSet<Pair<Long, Long>>,
-    ): Long = when (val outcome = lstatFile(file)) {
-        LstatOutcome.Missing -> 0L
-        LstatOutcome.Failed -> -1L
-        is LstatOutcome.Present -> recordProjectStat(file, outcome.stat, pending, visited)
+    private fun processProjectDiskEntry(state: ProjectDiskScanState) {
+        val (file, inheritedCategory) = state.pending.removeFirst()
+        val category = state.roots[file] ?: inheritedCategory
+        when (val outcome = lstatFile(file)) {
+            LstatOutcome.Missing -> Unit
+            LstatOutcome.Failed -> markProjectDiskUnavailable(state, file, category)
+            is LstatOutcome.Present -> recordProjectDiskStat(state, file, category, outcome.stat)
+        }
     }
 
-    private fun recordProjectStat(
+    private fun recordProjectDiskStat(
+        state: ProjectDiskScanState,
         file: File,
+        category: ProjectDiskCategory,
         stat: StructStat,
-        pending: ArrayDeque<File>,
-        visited: HashSet<Pair<Long, Long>>,
-    ): Long {
-        if (!visited.add(stat.st_dev to stat.st_ino)) return 0L
-        if (OsConstants.S_ISDIR(stat.st_mode) && !enqueueProjectChildren(file, pending)) return -1L
-        return stat.st_blocks * 512L
+    ) {
+        if (!state.visited.add(stat.st_dev to stat.st_ino)) return
+        state.bytes[category.ordinal] += stat.st_blocks * 512L
+        if (OsConstants.S_ISDIR(stat.st_mode)) enqueueProjectDiskChildren(state, file, category)
     }
 
-    private fun enqueueProjectChildren(file: File, pending: ArrayDeque<File>): Boolean {
-        val children = listFilesSafely(file) ?: return false
-        for (child in children) pending.add(child)
-        return true
+    private fun enqueueProjectDiskChildren(
+        state: ProjectDiskScanState,
+        file: File,
+        category: ProjectDiskCategory,
+    ) {
+        val children = listFilesSafely(file)
+        if (children == null) {
+            markProjectDiskUnavailable(state, file, category)
+            return
+        }
+        for (child in children) state.pending.add(child to category)
     }
+
+    private fun markProjectDiskUnavailable(
+        state: ProjectDiskScanState,
+        file: File,
+        category: ProjectDiskCategory,
+    ) {
+        state.unavailable[category.ordinal] = true
+        val prefix = file.path + File.separator
+        for ((root, affected) in state.roots) {
+            if (root == file || root.path.startsWith(prefix)) {
+                state.unavailable[affected.ordinal] = true
+            }
+        }
+    }
+
+    private fun buildProjectDiskSnapshot(state: ProjectDiskScanState): ProjectDiskSnapshot = ProjectDiskSnapshot(
+        folder = projectDiskReadingFor(state, ProjectDiskCategory.Folder),
+        session = projectDiskReadingFor(state, ProjectDiskCategory.Session),
+        images = projectDiskReadingFor(state, ProjectDiskCategory.Images),
+    )
+
+    private fun projectDiskReadingFor(state: ProjectDiskScanState, category: ProjectDiskCategory): DiskReading =
+        if (state.unavailable[category.ordinal]) DiskReading.Unavailable else DiskReading.Used(state.bytes[category.ordinal])
 
     private fun lstatFile(file: File): LstatOutcome = try {
         LstatOutcome.Present(Os.lstat(file.absolutePath))
