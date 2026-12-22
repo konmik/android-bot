@@ -72,10 +72,10 @@ fun ProviderSelectionScreen(
                 },
                 actions = {
                     TopBarLoadingSlot(
-                        loading = initialLoading || searching,
-                        label = if (initialLoading) "Loading" else "Searching",
+                        loading = isProviderSelectionLoading(initialLoading, searching),
+                        label = providerSelectionLoadingLabel(initialLoading),
                         reservedLabel = "Searching",
-                        testTag = if (initialLoading) "loading-layer" else "content-reload-progress",
+                        testTag = providerSelectionLoadingTag(initialLoading),
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -121,3 +121,12 @@ fun ProviderSelectionScreen(
         }
     }
 }
+
+private fun isProviderSelectionLoading(initialLoading: Boolean, searching: Boolean): Boolean =
+    initialLoading || searching
+
+private fun providerSelectionLoadingLabel(initialLoading: Boolean): String =
+    if (initialLoading) "Loading" else "Searching"
+
+private fun providerSelectionLoadingTag(initialLoading: Boolean): String =
+    if (initialLoading) "loading-layer" else "content-reload-progress"

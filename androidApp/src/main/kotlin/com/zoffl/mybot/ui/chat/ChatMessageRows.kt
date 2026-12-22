@@ -253,6 +253,41 @@ private fun ChatAssistantMessageEntry(
     )
 }
 
+private fun submittedTurnKey(submittedPlacement: SubmittedTurnPlacement?): String? =
+    submittedPlacement?.turnKey
+
+private fun matchesItemKey(turnKey: String?, itemKey: String): Boolean =
+    turnKey == itemKey
+
+private fun isSubmittedUserImage(
+    role: ChatRole,
+    submittedPlacement: SubmittedTurnPlacement?,
+    itemKey: String,
+): Boolean {
+    if (role != ChatRole.User) return false
+    return matchesItemKey(submittedTurnKey(submittedPlacement), itemKey)
+}
+
+private fun shouldMeasureUnreservedImage(trackReveal: Boolean, submittedUserImage: Boolean): Boolean {
+    if (trackReveal) return true
+    return submittedUserImage
+}
+
+private fun shouldMeasureChatImage(
+    inReservedTurn: Boolean,
+    trackReveal: Boolean,
+    submittedUserImage: Boolean,
+): Boolean {
+    if (inReservedTurn) return true
+    return shouldMeasureUnreservedImage(trackReveal, submittedUserImage)
+}
+
+private fun chatImageAlignment(role: ChatRole): Alignment =
+    if (role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart
+
+private fun chatImagePlacementModifier(measureImage: Boolean, onHeight: (Int) -> Unit): Modifier =
+    if (measureImage) Modifier.onPlaced { onHeight(it.size.height) } else Modifier
+
 @Composable
 private fun ChatImageEntryRow(
     itemKey: String,
@@ -266,23 +301,24 @@ private fun ChatImageEntryRow(
     onUpdateSubmissionBubbleHeight: (String, Int) -> Unit,
 ) {
     val trackReveal = itemKey in revealRowKeys
-    val measureImage = inReservedTurn || (row.role == ChatRole.User && submittedPlacement?.turnKey == itemKey) || trackReveal
-    val alignment = if (row.role == ChatRole.User) Alignment.CenterEnd else Alignment.CenterStart
-    val placementModifier = if (measureImage) {
-        Modifier.onPlaced { coordinates ->
-            handleImagePlaced(
-                itemKey,
-                row,
-                coordinates.size.height,
-                inReservedTurn,
-                trackReveal,
-                settledReplyRows,
-                onRecordReservedRowHeight,
-                onUpdateSubmissionBubbleHeight,
-            )
-        }
-    } else Modifier
-    Box(rowPaddingModifier.fillMaxWidth(), contentAlignment = alignment) {
+    val measureImage = shouldMeasureChatImage(
+        inReservedTurn = inReservedTurn,
+        trackReveal = trackReveal,
+        submittedUserImage = isSubmittedUserImage(row.role, submittedPlacement, itemKey),
+    )
+    val placementModifier = chatImagePlacementModifier(measureImage) { height ->
+        handleImagePlaced(
+            itemKey,
+            row,
+            height,
+            inReservedTurn,
+            trackReveal,
+            settledReplyRows,
+            onRecordReservedRowHeight,
+            onUpdateSubmissionBubbleHeight,
+        )
+    }
+    Box(rowPaddingModifier.fillMaxWidth(), contentAlignment = chatImageAlignment(row.role)) {
         ChatImagePreview(
             row.image,
             Modifier.heightIn(max = 240.dp).clip(ChatImageShape).then(placementModifier),
