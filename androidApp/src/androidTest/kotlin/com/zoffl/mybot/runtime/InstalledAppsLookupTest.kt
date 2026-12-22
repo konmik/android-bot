@@ -60,7 +60,7 @@ class InstalledAppsLookupTest {
                 import { openConversation } from '/opt/mybot/durable.mjs';
                 import { ConversationCommands } from '/opt/mybot/session.mjs';
                 import { SessionImages } from '/opt/mybot/images.mjs';
-                import { request } from '/opt/mybot/.agents/skills/device-control/scripts/phone.mjs';
+                import { request } from '/opt/mybot/.agents/skills/device-control/scripts/control.mjs';
                 async function call(command, args = {}, lookup = false) {
                   const response = await request({ command, args, timeoutMs: command === 'intent' ? 45000 : 10000 },
                     lookup ? { owner: '$lookupOwner' } : {});
@@ -121,7 +121,7 @@ class InstalledAppsLookupTest {
                 assert.ok(launched.displayId > 0, JSON.stringify(launched));
                 assert.equal((await call('status')).owned, true);
                 const cli = JSON.parse(execFileSync(process.execPath,
-                  ['/opt/mybot/.agents/skills/device-control/scripts/phone.mjs', 'apps', '--query', settingsApp.package],
+                  ['/opt/mybot/.agents/skills/device-control/scripts/control.mjs', 'apps', '--query', settingsApp.package],
                   { encoding: 'utf8', env: { ...process.env, PHONE_OWNER: '$lookupOwner' }, timeout: 15000 }));
                 assert.equal(cli.ok, true, JSON.stringify(cli));
                 assert.ok(cli.result.apps.some(app => app.package === settingsApp.package));

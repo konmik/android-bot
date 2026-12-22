@@ -30,7 +30,7 @@ const loadConversationDeps = () => (conversationDeps ??= Promise.all([
   import("@earendil-works/pi-ai"),
   import("typebox"),
   import("@earendil-works/pi-durable"),
-  import("./.agents/skills/device-control/scripts/phone.mjs"),
+  import("./.agents/skills/device-control/scripts/control.mjs"),
   import("./extensions/prompt-sections/index.mjs").then(module => module.createPromptSections()),
   import("./images.mjs"),
   import("./session.mjs"),

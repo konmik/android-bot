@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { request } from '../../device-control/scripts/phone.mjs';
+import { request } from '../../device-control/scripts/control.mjs';
 import { maxResults, providers } from './providers.mjs';
 
 const help = 'Usage: search.mjs "query" (1-128 characters). Output is JSON. Configure search engines in app settings.\n';

@@ -7,11 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { beforeEach } from 'node:test';
-import { parseArgs, request } from '../../agent/.agents/skills/device-control/scripts/phone.mjs';
+import { parseArgs, request } from '../../agent/.agents/skills/device-control/scripts/control.mjs';
 
 beforeEach(t => { t.mock.timers.enable({ apis: ['setTimeout'] }); });
 
-const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/device-control/scripts/phone.mjs', import.meta.url));
+const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/device-control/scripts/control.mjs', import.meta.url));
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'
@@ -121,7 +121,7 @@ test('CLI rejects invalid commands before connecting', async () => {
   }
   const output = await run(['--help']);
   assert.equal(output.code, 0);
-  assert.match(output.stdout, /phone\.mjs COMMAND/);
+  assert.match(output.stdout, /control\.mjs COMMAND/);
 });
 
 test('focused input, idle wait, gestures and intents produce the documented arguments', () => {

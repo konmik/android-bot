@@ -18,7 +18,7 @@ const definitions = {
   release: {},
 };
 
-export const help = `.agents/skills/device-control/scripts/phone.mjs COMMAND [OPTIONS]
+export const help = `.agents/skills/device-control/scripts/control.mjs COMMAND [OPTIONS]
   apps [--query TEXT]
   status | screenshot | release
   type TEXT | type --value TEXT
@@ -36,8 +36,8 @@ Type and editor-action use the focused input. Accessibility queries are disabled
 All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
 Hidden launch defaults to 45000 ms. Other commands default to 10000 ms.
 Output is a JSON response. A failed command exits nonzero.
-Use the phone model tool to receive screenshots directly and batch actions.
-Hidden launch requires an authorized ADB connection. Later commands target the hidden display.
+Use the Android device-control tool (phone) to receive screenshots directly and batch actions.
+Pass --hidden on intent to launch and control the app on a virtual screen in the background. Requires an authorized ADB connection.
 If hidden launch fails, preserve the main screen and report the blocker.
 Selecting the app in recent apps transfers it to the main screen and stops hidden control.
 `;

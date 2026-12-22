@@ -175,7 +175,9 @@ test("phone can omit screenshots and idle waits and rejects excessive batches be
 });
 
 test("hidden launch retains the connection and launch timeout budget", async () => {
-  const { run, requests } = setup();
+  const { extension, run, requests } = setup();
+  assert.match(extension.tools[0].description, /hidden: true/);
+  assert.match(extension.tools[0].description, /virtual screen/);
   await run({ actions: [{ command: "intent", package: "com.android.settings", hidden: true }] });
   assert.equal(requests[0].args.actions[0].timeoutMs, 45000);
   assert.equal(requests[0].timeoutMs, 65000);

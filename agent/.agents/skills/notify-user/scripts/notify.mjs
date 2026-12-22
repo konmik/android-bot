@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { request } from '../../device-control/scripts/phone.mjs';
+import { request } from '../../device-control/scripts/control.mjs';
 
 const help = `.agents/skills/notify-user/scripts/notify.mjs --title TITLE --body BODY [--bot ID]
 Send an Android notification through the app. Output is JSON.

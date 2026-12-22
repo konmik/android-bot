@@ -59,7 +59,7 @@ The [main screen](main-screen.md) uses its current ADB connection state to show 
 - The phone tool returns screenshots directly as images the model can inspect.
 - Device control supports status, screenshots, coordinate gestures, focused text entry, editor actions, navigation, intents, idle waits, and release.
 
-The tool uses the same private bridge as the bundled CLI. Screenshot results include the image and its dimensions without a separate image-read call.
+The tool uses the same private bridge as the bundled CLI script `control.mjs`. Screenshot results include the image and its dimensions without a separate image-read call.
 
 ### The CLI communicates with Android through a private local bridge.
 

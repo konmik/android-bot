@@ -57,7 +57,7 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
       package: Type.Optional(Type.String()), component: Type.Optional(Type.String()), type: Type.Optional(Type.String()),
       categories: Type.Optional(Type.Array(Type.String())),
       extras: Type.Optional(Type.Record(Type.String(), Type.Union([Type.String(), Type.Number(), Type.Boolean()]))),
-      ...(virtualOnly ? {} : { hidden: Type.Optional(Type.Boolean()) }),
+      ...(virtualOnly ? {} : { hidden: Type.Optional(Type.Boolean({ description: "Launch and control the app on a virtual screen in the background." })) }),
     }),
     action("wait", { quietMs: Type.Optional(Type.Integer({ minimum: 50, maximum: 10000 })) }),
   ]);
@@ -65,7 +65,9 @@ export function createPhoneExtension({ Type, defineExtension, defineTool, hook, 
     name: "phone",
     tools: [defineTool({
       name: "phone",
-      description: (virtualOnly ? "This conversation controls apps only on a virtual display. Launch an app with an intent before taking screenshots or using input. Physical screen unlock and global navigation are unavailable. " : "") + "Look up installed apps with apps using an optional name or package query. An empty apps object lists all installed apps. Lookup returns names, packages, and launcher components without screen control. Use apps separately from control options. Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
+      description: (virtualOnly
+        ? "This conversation controls apps only on a virtual display. Launch an app with an intent before taking screenshots or using input. Physical screen unlock and global navigation are unavailable. "
+        : "Pass hidden: true on an intent action to launch and control an app on a virtual screen in the background without disturbing the main display. Use hidden: true by default unless the user explicitly asks to open the app on the main screen. ") + "Look up installed apps with apps using an optional name or package query. An empty apps object lists all installed apps. Lookup returns names, packages, and launcher components without screen control. Use apps separately from control options. Control the phone using the coordinates in the latest phone screenshot. Run predictable actions sequentially, then receive a PNG screenshot directly. Capture a fresh screenshot before choosing coordinates after a restart or display change. Accessibility queries and selectors are disabled.",
       parameters: Type.Object({
         apps: Type.Optional(Type.Object({ query: Type.Optional(Type.String()) }, { additionalProperties: false })),
         actions: Type.Optional(Type.Array(actions, { maxItems: 20 })),

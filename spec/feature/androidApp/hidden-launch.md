@@ -7,7 +7,7 @@
 - Later control commands in the conversation target the hidden display.
 - Hidden control supports screenshots, coordinate gestures, focused text entry, editor actions, and Back.
 
-`phone intent --hidden` launches an app through a detached shell helper started by ADB. Bot and scheduled conversations always use hidden control. The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
+`control.mjs intent --hidden` launches an app through a detached shell helper started by ADB. Bot and scheduled conversations always use hidden control. The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
 
 Hidden actions temporarily focus the virtual display and restore the previous task afterward. Focus restoration does not override a user takeover.
 

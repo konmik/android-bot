@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { pathToFileURL } from 'node:url';
-import { request } from '../../device-control/scripts/phone.mjs';
+import { request } from '../../device-control/scripts/control.mjs';
 
 const help = `.agents/skills/schedule/scripts/schedule.mjs COMMAND [OPTIONS]
   list | status

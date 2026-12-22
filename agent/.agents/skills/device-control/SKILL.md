@@ -1,20 +1,26 @@
 ---
 name: device-control
-description: Control Android apps and system screens with screenshots and the phone tool.
+description: Control Android apps and system screens on a virtual screen or the main screen using the Android device-control tool (`phone`) to launch apps, inspect screenshots, tap, swipe, and type.
 ---
 
-Use the phone model tool to observe and control apps. It returns the screenshot directly. Coordinates refer to pixels in the last screenshot returned by that tool. Android maps coordinates to the display. Screenshots preserve aspect ratio and have a short side of at most 720 pixels. Smaller screens keep their original size.
+Use the Android device-control tool (`phone`) for app lookup, screen actions, and screenshots. Coordinates are pixels in the latest screenshot returned by `phone`.
 
-Open the target app with an intent before the first screenshot in a bot or scheduled task. Batch predictable actions such as tap, type, and editor-action. A batch stops at the first failure. It waits for local idle and returns one final screenshot by default. Observe after navigation before choosing new coordinates. Use swipes to scroll. Accessibility queries and selectors are disabled. Type and editor-action operate on the focused field, so tap that field first.
+## Virtual screen vs. main screen
 
-The phone tool retains the last successfully read screenshot for the conversation. A failed image read leaves the previous screenshot selected. Capture again after a stale screenshot or geometry error. Only the newest phone screenshot is sent in later model requests. User images and tool text remain available.
+- Bots and scheduled tasks always run on a virtual screen. Launch the target app with an `intent` action before taking screenshots or sending input.
+- In Open Chat, launch apps on a virtual screen by passing `hidden: true` on the `intent` action, and use `hidden: true` by default unless the user explicitly asks to open the app on the main screen. Later commands in the turn target that virtual screen automatically.
+- Virtual screen control supports `back`. `home`, `recents`, `notifications`, and `quick-settings` are only available on the main screen.
+- If the user opens the controlled app from recent apps, it moves to the main screen and commands return `user_takeover`. Stop device actions and report the takeover.
 
-Resolve relative paths from this skill's directory. Use absolute paths in shell calls. For CLI operations, run `scripts/phone.mjs --help`. Responses are JSON. Check `ok` before continuing. CLI coordinates use the latest screenshot captured for the conversation. An optional screenshot ID selects a specific capture. Use the model tool for image delivery instead of a separate image read.
+## Actions and batching
 
-Bots and scheduled tasks open apps with an intent action. Hidden routing is automatic. In other conversations, request hidden control with `hidden: true`. Device control requires an authorized Android debugging connection. Later commands target the selected app. Continue only after a successful launch. If launch returns `adb_disconnected` or `disconnected`, release control and report that Android debugging must be connected in the app's Settings. Preserve the current screen. A visible launch requires the user's explicit permission.
+- Batch predictable actions (such as `tap`, `type`, and `editor-action`) in one `phone` call. A batch stops at the first failure, waits for idle, and returns one final screenshot by default.
+- Tap an input field to focus it before `type` or `editor-action`.
+- Leave apps and tabs open unless the user asks to close them.
+- After controlling the main screen, return to the bot app with an `intent` for `com.zoffl.mybot/.MainActivity`. After virtual screen control, finish without opening the bot app.
 
-Selecting the app in recent apps moves it to the main screen. A `user_takeover` error means the user owns the app. Stop device actions and report the takeover. Hidden control supports Back. Home, recent apps, notifications, and quick settings are unavailable on a hidden display.
+## Errors and control lease
 
-Idle means the captured screen stopped changing for the quiet period. Confirm the requested result from the returned image. After visible control, return to the app with an intent for `com.zoffl.mybot/.MainActivity`, then release control. After hidden control, release without opening the app. Leave apps and tabs open unless the user asks to close them.
-
-Device control belongs to one conversation at a time. Its lease remains held until release, turn completion, or conversation stop. A busy response means another conversation or command owns control.
+- Only one conversation can hold device control at a time. A `busy` error means another conversation or command owns it.
+- Control releases automatically when the turn ends or stops. Use `scripts/control.mjs status` or `scripts/control.mjs release` only when you need status or an explicit mid-turn release (see `scripts/control.mjs --help`).
+- If a command returns `adb_disconnected` or `disconnected`, stop without changing the main screen and tell the user to connect Android debugging in Settings.

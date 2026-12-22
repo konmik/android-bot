@@ -67,7 +67,7 @@ class AgentIdentifierBoundaryTest {
             owner = device.register(DisplayPolicy.VirtualOnly, cwd)
             val script = """
                 import assert from 'node:assert/strict';
-                import { request } from '/opt/mybot/.agents/skills/device-control/scripts/phone.mjs';
+                import { request } from '/opt/mybot/.agents/skills/device-control/scripts/control.mjs';
                 const folder = '$folder';
                 const cwd = '$cwd';
                 const forbidden = new Set(['requestId', 'sessionId', 'conversationId', 'generation', 'targetGeneration', 'connectionGeneration', 'owner', 'inputOwner', 'inputLease', 'inputDeadline']);
