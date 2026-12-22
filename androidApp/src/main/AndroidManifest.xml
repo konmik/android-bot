@@ -59,7 +59,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs user scheduled prompts, shell commands and Android intents at their requested time." />
+                android:value="Runs user-scheduled prompts, shell commands, and Android intents at their requested time." />
         </service>
         <receiver android:name=".service.SystemEventReceiver" android:exported="false" tools:ignore="Instantiatable">
             <intent-filter>
@@ -77,7 +77,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Pairs Android debugging with this phone using a code supplied through a notification during user initiated setup." />
+                android:value="Pairs Android debugging with this phone using a code supplied through a notification during user-initiated setup." />
         </service>
         <activity
             android:exported="true"

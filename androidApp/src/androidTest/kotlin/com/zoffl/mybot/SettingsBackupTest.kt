@@ -129,7 +129,7 @@ class SettingsBackupTest {
         closeSoftKeyboard()
         pressBack()
         compose.assertBackupField("Backup username", original.username)
-        compose.onNodeWithText("Save backup").performScrollTo().assertIsEnabled()
+        compose.onNodeWithText("Save").performScrollTo().assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick) { assertTrue(it()) }
         compose.runOnIdle { assertEquals(original.copy(host = "draft.example.com"), saved) }
     }
@@ -158,7 +158,7 @@ class SettingsBackupTest {
             compose.editBackupField(label, value)
         }
         compose.onNodeWithText("test-password", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("Save backup").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.onNodeWithText("backup.example.com").assertExists()
         compose.runOnIdle {
             assertEquals(BackupConnection("backup.example.com", "2022", "test-user", "test-password", "/backups"), saved)
@@ -183,7 +183,7 @@ class SettingsBackupTest {
         compose.onNodeWithText("Connection").performClick()
         compose.editBackupField("Backup host", "changed.example.com")
         closeSoftKeyboard()
-        compose.onNodeWithText("Save backup").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.onNodeWithText("Could not save the backup settings. Try again.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Backup settings saved.").assertDoesNotExist()
         compose.onNodeWithContentDescription("Back").performClick()
@@ -212,11 +212,11 @@ class SettingsBackupTest {
             listOf("Backup port", "65536", original.port, "Enter a backup port between 1 and 65535."),
             listOf("Backup username", "", original.username, "Enter a backup username."),
             listOf("Backup password", "", original.password, "Enter a backup password."),
-            listOf("Backup folder", "relative", original.folder, "Enter an absolute backup folder starting with /."),
+            listOf("Backup folder", "relative", original.folder, "Enter a backup folder path starting with /."),
         )) {
             compose.editBackupField(label, invalid)
             closeSoftKeyboard()
-            compose.onNodeWithText("Save backup").performScrollTo().performClick()
+            compose.onNodeWithText("Save").performScrollTo().performClick()
             compose.onNodeWithText(error).performScrollTo().assertExists()
             compose.runOnIdle { assertEquals(0, saves) }
             compose.editBackupField(label, valid)

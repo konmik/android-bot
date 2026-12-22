@@ -201,7 +201,14 @@ fun ProviderEditorScreen(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.providers_add), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    Text(
+                        stringResource(if (provider?.configured == true) R.string.provider_editor_edit_title else R.string.providers_add),
+                        fontSize = 22.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
                 navigationIcon = {
                     AppIconButton(onClick = ::requestBack, enabled = !leaving) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))

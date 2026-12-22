@@ -328,7 +328,10 @@ private fun CredentialSecretField(
             }
         }
         Text(
-            stringResource(R.string.screen_credential_input_supporting),
+            stringResource(
+                if (kind == CredentialKind.Pin) R.string.screen_credential_input_pin_supporting
+                else R.string.screen_credential_input_password_supporting,
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

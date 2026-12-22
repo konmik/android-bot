@@ -122,7 +122,7 @@ class SearchEngineScreenTest {
         }
         compose.waitUntil { model.state.value !is SearchEngineUiState.Loading }
         compose.onNodeWithText("Delete engine").performClick()
-        compose.onNodeWithText("This removes the engine and its saved API key. You will need to add an engine before searching again.").assertIsDisplayed()
+        compose.onNodeWithText("This removes the engine. You will need to add an engine before searching again.").assertIsDisplayed()
         pressBack()
         compose.onNodeWithText("Delete Only Engine?").assertDoesNotExist()
         compose.onNodeWithText("Only Engine").assertIsDisplayed()

@@ -132,7 +132,7 @@ class AdbPairingServiceLifecycleTest {
             runCurrent()
             deliver(controller.get(), action(controller.get(), "Cancel"))
             runCurrent()
-            assertEquals("Pairing cancelled.", pairingMessage(pairing))
+            assertEquals("Pairing canceled.", pairingMessage(pairing))
             assertTrue(pairing.state.value is PairingStatus.Finished)
             assertTrue(shadowOf(controller.get()).isStoppedBySelf)
             assertEquals(AdbSetupState(enabled = true), setup.state.value)
@@ -163,7 +163,7 @@ class AdbPairingServiceLifecycleTest {
             assertFalse(shadowOf(service).isStoppedBySelf)
             deliver(service, action(service, "Cancel"))
             runCurrent()
-            assertEquals("Pairing cancelled.", pairingMessage(pairing))
+            assertEquals("Pairing canceled.", pairingMessage(pairing))
             assertTrue(shadowOf(service).isStoppedBySelf)
             assertFalse(setup.state.value.enabled)
         }
@@ -181,7 +181,7 @@ class AdbPairingServiceLifecycleTest {
             assertEquals(1, pairingListeners().size)
             pairing
         }
-        assertEquals("Pairing cancelled.", pairingMessage(status))
+        assertEquals("Pairing canceled.", pairingMessage(status))
         assertEquals(AdbSetupStatusKind.Info, status.state.value.kind)
         assertTrue(pairingListeners().isEmpty())
     }

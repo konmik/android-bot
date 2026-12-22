@@ -101,7 +101,7 @@ class BottomActionSpacingTest {
         val source = MutableStateFlow<ScreenCredentialUiState>(ScreenCredentialUiState.NotSetUp)
         val model = mockk<ScreenCredentialViewModel>(relaxed = true) { every { state } returns source }
         open { ScreenCredentialScreen(model) }
-        compose.onNodeWithText("there is no PIN or password").performClick()
+        compose.onNodeWithText("No PIN or password").performClick()
         assertScrollableActionGap("Save")
     }
 
@@ -110,7 +110,7 @@ class BottomActionSpacingTest {
         val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(connection = BackupConnection()))
         val model = mockk<BackupConnectionViewModel>(relaxed = true) { every { state } returns source }
         open(520.dp) { BackupConnectionScreen({}, model) }
-        assertScrollableActionGap("Save backup", expected = 16f)
+        assertScrollableActionGap("Save", expected = 16f)
     }
 
     private fun open(height: Dp? = null, content: @Composable () -> Unit) {

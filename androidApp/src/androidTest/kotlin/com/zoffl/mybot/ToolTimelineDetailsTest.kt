@@ -374,9 +374,9 @@ class ToolTimelineDetailsTest {
 
         compose.onNodeWithText("Run command").performClick()
         compose.waitUntil(5_000) {
-            compose.onAllNodesWithText("Could not load image.").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithText("Could not load the image.").fetchSemanticsNodes().isNotEmpty()
         }
-        compose.onNodeWithText("Could not load image.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Could not load the image.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("Attached image").assertDoesNotExist()
     }
 

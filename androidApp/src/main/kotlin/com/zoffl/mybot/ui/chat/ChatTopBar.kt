@@ -176,7 +176,7 @@ private fun ChatTopBarActions(
                 enabled = stopEnabled,
                 containerColor = MaterialTheme.colorScheme.errorContainer,
             ) {
-                Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.device_control_stop))
+                Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.chat_stop))
             }
         } else {
             ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {

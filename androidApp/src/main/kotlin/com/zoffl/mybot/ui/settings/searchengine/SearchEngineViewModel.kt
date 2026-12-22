@@ -62,7 +62,7 @@ private fun replacementEngineOf(preferences: SearchSettings?, engineId: String):
     return null
 }
 
-private fun deleteDescriptionText(
+private fun deleteDescriptionWithKey(
     engineId: String,
     defaultEngine: String?,
     replacement: SearchEngine?,
@@ -72,6 +72,27 @@ private fun deleteDescriptionText(
     else -> UiText.Resource(R.string.search_engine_delete_detail_replacement, listOf(replacement.displayName))
 }
 
+private fun deleteDescriptionWithoutKey(
+    engineId: String,
+    defaultEngine: String?,
+    replacement: SearchEngine?,
+): UiText = when {
+    defaultEngine != engineId -> UiText.Resource(R.string.search_engine_delete_detail_no_key)
+    replacement == null -> UiText.Resource(R.string.search_engine_delete_detail_last_no_key)
+    else -> UiText.Resource(R.string.search_engine_delete_detail_replacement_no_key, listOf(replacement.displayName))
+}
+
+private fun deleteDescriptionText(
+    engineId: String,
+    defaultEngine: String?,
+    replacement: SearchEngine?,
+    hasSavedKey: Boolean,
+): UiText = if (hasSavedKey) {
+    deleteDescriptionWithKey(engineId, defaultEngine, replacement)
+} else {
+    deleteDescriptionWithoutKey(engineId, defaultEngine, replacement)
+}
+
 private fun engineIdsOf(preferences: SearchSettings?): Set<String> =
     if (preferences == null) emptySet() else searchEngineIds(preferences)
 
@@ -79,7 +100,8 @@ private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<Stri
     val preferences = searchPreferencesOf(source)
     val defaultEngine = defaultEngineOf(source)
     val replacement = replacementEngineOf(preferences, engineId)
-    return Triple(engineIdsOf(preferences), defaultEngine, deleteDescriptionText(engineId, defaultEngine, replacement))
+    val hasSavedKey = preferences != null && engineId in preferences.configuredKeys
+    return Triple(engineIdsOf(preferences), defaultEngine, deleteDescriptionText(engineId, defaultEngine, replacement, hasSavedKey))
 }
 
 private fun loadSearchSettingsError(error: String?): UiText =

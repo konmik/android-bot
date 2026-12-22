@@ -70,7 +70,7 @@ class DeviceControlSettingsTest {
             Intents.intending(notificationSettings).respondWith(Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null))
             compose.setContent { MaterialTheme { AdbSetupScreen(onDone = {}, model = model) } }
             compose.onNodeWithText("Start pairing").performClick()
-            compose.onNodeWithText("Allow notifications to enter the pairing code while Settings is open.").assertIsDisplayed()
+            compose.onNodeWithText("Allow notifications to enter the pairing code while Android Settings is open.").assertIsDisplayed()
             compose.runOnIdle { assertEquals(0, pairingStarts) }
             compose.onNodeWithText("Open notification settings").assertIsDisplayed().performClick()
             Intents.intended(notificationSettings)
@@ -149,7 +149,7 @@ class DeviceControlSettingsTest {
         compose.onNodeWithText("My bot").assertDoesNotExist()
         compose.onNodeWithContentDescription("New project").assertDoesNotExist()
         compose.onNodeWithText("Pair with Android debugging to let ${BuildConfig.APP_NAME} tap, type, and open apps for you.").assertIsDisplayed()
-        compose.onNodeWithText("Device control stays on this phone").assertIsDisplayed()
+        compose.onNodeWithText("Device control stays on this phone.").assertIsDisplayed()
         compose.onNodeWithText("Set up device control").performClick()
         compose.onNodeWithText("Start pairing").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()

@@ -393,7 +393,8 @@ class ChatViewModel(
             throw cancelled
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
-            publishOpenPhase(OpenPhase.Failed(error.message?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_error_open_project)))
+            val fallbackError = if (projectFolder == null) R.string.chat_error_open_chat else R.string.chat_error_open_project
+            publishOpenPhase(OpenPhase.Failed(error.message?.let(UiText::Literal) ?: UiText.Resource(fallbackError)))
         }
     }
 

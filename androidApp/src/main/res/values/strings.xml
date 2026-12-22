@@ -36,7 +36,7 @@
     <string name="main_new_project">New project</string>
     <string name="main_open_chat">Open chat</string>
 
-    <string name="setup_permissions_title">Grant Permissions</string>
+    <string name="setup_permissions_title">Grant permissions</string>
     <string name="setup_permissions_description">Allow the permissions needed for chats, device control, scheduled tasks, and file access.</string>
     <string name="setup_permissions_detail">Android asks for each permission separately.</string>
     <string name="setup_permissions_action">Grant</string>
@@ -53,11 +53,11 @@
 
     <string name="setup_device_control_title">Let %1$s control your phone</string>
     <string name="setup_device_control_description">Pair with Android debugging to let %1$s tap, type, and open apps for you.</string>
-    <string name="setup_device_control_detail">Device control stays on this phone</string>
+    <string name="setup_device_control_detail">Device control stays on this phone.</string>
     <string name="setup_device_control_action">Set up device control</string>
 
     <string name="setup_screen_credential_title">Screen unlock required</string>
-    <string name="setup_screen_credential_description">Set up screen unlock for device control. Save your phone\'s PIN or password, or choose \"there is no PIN or password\".</string>
+    <string name="setup_screen_credential_description">Set up screen unlock for device control. Save your phone\'s PIN or password, or choose \"No PIN or password\".</string>
     <string name="setup_screen_credential_detail">If you save a PIN or password, it is encrypted on this phone.</string>
     <string name="setup_screen_credential_action">Set up screen unlock</string>
 
@@ -85,6 +85,7 @@
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_steer">Steer</string>
     <string name="chat_send">Send</string>
+    <string name="chat_stop">Stop</string>
     <string name="chat_clear">Clear</string>
     <string name="chat_status_content_description">%1$s status: %2$s</string>
     <string name="chat_attach_image">Attach image</string>
@@ -93,11 +94,12 @@
     <string name="chat_attached_image">Attached image</string>
     <string name="chat_device_screenshot">Device screenshot</string>
     <string name="chat_click_location">Click location</string>
-    <string name="chat_image_load_error">Could not load image.</string>
-    <string name="chat_empty_message_fallback">...</string>
+    <string name="chat_image_load_error">Could not load the image.</string>
+    <string name="chat_empty_message_fallback" translatable="false">...</string>
     <string name="chat_error_open_image_picker">Could not open the image picker.</string>
     <string name="chat_error_open_camera">Could not open the camera.</string>
     <string name="chat_error_attach_image">Could not attach the image.</string>
+    <string name="chat_error_open_chat">Could not open the chat.</string>
     <string name="chat_error_open_project">Could not open the project.</string>
     <string name="chat_error_empty_input">Enter a message or attach an image.</string>
     <string name="chat_error_load_older_messages">Could not load older messages.</string>
@@ -120,7 +122,7 @@
     <string name="dictation_error_grant_microphone">Grant microphone access on the main screen to use dictation.</string>
     <string name="dictation_error_allow_microphone">Allow microphone access to use dictation.</string>
     <string name="dictation_error_language_unsupported">Offline dictation does not support this language.</string>
-    <string name="dictation_error_download_language">Download the offline speech language in Android settings.</string>
+    <string name="dictation_error_download_language">Download the offline speech language in Android Settings.</string>
     <string name="dictation_error_no_speech">No speech was recognized. Try again.</string>
     <string name="dictation_error_record_audio">Could not record from the microphone.</string>
     <string name="dictation_error_check_availability">Could not check offline dictation availability.</string>
@@ -137,9 +139,9 @@
     <string name="empty_chat_invitation_body">Ask a question, get help with an app, or tell me to create a bot.</string>
     <string name="empty_chat_capabilities_heading">Your bot can:</string>
     <string name="empty_chat_capability_apps">Use apps (in the background by default).</string>
-    <string name="empty_chat_capability_search">Search the web</string>
+    <string name="empty_chat_capability_search">Search the web.</string>
     <string name="empty_chat_capability_notifications">Send you notifications.</string>
-    <string name="empty_chat_capability_schedule">Repeat its action on a schedule.</string>
+    <string name="empty_chat_capability_schedule">Repeat actions on a schedule.</string>
     <string name="empty_chat_capability_records">Save and look up records.</string>
 
     <string name="tool_command_run">Run command</string>
@@ -205,7 +207,7 @@
     <string name="settings_home_backup_failed">Could not complete the backup. Check the saved connection and try again.</string>
     <string name="settings_home_backup_saved">Backup saved as %1$s.</string>
     <string name="settings_home_category_system">System</string>
-    <string name="settings_home_app_info_summary">Version, RAM and disk usage</string>
+    <string name="settings_home_app_info_summary">Version, RAM, and disk usage</string>
     <string name="settings_home_licenses_summary">Third-party software notices</string>
 
     <string name="app_info_category_app">App</string>
@@ -229,20 +231,19 @@
     <string name="backup_category_server">Server</string>
     <string name="backup_category_credentials">Credentials</string>
     <string name="backup_category_destination">Destination</string>
-    <string name="backup_save">Save backup</string>
     <string name="backup_error_load">Could not load the backup settings.</string>
     <string name="backup_error_save">Could not save the backup settings. Try again.</string>
     <string name="backup_error_invalid_host">Enter a valid backup host.</string>
     <string name="backup_error_invalid_port">Enter a backup port between 1 and 65535.</string>
     <string name="backup_error_invalid_username">Enter a backup username.</string>
     <string name="backup_error_invalid_password">Enter a backup password.</string>
-    <string name="backup_error_invalid_folder">Enter an absolute backup folder starting with /.</string>
+    <string name="backup_error_invalid_folder">Enter a backup folder path starting with /.</string>
 
     <string name="device_control_category_access">Control access</string>
     <string name="device_control_android_debugging">Android debugging</string>
     <string name="device_control_category_virtual_screen">Virtual screen</string>
     <string name="device_control_virtual_screen_always_on_title">Keep virtual screen always on</string>
-    <string name="device_control_virtual_screen_always_on_summary">Keep the virtual screen running when idle and reconnect after app restart</string>
+    <string name="device_control_virtual_screen_always_on_summary">Keep the virtual screen running when idle and reconnect after an app restart</string>
     <string name="device_control_footer">Allow screenshots, taps, text entry, and navigation through Android debugging. Stop active control from the %1$s notification.</string>
     <string name="device_control_error_save_virtual_screen">Could not save virtual screen settings.</string>
 
@@ -266,7 +267,7 @@
     <string name="adb_setup_step_send_title">Send the code from the notification</string>
     <string name="adb_setup_step_send_summary">Note the six-digit code and leave the dialog open. Swipe down from the top of the screen and expand the Pair Android debugging notification. Tap Enter pairing code, type the code, then tap Send.</string>
     <string name="adb_setup_step_completed">Completed</string>
-    <string name="adb_setup_permission_notifications">Allow notifications to enter the pairing code while Settings is open.</string>
+    <string name="adb_setup_permission_notifications">Allow notifications to enter the pairing code while Android Settings is open.</string>
     <string name="adb_setup_permission_local_network">Allow local network access in Android Settings to pair this phone.</string>
 
     <string name="adb_pairing_channel_name">Android debugging setup</string>
@@ -274,14 +275,14 @@
     <string name="adb_pairing_action_enter_code">Enter pairing code</string>
     <string name="adb_pairing_input_label">Six-digit pairing code</string>
     <string name="adb_pairing_status_checking">Checking Android debugging setup...</string>
-    <string name="adb_pairing_status_cancelled">Pairing cancelled.</string>
+    <string name="adb_pairing_status_cancelled">Pairing canceled.</string>
     <string name="adb_pairing_status_enter_code">Enter the six-digit pairing code.</string>
     <string name="adb_pairing_status_pairing">Pairing with this phone...</string>
     <string name="adb_pairing_status_timeout">Pairing timed out. Keep the pairing code dialog open and enter its current code again.</string>
     <string name="adb_pairing_status_failed">Pairing failed. The code may be wrong or expired. Open a new pairing code and try again.</string>
     <string name="adb_pairing_status_connecting">Paired. Connecting automatically...</string>
-    <string name="adb_pairing_status_connection_timeout">Paired, but connection timed out. Check Wireless debugging is on, then start pairing again.</string>
-    <string name="adb_pairing_status_connection_failed">Paired, but connection failed. Check Wireless debugging is on, then start pairing again.</string>
+    <string name="adb_pairing_status_connection_timeout">Paired, but the connection timed out. Check that Wireless debugging is on, then start pairing again.</string>
+    <string name="adb_pairing_status_connection_failed">Paired, but the connection failed. Check that Wireless debugging is on, then start pairing again.</string>
     <string name="adb_pairing_status_setup_timeout">Pairing timed out. Start setup again.</string>
     <string name="adb_pairing_status_timeout_still_enabled">Authorization timeout is still enabled. Open Developer options to disable it.</string>
     <string name="adb_pairing_status_open_wireless_debugging">Open Wireless debugging and choose Pair device with pairing code.</string>
@@ -290,11 +291,11 @@
     <string name="adb_pairing_status_connected_ready">Connected. Device control is ready.</string>
 
     <string name="default_model_search_label">Search models</string>
-    <string name="default_model_hint_configured">Only showing models from configured providers.</string>
-    <string name="default_model_hint_images">Only models supporting images can be selected.</string>
+    <string name="default_model_hint_configured">Only models from configured providers are shown.</string>
+    <string name="default_model_hint_images">Only models that support images can be selected.</string>
     <string name="default_model_scope_all">All models</string>
     <string name="default_model_scope_scoped">Scoped models</string>
-    <string name="default_model_empty">No models found.</string>
+    <string name="default_model_empty">No models found</string>
     <string name="default_model_error_load">Could not load model settings.</string>
 
     <string name="providers_preparing">Preparing provider settings...</string>
@@ -308,7 +309,7 @@
     <string name="providers_dialog_settings_title">Provider settings</string>
     <string name="providers_dialog_unavailable">This provider is no longer available.</string>
     <string name="providers_dialog_setup_unavailable">This provider setup is no longer available.</string>
-    <string name="providers_dialog_choose_method">Select authentication method for %1$s:</string>
+    <string name="providers_dialog_choose_method">Select an authentication method for %1$s</string>
     <string name="providers_dialog_setup_title">%1$s setup</string>
 
     <string name="provider_selection_searching">Searching</string>
@@ -316,6 +317,7 @@
     <string name="provider_selection_empty">No matching providers</string>
     <string name="provider_selection_error_load">Could not load provider settings.</string>
 
+    <string name="provider_editor_edit_title">Edit provider</string>
     <string name="provider_editor_method_oauth">Sign in with an account</string>
     <string name="provider_editor_method_api_key">Sign in with an API key</string>
     <string name="provider_editor_connect">Connect</string>
@@ -323,7 +325,7 @@
     <string name="provider_editor_default_current">This is your default provider. Select another provider to replace it.</string>
     <string name="provider_editor_default_first">Your first provider will be selected as the default.</string>
     <string name="provider_editor_default_hint">When selected, a model from this provider will be used by default.</string>
-    <string name="provider_editor_error_no_image_models">This provider has no available models supporting images.</string>
+    <string name="provider_editor_error_no_image_models">This provider has no available models that support images.</string>
     <string name="provider_editor_error_load_key_setup">Could not load API key setup.</string>
 
     <string name="provider_auth_title">Sign in</string>
@@ -339,13 +341,13 @@
     <string name="provider_auth_open_browser_error">Could not open the browser.</string>
     <string name="provider_auth_submitting_response">Submitting response...</string>
     <string name="clipboard_copy_error">Could not copy to the clipboard.</string>
-    <string name="clipboard_label_plain_text">plain text</string>
+    <string name="clipboard_label_plain_text">Plain text</string>
 
     <string name="screen_credential_choice_pin_title">PIN</string>
     <string name="screen_credential_choice_pin_summary">Numbers only</string>
     <string name="screen_credential_choice_password_title">Password</string>
-    <string name="screen_credential_choice_password_summary">Letters, numbers and symbols</string>
-    <string name="screen_credential_choice_none_title">there is no PIN or password</string>
+    <string name="screen_credential_choice_password_summary">Letters, numbers, and symbols</string>
+    <string name="screen_credential_choice_none_title">No PIN or password</string>
     <string name="screen_credential_choice_none_summary">Wake the screen without a credential</string>
     <string name="screen_credential_status_pin_saved">PIN saved.</string>
     <string name="screen_credential_status_password_saved">Password saved.</string>
@@ -357,13 +359,14 @@
     <string name="screen_credential_no_credential_notice">Your phone can be woken without entering a PIN or password.</string>
     <string name="screen_credential_input_pin">Screen PIN</string>
     <string name="screen_credential_input_password">Screen password</string>
-    <string name="screen_credential_input_supporting">Enter 4 to 64 characters.</string>
+    <string name="screen_credential_input_pin_supporting">Enter 4 to 64 digits.</string>
+    <string name="screen_credential_input_password_supporting">Enter 4 to 64 characters.</string>
     <string name="screen_credential_saved">Screen credential saved.</string>
     <string name="screen_credential_removed">Screen credential removed.</string>
-    <string name="screen_credential_error_save">Could not save. Use a PIN with 4 to 64 digits or a password with supported keyboard characters.</string>
+    <string name="screen_credential_error_save">Could not save. Use a PIN with 4 to 64 digits or a password with 4 to 64 supported keyboard characters.</string>
     <string name="screen_credential_error_remove">Could not remove the screen credential.</string>
 
-    <string name="search_intro">Manage your engines and choose a default for web searches.</string>
+    <string name="search_intro">Manage your search engines and choose a default for web searches.</string>
     <string name="search_category_engines">Your engines</string>
     <string name="search_empty_engines">No engines added yet</string>
     <string name="search_note_select_default">Select a default engine to use web search.</string>
@@ -390,16 +393,19 @@
     <string name="search_engine_default_toggle">Select as default search engine</string>
     <string name="search_engine_delete_title">Delete %1$s?</string>
     <string name="search_engine_delete_detail">This removes the engine and its saved API key.</string>
+    <string name="search_engine_delete_detail_no_key">This removes the engine.</string>
     <string name="search_engine_delete_detail_last">This removes the engine and its saved API key. You will need to add an engine before searching again.</string>
+    <string name="search_engine_delete_detail_last_no_key">This removes the engine. You will need to add an engine before searching again.</string>
     <string name="search_engine_delete_detail_replacement">This removes the engine and its saved API key. %1$s will become the default search engine.</string>
+    <string name="search_engine_delete_detail_replacement_no_key">This removes the engine. %1$s will become the default search engine.</string>
     <string name="search_engine_error_load">Could not load search engine settings.</string>
     <string name="search_engine_error_unavailable">This search engine is unavailable.</string>
     <string name="search_settings_error_load">Could not load search settings.</string>
     <string name="search_settings_error_save">Could not save search engine settings.</string>
-    <string name="search_validation_select_default">Select a configured search engine as default.</string>
+    <string name="search_validation_select_default">Select a configured search engine as the default.</string>
     <string name="search_validation_unknown_engine">Unknown search engine.</string>
     <string name="search_validation_invalid_key">Invalid search API key.</string>
-    <string name="search_validation_missing_key">Enter an API key for each selected API engine.</string>
+    <string name="search_validation_missing_key">Enter an API key for each search engine that requires one.</string>
 
     <plurals name="licenses_component_count">
         <item quantity="one">%1$d component</item>

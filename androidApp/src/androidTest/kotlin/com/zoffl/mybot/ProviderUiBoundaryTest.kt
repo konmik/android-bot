@@ -75,7 +75,7 @@ class ProviderUiBoundaryTest {
         instructions[0].assertIsDisplayed()
         instructions[1].assertIsDisplayed()
         compose.onNodeWithText("Close").performClick()
-        compose.onNodeWithText("Select authentication method for Native:").assertIsDisplayed()
+        compose.onNodeWithText("Select an authentication method for Native").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
@@ -153,7 +153,7 @@ class ProviderUiBoundaryTest {
                 initialDestination = Destination.Settings(SettingsDestination.Providers()))
         }
         compose.onNodeWithText("Native").performClick()
-        compose.onNodeWithText("Select authentication method for Native:").assertIsDisplayed()
+        compose.onNodeWithText("Select an authentication method for Native").assertIsDisplayed()
         compose.runOnIdle { service.publishCatalog(ProviderCatalog()) }
         compose.onNodeWithText("Provider settings").assertIsDisplayed()
         compose.onNodeWithText("This provider is no longer available.").assertIsDisplayed()

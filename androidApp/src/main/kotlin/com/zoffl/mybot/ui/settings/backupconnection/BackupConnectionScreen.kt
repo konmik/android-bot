@@ -195,7 +195,7 @@ private fun BackupConnectionFields(
     ) {
         AppOutlinedButton(onClick = onBack, enabled = enabled) { Text(stringResource(R.string.common_cancel)) }
         Button(onClick = onSave, enabled = enabled) {
-            LoadingButtonContent(saving) { Text(stringResource(R.string.backup_save)) }
+            LoadingButtonContent(saving) { Text(stringResource(R.string.common_save)) }
         }
     }
 }

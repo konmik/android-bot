@@ -200,13 +200,13 @@ class SettingsProviderAuthTest {
         compose.openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("DeepSeek").performClick()
-        compose.onNodeWithText("Select authentication method for DeepSeek:").assertDoesNotExist()
+        compose.onNodeWithText("Select an authentication method for DeepSeek").assertDoesNotExist()
         compose.onNodeWithText("Enter DeepSeek API key").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.runOnIdle { assertEquals("deepseek" to "api_key", requested) }
         compose.onNodeWithContentDescription("Back").assertIsEnabled().performClick()
         compose.onNodeWithText("Enter DeepSeek API key").assertDoesNotExist()
-        compose.onNodeWithText("Select authentication method for DeepSeek:").assertDoesNotExist()
+        compose.onNodeWithText("Select an authentication method for DeepSeek").assertDoesNotExist()
         compose.onNodeWithText("DeepSeek").assertIsDisplayed()
         compose.onNodeWithText("Add provider").assertIsDisplayed()
     }
@@ -245,7 +245,7 @@ class SettingsProviderAuthTest {
         compose.openSettings()
         compose.onNodeWithText("Providers and models").performClick()
         compose.onNodeWithText("OpenAI").performClick()
-        compose.onNodeWithText("Select authentication method for OpenAI:").assertIsDisplayed()
+        compose.onNodeWithText("Select an authentication method for OpenAI").assertIsDisplayed()
         compose.onNodeWithText("Sign in with ChatGPT").assertIsDisplayed()
         compose.onNodeWithText("OpenAI API key").assertIsDisplayed()
         compose.runOnIdle { assertEquals(null, requested) }
@@ -255,7 +255,7 @@ class SettingsProviderAuthTest {
         compose.runOnIdle { assertEquals("openai" to "api_key", requested) }
         compose.onNodeWithText("Cancel").performClick()
         compose.onNodeWithText("Enter OpenAI API key").assertDoesNotExist()
-        compose.onNodeWithText("Select authentication method for OpenAI:").assertIsDisplayed()
+        compose.onNodeWithText("Select an authentication method for OpenAI").assertIsDisplayed()
         compose.onNodeWithText("Cancel").performClick()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("OpenAI").assertIsDisplayed()

@@ -203,15 +203,15 @@ class AppRecoveryTest {
         compose.onNode(hasSetTextAction()).performTextReplacement("/new-backups")
         closeSoftKeyboard()
         compose.onNodeWithText("OK").performClick()
-        compose.onNodeWithText("Save backup").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.onNodeWithText("Could not save the backup settings. Try again.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("private-password", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Backup folder").performScrollTo().performClick()
         compose.onNode(hasSetTextAction()).assert(SemanticsMatcher.expectValue(SemanticsProperties.InputText, AnnotatedString("/new-backups")))
         closeSoftKeyboard()
         compose.onNodeWithText("OK").performClick()
-        compose.onNodeWithText("Save backup").performScrollTo().assertIsEnabled().performClick()
-        for (label in listOf("Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save backup")) {
+        compose.onNodeWithText("Save").performScrollTo().assertIsEnabled().performClick()
+        for (label in listOf("Backup host", "Backup port", "Backup username", "Backup password", "Backup folder", "Save")) {
             compose.onNodeWithText(label).performScrollTo().assertIsNotEnabled()
         }
         compose.runOnIdle {
