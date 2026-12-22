@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings.searchcatalogue
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
@@ -46,30 +45,31 @@ fun SearchCatalogueScreen(
     val rows = visibleRows.filter { engine ->
         engine.displayName.contains(query, ignoreCase = true) || engine.id.contains(query, ignoreCase = true)
     }
-    SettingsPage(SettingsDestination.SearchCatalogue()) {
+    SettingsPage(SettingsDestination.SearchCatalogue(), loading = busy, loadingTestTag = "content-reload-progress") {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             SettingsSearchField(query, { query = it }, "Search engines")
             message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    itemsIndexed(rows, key = { _, engine -> engine.id }) { index, engine ->
-                        SettingsRow(
-                            engine.displayName,
-                            engine.summary,
-                            enabled = !busy,
-                            icon = engineIcon,
-                            shape = RoundedCornerShape(
-                                topStart = if (index == 0) 20.dp else 4.dp,
-                                topEnd = if (index == 0) 20.dp else 4.dp,
-                                bottomStart = if (index == rows.lastIndex) 20.dp else 4.dp,
-                                bottomEnd = if (index == rows.lastIndex) 20.dp else 4.dp,
-                            ),
-                            onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) },
-                        )
-                    }
-                    if (!busy && message == null && rows.isEmpty()) item { Text("No matching engines") }
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                itemsIndexed(rows, key = { _, engine -> engine.id }) { index, engine ->
+                    SettingsRow(
+                        engine.displayName,
+                        engine.summary,
+                        enabled = !busy,
+                        icon = engineIcon,
+                        shape = RoundedCornerShape(
+                            topStart = if (index == 0) 20.dp else 4.dp,
+                            topEnd = if (index == 0) 20.dp else 4.dp,
+                            bottomStart = if (index == rows.lastIndex) 20.dp else 4.dp,
+                            bottomEnd = if (index == rows.lastIndex) 20.dp else 4.dp,
+                        ),
+                        onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) },
+                    )
                 }
-                ContentReloadProgress(busy)
+                if (!busy && message == null && rows.isEmpty()) item { Text("No matching engines") }
             }
         }
     }

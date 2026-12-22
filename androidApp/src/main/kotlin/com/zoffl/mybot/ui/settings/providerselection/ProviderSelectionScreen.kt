@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings.providerselection
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
@@ -22,16 +23,15 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.AppIconButton
-import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
@@ -65,11 +65,19 @@ fun ProviderSelectionScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Add provider", fontSize = 22.sp) },
+                title = { Text("Add provider", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    TopBarLoadingSlot(
+                        loading = initialLoading || searching,
+                        label = if (initialLoading) "Loading" else "Searching",
+                        reservedLabel = "Searching",
+                        testTag = if (initialLoading) "loading-layer" else "content-reload-progress",
+                    )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -83,8 +91,11 @@ fun ProviderSelectionScreen(
                 SettingsSearchField(search, model::setSearch, "Search providers")
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
-                Box(Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp)) {
-                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
+                    contentPadding = PaddingValues(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                         itemsIndexed(filtered, key = { _, provider -> provider.id }) { index, provider ->
                             SettingsRow(
                                 provider.name,
@@ -108,9 +119,6 @@ fun ProviderSelectionScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                    }
-                    LoadingLayer(initialLoading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
-                    ContentReloadProgress(searching && !initialLoading)
                 }
             }
         }

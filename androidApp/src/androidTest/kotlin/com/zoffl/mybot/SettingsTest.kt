@@ -861,7 +861,8 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("OpenAI").performClick()
         compose.onNodeWithText("Connect").performClick()
-        compose.onNodeWithText("Login to OpenAI").assertIsDisplayed()
+        compose.onNodeWithText("Sign in").assertIsDisplayed()
+        compose.onNodeWithText("OpenAI").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithTag("loading-layer").assertIsDisplayed()
         compose.onNodeWithText("Waiting for authentication...").assertDoesNotExist()
@@ -926,7 +927,8 @@ class SettingsTest {
         compose.onNodeWithText("Add provider").performClick()
         compose.onNodeWithText("GitHub Copilot").performClick()
         compose.onNodeWithText("Connect").performClick()
-        compose.onNodeWithText("Login to GitHub Copilot").assertIsDisplayed()
+        compose.onNodeWithText("Sign in").assertIsDisplayed()
+        compose.onNodeWithText("GitHub Copilot").assertIsDisplayed()
         compose.onNode(isDialog()).assertDoesNotExist()
         compose.onNodeWithText("Response").performClick().performImeAction()
         compose.runOnIdle { assertEquals("", response) }
@@ -1180,7 +1182,7 @@ class SettingsTest {
             compose.runOnIdle { assertEquals(2, attempts); assertTrue(answered.isCompleted) }
             compose.onNodeWithContentDescription("Back").assertIsEnabled()
             pressBack()
-            compose.onNodeWithText("Login to OpenAI").assertDoesNotExist()
+            compose.onNodeWithText("Sign in").assertDoesNotExist()
             compose.runOnIdle {
                 assertEquals(2, cancellations)
                 result.complete(catalog.copy(providers = listOf(provider.copy(configured = true,

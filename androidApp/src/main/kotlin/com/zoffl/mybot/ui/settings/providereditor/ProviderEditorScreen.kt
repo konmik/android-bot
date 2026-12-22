@@ -45,13 +45,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
@@ -197,11 +198,14 @@ fun ProviderEditorScreen(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text("Add provider", fontSize = 22.sp) },
+                title = { Text("Add provider", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = ::requestBack, enabled = !leaving) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
+                },
+                actions = {
+                    TopBarLoadingSlot(loading, label = "Loading", testTag = "loading-layer")
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -222,7 +226,7 @@ fun ProviderEditorScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { Text("Cancel") }
+                ) { LoadingButtonContent(discarding) { Text("Cancel") } }
                 Button(
                     onClick = {
                         if (!canSave) return@Button
@@ -242,7 +246,7 @@ fun ProviderEditorScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(24.dp),
                     contentPadding = PaddingValues(horizontal = 12.dp),
-                ) { Text("Save") }
+                ) { LoadingButtonContent(saving) { Text("Save") } }
             }
         },
     ) { insets ->
@@ -282,7 +286,7 @@ fun ProviderEditorScreen(
                     }
                 }
                 method?.let { currentMethod ->
-                    Column(Modifier.fillMaxWidth().animateContentSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                    Column(Modifier.fillMaxWidth().animateContentSize()) {
                         if (currentMethod.interactive) {
                             if (activeOrPreparedPrompt != null) {
                                 ProviderAuthPrompt(
@@ -294,7 +298,6 @@ fun ProviderEditorScreen(
                                     label = if (activeOrPreparedPrompt.type == "secret") "API key" else "Response",
                                 )
                             }
-                            ContentReloadProgress(visiblePrompt == ProviderKeyPrompt.Waiting)
                             if (activeOrPreparedPrompt?.type != "select") {
                                 AppOutlinedButton(
                                     onClick = {
@@ -306,7 +309,8 @@ fun ProviderEditorScreen(
                                         }
                                     },
                                     enabled = canConnect,
-                                ) { Text("Connect") }
+                                    modifier = if (activeOrPreparedPrompt != null) Modifier.padding(top = 24.dp) else Modifier,
+                                ) { LoadingButtonContent(visiblePrompt == ProviderKeyPrompt.Waiting) { Text("Connect") } }
                             }
                         } else {
                             Text(currentMethod.name, style = MaterialTheme.typography.bodyLarge)
@@ -351,8 +355,6 @@ fun ProviderEditorScreen(
                     ?: ready?.error ?: ready?.keyLoadError.takeIf { apiKeySelected }
                 visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
-            LoadingLayer(leaving || loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
-            ContentReloadProgress(loading && provider != null, Modifier.padding(horizontal = 24.dp))
         }
     }
     if (showDiscardDialog) AlertDialog(

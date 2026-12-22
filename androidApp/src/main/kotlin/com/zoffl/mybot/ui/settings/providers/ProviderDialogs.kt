@@ -29,7 +29,7 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import com.zoffl.mybot.ui.viewModelArguments
@@ -189,7 +189,14 @@ fun ProviderDialogs(
         tonalElevation = 6.dp,
     ) {
         Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title) }
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProvideTextStyle(MaterialTheme.typography.headlineSmall) { Text(state.title, Modifier.weight(1f)) }
+                LoadingPill(state is ProviderDialogUiState.Loading, label = "Loading", testTag = "loading-layer")
+            }
             Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
                 ProvideTextStyle(MaterialTheme.typography.bodyMedium) {
                     when (val current = state) {
@@ -211,7 +218,6 @@ fun ProviderDialogs(
                         }
                     }
                 }
-                LoadingLayer(state is ProviderDialogUiState.Loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                 AppOutlinedButton(onClick = { dispatcher.onBackPressed() }) { Text(state.closeLabel) }

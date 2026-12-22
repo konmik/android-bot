@@ -4,9 +4,7 @@ import com.zoffl.mybot.ui.settings.components.SettingsPage
 
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -20,7 +18,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsRow
@@ -33,12 +30,12 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     val loading = state == SearchScreenState.Loading
     val message = (state as? SearchScreenState.Unavailable)?.message
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    SettingsPage(SettingsDestination.Search()) {
+    SettingsPage(SettingsDestination.Search(), loading = loading) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text("Manage your engines and choose a default for web searches.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (message != null) item { Text(message, color = MaterialTheme.colorScheme.error) }
-            if (showSearchEnginesCard(preferences, loading)) item {
-                SearchEnginesCard(preferences, loading, engineIcon, onAdd, onEdit)
+            if (preferences != null) item {
+                SearchEnginesCard(preferences, engineIcon, onAdd, onEdit)
             }
             if (hasConfiguredSearchEngines(preferences)) item {
                 SearchDefaultEngineNote(preferences)
@@ -47,29 +44,22 @@ fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -
     }
 }
 
-private fun showSearchEnginesCard(preferences: SearchScreenState.Loaded?, loading: Boolean): Boolean =
-    if (preferences != null) true else loading
-
 private fun hasConfiguredSearchEngines(preferences: SearchScreenState.Loaded?): Boolean =
     if (preferences != null) preferences.engines.isNotEmpty() else false
 
 @Composable
 private fun SearchEnginesCard(
-    preferences: SearchScreenState.Loaded?,
-    loading: Boolean,
+    preferences: SearchScreenState.Loaded,
     engineIcon: ImageVector,
     onAdd: () -> Unit,
     onEdit: (SettingsDestination.SearchEditor) -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth()) {
-        if (preferences != null) SettingsCategory("Your engines") {
-            if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
-            preferences.engines.forEach { engine ->
-                SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
-            }
-            SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
+    SettingsCategory("Your engines") {
+        if (preferences.engines.isEmpty()) SettingsRow("No engines added yet")
+        preferences.engines.forEach { engine ->
+            SettingsRow(engine.name, engine.description, icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
         }
-        ContentReloadProgress(loading)
+        SettingsRow("Add search engine", icon = Icons.Outlined.Add, onClick = onAdd)
     }
 }
 

@@ -1,14 +1,14 @@
 package com.zoffl.mybot.ui.settings.components
 
 import com.zoffl.mybot.ui.components.AppIconButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -25,7 +25,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onPlaced
@@ -60,7 +59,14 @@ private fun fixedDestinationTitle(destination: SettingsDestination): String =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true, loading: Boolean = false, content: @Composable () -> Unit) {
+fun SettingsPage(
+    displayedPage: SettingsDestination,
+    backEnabled: Boolean = true,
+    loading: Boolean = false,
+    loadingLabel: String = "Loading",
+    loadingTestTag: String = "loading-layer",
+    content: @Composable () -> Unit,
+) {
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
     val back = { dispatcher.onBackPressed() }
     val scrollState = rememberScrollState()
@@ -82,6 +88,9 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                 }
             }
+            val actions: @Composable RowScope.() -> Unit = {
+                TopBarLoadingSlot(loading, label = loadingLabel, testTag = loadingTestTag)
+            }
             val colors = TopAppBarDefaults.topAppBarColors(
                 containerColor = MaterialTheme.colorScheme.background,
                 scrolledContainerColor = MaterialTheme.colorScheme.background)
@@ -91,6 +100,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     LargeTopAppBar(
                         title = { Text(settingsDestinationTitle(displayedPage)) },
                         navigationIcon = navigationIcon,
+                        actions = actions,
                         expandedHeight = 179.dp,
                         colors = colors,
                         scrollBehavior = scrollBehavior,
@@ -102,6 +112,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     LargeTopAppBar(
                         title = { Text(settingsDestinationTitle(displayedPage), modifier = Modifier.padding(start = 8.dp)) },
                         navigationIcon = navigationIcon,
+                        actions = actions,
                         expandedHeight = 152.dp,
                         colors = colors,
                         scrollBehavior = scrollBehavior,
@@ -111,6 +122,7 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                 TopAppBar(
                     title = { Text(settingsDestinationTitle(displayedPage), fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = navigationIcon,
+                    actions = actions,
                     colors = colors,
                 )
             }
@@ -137,7 +149,6 @@ fun SettingsPage(displayedPage: SettingsDestination, backEnabled: Boolean = true
                     content()
                 }
             }
-            LoadingLayer(loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

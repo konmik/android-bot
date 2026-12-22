@@ -113,9 +113,11 @@ class MonitorTest {
         compose.onNodeWithText("Version").assertIsDisplayed()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
         compose.onNodeWithTag("content-reload-progress").assertExists()
+        compose.onNode(hasText("Disk usage") and isHeading(), useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Scanning").assertIsDisplayed()
         ticks.tryEmit(Unit)
         compose.runOnIdle { assertEquals(2, calls.get()) }
-        compose.onNodeWithText("2.0 MiB").assertIsDisplayed()
+        compose.onNodeWithText("2.0 MiB").performScrollTo().assertIsDisplayed()
     }
 
     @Test

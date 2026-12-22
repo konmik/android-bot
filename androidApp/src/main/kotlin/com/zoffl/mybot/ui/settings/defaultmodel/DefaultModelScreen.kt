@@ -1,8 +1,8 @@
 package com.zoffl.mybot.ui.settings.defaultmodel
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +34,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.ContentReloadProgress
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
@@ -54,13 +53,18 @@ fun DefaultModelScreen(
     val enabled = !saving
     val loaded = state as? DefaultModelUiState.Loaded
     val catalog = loaded?.catalog
-    SettingsPage(SettingsDestination.DefaultModel(), loading = state is DefaultModelUiState.Loading) {
+    val initialLoading = state is DefaultModelUiState.Loading
+    val loadingModels = loaded != null && (loaded.querying || loaded.catalog.refreshing)
+    SettingsPage(
+        SettingsDestination.DefaultModel(),
+        loading = initialLoading || loadingModels,
+        loadingTestTag = if (initialLoading) "loading-layer" else "content-reload-progress",
+    ) {
         if (catalog == null) {
             (saveError ?: (state as? DefaultModelUiState.Failed)?.error)?.let { Text(it) }
             return@SettingsPage
         }
         val error = saveError ?: loaded.error ?: catalog.selectionError
-        val loadingModels = loaded.querying || catalog.refreshing
         val canSelect = enabled && !loadingModels
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsSearchField(loaded.search, { saveError = null; model.setQuery(it, loaded.scope) }, "Search models", enabled)
@@ -91,8 +95,11 @@ fun DefaultModelScreen(
             error?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                LazyColumn(Modifier.fillMaxSize().selectableGroup(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f).selectableGroup(),
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                     items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
                         val ref = modelRefOf(choice)
                         val selected = ref == catalog.defaultModel
@@ -142,8 +149,6 @@ fun DefaultModelScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                }
-                ContentReloadProgress(loadingModels)
             }
         }
     }

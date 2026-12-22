@@ -48,14 +48,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
@@ -224,11 +225,14 @@ fun SearchEngineScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background,
                 ),
-                title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp) },
+                title = { Text(if (state.adding) "Add search engine" else "Edit search engine", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back")
                     }
+                },
+                actions = {
+                    TopBarLoadingSlot(form.loading, label = "Loading", testTag = "loading-layer")
                 },
             )
         },
@@ -238,6 +242,7 @@ fun SearchEngineScreen(
                 loaded = form.loaded,
                 busy = form.busy,
                 saving = saving,
+                savingAction = saving && dialog !is SearchEngineDialog.Delete,
                 onRequestDelete = { engineName ->
                     if (!form.busy) {
                         actionError = null
@@ -253,8 +258,6 @@ fun SearchEngineScreen(
             insets = insets,
             form = form,
             keyVisible = keyVisible,
-            saving = saving,
-            dialog = dialog,
             onApiKeyChange = { value ->
                 if (!form.busy) {
                     editedApiKey = value
@@ -289,8 +292,6 @@ private fun SearchEngineScreenBody(
     insets: PaddingValues,
     form: SearchEngineFormState,
     keyVisible: Boolean,
-    saving: Boolean,
-    dialog: SearchEngineDialog,
     onApiKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
     onToggleDefault: (Boolean) -> Unit,
@@ -303,16 +304,8 @@ private fun SearchEngineScreenBody(
             SearchEngineLoadedContent(form.loaded, form, keyVisible, onApiKeyChange, onToggleKeyVisibility, onToggleDefault)
             SearchEngineMessageText(form.message)
         }
-        ContentReloadProgress(form.loading, Modifier.padding(horizontal = 24.dp))
-        LoadingLayer(isInlineSaveProgressVisible(saving, dialog), Modifier.fillMaxWidth().align(Alignment.TopCenter))
     }
 }
-
-private fun isInlineSaveProgressVisible(saving: Boolean, dialog: SearchEngineDialog): Boolean =
-    if (saving) isNotDeleteDialog(dialog) else false
-
-private fun isNotDeleteDialog(dialog: SearchEngineDialog): Boolean =
-    dialog !is SearchEngineDialog.Delete
 
 @Composable
 private fun SearchEngineLoadedContent(
@@ -352,6 +345,7 @@ private fun SearchEngineBottomBar(
     loaded: SearchEngineUiState.Loaded?,
     busy: Boolean,
     saving: Boolean,
+    savingAction: Boolean,
     onRequestDelete: (String) -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
@@ -384,7 +378,7 @@ private fun SearchEngineBottomBar(
             modifier = Modifier.heightIn(min = 48.dp),
             shape = RoundedCornerShape(24.dp),
             contentPadding = PaddingValues(horizontal = 12.dp),
-        ) { Text("Save") }
+        ) { LoadingButtonContent(savingAction) { Text("Save") } }
     }
 }
 
@@ -503,19 +497,18 @@ private fun SearchEngineDialogHost(
             onDismissRequest = onDismiss,
             title = { Text("Delete ${dialog.engineName}?") },
             text = {
-                Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(deleteDescription)
-                        message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    }
-                    LoadingLayer(saving, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                Column(Modifier.fillMaxWidth()) {
+                    Text(deleteDescription)
+                    message?.let { Text(it, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
                 }
             },
             dismissButton = {
                 AppOutlinedButton(onClick = onCancelDialog, enabled = !busy) { Text("Cancel") }
             },
             confirmButton = {
-                AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) { Text("Delete") }
+                AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) {
+                    LoadingButtonContent(saving) { Text("Delete") }
+                }
             },
         )
     }

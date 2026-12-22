@@ -130,7 +130,7 @@ class SearchCatalogueScreenTest {
         compose.waitUntil { model.state.value is SearchCatalogueUiState.Loading && loadingSettings.isCompleted }
         val field = compose.onNodeWithContentDescription("Search engines").assertIsDisplayed()
         val progress = compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
-        assertTrue(field.fetchSemanticsNode().boundsInRoot.bottom <= progress.fetchSemanticsNode().boundsInRoot.top)
+        assertTrue(progress.fetchSemanticsNode().boundsInRoot.bottom <= field.fetchSemanticsNode().boundsInRoot.top)
         compose.runOnIdle {
             source.value = Readiness.Partial(SearchSetupState(SearchSettings()))
         }

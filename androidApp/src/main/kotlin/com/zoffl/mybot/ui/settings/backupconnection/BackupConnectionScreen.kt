@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
@@ -111,7 +112,7 @@ fun BackupConnectionScreen(
     val form = resolveFormState(state, draft, saving, saveError)
     val enabled = !form.busy
 
-    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = form.busy) {
+    SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = state is BackupConnectionUiState.Loading) {
         BackHandler(enabled = saving) { }
         val currentDraft = form.draft
         if (currentDraft == null) {
@@ -121,6 +122,7 @@ fun BackupConnectionScreen(
         BackupConnectionFields(
             draft = currentDraft,
             enabled = enabled,
+            saving = saving,
             error = form.error,
             onEditField = { field, value -> editing = BackupFieldEdit(field, value) },
             onBack = onBack,
@@ -163,6 +165,7 @@ fun BackupConnectionScreen(
 private fun BackupConnectionFields(
     draft: BackupConnection,
     enabled: Boolean,
+    saving: Boolean,
     error: String?,
     onEditField: (BackupField, String) -> Unit,
     onBack: () -> Unit,
@@ -186,7 +189,9 @@ private fun BackupConnectionFields(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         AppOutlinedButton(onClick = onBack, enabled = enabled) { Text("Cancel") }
-        Button(onClick = onSave, enabled = enabled) { Text("Save backup") }
+        Button(onClick = onSave, enabled = enabled) {
+            LoadingButtonContent(saving) { Text("Save backup") }
+        }
     }
 }
 

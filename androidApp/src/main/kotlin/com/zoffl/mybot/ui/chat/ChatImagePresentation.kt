@@ -5,7 +5,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
@@ -33,7 +32,7 @@ import coil3.request.ImageRequest
 import coil3.size.Precision
 import coil3.size.Scale
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingPill
 
 val LocalChatImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
 
@@ -127,7 +126,13 @@ private fun ChatImageRenderer(
             else -> Unit
         }
         val loading = state is AsyncImagePainter.State.Loading || state == AsyncImagePainter.State.Empty
-        LoadingLayer(loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+        LoadingPill(
+            loading,
+            label = "Loading",
+            containerColor = MaterialTheme.colorScheme.background,
+            testTag = "loading-layer",
+            modifier = Modifier.align(Alignment.Center),
+        )
     }
 }
 

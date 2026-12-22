@@ -17,7 +17,6 @@ import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.ColorScheme
@@ -51,7 +50,7 @@ import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.chat.ChatScreen
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.projects.NewProjectDialog
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -173,7 +172,7 @@ class LoadingLayerTest {
                         Button(onClick = { count++ }) { Text("Increment") }
                         Text("Count $count")
                     }
-                    LoadingLayer(loading, Modifier.fillMaxWidth())
+                    LoadingPill(loading, label = "Loading", testTag = "loading-layer")
                 }
             }
         }

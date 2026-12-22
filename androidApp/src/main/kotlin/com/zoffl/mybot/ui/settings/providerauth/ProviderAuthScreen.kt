@@ -39,7 +39,8 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
@@ -107,11 +108,14 @@ fun ProviderAuthScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Login to ${state.providerName}", fontSize = 22.sp) },
+                title = { Text("Sign in", fontSize = 22.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = cancel, enabled = !cancelling) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    TopBarLoadingSlot(starting, label = "Connecting", testTag = "loading-layer")
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -124,7 +128,9 @@ fun ProviderAuthScreen(
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                AppOutlinedButton(onClick = cancel, enabled = !cancelling) { Text("Cancel") }
+                AppOutlinedButton(onClick = cancel, enabled = !cancelling) {
+                    LoadingButtonContent(cancelling) { Text("Cancel") }
+                }
                 Button(
                     onClick = { model.respond(response) },
                     enabled = !cancelling && active?.prompt != null && active.prompt.type != "select",
@@ -137,6 +143,7 @@ fun ProviderAuthScreen(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                Text(state.providerName, style = MaterialTheme.typography.headlineMedium)
                 visibleError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 if (active != null) {
                     ActiveProviderAuthContent(
@@ -158,7 +165,6 @@ fun ProviderAuthScreen(
                     )
                 }
             }
-            LoadingLayer(cancelling || starting, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

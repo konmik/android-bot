@@ -39,9 +39,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import com.zoffl.mybot.BuildConfig
@@ -50,7 +50,7 @@ import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppIconButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -167,9 +167,12 @@ fun MainScreen(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background,
                 ),
-                title = { Text(BuildConfig.APP_NAME) },
+                title = { Text(BuildConfig.APP_NAME, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = "Settings") }
+                },
+                actions = {
+                    TopBarLoadingSlot(state.loading, label = "Checking", testTag = "loading-layer")
                 },
             )
         },
@@ -241,7 +244,6 @@ fun MainScreen(
                     }
                 }
             }
-            LoadingLayer(state.loading, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

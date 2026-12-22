@@ -6,7 +6,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 
 import org.koin.compose.viewmodel.koinViewModel
 import androidx.compose.foundation.background
@@ -154,6 +154,13 @@ fun AdbSetupScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
+                actions = {
+                    TopBarLoadingSlot(
+                        display.kind == AdbSetupStatusKind.Progress,
+                        label = "Pairing",
+                        testTag = "loading-layer",
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -196,7 +203,6 @@ fun AdbSetupScreen(
                         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            LoadingLayer(display.kind == AdbSetupStatusKind.Progress, Modifier.fillMaxWidth().align(Alignment.TopCenter))
         }
     }
 }

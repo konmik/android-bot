@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -41,8 +40,8 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.ButtonFrameWidth
-import com.zoffl.mybot.ui.components.ContentReloadProgress
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingButtonContent
+import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.viewModelArguments
@@ -137,18 +136,17 @@ private fun DeleteProjectConfirmationDialog(
         properties = DialogProperties(dismissOnBackPress = !deleting, dismissOnClickOutside = !deleting),
         title = { Text("Delete $projectName?") },
         text = {
-            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp)) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("This permanently deletes the project's chat, files, and schedules.")
-                    deleteError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-                LoadingLayer(deleting, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            Column(Modifier.fillMaxWidth()) {
+                Text("This permanently deletes the project's chat, files, and schedules.")
+                deleteError?.let { Text(it, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
             }
         },
         dismissButton = { AppOutlinedButton(onClick = onDismiss, enabled = !deleting) { Text("Cancel") } },
         confirmButton = {
             AppOutlinedButton(onClick = onConfirm, enabled = !deleting) {
-                Text("Delete", color = if (!deleting) MaterialTheme.colorScheme.error else Color.Unspecified)
+                LoadingButtonContent(deleting) {
+                    Text("Delete", color = if (!deleting) MaterialTheme.colorScheme.error else Color.Unspecified)
+                }
             }
         },
     )
@@ -193,7 +191,12 @@ private fun ProjectDetailsReadyContent(
                     icon = ImageVector.vectorResource(R.drawable.ic_schedule),
                 )
             }
-            ContentReloadProgress(isProjectDetailsLoading(state))
+            LoadingPill(
+                isProjectDetailsLoading(state),
+                label = "Loading",
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
+            )
         }
     }
 }

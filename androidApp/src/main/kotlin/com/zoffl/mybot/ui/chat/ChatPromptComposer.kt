@@ -52,7 +52,7 @@ import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.stateful.speech.error
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.ContentReloadProgress
+import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.components.buttonFrameBorder
 
 @Composable
@@ -92,19 +92,14 @@ fun ChatPromptComposer(
             border = buttonFrameBorder(state.inputEnabled),
         ) {
             Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 4.dp, end = 8.dp, bottom = 8.dp)) {
-                if (attachments.isNotEmpty() || isImporting) {
-                    Box(Modifier.fillMaxWidth()) {
-                        if (attachments.isNotEmpty()) {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(attachments, key = { it.path }) { image ->
-                                    Column {
-                                        ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
-                                        AppOutlinedButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
-                                    }
-                                }
+                if (attachments.isNotEmpty()) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(attachments, key = { it.path }) { image ->
+                            Column {
+                                ChatImagePreview(image, Modifier.size(96.dp), backgroundColor = MaterialTheme.colorScheme.surfaceContainer)
+                                AppOutlinedButton(onClick = { onRemoveAttachment(image) }) { Text("Remove") }
                             }
                         }
-                        ContentReloadProgress(isImporting)
                     }
                 }
                 Box(Modifier.fillMaxWidth().padding(top = 8.dp)) {
@@ -135,7 +130,8 @@ fun ChatPromptComposer(
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                     val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle && it.isNotEmpty() }
                     Row(Modifier.weight(1f).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (statusMessage != null) {
+                        LoadingPill(isImporting, label = "Importing")
+                        if (!isImporting && statusMessage != null) {
                             PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
                             Text(
                                 statusMessage,

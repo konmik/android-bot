@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -115,8 +116,7 @@ import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingLayer
-import com.zoffl.mybot.ui.components.ContentReloadProgress
+import com.zoffl.mybot.ui.components.LoadingPill
 
 private data class HistoryViewportAnchor(
     val visibleItemKey: String,
@@ -170,7 +170,13 @@ fun ChatScreen(
             is ChatUiState.Failed -> Column { Text(current.error); AppOutlinedButton(onClick = onBack) { Text("Back") } }
             is ChatUiState.Conversation -> {
                 ChatContent(state = current, onBack = onBack, chatModel = model)
-                LoadingLayer(current.opening, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+                LoadingPill(
+                    current.opening,
+                    label = "Opening",
+                    containerColor = MaterialTheme.colorScheme.background,
+                    testTag = "loading-layer",
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp),
+                )
             }
         }
     }
@@ -1949,7 +1955,7 @@ fun ChatConversationLayout(
                     ) {
                         if (history.hasOlderMessages && !useReverseHistoryLayout) {
                             item(key = "history-loading", contentType = ChatRowContentType.HistoryStatus) {
-                                HistoryStatus(history.historyError)
+                                HistoryStatus(loading = !opening && history.loadingHistory, error = history.historyError)
                             }
                         }
                         items(
@@ -2060,7 +2066,7 @@ fun ChatConversationLayout(
                         }
                         if (history.hasOlderMessages && useReverseHistoryLayout) {
                             item(key = "history-loading", contentType = ChatRowContentType.HistoryStatus) {
-                                HistoryStatus(history.historyError)
+                                HistoryStatus(loading = !opening && history.loadingHistory, error = history.historyError)
                             }
                         }
                     }
@@ -2068,10 +2074,13 @@ fun ChatConversationLayout(
             }
             val starting = history.isStarting
             val startingWithoutMessages = !opening && starting && !history.timeline.hasMessages
-            LoadingLayer(startingWithoutMessages,
-                Modifier.fillMaxWidth().align(Alignment.TopCenter).padding(top = topClearance))
-            ContentReloadProgress(!opening && (starting || history.loadingHistory) && !startingWithoutMessages,
-                Modifier.align(Alignment.TopCenter).padding(top = topClearance))
+            LoadingPill(
+                startingWithoutMessages,
+                label = "Starting",
+                containerColor = MaterialTheme.colorScheme.background,
+                testTag = "loading-layer",
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = topClearance + 8.dp),
+            )
         }
     }
 }
@@ -2160,8 +2169,9 @@ private fun AssistantMarkdownRow(
 }
 
 @Composable
-private fun HistoryStatus(error: String?) {
+private fun HistoryStatus(loading: Boolean, error: String?) {
     Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
+        else LoadingPill(loading, label = "Loading", testTag = "content-reload-progress")
     }
 }

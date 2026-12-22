@@ -3,7 +3,6 @@ package com.zoffl.mybot.ui.projects
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingLayer
+import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -50,54 +49,51 @@ fun NewProjectDialog(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         tonalElevation = 6.dp,
     ) {
-        Box {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("New project", style = MaterialTheme.typography.headlineSmall)
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlinedTextField(
-                        projectName,
-                        { projectName = it },
-                        label = { Text("Project name") },
-                        singleLine = true,
-                        enabled = !saving,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        projectFolder,
-                        { projectFolder = it; projectError = null },
-                        label = { Text("Folder name") },
-                        singleLine = true,
-                        enabled = !saving,
-                        modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("Created in the app's projects folder.") },
-                    )
-                    projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
-                    AppOutlinedButton(
-                        onClick = {
-                            if (saving || ui !is NewProjectUiState.Ready || !canCreateProject) return@AppOutlinedButton
-                            saving = true
-                            projectError = null
-                            scope.launch {
-                                try {
-                                    when (val result = model.create(projectName, projectFolder)) {
-                                        is Result.Success -> if (ui is NewProjectUiState.Ready) {
-                                            onCreated(Destination.Chat(result.value))
-                                        }
-                                        is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error
-                                    }
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
-                        enabled = !saving && canCreateProject,
-                    ) { Text("Create") }
-                }
+        Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text("New project", style = MaterialTheme.typography.headlineSmall)
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    projectName,
+                    { projectName = it },
+                    label = { Text("Project name") },
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    projectFolder,
+                    { projectFolder = it; projectError = null },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    enabled = !saving,
+                    modifier = Modifier.fillMaxWidth(),
+                    supportingText = { Text("Created in the app's projects folder.") },
+                )
+                projectError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
-            LoadingLayer(saving, Modifier.fillMaxWidth().align(Alignment.TopCenter))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text("Cancel") }
+                AppOutlinedButton(
+                    onClick = {
+                        if (saving || ui !is NewProjectUiState.Ready || !canCreateProject) return@AppOutlinedButton
+                        saving = true
+                        projectError = null
+                        scope.launch {
+                            try {
+                                when (val result = model.create(projectName, projectFolder)) {
+                                    is Result.Success -> if (ui is NewProjectUiState.Ready) {
+                                        onCreated(Destination.Chat(result.value))
+                                    }
+                                    is Result.Failure -> if (result.error.isNotEmpty()) projectError = result.error
+                                }
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    enabled = !saving && canCreateProject,
+                ) { LoadingButtonContent(saving) { Text("Create") } }
+            }
         }
     }
     BackHandler(enabled = saving) { }

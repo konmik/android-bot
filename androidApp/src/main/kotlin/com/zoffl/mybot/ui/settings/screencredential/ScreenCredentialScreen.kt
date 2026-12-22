@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.util.Result
@@ -59,6 +60,8 @@ import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 private data class ScreenLockChoice(val kind: CredentialKind, val title: String, val summary: String)
+
+private enum class ScreenCredentialAction { Saving, Removing }
 
 private val screenLockChoices = listOf(
     ScreenLockChoice(CredentialKind.Pin, "PIN", "Numbers only"),
@@ -102,23 +105,24 @@ fun ScreenCredentialScreen(
     val focus = LocalFocusManager.current
     val status by model.state.collectAsState()
     var selectedKind by remember { mutableStateOf<CredentialKind?>(null) }
-    var busy by remember { mutableStateOf(false) }
+    var activeAction by remember { mutableStateOf<ScreenCredentialAction?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    val busy = activeAction != null
     val scope = rememberCoroutineScope()
     val kind = selectedKind ?: defaultCredentialKind(status)
     val feedback = remember { BringIntoViewRequester() }
     fun clear() { input.edit { replace(0, length, "") } }
-    fun runCredentialAction(action: suspend () -> Result<String, String>) {
+    fun runCredentialAction(actionKind: ScreenCredentialAction, action: suspend () -> Result<String, String>) {
         if (busy) return
         clear()
         focus.clearFocus()
-        busy = true
+        activeAction = actionKind
         message = null
         scope.launch {
             try {
                 message = action().fold({ it }, { it })
             } finally {
-                busy = false
+                activeAction = null
             }
             if (message != null) {
                 withFrameNanos { }
@@ -127,7 +131,7 @@ fun ScreenCredentialScreen(
         }
     }
     ProtectCredentialEditor(::clear)
-    SettingsPage(SettingsDestination.ScreenCredential(), loading = status is ScreenCredentialUiState.Loading || busy) {
+    SettingsPage(SettingsDestination.ScreenCredential(), loading = status is ScreenCredentialUiState.Loading) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight)
@@ -159,13 +163,13 @@ fun ScreenCredentialScreen(
                     status = status,
                     kind = kind,
                     inputLength = input.text.length,
-                    busy = busy,
+                    activeAction = activeAction,
                     message = message,
                     feedback = feedback,
-                    onRemove = { runCredentialAction { model.remove() } },
+                    onRemove = { runCredentialAction(ScreenCredentialAction.Removing) { model.remove() } },
                     onSave = {
                         val secret = input.text.toString()
-                        runCredentialAction { model.save(kind, secret) }
+                        runCredentialAction(ScreenCredentialAction.Saving) { model.save(kind, secret) }
                     },
                 )
             }
@@ -327,12 +331,13 @@ private fun ScreenCredentialFooter(
     status: ScreenCredentialUiState,
     kind: CredentialKind,
     inputLength: Int,
-    busy: Boolean,
+    activeAction: ScreenCredentialAction?,
     message: String?,
     feedback: BringIntoViewRequester,
     onRemove: () -> Unit,
     onSave: () -> Unit,
 ) {
+    val busy = activeAction != null
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -353,14 +358,16 @@ private fun ScreenCredentialFooter(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (status !is ScreenCredentialUiState.NotSetUp && status !is ScreenCredentialUiState.Loading) {
-                AppOutlinedButton(enabled = !busy, onClick = onRemove) { Text("Remove") }
+                AppOutlinedButton(enabled = !busy, onClick = onRemove) {
+                    LoadingButtonContent(activeAction == ScreenCredentialAction.Removing) { Text("Remove") }
+                }
             }
             Button(
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp),
                 enabled = canSaveCredential(busy, kind, inputLength),
                 onClick = onSave,
-            ) { Text("Save") }
+            ) { LoadingButtonContent(activeAction == ScreenCredentialAction.Saving) { Text("Save") } }
         }
     }
 }

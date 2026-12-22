@@ -25,10 +25,10 @@ fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     }
     SettingsPage(SettingsDestination.AppInformation()) {
         SettingsCategory("App") { SettingsRow("Version", state.version) }
-        SettingsCategory("RAM", loading = state.ram is UsageSectionState.Loading) {
+        SettingsCategory("RAM", loading = state.ram is UsageSectionState.Loading, loadingLabel = "Reading") {
             for (row in ramRows) SettingsRow(row.label, row.value)
         }
-        SettingsCategory("Disk usage", loading = state.disk is UsageSectionState.Loading) {
+        SettingsCategory("Disk usage", loading = state.disk is UsageSectionState.Loading, loadingLabel = "Scanning") {
             for (row in diskRows) SettingsRow(row.label, row.value)
         }
     }

@@ -47,7 +47,7 @@ fun SettingsHomeScreen(
     val backingUp = state.backingUp || runningBackup
     val enabled = !backingUp
 
-    SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp) {
+    SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp, loadingLabel = "Backing up") {
         BackHandler(enabled = backingUp) { }
         SettingsCategory("Connections", home = true) {
             SettingsRow("Providers and models", state.defaultModelSummary, enabled, ImageVector.vectorResource(R.drawable.ic_provider_ai), home = true) {
