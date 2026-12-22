@@ -223,7 +223,7 @@ class ModelSetupTest {
                 loadProviders = loadProviders@{ Result.Success(startup.await()) },
             )
         }
-        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { published = authenticatedModelCatalog() }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { startup.complete(ProviderCatalog()) }
@@ -243,11 +243,12 @@ class ModelSetupTest {
                 loadProviders = loadProviders@{ Result.Success(startup.await()) },
             )
         }
-        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle {
             published = ready.copy(providers = ready.providers.map { it.copy(configured = false) })
         }
         compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
+        compose.onNodeWithText("Open chat").assertDoesNotExist()
         compose.runOnIdle { startup.complete(ready) }
         compose.onNodeWithText("Choose a model to start chatting").assertIsDisplayed()
         compose.onNodeWithText("Open chat").assertDoesNotExist()
@@ -264,7 +265,7 @@ class ModelSetupTest {
                 loadProviders = loadProviders@{ startup.await() },
             )
         }
-        compose.onNodeWithText("Open chat").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { published = authenticatedModelCatalog() }
         compose.onNodeWithText("Open chat").assertIsDisplayed()
         compose.runOnIdle { startup.complete(Result.Failure("Startup load failed.")) }

@@ -11,9 +11,11 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
+import com.zoffl.mybot.stateful.settings.configuredDefaultModel
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
@@ -45,6 +47,37 @@ data class SetupPartial(
     val search: SearchState,
     val permissions: AppPermissionState,
 ) : SetupStatus
+
+fun isIncompleteReadiness(readiness: Readiness<*, *>): Boolean =
+    readiness is Readiness.Partial || readiness == Readiness.NotSetUp
+
+fun providerSetupOf(partial: SetupPartial): ProviderSetupState? =
+    (partial.provider as? Readiness.Partial)?.state
+
+fun isCheckingConfiguredModel(partial: SetupPartial): Boolean {
+    val catalog = providerSetupOf(partial)?.catalog ?: return false
+    return catalog.refreshing && catalog.configuredDefaultModel() != null
+}
+
+fun shouldShowModelSetup(partial: SetupPartial): Boolean =
+    !isCheckingConfiguredModel(partial) && (providerSetupOf(partial) != null || partial.provider == Readiness.NotSetUp)
+
+fun searchErrorOf(partial: SetupPartial): String? =
+    (partial.search as? Readiness.Partial)?.state?.error
+
+private fun hasSetupError(partial: SetupPartial): Boolean =
+    providerSetupOf(partial)?.error != null || searchErrorOf(partial) != null
+
+private fun hasIncompleteDependency(partial: SetupPartial): Boolean =
+    shouldShowModelSetup(partial) ||
+        isIncompleteReadiness(partial.device) ||
+        isIncompleteReadiness(partial.credential) ||
+        isIncompleteReadiness(partial.search)
+
+fun SetupStatus.hasIncompleteSetup(): Boolean = when (this) {
+    is SetupReady -> false
+    is SetupPartial -> permissions.missing.isNotEmpty() || hasSetupError(this) || hasIncompleteDependency(this)
+}
 
 private fun setupReadiness(
     providers: ProviderState,

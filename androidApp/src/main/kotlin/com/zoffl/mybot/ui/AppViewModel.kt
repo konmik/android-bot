@@ -5,8 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
-import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.readiness.SetupStatus
+import com.zoffl.mybot.stateful.readiness.hasIncompleteSetup
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.handleFailure
@@ -20,7 +20,7 @@ sealed interface AppUiState {
 }
 
 private fun appUiState(setup: SetupStatus): AppUiState =
-    if (setup is SetupReady) AppUiState.Ready else AppUiState.SetupRequired
+    if (!setup.hasIncompleteSetup()) AppUiState.Ready else AppUiState.SetupRequired
 
 class AppViewModel(
     readiness: SetupReadiness,

@@ -35,7 +35,7 @@ data class StoredProjectsSnapshot(val projects: List<StoredProject> = emptyList(
 
 class ProjectStore(
     private val context: Context,
-    private val storage: AgentStorage,
+    storage: AgentStorage,
     private val dispatchers: AppDispatchers,
 ) {
     private val root = storage.projectsDirectory()
@@ -43,10 +43,7 @@ class ProjectStore(
     private val gate = Mutex()
     private var loadedFolderSessions: MutableMap<String, String>? = null
 
-    suspend fun load(): Result<StoredProjectsSnapshot, String> = withContext(dispatchers.io) {
-        storage.prepare().getOrElse { return@withContext Result.Failure(it) }
-        saved()
-    }
+    suspend fun load(): Result<StoredProjectsSnapshot, String> = saved()
 
     suspend fun saved(): Result<StoredProjectsSnapshot, String> = withContext(dispatchers.io) {
         gate.withLock { readSavedLocked() }
@@ -400,8 +397,10 @@ class ProjectStore(
 
     private fun readFolderSessionsError(error: Exception): String = error.message ?: context.getString(R.string.projects_error_read_folder_sessions)
 
-    private fun saveFolderSessions(ids: Map<String, String>): Result<Unit, String> =
-        folderSessionsFile.writeAtomically({ it.message ?: context.getString(R.string.projects_error_save_folder_sessions) }) { output ->
+    private fun saveFolderSessions(ids: Map<String, String>): Result<Unit, String> {
+        folderSessionsFile.baseFile.parentFile?.mkdirs()
+        return folderSessionsFile.writeAtomically({ it.message ?: context.getString(R.string.projects_error_save_folder_sessions) }) { output ->
             output.write(appJson.encodeToString(ids).toByteArray(Charsets.UTF_8))
         }
+    }
 }

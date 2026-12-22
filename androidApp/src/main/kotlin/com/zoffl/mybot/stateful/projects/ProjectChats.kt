@@ -355,7 +355,6 @@ class ProjectChats(
     private suspend fun ensureLoadedLocked(): Result<Unit, String> {
         val current = state.value
         if (current.loaded && current.loadError == null) {
-            store.ensureOpenChatSessionId().getOrElse { return Result.Failure(it) }
             return Result.Success(Unit)
         }
         return when (val loaded = store.load()) {
@@ -366,7 +365,6 @@ class ProjectChats(
             is Result.Success -> {
                 val projectsState = ProjectsState(loaded.value.projects.map { Project(it.name, it.folder) }, loaded.value.selectedFolder)
                 updateState { copy(loaded = true, loadError = null, projects = projectsState) }
-                store.ensureOpenChatSessionId().getOrElse { return Result.Failure(it) }
                 Result.Success(Unit)
             }
         }

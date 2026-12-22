@@ -13,6 +13,7 @@ import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupReady
 import com.zoffl.mybot.stateful.search.StoredWebSearch
@@ -88,7 +89,8 @@ class AppViewModelTest {
         val readiness = fixtureReadiness(components.providers, components.device, components.credentials, settings.state, dispatcher)
         val model = createModel(components, readiness, settings)
         store.put("app", model)
-        assertEquals(AppUiState.SetupRequired, model.state.value)
+        assertIs<SetupPartial>(readiness.state.value)
+        assertEquals(AppUiState.Ready, model.state.value)
 
         runCurrent()
 

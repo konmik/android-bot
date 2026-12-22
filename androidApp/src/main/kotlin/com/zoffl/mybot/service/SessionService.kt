@@ -86,7 +86,6 @@ class SessionService(
                 return@launch
             }
             try {
-                session.restoreSelected().handleFailure { Log.w("SessionService", it) }
                 awaitCancellation()
             } finally {
                 withContext(NonCancellable) {

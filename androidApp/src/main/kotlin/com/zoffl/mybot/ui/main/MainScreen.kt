@@ -50,7 +50,6 @@ import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppIconButton
-import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.components.asString
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -171,9 +170,6 @@ fun MainScreen(
                 title = { Text(BuildConfig.APP_NAME, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     AppIconButton(onClick = onOpenSettings) { Icon(Icons.Default.Settings, contentDescription = stringResource(R.string.main_settings)) }
-                },
-                actions = {
-                    TopBarLoadingSlot(state.loading, label = stringResource(R.string.main_checking))
                 },
             )
         },

@@ -127,6 +127,8 @@ class SessionServiceLifecycleTest {
         try {
             original.create()
             runCurrent()
+            assertEquals(0, workers.size)
+            chats.select(null).assertSuccess()
             val cwd = chats.state.value.chat.data.cwd!!
             val context = registry.context(cwd).assertSuccess()
             assertEquals("Saved response", chatMessageText(chats.state.value.chat.data.messages.single()))
@@ -143,6 +145,8 @@ class SessionServiceLifecycleTest {
             runCurrent()
             chats.providerContext().assertSuccess()
             coVerify(exactly = 2) { host.retain() }
+            assertEquals(1, workers.size)
+            chats.select(null).assertSuccess()
             assertEquals(2, workers.size)
             assertSame(context, registry.context(cwd).assertSuccess())
         } finally {

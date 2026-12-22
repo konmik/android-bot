@@ -18,7 +18,9 @@ import java.io.IOException
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -93,5 +95,22 @@ class ProjectStorePersistenceTest {
         assertEquals("Alpha", created.name)
         assertEquals("alpha", created.folder)
         assertEquals("This folder already exists.", store.create("Alpha Copy", "alpha", emptySet()).assertFailure())
+    }
+
+    @Test
+    fun loadDoesNotPrepareStorageAndFolderSessionsCreateParentDirectoriesOnWrite() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val context = spyk(ContextWrapper(RuntimeEnvironment.getApplication())) {
+            every { filesDir } returns temporary.root
+        }
+        val storage = AgentStorage(context, mockDispatchers(dispatcher))
+        val store = ProjectStore(context, storage, mockDispatchers(dispatcher))
+
+        store.load().assertSuccess()
+        assertFalse(File(temporary.root, "linux").exists())
+
+        val id = store.ensureFolderSessionId("/projects/alpha").assertSuccess()
+        assertTrue(id.isNotBlank())
+        assertEquals(id, store.sessionIdForCwd("/projects/alpha").assertSuccess())
     }
 }

@@ -13,30 +13,31 @@ import android.app.Application
 import io.mockk.mockk
 import com.zoffl.mybot.fixtures.fixtureMain
 import com.zoffl.mybot.fixtures.fixtureReadiness
-import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.ui.readyProvider
+import com.zoffl.mybot.ui.readySearch
 import com.zoffl.mybot.ui.AppViewModel
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.device.DeviceState
 import kotlin.test.assertIs
 import com.zoffl.mybot.stateful.readiness.Readiness
-import com.zoffl.mybot.stateful.readiness.SetupPartial
 import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -86,74 +87,84 @@ class MainViewModelTest {
         return fixtureMain(MutableStateFlow(ProjectsState()), readiness, permissions).also { store.put("main", it) }
     }
 
-    @Test fun loadingWaitsForEverySetupDependencyButNotForMissingConfiguration() = runTest(dispatcher) {
-        val setup = SetupPartial(Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, Readiness.NotSetUp, AppPermissionState(emptyList()))
-        val provider = MutableStateFlow(setup.provider)
-        val device = MutableStateFlow(setup.device)
-        val credential = MutableStateFlow(setup.credential)
-        val search = MutableStateFlow(setup.search)
+    @Test fun rendersReadyImmediatelyWhileDependenciesLoadAndSwitchesToSetupWhenIncomplete() = runTest(dispatcher) {
+        val provider = MutableStateFlow<ProviderState>(Readiness.Loading)
+        val device = MutableStateFlow<DeviceState>(Readiness.Loading)
+        val credential = MutableStateFlow<CredentialStatus>(Readiness.Loading)
+        val search = MutableStateFlow<SearchState>(Readiness.Loading)
         val readiness = fixtureReadiness(provider, device, credential, search, dispatcher)
         val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness).also { store.put("main", it) }
-        assertFalse(model.state.value.loading)
-        fun <R, P> verifyLoading(dependency: MutableStateFlow<Readiness<R, P>>) {
-            dependency.value = Readiness.Loading
-            runCurrent()
-            assertTrue(model.state.value.loading)
+        assertIs<MainUiState.Ready>(model.state.value)
+        fun <R, P> verifyMissingTriggersSetup(
+            dependency: MutableStateFlow<Readiness<R, P>>,
+            ready: Readiness.Ready<R>,
+            checkFlag: (MainUiState.Setup) -> Boolean,
+        ) {
             dependency.value = Readiness.NotSetUp
             runCurrent()
+            assertTrue(checkFlag(assertIs<MainUiState.Setup>(model.state.value)))
+            dependency.value = ready
+            runCurrent()
+            assertIs<MainUiState.Ready>(model.state.value)
         }
-        verifyLoading(provider)
-        verifyLoading(device)
-        verifyLoading(credential)
-        verifyLoading(search)
+        verifyMissingTriggersSetup(provider, assertIs(readyProvider())) { it.showModelSetup }
+        verifyMissingTriggersSetup(device, Readiness.Ready(DeviceControlState())) { it.showDeviceControlSetup }
+        verifyMissingTriggersSetup(credential, Readiness.Ready(ScreenCredentialState(CredentialKind.None))) { it.showScreenCredentialSetup }
+        verifyMissingTriggersSetup(search, assertIs(readySearch())) { it.showSearchSetup }
     }
 
-    @Test fun checkingTheSavedModelUsesTheExistingLoadingState() = runTest(dispatcher) {
+    @Test fun refreshingConfiguredDefaultModelStaysReadyUntilRefreshFailsOrModelIsUnavailable() = runTest(dispatcher) {
         val ready = assertIs<Readiness.Ready<ProviderSessionState>>(readyProvider()).state.catalog
         val unavailable = ready.copy(models = emptyList(), displayModels = emptyList())
         val providerState = MutableStateFlow<ProviderState>(Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true))))
-        val readiness = fixtureReadiness(providerState, MutableStateFlow(Readiness.NotSetUp),
-            MutableStateFlow(Readiness.NotSetUp), MutableStateFlow(Readiness.NotSetUp), dispatcher)
+        val readiness = fixtureReadiness(
+            providerState,
+            MutableStateFlow(Readiness.Ready(DeviceControlState())),
+            MutableStateFlow(Readiness.Ready(ScreenCredentialState(CredentialKind.None))),
+            MutableStateFlow(readySearch()),
+            dispatcher,
+        )
         val model = fixtureMain(MutableStateFlow(ProjectsState()), readiness).also { store.put("main", it) }
 
-        assertTrue(model.state.value.loading)
-        assertFalse(assertIs<MainUiState.Setup>(model.state.value).showModelSetup)
+        assertIs<MainUiState.Ready>(model.state.value)
+
+        providerState.value = Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true), error = UiText.Literal("Provider error")))
+        runCurrent()
+        val withError = assertIs<MainUiState.Setup>(model.state.value)
+        assertFalse(withError.showModelSetup)
+        assertEquals(UiText.Literal("Provider error"), withError.modelSetupError)
 
         providerState.value = Readiness.Partial(ProviderSetupState(unavailable))
         runCurrent()
-        assertFalse(model.state.value.loading)
         assertTrue(assertIs<MainUiState.Setup>(model.state.value).showModelSetup)
 
         providerState.value = readyProvider()
         runCurrent()
-        assertFalse(assertIs<MainUiState.Setup>(model.state.value).showModelSetup)
+        assertIs<MainUiState.Ready>(model.state.value)
     }
 
-    @Test fun savedDefaultLoadsFromBundledCatalogue() = runTest(dispatcher) {
+    @Test fun savedDefaultLoadsFromBundledCatalogueWithoutBlockingReadyState() = runTest(dispatcher) {
         searchStore.write(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")).assertSuccess()
         val model = open()
-        assertTrue(model.state.value.loading)
+        assertIs<MainUiState.Ready>(model.state.value)
 
-        val loaded = model.state.first { !it.loading }
+        runCurrent()
 
-        assertIs<MainUiState.Ready>(loaded)
-        assertFalse(loaded.loading)
+        assertIs<MainUiState.Ready>(model.state.value)
         assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(settings.state.value).state.defaultEngine)
     }
 
-    @Test fun emptySettingsShowSetupOnlyAfterLoading() = runTest(dispatcher) {
+    @Test fun emptySettingsStartReadyAndShowSetupAfterLoading() = runTest(dispatcher) {
         val model = open()
-        assertTrue(model.state.value.loading)
+        assertIs<MainUiState.Ready>(model.state.value)
 
-        val loaded = model.state.first { !it.loading }
-        val setup = assertIs<MainUiState.Setup>(loaded)
+        val setup = assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup })
         assertTrue(setup.showSearchSetup)
-        assertFalse(loaded.loading)
     }
 
     @Test fun savingAndDeletingTheDefaultUpdateTheCard() = runTest(dispatcher) {
         val model = open()
-        assertIs<MainUiState.Setup>(model.state.first { !it.loading })
+        assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup })
 
         settings.saveEngine("free", "", true).assertSuccess()
 
@@ -165,10 +176,9 @@ class MainViewModelTest {
     }
 
     @Test fun failedLoadShowsSetupAndClearsItsErrorAfterRecovery() = runTest(dispatcher) {
-        val file = File(directory.root, "search.json").apply { writeText("invalid-json") }
+        File(directory.root, "search.json").apply { writeText("invalid-json") }
         val model = open()
         val failed = assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup && it.searchSetupError != null })
-        assertFalse(failed.loading)
         assertEquals("Could not load search settings.", failed.searchSetupError)
 
         searchStore.write(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")).assertSuccess()
