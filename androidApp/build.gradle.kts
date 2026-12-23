@@ -81,7 +81,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = providers.gradleProperty("verificationApplicationId").getOrElse("com.zoffl.mybot")
+        applicationId = providers.gradleProperty("verificationApplicationId").getOrElse("com.zoffl.android.bot")
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)

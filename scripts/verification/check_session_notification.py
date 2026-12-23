@@ -12,7 +12,7 @@ def main():
     parser.add_argument("--adb", default="adb")
     arguments = parser.parse_args()
     package, activity, channel, service, process_name = (
-        "com.zoffl.mybot", "com.zoffl.mybot.MainActivity", "session", "SessionService", "com.zoffl.mybot",
+        "com.zoffl.android.bot", "com.zoffl.mybot.MainActivity", "session", "SessionService", "com.zoffl.android.bot",
     )
 
     def adb(*command):

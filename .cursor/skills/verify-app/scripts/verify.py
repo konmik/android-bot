@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
 APK = ROOT / "androidApp/build/outputs/apk/debug/androidApp-debug.apk"
-PACKAGE = "com.zoffl.mybot"
+PACKAGE = "com.zoffl.android.bot"
 REPORTS = ROOT / "androidApp/build/reports/verify-app"
 
 
@@ -283,7 +283,7 @@ def launch(adb, selected=None):
             run(command + ["install", "-r", str(APK)])
         instance.state["launched"] = True
         instance.save()
-        instance.shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+        instance.shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.mybot.MainActivity")
         deadline = time.monotonic() + 10
         while not instance.pids() and time.monotonic() < deadline:
             time.sleep(0.1)
@@ -371,7 +371,7 @@ def retained(instance, process):
 
 
 def return_to_chat(instance):
-    instance.shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+    instance.shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.mybot.MainActivity")
     tree = instance.open_chat()
     if not instance.state["original_pid"]:
         instance.state["owned_pid"] = instance.pids()
@@ -629,7 +629,7 @@ def verify_notification(instance, output):
                 )[0]
                 has_record = bool(
                     re.search(
-                        r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active
+                        r"NotificationRecord\([^\n]*pkg=com\.zoffl\.android\.bot\b", active
                     )
                 )
                 if expected_foreground and visible and not has_record:
@@ -733,7 +733,7 @@ def verify_notification(instance, output):
             finish if finish != "null" else "0",
         )
         shell("pm", "revoke", PACKAGE, permission)
-        shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+        shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.mybot.MainActivity")
         sync_owned_pid()
         instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
         deadline = time.monotonic() + 30
@@ -747,7 +747,7 @@ def verify_notification(instance, output):
         if not denied_process:
             raise RuntimeError("Agent process did not start after revoking notification permission")
         background(denied_process, "denied", visible=False)
-        shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+        shell("am", "start", "-W", "-n", PACKAGE + "/com.zoffl.mybot.MainActivity")
         instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
         retained(instance, denied_process)
     finally:

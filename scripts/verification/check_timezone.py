@@ -11,7 +11,7 @@ import uuid
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--serial", required=True)
-parser.add_argument("--package", default="com.zoffl.mybot")
+parser.add_argument("--package", default="com.zoffl.android.bot")
 args = parser.parse_args()
 adb = ["adb", "-s", args.serial]
 
