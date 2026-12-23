@@ -94,7 +94,9 @@ fun SettingsScreen(
                 })
             }
             entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
-            entry<SettingsDestination.BackupConnection> { BackupConnectionScreen(pop) }
+            entry<SettingsDestination.BackupConnection> { route ->
+                BackupConnectionScreen(onBack = { if (backStack.lastOrNull() == route) pop() })
+            }
             entry<SettingsDestination.AppInformation> { AppInformationScreen() }
             entry<SettingsDestination.DataPolicy> { DataPolicyScreen() }
             entry<SettingsDestination.Licenses> { LicensesScreen() }

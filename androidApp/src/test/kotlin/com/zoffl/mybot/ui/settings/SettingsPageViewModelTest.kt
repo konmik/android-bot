@@ -15,6 +15,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionField
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionUiState
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
@@ -71,14 +72,15 @@ class SettingsPageViewModelTest {
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model)
         runCurrent()
-        assertEquals(saved, assertIs<BackupConnectionUiState.Loaded>(model.state.value).connection)
-        assertEquals(R.string.backup_error_save, model.save(updated).assertFailure())
+        assertEquals(saved, assertIs<BackupConnectionUiState.Loaded>(model.state.value).draft)
+        model.updateField(BackupConnectionField.Host, updated.host)
+        assertEquals(R.string.backup_error_save, model.save().assertFailure())
         assertNull(written)
         writeFailure = false
-        assertEquals(updated, model.save(updated).assertSuccess())
+        assertEquals(updated, model.save().assertSuccess())
         runCurrent()
         assertEquals(updated, written)
-        assertEquals(updated, assertIs<BackupConnectionUiState.Loaded>(model.state.value).connection)
+        assertEquals(updated, assertIs<BackupConnectionUiState.Loaded>(model.state.value).draft)
     }
 
     private class InteractionScenario {
@@ -125,7 +127,7 @@ class SettingsPageViewModelTest {
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
-        val saving = async { model.save(saved) }
+        val saving = async { model.save() }
         runCurrent()
         assertFalse(saving.isCompleted)
         completion.complete(Unit)

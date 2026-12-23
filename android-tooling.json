@@ -54,6 +54,13 @@
       "reason": "Starts and stops AppInformationViewModel RAM polling on RESUMED lifecycle transitions and disposal."
     },
     {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/backupconnection/BackupConnectionScreen.kt",
+      "owner": "BackupConnectionScreen",
+      "effect": "LifecycleResumeEffect",
+      "count": 1,
+      "reason": "Pops the backup connection route once BackupConnectionViewModel finishes saving and the screen is resumed."
+    },
+    {
       "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/providerauth/ProviderAuthScreen.kt",
       "owner": "ProviderAuthScreen",
       "effect": "LifecycleResumeEffect",

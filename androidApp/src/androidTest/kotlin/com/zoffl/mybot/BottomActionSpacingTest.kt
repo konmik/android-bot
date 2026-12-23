@@ -107,7 +107,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun backupActionsKeepTheStandardGapAboveNavigationControls() {
-        val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(connection = BackupConnection()))
+        val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(draft = BackupConnection()))
         val model = mockk<BackupConnectionViewModel>(relaxed = true) { every { state } returns source }
         open(520.dp) { BackupConnectionScreen({}, model) }
         assertScrollableActionGap("Save", expected = 16f)
