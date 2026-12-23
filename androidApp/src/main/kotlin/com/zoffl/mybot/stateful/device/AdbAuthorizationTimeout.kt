@@ -4,9 +4,9 @@ import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
-import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -14,7 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class AdbAuthorizationTimeoutState(val disabled: Boolean = false, val observerToken: String? = null)
+data class AdbAuthorizationTimeoutState(val disabled: Boolean = false)
 
 class AdbAuthorizationTimeout(
     private val setting: AdbAuthorizationTimeoutSetting,
@@ -22,6 +22,8 @@ class AdbAuthorizationTimeout(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val gate = Mutex()
+    private val observerLock = Any()
+    private var observerJob: Job? = null
     private val stateful: Stateful<AdbAuthorizationTimeoutState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = AdbAuthorizationTimeoutState(),
@@ -31,16 +33,22 @@ class AdbAuthorizationTimeout(
     val state: StateFlow<AdbAuthorizationTimeoutState> = stateful.state
 
     fun startObserving() {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val token = UUID.randomUUID().toString()
-            stateful.update {
-                if (observerToken != null) this else copy(observerToken = token)
+        val launched = synchronized(observerLock) {
+            if (observerJob?.isCompleted == false) return
+            lateinit var job: Job
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    setting.changes().collect { refresh() }
+                } finally {
+                    synchronized(observerLock) {
+                        if (observerJob === job) observerJob = null
+                    }
+                }
             }
-            if (state.value.observerToken != token) return@launch
-            setting.observeDisabled().collect { disabled ->
-                gate.withLock { stateful.update { copy(disabled = disabled) } }
-            }
+            observerJob = job
+            job
         }
+        launched.start()
     }
 
     suspend fun refresh() {

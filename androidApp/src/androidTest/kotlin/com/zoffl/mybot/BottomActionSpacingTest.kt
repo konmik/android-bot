@@ -27,9 +27,9 @@ import androidx.core.view.WindowInsetsCompat
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelProvider
-import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
+import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupScreen
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
@@ -63,7 +63,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun pairingActionsStayAboveNavigationControls() {
-        val source = MutableStateFlow<AdbSetupUiState>(AdbSetupUiState.Disconnected(null, AdbSetupStatusKind.Info, true, null))
+        val source = MutableStateFlow(AdbSetupUiState(AdbSetupConnection.NotConnected(waiting = false, timeoutDisabled = true)))
         val model = mockk<AdbSetupViewModel>(relaxed = true) { every { state } returns source }
         open { AdbSetupScreen({}, model) }
         assertNavigationSpacing("Start pairing")

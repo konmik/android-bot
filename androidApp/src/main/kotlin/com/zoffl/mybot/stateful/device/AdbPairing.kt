@@ -177,8 +177,8 @@ class AdbPairing(
         return token
     }
 
-    suspend fun start(): Boolean {
-        val token = activeCheckingTokenOrPrepare()
+    suspend fun start(preparedToken: String? = null): Boolean {
+        val token = resolveStartToken(preparedToken) ?: return false
         try {
             timeout.refresh()
         } catch (cancelled: CancellationException) {
@@ -187,11 +187,19 @@ class AdbPairing(
         }
         val disabled = timeout.state.value.disabled
         updateStatus { status -> transitionToWaitingIfChecking(status, token, disabled) }
-        return isNotFinished(state.value)
+        val current = state.value
+        return current is PairingStatus.Active && current.replyToken == token
     }
 
-    private fun activeCheckingTokenOrPrepare(): String {
+    private fun resolveStartToken(preparedToken: String?): String? {
         val current = state.value
+        if (preparedToken != null) {
+            return if (current is PairingStatus.CheckingTimeout && current.replyToken == preparedToken) {
+                preparedToken
+            } else {
+                null
+            }
+        }
         return if (current is PairingStatus.CheckingTimeout) current.replyToken else prepareAttempt()
     }
 
@@ -214,9 +222,6 @@ class AdbPairing(
         } else {
             status
         }
-
-    private fun isNotFinished(status: PairingStatus): Boolean =
-        status !is PairingStatus.Finished
 
     fun cancel(replyToken: String?) {
         if (replyToken == null) return

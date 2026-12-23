@@ -45,8 +45,6 @@ data class AppPermissionState(
     val missing: List<AppPermission> = emptyList(),
     val requested: Set<AppPermission> = emptySet(),
     val runtimeGranted: Set<AppPermission> = emptySet(),
-    val revision: String? = null,
-    val observerToken: String? = null,
 )
 
 class AndroidPermissions(private val app: Application, private val dispatchers: AppDispatchers) {

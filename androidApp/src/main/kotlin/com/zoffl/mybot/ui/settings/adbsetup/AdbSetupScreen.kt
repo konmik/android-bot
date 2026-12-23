@@ -42,10 +42,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -59,74 +55,53 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
-import com.zoffl.mybot.util.Result
-import kotlinx.coroutines.launch
 
-private data class AdbStatusDisplay(
-    val activeBlocker: AdbPairingPermission?,
-    @StringRes val statusRes: Int?,
-    val kind: AdbSetupStatusKind,
-)
-
-private fun missingPermissionFor(state: AdbSetupUiState): AdbPairingPermission? = when (state) {
-    is AdbSetupUiState.Waiting -> state.missingPermission
-    is AdbSetupUiState.Disconnected -> state.missingPermission
-    else -> null
-}
-
-private fun resolveStatusDisplay(
-    state: AdbSetupUiState,
-    permissionBlocker: AdbPairingPermission?,
-): AdbStatusDisplay {
-    val missing = missingPermissionFor(state)
-    if (permissionBlocker != null && permissionBlocker == missing) {
-        return AdbStatusDisplay(permissionBlocker, permissionBlocker.messageRes, AdbSetupStatusKind.Error)
-    }
-    return AdbStatusDisplay(null, state.statusRes, state.kind)
+private fun isTimeoutDisabled(connection: AdbSetupConnection): Boolean = when (connection) {
+    AdbSetupConnection.Connected -> true
+    AdbSetupConnection.TimeoutRequired -> false
+    is AdbSetupConnection.NotConnected -> connection.timeoutDisabled
 }
 
 @StringRes
-private fun adbStatusTitleRes(state: AdbSetupUiState): Int = when (state) {
-    is AdbSetupUiState.Connected -> R.string.common_connected
-    is AdbSetupUiState.TimeoutRequired -> R.string.adb_setup_status_timeout_enabled
-    is AdbSetupUiState.Waiting -> R.string.adb_setup_status_waiting
-    is AdbSetupUiState.Disconnected -> R.string.common_disconnected
+private fun adbStatusTitleRes(connection: AdbSetupConnection): Int = when (connection) {
+    AdbSetupConnection.Connected -> R.string.common_connected
+    AdbSetupConnection.TimeoutRequired -> R.string.adb_setup_status_timeout_enabled
+    is AdbSetupConnection.NotConnected -> if (connection.waiting) R.string.adb_setup_status_waiting else R.string.common_disconnected
 }
 
 @StringRes
-private fun adbStatusSummaryRes(state: AdbSetupUiState): Int? = when (state) {
-    is AdbSetupUiState.TimeoutRequired -> R.string.adb_setup_status_timeout_summary
+private fun adbStatusSummaryRes(connection: AdbSetupConnection): Int? = when (connection) {
+    AdbSetupConnection.TimeoutRequired -> R.string.adb_setup_status_timeout_summary
     else -> null
 }
 
-private fun adbStatusIcon(state: AdbSetupUiState): ImageVector = when (state) {
-    is AdbSetupUiState.Connected -> Icons.Outlined.Check
-    is AdbSetupUiState.TimeoutRequired -> Icons.Outlined.Warning
+private fun adbStatusIcon(connection: AdbSetupConnection): ImageVector = when (connection) {
+    AdbSetupConnection.Connected -> Icons.Outlined.Check
+    AdbSetupConnection.TimeoutRequired -> Icons.Outlined.Warning
     else -> Icons.Outlined.Settings
 }
 
 @Composable
-private fun adbStatusContainerColor(state: AdbSetupUiState): Color = when (state) {
-    is AdbSetupUiState.Connected -> MaterialTheme.colorScheme.primaryContainer
-    is AdbSetupUiState.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
+private fun adbStatusContainerColor(connection: AdbSetupConnection): Color = when (connection) {
+    AdbSetupConnection.Connected -> MaterialTheme.colorScheme.primaryContainer
+    AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
     else -> MaterialTheme.colorScheme.surfaceContainerHigh
 }
 
 @Composable
-private fun adbStatusIconColor(state: AdbSetupUiState): Color = when (state) {
-    is AdbSetupUiState.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
-    is AdbSetupUiState.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
+private fun adbStatusIconColor(connection: AdbSetupConnection): Color = when (connection) {
+    AdbSetupConnection.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
+    AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-private fun adbNoticeIcon(kind: AdbSetupStatusKind): ImageVector = when (kind) {
-    AdbSetupStatusKind.Error -> Icons.Outlined.Warning
-    AdbSetupStatusKind.Success -> Icons.Outlined.Check
-    else -> Icons.Outlined.Info
+private fun adbNoticeIcon(kind: AdbSetupNoticeKind): ImageVector = when (kind) {
+    AdbSetupNoticeKind.Error -> Icons.Outlined.Warning
+    AdbSetupNoticeKind.Success -> Icons.Outlined.Check
+    AdbSetupNoticeKind.Info -> Icons.Outlined.Info
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -136,18 +111,9 @@ fun AdbSetupScreen(
     model: AdbSetupViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var permissionBlocker by remember { mutableStateOf<AdbPairingPermission?>(null) }
-    val display = resolveStatusDisplay(state, permissionBlocker)
-    val packageName = LocalContext.current.packageName
-    val settings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
-    val scope = rememberCoroutineScope()
-    val onStartPairing: () -> Unit = {
-        scope.launch {
-            permissionBlocker = when (val result = model.requestPairing()) {
-                is Result.Success -> null
-                is Result.Failure -> result.error
-            }
-        }
+    val context = LocalContext.current
+    val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        model.refreshPermissions()
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -160,28 +126,27 @@ fun AdbSetupScreen(
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(display.kind == AdbSetupStatusKind.Progress, label = stringResource(R.string.adb_setup_pairing))
+                    TopBarLoadingSlot(state.pairingFeedback is AdbPairingFeedback.InProgress, label = stringResource(R.string.adb_setup_pairing))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background, scrolledContainerColor = MaterialTheme.colorScheme.background),
             )
         },
         bottomBar = {
             AdbSetupBottomBar(
-                state = state,
-                display = display,
+                connection = state.connection,
                 onOpenDeveloperOptions = {
-                    settings.launch(
+                    context.startActivity(
                         Intent(AndroidSettings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                     )
                 },
                 onOpenNotificationSettings = {
-                    settings.launch(
+                    notificationSettings.launch(
                         Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, packageName)
+                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
                     )
                 },
-                onStartPairing = onStartPairing,
+                onStartPairing = model::requestPairing,
             )
         },
     ) { insets ->
@@ -191,11 +156,14 @@ fun AdbSetupScreen(
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             SettingsGroup {
-                AdbStatusRow(state)
+                AdbStatusRow(state.connection)
             }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                PairingStepsCategory(state.timeoutDisabled)
-                AdbStatusNotice(display)
+                PairingStepsCategory(isTimeoutDisabled(state.connection))
+                val notice = state.pairingFeedback
+                if (notice is AdbPairingFeedback.Notice) {
+                    AdbStatusNoticeCard(stringResource(notice.messageRes), notice.kind)
+                }
             }
             Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Icon(Icons.Outlined.Info, contentDescription = null, modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -208,16 +176,19 @@ fun AdbSetupScreen(
 
 @Composable
 private fun AdbSetupBottomBar(
-    state: AdbSetupUiState,
-    display: AdbStatusDisplay,
+    connection: AdbSetupConnection,
     onOpenDeveloperOptions: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onStartPairing: () -> Unit,
 ) {
-    when (state) {
-        is AdbSetupUiState.Connected -> Unit
-        is AdbSetupUiState.TimeoutRequired -> TimeoutRequiredBottomBar(onOpenDeveloperOptions)
-        else -> PairingBottomBar(display, onOpenNotificationSettings, onStartPairing)
+    when (connection) {
+        AdbSetupConnection.Connected -> Unit
+        AdbSetupConnection.TimeoutRequired -> TimeoutRequiredBottomBar(onOpenDeveloperOptions)
+        is AdbSetupConnection.NotConnected -> PairingBottomBar(
+            connection.pairingRequest,
+            onOpenNotificationSettings,
+            onStartPairing,
+        )
     }
 }
 
@@ -233,7 +204,7 @@ private fun TimeoutRequiredBottomBar(onOpenDeveloperOptions: () -> Unit) {
 
 @Composable
 private fun PairingBottomBar(
-    display: AdbStatusDisplay,
+    pairingRequest: AdbPairingRequest,
     onOpenNotificationSettings: () -> Unit,
     onStartPairing: () -> Unit,
 ) {
@@ -241,30 +212,32 @@ private fun PairingBottomBar(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,
     ) {
-        if (display.activeBlocker != null && display.statusRes != null) {
+        if (pairingRequest is AdbPairingRequest.Blocked) {
             Text(
-                stringResource(display.statusRes),
+                stringResource(pairingRequest.permission.messageRes),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
+            if (pairingRequest.permission == AdbPairingPermission.Notifications) {
+                AppOutlinedButton(onClick = onOpenNotificationSettings) { Text(stringResource(R.string.adb_setup_open_notification_settings)) }
+            }
         }
-        if (display.activeBlocker == AdbPairingPermission.Notifications) {
-            AppOutlinedButton(onClick = onOpenNotificationSettings) { Text(stringResource(R.string.adb_setup_open_notification_settings)) }
+        Button(onClick = onStartPairing, enabled = pairingRequest !is AdbPairingRequest.Requesting) {
+            Text(stringResource(R.string.adb_setup_start_pairing))
         }
-        Button(onClick = onStartPairing) { Text(stringResource(R.string.adb_setup_start_pairing)) }
     }
 }
 
 @Composable
-private fun AdbStatusRow(state: AdbSetupUiState) {
+private fun AdbStatusRow(connection: AdbSetupConnection) {
     SettingsRow(
-        title = stringResource(adbStatusTitleRes(state)),
-        summary = adbStatusSummaryRes(state)?.let { stringResource(it) }.orEmpty(),
-        icon = adbStatusIcon(state),
-        iconContainerColor = adbStatusContainerColor(state),
-        iconColor = adbStatusIconColor(state),
+        title = stringResource(adbStatusTitleRes(connection)),
+        summary = adbStatusSummaryRes(connection)?.let { stringResource(it) }.orEmpty(),
+        icon = adbStatusIcon(connection),
+        iconContainerColor = adbStatusContainerColor(connection),
+        iconColor = adbStatusIconColor(connection),
     )
 }
 
@@ -301,16 +274,8 @@ private fun PairingStepsCategory(timeoutDisabled: Boolean) {
 }
 
 @Composable
-private fun AdbStatusNotice(display: AdbStatusDisplay) {
-    val statusRes = display.statusRes
-    if (display.activeBlocker == null && statusRes != null && display.kind != AdbSetupStatusKind.Progress) {
-        AdbStatusNoticeCard(stringResource(statusRes), display.kind)
-    }
-}
-
-@Composable
-private fun AdbStatusNoticeCard(status: String, kind: AdbSetupStatusKind) {
-    val contentColor = if (kind == AdbSetupStatusKind.Error) {
+private fun AdbStatusNoticeCard(status: String, kind: AdbSetupNoticeKind) {
+    val contentColor = if (kind == AdbSetupNoticeKind.Error) {
         MaterialTheme.colorScheme.error
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant

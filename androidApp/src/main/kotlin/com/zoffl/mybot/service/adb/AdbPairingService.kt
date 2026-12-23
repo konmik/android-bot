@@ -34,6 +34,7 @@ class AdbPairingService(
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.main)
     private var attempt: Job? = null
+    private var sessionStarted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -45,24 +46,25 @@ class AdbPairingService(
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
             pairing.state.collect { status ->
-                if (status is PairingStatus.Finished) stopSelf()
-                else notifications.notify(NOTIFICATION, notification(status))
+                if (status is PairingStatus.Finished && sessionStarted) stopSelf()
+                else if (status !is PairingStatus.Finished) notifications.notify(NOTIFICATION, notification(status))
             }
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val current = pairing.state.value
-        if (shouldStopForReady(current, intent)) {
+        if (shouldStopWithoutStart(current, intent)) {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (current is PairingStatus.Active) sessionStarted = true
         if (intent != null) handleAction(intent, current)
         return START_NOT_STICKY
     }
 
-    private fun shouldStopForReady(current: PairingStatus, intent: Intent?): Boolean =
-        current is PairingStatus.Ready && intent?.action != START
+    private fun shouldStopWithoutStart(current: PairingStatus, intent: Intent?): Boolean =
+        (current is PairingStatus.Ready || current is PairingStatus.Finished) && intent?.action != START
 
     private fun handleAction(intent: Intent, current: PairingStatus) {
         when (intent.action) {
@@ -73,16 +75,18 @@ class AdbPairingService(
     }
 
     private fun startPairing() {
+        sessionStarted = true
         val previous = attempt
-        pairing.prepareAttempt()
+        val token = pairing.prepareAttempt()
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runStartPairing(previous)
+            runStartPairing(previous, token)
         }
     }
 
-    private suspend fun runStartPairing(previous: Job?) {
+    private suspend fun runStartPairing(previous: Job?, token: String) {
         cancelPrevious(previous)
-        if (pairing.start()) startActivity(developerOptionsIntent())
+        if (pairing.start(token)) startActivity(developerOptionsIntent())
+        else if (pairing.state.value is PairingStatus.Finished) stopSelf()
     }
 
     private fun cancelPairing(current: PairingStatus, intent: Intent) {
