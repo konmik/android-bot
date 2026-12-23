@@ -12,7 +12,10 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.result.assertSuccess
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
@@ -89,7 +92,16 @@ class ScheduleResumeTest {
         fun schedules(): ScheduleTasks = ScheduleTasks(ScheduledTaskStore(app, mockDispatchers(dispatcher)), alarms, mockDispatchers())
 
         fun service(schedules: ScheduleTasks): ScheduleService = ScheduleService(
-            schedules, mockk(), projects, mockk(), deviceControl, ProjectLock(mockDispatchers()), mockk(), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
+            schedules,
+            mockk<AndroidAdbSetup> { coEvery { start() } returns false },
+            mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Unit },
+            mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
+            projects,
+            mockk(),
+            deviceControl,
+            ProjectLock(mockDispatchers()),
+            mockk(),
+            mockDispatchers(dispatcher, Dispatchers.Main.immediate),
         )
     }
 

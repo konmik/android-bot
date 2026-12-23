@@ -17,10 +17,17 @@ import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import com.zoffl.mybot.gateway.device.DeviceResult
+import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -29,6 +36,7 @@ import com.zoffl.mybot.stateful.projects.ProjectSessionRegistryState
 import com.zoffl.mybot.stateful.projects.SessionLocation
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.map
 import io.mockk.coEvery
@@ -85,6 +93,21 @@ class ScheduledSessionTest {
         suspend fun saved(): ScheduledTask = store.load().assertSuccess().single()
         fun schedules() = ScheduleTasks(store, AndroidScheduleAlarms(app, mockDispatchers(Dispatchers.IO)), mockDispatchers())
 
+        private fun defaultSetup() = mockk<AndroidAdbSetup> { coEvery { start() } returns false }
+        private fun defaultVirtualScreen() = mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Unit }
+        private fun defaultSocketServer() = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+
+        fun service(
+            schedules: ScheduleTasks,
+            projects: ProjectChats,
+            device: AndroidDeviceControl = mockk(),
+            lock: ProjectLock = mockk(),
+            dispatchers: AppDispatchers = mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
+            setup: AndroidAdbSetup = defaultSetup(),
+            virtualScreenSettings: VirtualScreenSettings = defaultVirtualScreen(),
+            socketServer: DeviceSocketServer = defaultSocketServer(),
+        ) = ScheduleService(schedules, setup, virtualScreenSettings, socketServer, projects, mockk(), device, lock, mockk(), dispatchers)
+
         override fun close() { root.deleteRecursively() }
     }
 
@@ -100,9 +123,7 @@ class ScheduledSessionTest {
                 }
             }
             val schedules = fixture.schedules()
-            fun runner(target: ScheduleTasks) = ScheduleService(
-                target, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
-            )
+            fun runner(target: ScheduleTasks) = fixture.service(target, projects)
             val first = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
             val firstRun = requireNotNull(first.lastRun)
             assertNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
@@ -148,7 +169,7 @@ class ScheduledSessionTest {
                 }
                 val schedules = fixture.schedules()
                 val projects = ProjectChats(store, ProjectLock(mockDispatchers()), conversations, schedules, mockDispatchers(Dispatchers.IO))
-                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
+                val runner = fixture.service(schedules, projects)
                 val claimed = requireNotNull(schedules.claim(task.id, task.generation, task.nextRunAt!!).assertSuccess())
                 assertEquals("completed" to "done", runner.execute(claimed).assertSuccess())
                 coVerify(exactly = 1) { conversations.resolve(location) }
@@ -183,7 +204,7 @@ class ScheduledSessionTest {
                     }
                 }
                 val schedules = fixture.schedules()
-                val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
+                val runner = fixture.service(schedules, projects)
                 try {
                     val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
                     val execution = async { runner.execute(claimed).assertSuccess() }
@@ -288,11 +309,54 @@ class ScheduledSessionTest {
             try {
                 projects.restoreSelected().assertSuccess()
                 projects.unload().assertSuccess()
-                val runner = ScheduleService(schedules, mockk(), projects, mockk(), device, lock, mockk(), dispatchers)
+                val runner = fixture.service(schedules, projects, device, lock, dispatchers)
                 val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
                 assertEquals("completed" to "Calendar checked", runner.execute(claimed).assertSuccess())
             } finally {
                 projects.unload()
+            }
+        }
+    }
+
+    @Test
+    fun scheduledPiTaskReplacesStaleSocketAndAcceptsBridgeConnectionsWithoutSessionService() = runBlocking {
+        Fixture().use { fixture ->
+            fixture.save(fixture.task)
+            val dispatchers = mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate)
+            val socketRoot = File(
+                InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,
+                "ss-${UUID.randomUUID().toString().take(8)}",
+            ).apply { check(mkdirs()) }
+            val socketApp = spyk(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application) {
+                every { filesDir } returns socketRoot
+            }
+            val storage = AgentStorage(socketApp, dispatchers)
+            check(storage.deviceControlDirectory().mkdirs())
+            storage.deviceControlSocketFile().writeText("stale-socket")
+            val router = mockk<DeviceCommandRouter> {
+                coEvery { execute(any()) } returns Result.Success(DeviceResult.Status(true, false, false, false))
+            }
+            val server = DeviceSocketServer(storage, router, dispatchers)
+            val projects = mockk<ProjectChats> {
+                coEvery { runScheduledTurn(fixture.task.cwd, "Check calendar") } coAnswers {
+                    LocalSocket().use { client ->
+                        client.connect(LocalSocketAddress(storage.deviceControlSocketFile().absolutePath, LocalSocketAddress.Namespace.FILESYSTEM))
+                        client.outputStream.write("""{"id":"req-1","owner":"owner-1","command":"status","args":{}}""".toByteArray() + '\n'.code.toByte())
+                        client.outputStream.flush()
+                        val line = client.inputStream.bufferedReader().readLine()
+                        assertTrue(line.contains(""""ok":true"""))
+                    }
+                    Result.Success("Bridge connected")
+                }
+            }
+            val schedules = fixture.schedules()
+            val runner = fixture.service(schedules, projects, dispatchers = dispatchers, socketServer = server)
+            try {
+                val claimed = requireNotNull(schedules.claim(fixture.task.id, fixture.task.generation, fixture.task.nextRunAt!!).assertSuccess())
+                assertEquals("completed" to "Bridge connected", runner.execute(claimed).assertSuccess())
+            } finally {
+                server.close()
+                socketRoot.deleteRecursively()
             }
         }
     }

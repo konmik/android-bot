@@ -6,7 +6,10 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import io.mockk.coEvery
@@ -63,7 +66,18 @@ class ScheduleTimingTest {
             }
         }
         val schedules = ScheduleTasks(store, alarms, mockDispatchers())
-        private val runner = ScheduleService(schedules, mockk(), projects, mockk(), mockk(), mockk(), mockk(), mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate))
+        private val runner = ScheduleService(
+            schedules,
+            mockk<AndroidAdbSetup> { coEvery { start() } returns false },
+            mockk<VirtualScreenSettings> { coEvery { ensureLoaded() } returns Unit },
+            mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) },
+            projects,
+            mockk(),
+            mockk(),
+            mockk(),
+            mockk(),
+            mockDispatchers(Dispatchers.IO, Dispatchers.Main.immediate),
+        )
 
         suspend fun add(cron: Boolean = false): Armed {
             val next = if (cron) now.plusSeconds(60) else now.plusSeconds(5)

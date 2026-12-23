@@ -65,6 +65,7 @@ class SessionService(
     )
     private val collectors = mutableListOf<Job>()
     private var foreground = false
+    private var setupLoaded = false
     private var runtime: Job? = null
 
     override fun onCreate() {
@@ -73,10 +74,13 @@ class SessionService(
             NotificationChannel("session", getString(R.string.session_channel_name, BuildConfig.APP_NAME), NotificationManager.IMPORTANCE_LOW)
         )
         if (adbSetup.state.value.enabled) showForeground(R.string.session_idle, false)
-        scope.launch(dispatchers.io) { socketServer.start().handleFailure { Log.w("SessionService", it) } }
-        scope.launch(dispatchers.io) { adbSetup.start() }
+        scope.launch {
+            withContext(dispatchers.io) { adbSetup.start() }
+            setupLoaded = true
+        }
         scope.launch(dispatchers.io) { virtualScreenSettings.ensureLoaded() }
         runtime = scope.launch(dispatchers.io) {
+            socketServer.start().handleFailure { Log.w("SessionService", it) }
             val retention: HostRetentionId = host.retain().getOrElse {
                 Log.w("SessionService", it)
                 return@launch
@@ -111,21 +115,34 @@ class SessionService(
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         handleStopAction(intent)
-        val enabled = adbSetup.state.value.enabled
-        if (shouldStopService(enabled, intent)) {
-            hideForeground()
-            stopSelf(startId)
-            return START_NOT_STICKY
-        }
-        return if (enabled) START_STICKY else START_NOT_STICKY
+        if (isRecoveryStart(intent)) return handleRecoveryStart(startId)
+        return if (adbSetup.state.value.enabled) START_STICKY else START_NOT_STICKY
     }
 
     private fun handleStopAction(intent: Intent?) {
         if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") deviceControl.stop()
     }
 
-    private fun shouldStopService(enabled: Boolean, intent: Intent?): Boolean =
-        !enabled && (intent == null || intent.action == RECOVER_DEVICE_CONTROL)
+    private fun isRecoveryStart(intent: Intent?): Boolean =
+        intent == null || intent.action == RECOVER_DEVICE_CONTROL
+
+    private fun handleRecoveryStart(startId: Int): Int {
+        val setup = adbSetup.state.value
+        if (setup.started || setupLoaded) return finishRecoveryStart(setup.enabled, startId)
+        scope.launch {
+            val enabled = withContext(dispatchers.io) { adbSetup.start() }
+            setupLoaded = true
+            finishRecoveryStart(enabled, startId)
+        }
+        return START_STICKY
+    }
+
+    private fun finishRecoveryStart(enabled: Boolean, startId: Int): Int {
+        if (enabled) return START_STICKY
+        hideForeground()
+        stopSelf(startId)
+        return START_NOT_STICKY
+    }
 
     override fun onBind(intent: Intent): IBinder? = null
 

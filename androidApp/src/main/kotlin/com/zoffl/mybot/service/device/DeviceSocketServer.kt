@@ -86,7 +86,13 @@ class DeviceSocketServer(
         scope = CoroutineScope(SupervisorJob() + dispatchers.io)
         closeServerIfOpen(server)
         closeBoundSocketIfOpen(socket)
+        removeSocketFile()
         stateful.update { copy(status = Result.Failure("Device control stopped.")) }
+    }
+
+    private fun removeSocketFile() {
+        val path = storage.deviceControlSocketFile()
+        if (path.exists() && !path.isDirectory) path.delete()
     }
 
     private fun closeServerIfOpen(server: LocalServerSocket?) {

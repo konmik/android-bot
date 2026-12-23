@@ -39,6 +39,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -281,6 +282,68 @@ class SessionServiceRecoveryTest {
         }
         receiver.onReceive(app, Intent(Intent.ACTION_TIME_CHANGED))
         assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test
+    fun stickyRestartWaitsForAutoConnectSetupBeforeDecidingToStop() = runTest {
+        for (persistedEnabled in listOf(true, false)) {
+            Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+            val setupState = MutableStateFlow(AdbSetupState(enabled = false, started = false))
+            val loadReady = CompletableDeferred<Boolean>()
+            val setup = mockk<AndroidAdbSetup> {
+                every { state } returns setupState
+                coEvery { start() } coAnswers {
+                    val enabled = loadReady.await()
+                    setupState.value = AdbSetupState(enabled = enabled, started = true)
+                    enabled
+                }
+            }
+            val device = mockk<AndroidDeviceControl> {
+                every { state } returns MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
+                every { stop() } returns Unit
+            }
+            val providers = mockk<ProviderModelsClient> {
+                every { state } returns MutableStateFlow<ProviderState>(Readiness.NotSetUp)
+                coEvery { load() } returns Result.Success(Unit)
+            }
+            val credentials = mockk<ScreenCredentials> { coEvery { initialize() } returns Unit }
+            val projects = mockk<ProjectChats> {
+                every { state } returns MutableStateFlow(ProjectChatsState(ProjectsState(), chat = ChatState.NotStarted()))
+                coEvery { restoreSelected() } returns Result.Success("workspace")
+                coEvery { unload() } returns Result.Success(Unit)
+            }
+            val host = mockk<AgentHostGateway> {
+                coEvery { retain() } returns Result.Success(HostRetentionId(1L))
+                every { release(any()) } returns Unit
+            }
+            val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
+            val virtualScreenSettings = mockk<VirtualScreenSettings> {
+                every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+                coEvery { ensureLoaded() } returns Unit
+            }
+            val controller = ServiceController.of(
+                SessionService(
+                    projects, providers, credentials, device, setup, virtualScreenSettings, host, socketServer,
+                    mockDispatchers(StandardTestDispatcher(testScheduler), Dispatchers.Main.immediate),
+                    AppVisibility(mockDispatchers()),
+                ),
+                Intent(),
+            )
+            try {
+                controller.create()
+                val service = controller.get()
+                assertEquals(Service.START_STICKY, service.onStartCommand(null, 0, 1))
+                assertFalse(shadowOf(service).isStoppedBySelf)
+                loadReady.complete(persistedEnabled)
+                runCurrent()
+                assertEquals(!persistedEnabled, shadowOf(service).isStoppedBySelf)
+                coVerify(atLeast = 1) { socketServer.start() }
+            } finally {
+                controller.destroy()
+                runCurrent()
+                Dispatchers.resetMain()
+            }
+        }
     }
 
     @Test

@@ -112,6 +112,18 @@ class DeviceSocketStartupBoundaryTest {
         assertEquals(1, app.closed)
     }
 
+    @Test
+    fun closeRemovesAnExistingSocketFileAndIgnoresMissingOrDirectoryPaths() = withServer { server, context ->
+        server.close()
+        val directory = File(context.filesDir, "device-control").apply { mkdirs() }
+        val socket = File(directory, "control.sock").apply { writeText("stale") }
+        server.close()
+        assertEquals(false, socket.exists())
+        check(socket.mkdir())
+        server.close()
+        assertTrue(socket.isDirectory)
+    }
+
     private fun withServer(block: suspend (DeviceSocketServer, Context) -> Unit) = runTest {
         val root = File(app.cacheDir, "socket-startup").apply { mkdirs() }
         val context = spyk(ContextWrapper(app)) {

@@ -18,8 +18,10 @@ import com.zoffl.mybot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.WakeLockTicket
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.schedule.ScheduleState
@@ -51,6 +53,8 @@ private data class ScheduleTrigger(val id: String, val generation: String, val d
 class ScheduleService(
     private val schedules: ScheduleTasks,
     private val setup: AndroidAdbSetup,
+    private val virtualScreenSettings: VirtualScreenSettings,
+    private val socketServer: DeviceSocketServer,
     private val projects: ProjectChats,
     private val launcher: LinuxProcesses,
     private val deviceControl: AndroidDeviceControl,
@@ -216,8 +220,19 @@ class ScheduleService(
         is TaskAction.AndroidIntent -> executeIntent(task, action.intent)
     }
 
+    private suspend fun startDeviceSetup() {
+        setup.start()
+        virtualScreenSettings.ensureLoaded()
+    }
+
+    private suspend fun ensureDeviceBridgeReady(): Result<Unit, String> {
+        startDeviceSetup()
+        return socketServer.start()
+    }
+
     private suspend fun executePi(task: ScheduledTask, prompt: String): Result<Pair<String, String?>, String> {
         val active = schedules.requireActive(task).getOrElse { return Result.Failure(it) }
+        ensureDeviceBridgeReady().getOrElse { return Result.Failure(it) }
         val output = projects.runScheduledTurn(active.cwd, prompt).getOrElse { return Result.Failure(it) }
         return Result.Success("completed" to output)
     }
@@ -230,6 +245,7 @@ class ScheduleService(
                 try {
                     currentCoroutineContext().ensureActive()
                     schedules.requireActive(task).getOrElse { return@withContext Result.Failure(it) }
+                    ensureDeviceBridgeReady().getOrElse { return@withContext Result.Failure(it) }
                     val output = launcher.runShell(task.cwd, command, owner, DisplayPolicy.VirtualOnly, 16384)
                         .getOrElse { return@withContext Result.Failure(it) }
                     val text = output.output + output.errors
@@ -249,6 +265,7 @@ class ScheduleService(
 
     private suspend fun executeIntent(task: ScheduledTask, intent: IntentLaunchSpec): Result<Pair<String, String?>, String> {
         DeviceActions.validateIntent(intent).getOrElse { return Result.Failure(it.message) }
+        startDeviceSetup()
         setup.awaitConnection().getOrElse { return Result.Failure(it) }
         currentCoroutineContext().ensureActive()
         schedules.requireActive(task).getOrElse { return Result.Failure(it) }

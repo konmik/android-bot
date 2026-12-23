@@ -17,9 +17,11 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTask
 import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.service.device.DeviceCommandRouter
+import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.service.schedule.ScheduleService
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
+import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSession
@@ -140,6 +142,11 @@ class ScheduleTestFixture(
         })
     })
 
+    suspend fun addShell(schedules: ScheduleTasks) = command(schedules, "shell", buildJsonObject {
+        put("operation", "add"); put("cwd", "/workspace"); put("at", "2026-01-02T00:00:00Z")
+        put("action", buildJsonObject { put("type", "shell"); put("command", "echo ok") })
+    })
+
     suspend fun list(schedules: ScheduleTasks) = command(schedules, "list", buildJsonObject { put("operation", "list") })
         .assertSuccess().getValue("tasks").jsonArray
 
@@ -153,7 +160,12 @@ class ScheduleTestFixture(
 @OptIn(ExperimentalCoroutinesApi::class)
 suspend fun TestScope.withScheduleService(
     root: File,
-    setup: AndroidAdbSetup = mockk { coEvery { awaitConnection() } returns Result.Success(Unit) },
+    setup: AndroidAdbSetup = mockk {
+        coEvery { start() } returns false
+        coEvery { awaitConnection() } returns Result.Success(Unit)
+    },
+    virtualScreenSettings: VirtualScreenSettings = mockk { coEvery { ensureLoaded() } returns Unit },
+    socketServer: DeviceSocketServer = mockk { coEvery { start() } returns Result.Success(Unit) },
     action: suspend (ScheduleTestFixture, ScheduleTasks, ScheduleService) -> Unit,
 ) {
     val dispatcher = StandardTestDispatcher(testScheduler)
@@ -162,7 +174,7 @@ suspend fun TestScope.withScheduleService(
     val schedules = fixture.schedules()
     val controller = ServiceController.of(
         ScheduleService(
-            schedules, setup, fixture.projects, fixture.launcher, fixture.control,
+            schedules, setup, virtualScreenSettings, socketServer, fixture.projects, fixture.launcher, fixture.control,
             ProjectLock(mockDispatchers()), ScheduleWakeLock(fixture.app), mockDispatchers(dispatcher, Dispatchers.Main.immediate),
         ),
         Intent(),
