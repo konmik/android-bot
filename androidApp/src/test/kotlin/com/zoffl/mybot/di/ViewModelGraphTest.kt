@@ -138,7 +138,7 @@ class ViewModelGraphTest {
             val composer = model<ChatViewModel>(owner, scope, bundleOf("cwd" to cwd, "project-folder" to id))
             runCurrent()
             val conversation = composer.state.value as ChatUiState.Conversation
-            assertEquals(cwd, conversation.history.cwd)
+            assertEquals(cwd, conversation.cwd)
             assertEquals(UiText.Literal("Graph project"), conversation.topBar.title)
         }
     }

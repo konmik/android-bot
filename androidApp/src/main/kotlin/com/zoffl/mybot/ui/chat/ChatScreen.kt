@@ -29,6 +29,7 @@ import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
@@ -63,6 +64,7 @@ private data class ChatBusyState(
     val stopping: Boolean,
     val clearing: Boolean,
     val isImporting: Boolean,
+    val preparingCamera: Boolean,
 )
 
 private fun decodeImages(encoded: List<String>): List<ChatImage> =
@@ -75,7 +77,7 @@ private fun hasDraftContent(draftText: String, attachments: List<ChatImage>): Bo
     draftText.isNotBlank() || attachments.isNotEmpty()
 
 private fun isIdleForDraftActions(busy: ChatBusyState): Boolean =
-    !busy.clearing && !busy.isImporting
+    !busy.clearing && !busy.isImporting && !busy.preparingCamera
 
 private fun isIdleForClear(busy: ChatBusyState): Boolean =
     !busy.sending && !busy.steering && isIdleForDraftActions(busy)
@@ -160,7 +162,7 @@ fun ChatContent(
     val history = state.history
     val topBar = state.topBar
     val composer = state.composer
-    val cwd = history.cwd
+    val cwd = state.cwd
     var draftText by rememberSaveable(cwd) { mutableStateOf("") }
     var savedAttachments by rememberSaveable(cwd) { mutableStateOf(emptyList<String>()) }
     val attachments = remember(savedAttachments) { decodeImages(savedAttachments) }
@@ -177,6 +179,8 @@ fun ChatContent(
     var clearing by remember(cwd) { mutableStateOf(false) }
     var requestError by remember(cwd) { mutableStateOf<UiText?>(null) }
     var isImporting by remember(cwd) { mutableStateOf(false) }
+    var preparingCamera by remember(cwd) { mutableStateOf(false) }
+    var importJob by remember(cwd) { mutableStateOf<Job?>(null) }
     var attachmentError by remember(cwd) { mutableStateOf<String?>(null) }
     var importGeneration by remember(cwd) { mutableStateOf(0L) }
     var clearGeneration by rememberSaveable(cwd) { mutableStateOf(0) }
@@ -215,7 +219,7 @@ fun ChatContent(
         }
     }
 
-    val busy = ChatBusyState(sending, steering, stopping, clearing, isImporting)
+    val busy = ChatBusyState(sending, steering, stopping, clearing, isImporting, preparingCamera)
     val flags = computeChatActionFlags(topBar, composer, busy, hasDraftContent(draftText, attachments))
 
     fun clearDraft() {
@@ -276,14 +280,18 @@ fun ChatContent(
     }
 
     fun clearImporting(generation: Long) {
-        if (importGeneration == generation) isImporting = false
+        if (importGeneration == generation) {
+            isImporting = false
+            importJob = null
+        }
     }
 
     fun startImport(import: suspend () -> Result<ChatImage, String>) {
+        importJob?.cancel()
         val generation = ++importGeneration
         isImporting = true
         attachmentError = null
-        actionScope.launch {
+        importJob = actionScope.launch {
             try {
                 finishImport(generation, runAttachmentImport(attachFallback, import))
             } finally {
@@ -296,6 +304,12 @@ fun ChatContent(
         when (result) {
             is Result.Success -> {
                 if (draftRevision == revision) clearDraft()
+                importJob?.cancel()
+                importJob = null
+                isImporting = false
+                awaitingSubmittedTurn = false
+                submittedText = null
+                submittedAttachments = emptyList()
                 editedAfterSubmit = true
                 clearGeneration++
                 importGeneration++
@@ -309,7 +323,7 @@ fun ChatContent(
 
     ChatConversationLayout(
         history = history,
-        opening = state.opening,
+        cwd = cwd,
         awaitingSubmittedTurn = awaitingSubmittedTurn,
         hasError = hasChatError(composer.chatError, requestError),
         onSubmittedTurnShown = { awaitingSubmittedTurn = false },
@@ -317,7 +331,6 @@ fun ChatContent(
         topBar = {
             ChatTopBar(
                 state = topBar,
-                virtualScreenPreview = state.virtualScreenPreview,
                 stopEnabled = flags.stopEnabled,
                 clearEnabled = flags.clearEnabled,
                 requestError = requestError,
@@ -392,6 +405,8 @@ fun ChatContent(
                     cwd = cwd,
                     enabled = flags.attachEnabled,
                     error = attachmentError,
+                    preparingCamera = preparingCamera,
+                    onPreparingCameraChange = { preparingCamera = it },
                     getClearGeneration = { clearGeneration },
                     getAwaitingImagePicker = { awaitingImagePicker },
                     onAwaitingImagePickerChange = { awaitingImagePicker = it },

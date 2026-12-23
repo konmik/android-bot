@@ -67,7 +67,6 @@ private fun chatTopBarBanner(requestError: UiText?, scheduledRuns: Int): String?
 @Composable
 fun ChatTopBar(
     state: ChatTopBarState,
-    virtualScreenPreview: VirtualScreenPreviewState,
     stopEnabled: Boolean,
     clearEnabled: Boolean,
     requestError: UiText?,
@@ -109,7 +108,7 @@ fun ChatTopBar(
             }
         }
         VirtualScreenPreviewPopup(
-            virtualScreenPreview = virtualScreenPreview,
+            virtualScreenPreview = state.virtualScreenPreview,
             onAttachSurface = onAttachPreviewSurface,
             onDetachSurface = onDetachPreviewSurface,
         )
@@ -180,7 +179,8 @@ private fun ChatTopBarActions(
     onStop: () -> Unit,
     onClear: () -> Unit,
 ) {
-    val previewColor = if (state.previewVisible) {
+    val previewVisible = state.virtualScreenPreview !is VirtualScreenPreviewState.Hidden
+    val previewColor = if (previewVisible) {
         MaterialTheme.colorScheme.primaryContainer
     } else {
         MaterialTheme.colorScheme.surfaceContainer
@@ -188,7 +188,7 @@ private fun ChatTopBarActions(
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         ChatTopBarButton(
             onClick = onTogglePreview,
-            modifier = Modifier.semantics { selected = state.previewVisible },
+            modifier = Modifier.semantics { selected = previewVisible },
             containerColor = previewColor,
         ) {
             Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = stringResource(R.string.chat_virtual_screen_preview))

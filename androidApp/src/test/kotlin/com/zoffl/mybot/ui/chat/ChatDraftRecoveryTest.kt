@@ -100,8 +100,8 @@ class ChatDraftRecoveryTest {
     }
 
     private fun readyConversation() = ChatUiState.Conversation(
+        cwd = "/workspace",
         opening = false,
-        routeReady = true,
         topBar = ChatTopBarState(title = UiText.Literal("Chat")),
         history = ChatHistoryState(isStarting = false),
         composer = ChatComposerState(inputEnabled = true, sendEnabled = true),

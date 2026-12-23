@@ -77,13 +77,13 @@ class ChatOpeningTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val saved = SavedStateHandle()
         val model = createOpeningModel("first", projects.mock, saved)
-        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertEquals("/projects/first", model.conversation().cwd)
         assertTrue(model.conversation().opening)
         saved["project-folder"] = "second"
         saved["cwd"] = "/projects/second"
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertEquals("/projects/first", model.conversation().cwd)
         assertFalse(model.conversation().opening)
         assertEquals(listOf("first"), projects.selections)
     }
@@ -91,11 +91,11 @@ class ChatOpeningTest {
     @Test fun generalChatHasItsDirectoryBeforeOpeningCompletes() = runTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createOpeningModel(null, projects.mock)
-        assertEquals("/workspace", model.conversation().history.cwd)
+        assertEquals("/workspace", model.conversation().cwd)
         assertTrue(model.conversation().opening)
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/workspace", model.conversation().history.cwd)
+        assertEquals("/workspace", model.conversation().cwd)
         assertEquals(listOf<String?>(null), projects.selections)
     }
 
@@ -103,11 +103,11 @@ class ChatOpeningTest {
         val pending = CompletableDeferred<Unit>()
         val projects = ProjectsScenario().also { it.pending = pending }
         val model = createOpeningModel("project", projects.mock)
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
         assertTrue(model.conversation().opening)
         pending.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
         assertFalse(model.conversation().opening)
     }
 
@@ -115,8 +115,8 @@ class ChatOpeningTest {
         val projects = ProjectsScenario()
         val first = createOpeningModel("first", projects.mock)
         val second = createOpeningModel("second", projects.mock)
-        assertEquals("/projects/first", first.conversation().history.cwd)
-        assertEquals("/projects/second", second.conversation().history.cwd)
+        assertEquals("/projects/first", first.conversation().cwd)
+        assertEquals("/projects/second", second.conversation().cwd)
         assertEquals(listOf("first", "second"), projects.selections)
     }
 
@@ -128,7 +128,7 @@ class ChatOpeningTest {
         observer.cancel()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
         assertEquals("/projects/project", projects.state.value.chat.data.cwd)
     }
 
@@ -140,7 +140,7 @@ class ChatOpeningTest {
         observer.cancel()
         backgroundScope.launch { model.state.collect() }
         runCurrent()
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
         assertFalse(model.conversation().opening)
         assertEquals(listOf("project"), projects.selections)
     }
@@ -162,7 +162,7 @@ class ChatOpeningTest {
         released.complete(Unit)
         runCurrent()
         assertTrue(model.conversation().opening)
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
     }
 
     @Test fun clearingTheOwnerIgnoresALateSelectionFailure() = runTest {
@@ -178,7 +178,7 @@ class ChatOpeningTest {
         released.complete(Unit)
         runCurrent()
         assertTrue(model.conversation().opening)
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
     }
 
     @Test fun clearingTheOwnerCancelsAnUnfinishedSelection() = runTest {
@@ -189,7 +189,7 @@ class ChatOpeningTest {
         store.clear()
         projects.pending!!.complete(Unit)
         runCurrent()
-        assertEquals("/projects/project", model.conversation().history.cwd)
+        assertEquals("/projects/project", model.conversation().cwd)
         assertNull(projects.state.value.chat.data.cwd)
     }
 
@@ -199,7 +199,7 @@ class ChatOpeningTest {
         assertEquals(UiText.Resource(R.string.chat_error_open_project), assertIs<ChatUiState.Failed>(model.state.value).error)
         projects.selectionFailure = null
         val opened = createOpeningModel("project", projects.mock)
-        assertEquals("/projects/project", opened.conversation().history.cwd)
+        assertEquals("/projects/project", opened.conversation().cwd)
         assertFalse(opened.conversation().opening)
     }
 

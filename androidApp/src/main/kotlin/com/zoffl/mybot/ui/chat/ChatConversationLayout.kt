@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.rememberMarkdownState
 import com.zoffl.mybot.R
+import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -63,10 +64,15 @@ fun ChatConversationLayout(
     onRequestOlderMessages: suspend () -> Result<Unit, String>,
     topBar: @Composable () -> Unit,
     composerContent: @Composable () -> Unit,
-    opening: Boolean = false,
+    cwd: String = OPEN_CHAT_CWD,
 ) {
-    val cwd = history.cwd
-    val previousBottomClearanceRef = remember(cwd) { Ref<Dp>().apply { value = 0.dp } }
+    val previousBottomClearanceRef = remember(cwd) { Ref<Dp>() }
+    val nextHistoryAnchorIdRef = remember(cwd) { Ref<Long>().apply { value = 0L } }
+    fun nextHistoryAnchorId(): Long {
+        val next = (nextHistoryAnchorIdRef.value ?: 0L) + 1L
+        nextHistoryAnchorIdRef.value = next
+        return next
+    }
     val turns = chatTurnsOf(history.content)
     val parsedInstructions = rememberParsedMarkdown((history.content as? ChatContentState.Empty.Bot)?.instructions)
     val chronologicalRows = remember(turns) { buildChronologicalRows(turns) }
@@ -169,13 +175,18 @@ fun ChatConversationLayout(
             }.distinctUntilChanged().collect { visible ->
                 val anchor = historyAnchor
                 if (visible != null && (anchor == null || anchor.firstLoadedItemKey == firstLoadedItemKey)) {
-                    historyAnchor = HistoryViewportAnchor(
-                        visible.first,
-                        visible.second,
-                        firstLoadedItemKey,
-                        history.pageRevision,
-                        history.historyError,
-                    )
+                    historyAnchor = if (anchor != null) {
+                        anchor.copy(visibleItemKey = visible.first, viewportOffset = visible.second)
+                    } else {
+                        HistoryViewportAnchor(
+                            visible.first,
+                            visible.second,
+                            firstLoadedItemKey,
+                            history.pageRevision,
+                            history.historyError,
+                            nextHistoryAnchorId(),
+                        )
+                    }
                 }
             }
         }
@@ -270,6 +281,7 @@ fun ChatConversationLayout(
                 onRequestOlderMessages = onRequestOlderMessages,
                 getHistory = { latestHistory },
                 getFirstLoadedItemKey = { latestRows.firstOrNull()?.item?.key },
+                nextRequestId = ::nextHistoryAnchorId,
                 getAnchor = { historyAnchor },
                 setAnchor = { historyAnchor = it },
             )
@@ -354,8 +366,8 @@ fun ChatConversationLayout(
                 )
             }
             ChatHistoryList(
+                cwd = cwd,
                 history = history,
-                opening = opening,
                 bodyStage = bodyStage,
                 parsedInstructions = parsedInstructions,
                 displayedRows = displayedRows,

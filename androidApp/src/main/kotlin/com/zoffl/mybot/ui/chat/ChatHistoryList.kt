@@ -56,8 +56,8 @@ private fun ChatTimelineRow.contentType(): ChatRowContentType = when (this) {
 
 @Composable
 fun ChatHistoryList(
+    cwd: String,
     history: ChatHistoryState,
-    opening: Boolean,
     bodyStage: ChatBodyStage,
     parsedInstructions: State?,
     displayedRows: List<ChatListRow>,
@@ -81,8 +81,8 @@ fun ChatHistoryList(
     onRecordReservedRowHeight: (String, Int) -> Unit,
     onUpdateSubmissionBubbleHeight: (String, Int) -> Unit,
 ) {
-    var retainedEmptyContent by remember(history.cwd) { mutableStateOf<RetainedEmptyContent?>(null) }
-    var retainedRows by remember(history.cwd) { mutableStateOf(displayedRows) }
+    var retainedEmptyContent by remember(cwd) { mutableStateOf<RetainedEmptyContent?>(null) }
+    var retainedRows by remember(cwd) { mutableStateOf(displayedRows) }
     if (bodyStage == ChatBodyStage.Empty) {
         (history.content as? ChatContentState.Empty)?.let { retainedEmptyContent = RetainedEmptyContent(it, parsedInstructions) }
     }
@@ -108,7 +108,6 @@ fun ChatHistoryList(
             }
             ChatBodyStage.Messages -> ChatHistoryLazyColumn(
                 history = history,
-                opening = opening,
                 displayedRows = displayedRows.ifEmpty { retainedRows },
                 historyListState = historyListState,
                 useReverseHistoryLayout = useReverseHistoryLayout,
@@ -136,7 +135,6 @@ fun ChatHistoryList(
 @Composable
 private fun ChatHistoryLazyColumn(
     history: ChatHistoryState,
-    opening: Boolean,
     displayedRows: List<ChatListRow>,
     historyListState: LazyListState,
     useReverseHistoryLayout: Boolean,
@@ -169,7 +167,7 @@ private fun ChatHistoryLazyColumn(
     val alignment = if (useReverseHistoryLayout) Alignment.Bottom else Alignment.Top
     val showTopHistoryStatus = history.hasOlderMessages && !useReverseHistoryLayout
     val showBottomHistoryStatus = history.hasOlderMessages && useReverseHistoryLayout
-    val historyLoading = !opening && history.loadingHistory
+    val historyLoading = history.showHistoryLoading
     ChatMarkdownScope { messageTextStyle, markdownComponents ->
         LazyColumn(
             state = historyListState,

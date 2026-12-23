@@ -29,6 +29,7 @@ private fun captureHistoryAnchor(
     listState: LazyListState,
     firstLoadedItemKey: String?,
     history: ChatHistoryState,
+    requestId: Long,
 ): HistoryViewportAnchor? {
     val item = firstNonLoadingItem(listState.layoutInfo) ?: return null
     return HistoryViewportAnchor(
@@ -37,6 +38,7 @@ private fun captureHistoryAnchor(
         firstLoadedItemKey = firstLoadedItemKey,
         previousPageRevision = history.pageRevision,
         previousHistoryError = history.historyError,
+        requestId = requestId,
     )
 }
 
@@ -44,8 +46,8 @@ private fun isSameAnchor(
     anchor: HistoryViewportAnchor?,
     currentAnchor: HistoryViewportAnchor?,
 ): Boolean {
-    if (anchor == null) return false
-    return currentAnchor == anchor
+    if (anchor == null || currentAnchor == null) return false
+    return currentAnchor.requestId == anchor.requestId
 }
 
 private fun isAnchorUnchangedAndIdle(
@@ -140,7 +142,7 @@ private suspend fun awaitAnchorSettled(
     anchor: HistoryViewportAnchor?,
     getAnchor: () -> HistoryViewportAnchor?,
 ) = coroutineScope {
-    if (anchor != null) snapshotFlow { getAnchor() != anchor }.first { it }
+    if (anchor != null) snapshotFlow { getAnchor()?.requestId != anchor.requestId }.first { it }
 }
 
 suspend fun loadOlderMessagesOnce(
@@ -148,6 +150,7 @@ suspend fun loadOlderMessagesOnce(
     onRequestOlderMessages: suspend () -> Result<Unit, String>,
     getHistory: () -> ChatHistoryState,
     getFirstLoadedItemKey: () -> String?,
+    nextRequestId: () -> Long,
     getAnchor: () -> HistoryViewportAnchor?,
     setAnchor: (HistoryViewportAnchor?) -> Unit,
 ) {
@@ -155,7 +158,7 @@ suspend fun loadOlderMessagesOnce(
     runSequentially(
         { awaitNearTopForOlderMessages(listState, getHistory, getAnchor) },
         {
-            anchor = captureHistoryAnchor(listState, getFirstLoadedItemKey(), getHistory())
+            anchor = captureHistoryAnchor(listState, getFirstLoadedItemKey(), getHistory(), nextRequestId())
             setAnchor(anchor)
             requestOlderMessagesWithAnchor(anchor, onRequestOlderMessages, getHistory, getAnchor) { setAnchor(null) }
         },

@@ -146,7 +146,7 @@ class ChatViewModelTest {
         val store = ViewModelStore().apply { put("chat", model) }
         try {
             assertFalse(model.conversation().opening)
-            assertTrue(model.conversation().routeReady)
+            assertTrue(model.conversation().composer.sendEnabled)
             assertEquals(ChatContentState.Empty.Bot(cwd, null), model.conversation().history.content)
         } finally { store.clear() }
     }
@@ -256,7 +256,7 @@ class ChatViewModelTest {
         service.updateChat("/projects/first") { ChatState.Responding(it.data.copy(error = UiText.Literal("Background progress"))) }
         assertTrue(model.conversation().topBar.showStop)
         assertEquals(UiText.Literal("Background progress"), model.conversation().composer.chatError)
-        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertEquals("/projects/first", model.conversation().cwd)
         assertFalse(model.conversation().composer.sendEnabled)
     }
 
@@ -279,7 +279,8 @@ class ChatViewModelTest {
         model.loadOlder().assertSuccess()
         assertEquals(1, loads)
         service.update { it.copy(chat = ChatState.NotStarted(ChatConversationData(cwd = "/projects/other"))) }
-        assertFalse(model.conversation().routeReady)
+        assertFalse(model.conversation().composer.sendEnabled)
+        assertFalse(model.conversation().composer.dictationEnabled)
     }
 
     @Test
@@ -357,9 +358,9 @@ class ChatViewModelTest {
             credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
         service.update { it.copy(chat = ChatState.Ready(ChatConversationData(cwd = "/projects/second"))) }
-        assertFalse(model.conversation().routeReady)
         assertFalse(model.conversation().composer.sendEnabled)
-        assertEquals("/projects/first", model.conversation().history.cwd)
+        assertFalse(model.conversation().composer.dictationEnabled)
+        assertEquals("/projects/first", model.conversation().cwd)
     }
 
     @Test
@@ -390,8 +391,7 @@ class ChatViewModelTest {
         )
         val store = ViewModelStore().apply { put("chat", model) }
 
-        assertFalse(model.conversation().topBar.previewVisible)
-        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().virtualScreenPreview)
+        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().topBar.virtualScreenPreview)
 
         val surface = mockk<Surface>()
         model.attachVirtualScreenSurface(surface)
@@ -400,23 +400,20 @@ class ChatViewModelTest {
         verify(exactly = 1) { preview.detachSurface(surface) }
 
         model.toggleVirtualScreenPreview()
-        assertTrue(model.conversation().topBar.previewVisible)
-        assertEquals(VirtualScreenPreviewState.Inactive, model.conversation().virtualScreenPreview)
+        assertEquals(VirtualScreenPreviewState.Inactive, model.conversation().topBar.virtualScreenPreview)
 
         val active = VirtualScreenPreviewState.Active(720, 1616, 3L)
         previewState.value = active
-        assertTrue(model.conversation().topBar.previewVisible)
-        assertEquals(active, model.conversation().virtualScreenPreview)
-
-        model.hideVirtualScreenPreview()
-        assertFalse(model.conversation().topBar.previewVisible)
-        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().virtualScreenPreview)
+        assertEquals(active, model.conversation().topBar.virtualScreenPreview)
 
         model.toggleVirtualScreenPreview()
-        assertTrue(model.conversation().topBar.previewVisible)
+        assertEquals(VirtualScreenPreviewState.Hidden, model.conversation().topBar.virtualScreenPreview)
+
+        model.toggleVirtualScreenPreview()
+        assertEquals(VirtualScreenPreviewState.Inactive, model.conversation().topBar.virtualScreenPreview)
 
         store.clear()
-        verify(atLeast = 2) { preview.hide() }
+        verify(exactly = 1) { preview.hide() }
         assertEquals(VirtualScreenPreviewState.Hidden, previewState.value)
     }
 

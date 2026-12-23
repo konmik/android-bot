@@ -15,6 +15,7 @@ data class HistoryViewportAnchor(
     val firstLoadedItemKey: String?,
     val previousPageRevision: Long,
     val previousHistoryError: UiText?,
+    val requestId: Long = 0L,
 )
 
 data class SubmittedTurnPlacement(val turnKey: String, val listIndex: Int, val isFirstTurn: Boolean, val bubbleHeight: Int?)

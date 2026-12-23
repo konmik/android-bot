@@ -36,6 +36,8 @@ fun ImageAttachmentMenu(
     cwd: String?,
     enabled: Boolean,
     error: String?,
+    preparingCamera: Boolean,
+    onPreparingCameraChange: (Boolean) -> Unit,
     getClearGeneration: () -> Int,
     getAwaitingImagePicker: () -> Boolean,
     onAwaitingImagePickerChange: (Boolean) -> Unit,
@@ -47,7 +49,6 @@ fun ImageAttachmentMenu(
     onError: (String) -> Unit,
 ): Unit = key(cwd) {
     var menuExpanded by remember { mutableStateOf(false) }
-    var preparingCamera by remember { mutableStateOf(false) }
     val currentOnAwaitingImagePickerChange by rememberUpdatedState(onAwaitingImagePickerChange)
     val currentOnPendingCaptureIdChange by rememberUpdatedState(onPendingCaptureIdChange)
     val currentOnImportPickedImage by rememberUpdatedState(onImportPickedImage)
@@ -87,7 +88,7 @@ fun ImageAttachmentMenu(
                 menuExpanded = false
                 if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
                 val launchGen = getClearGeneration()
-                preparingCamera = true
+                onPreparingCameraChange(true)
                 scope.launch {
                     runCameraCapture(
                         launchGen = launchGen,
@@ -97,7 +98,7 @@ fun ImageAttachmentMenu(
                         launchCamera = { uri -> cameraLauncher.launch(uri) },
                         fallbackError = cameraFallback,
                         onError = onError,
-                        onFinished = { preparingCamera = false },
+                        onFinished = { onPreparingCameraChange(false) },
                     )
                 }
             })
