@@ -298,7 +298,7 @@ class ToolTimelineDetailsTest {
             compose.onNodeWithText(item.second).performScrollTo().performClick()
             compose.onNodeWithText(item.first).performScrollTo().assertIsDisplayed()
             compose.onAllNodesWithText("Done").assertCountEquals(1)
-            compose.onNodeWithText("Open screenshot").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Screenshot preview").assertDoesNotExist()
         }
     }
 

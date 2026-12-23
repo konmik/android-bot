@@ -179,7 +179,7 @@
     <string name="tool_status_done">Done</string>
     <string name="tool_close_preview">Close preview</string>
     <string name="tool_view_click">View click</string>
-    <string name="tool_open_screenshot">Open screenshot</string>
+    <string name="tool_screenshot_preview">Screenshot preview</string>
     <string name="tool_arguments">Arguments</string>
     <string name="tool_output">Output</string>
 

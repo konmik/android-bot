@@ -47,7 +47,7 @@ data class ToolStepState(
     val header: ToolStepHeaderState,
     val arguments: String?,
     val output: String?,
-    val preview: ToolImage?,
+    val clickPreview: ToolImage?,
     val attachments: List<ChatImage>,
 )
 
@@ -277,8 +277,8 @@ private fun String?.nonBlankOrNull(): String? =
 private fun ToolStep.stepAttachments(): List<ChatImage> =
     if (kind == ToolStepKind.Screenshot || kind == ToolStepKind.Click) emptyList() else tool.images
 
-private fun ToolStep.stepPreview(): ToolImage? =
-    image?.let { ToolImage(it, normalizedClickPosition) }
+private fun ToolStep.stepClickPreview(): ToolImage? =
+    if (kind == ToolStepKind.Click) image?.let { ToolImage(it, normalizedClickPosition) } else null
 
 private fun ToolStep.screenState(inGroup: Boolean): ToolStepState {
     val thumbnail = if (kind == ToolStepKind.Screenshot) image else null
@@ -288,7 +288,7 @@ private fun ToolStep.screenState(inGroup: Boolean): ToolStepState {
         header = ToolStepHeaderState(stepLabel, kind, tool.status, thumbnail),
         arguments = tool.arguments.nonBlankOrNull(),
         output = tool.output.nonBlankOrNull(),
-        preview = stepPreview(),
+        clickPreview = stepClickPreview(),
         attachments = stepAttachments(),
     )
 }

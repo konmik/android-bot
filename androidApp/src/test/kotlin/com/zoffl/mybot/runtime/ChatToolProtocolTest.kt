@@ -89,6 +89,7 @@ class ChatToolProtocolTest {
         val screenshotStep = groups[1].steps.single()
         assertEquals(UiText.Resource(R.string.tool_phone_screenshot), screenshotStep.header.label)
         assertEquals(ChatImage("/sessions/s/attachments/screen.png", "image/png"), screenshotStep.header.thumbnail)
+        assertNull(screenshotStep.clickPreview)
 
         val clicksGroup = groups[2]
         assertEquals(UiText.Resource(R.string.tool_group_clicks), clicksGroup.header?.label)
@@ -96,8 +97,8 @@ class ChatToolProtocolTest {
             listOf(UiText.Resource(R.string.tool_phone_click_at, listOf("32", "64")), UiText.Resource(R.string.tool_phone_click)),
             clicksGroup.steps.map { it.header.label },
         )
-        assertEquals(0.1f to 0.1f, clicksGroup.steps[0].preview?.normalizedClickPosition)
-        assertNull(clicksGroup.steps[1].preview?.normalizedClickPosition)
+        assertEquals(0.1f to 0.1f, clicksGroup.steps[0].clickPreview?.normalizedClickPosition)
+        assertNull(clicksGroup.steps[1].clickPreview?.normalizedClickPosition)
 
         val remainingLabels = groups.drop(3).map { it.steps.single().header.label }
         assertEquals(

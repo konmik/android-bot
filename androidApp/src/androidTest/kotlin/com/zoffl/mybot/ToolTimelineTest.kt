@@ -78,7 +78,8 @@ class ToolTimelineTest {
         val title = compose.onNodeWithText("Personal").fetchSemanticsNode().boundsInRoot
         val input = compose.onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         compose.onNodeWithText("Screenshot").performScrollTo().performClick()
-        compose.onNodeWithText("Open screenshot").performScrollTo().performClick()
+        compose.onNodeWithText("Open screenshot").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Screenshot preview").performScrollTo().performClick()
         compose.waitUntil(10_000) {
             compose.onAllNodes(hasContentDescription("Device screenshot")).fetchSemanticsNodes().isNotEmpty()
         }

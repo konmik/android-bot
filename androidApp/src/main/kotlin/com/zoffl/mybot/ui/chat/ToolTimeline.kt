@@ -35,6 +35,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -363,13 +365,19 @@ private fun ToolStepRow(
         )
         if (expanded) {
             Column(Modifier.fillMaxWidth().padding(start = if (groupedCall) 75.dp else 42.dp, end = if (groupedCall) 22.dp else 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                step.preview?.let { preview ->
+                step.clickPreview?.let { preview ->
                     AppOutlinedButton(onClick = { onSelectImage(preview) }) {
-                        Text(stringResource(if (step.header.kind == ToolStepKind.Click) R.string.tool_view_click else R.string.tool_open_screenshot))
+                        Text(stringResource(R.string.tool_view_click))
                     }
                 }
                 step.header.thumbnail?.let { thumbnail ->
-                    Box(Modifier.clip(TimelineExpandedThumbnailShape).clickable { onSelectImage(ToolImage(thumbnail)) }) {
+                    val screenshotPreviewLabel = stringResource(R.string.tool_screenshot_preview)
+                    Box(
+                        Modifier
+                            .clip(TimelineExpandedThumbnailShape)
+                            .semantics { contentDescription = screenshotPreviewLabel }
+                            .clickable { onSelectImage(ToolImage(thumbnail)) },
+                    ) {
                         ChatImageThumbnail(
                             thumbnail,
                             Modifier.size(width = 96.dp, height = 144.dp),
