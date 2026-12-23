@@ -28,30 +28,26 @@ const loadSettingsDeps = () => (settingsDeps ??= Promise.all([
 const loadConversationDeps = () => (conversationDeps ??= Promise.all([
   import("@earendil-works/pi-coding-agent"),
   import("@earendil-works/pi-ai"),
-  import("typebox"),
   import("@earendil-works/pi-durable"),
-  import("./.agents/skills/device-control/scripts/control.mjs"),
   import("./extensions/prompt-sections/index.mjs").then(module => module.createPromptSections()),
   import("./images.mjs"),
   import("./session.mjs"),
   import("./durable.mjs"),
-  import("./phone.mjs"),
+  import("./screenshots.mjs"),
   import("./models.mjs"),
 ]).then(([
   { ModelRuntime, readStoredCredential, SettingsManager },
   { getSupportedThinkingLevels, clampThinkingLevel },
-  { Type },
-  { defineExtension, defineTool, hook, GenerationTask },
-  { request },
+  { defineExtension, hook, ToolTask },
   promptSections,
   { SessionImages },
   { ConversationCommands },
   { openConversation },
-  { createPhoneExtension },
+  { createScreenshotAttachmentExtension },
   { createModelRuntime },
 ]) => ({
-  ModelRuntime, readStoredCredential, SettingsManager, Type, defineExtension, defineTool, hook, GenerationTask,
-  request, promptSections, SessionImages, ConversationCommands, openConversation, createPhoneExtension, createModelRuntime,
+  ModelRuntime, readStoredCredential, SettingsManager, defineExtension, hook, ToolTask,
+  promptSections, SessionImages, ConversationCommands, openConversation, createScreenshotAttachmentExtension, createModelRuntime,
   thinking: { getSupportedThinkingLevels, clampThinkingLevel },
 })).catch(error => { conversationDeps = undefined; throw error; }));
 
@@ -118,11 +114,7 @@ function openConversationSession({ sessionId, cwd, deviceOwner, displayPolicy, s
     durable = await deps.openConversation({
       cwd, sessionDir, shellEnv, settings, modelRuntime, thinking: deps.thinking,
       extensions: [
-        deps.createPhoneExtension({
-          ...deps,
-          request: (input, options) => deps.request(input, { ...options, owner: deviceOwner }),
-          displayPolicy,
-        }),
+        deps.createScreenshotAttachmentExtension({ defineExtension: deps.defineExtension, hook: deps.hook, ToolTask: deps.ToolTask }),
         deps.promptSections,
       ],
     });

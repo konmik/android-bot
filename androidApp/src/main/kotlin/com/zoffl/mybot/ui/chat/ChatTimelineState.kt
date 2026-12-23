@@ -94,11 +94,11 @@ private fun userMessageKey(index: Int, message: ChatMessage): String? {
 private fun userMessageKeys(messages: List<ChatMessage>): Set<String> =
     messages.mapIndexedNotNull(::userMessageKey).toSet()
 
-private fun isPhoneScreenshotTool(tool: ChatTool): Boolean =
-    tool.name == "phone" && tool.images.isNotEmpty()
+private fun isControlScreenshotTool(tool: ChatTool): Boolean =
+    tool.details is ChatToolCallDetails.Phone && tool.images.isNotEmpty()
 
 private fun lastScreenshotTool(tools: List<ChatTool>): ChatTool? =
-    tools.lastOrNull(::isPhoneScreenshotTool)
+    tools.lastOrNull(::isControlScreenshotTool)
 
 private fun timelineRowOf(source: ChatRow, precedingScreenshotTool: ChatTool?): ChatTimelineRow = when (source) {
     is ChatRow.Message -> ChatTimelineRow.Message(source.role, source.text)
@@ -139,7 +139,7 @@ private fun toolSteps(tools: List<ChatTool>, precedingScreenshotTool: ChatTool?)
     var previousScreenshotTool = precedingScreenshotTool
     for (tool in tools) {
         addAll(stepsForTool(tool, previousScreenshotTool))
-        if (isPhoneScreenshotTool(tool)) previousScreenshotTool = tool
+        if (isControlScreenshotTool(tool)) previousScreenshotTool = tool
     }
 }
 
@@ -167,11 +167,7 @@ private fun phoneToolSteps(
 }
 
 private fun fallbackToolStep(tool: ChatTool): ToolStep =
-    if (isPhoneScreenshotTool(tool)) {
-        ToolStep(tool, 0, UiText.Resource(R.string.tool_phone_screenshot), ToolStepKind.Screenshot, tool.images.firstOrNull(), groupingKey = "phone:screenshot")
-    } else {
-        ToolStep(tool, 0, commandLabel(tool.name), ToolStepKind.Command)
-    }
+    ToolStep(tool, 0, commandLabel(tool.name), ToolStepKind.Command)
 
 private fun tapLabel(action: PhoneToolAction.Tap): UiText {
     val location = action.location ?: return UiText.Resource(R.string.tool_phone_click)

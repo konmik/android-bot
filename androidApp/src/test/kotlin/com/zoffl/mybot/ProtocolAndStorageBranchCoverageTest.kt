@@ -81,13 +81,22 @@ class ProtocolAndStorageBranchCoverageTest {
         assertNull(parseToolCallDetails("read", "   "))
         assertNull(parseToolCallDetails("unknown_tool", """{"path":"/a"}"""))
         assertNull(parseToolCallDetails("read", "{invalid"))
-        assertNull(parseToolCallDetails("phone", "{invalid"))
+        assertNull(parseToolCallDetails("phone", """{"screenshot":true}"""))
         assertEquals(ChatToolCallDetails.Command("*.kt"), parseToolCallDetails("find", """{"pattern":"*.kt"}"""))
         assertEquals(ChatToolCallDetails.Command("file.kt"), parseToolCallDetails("edit", """{"path":"/dir/file.kt"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs"), parseToolCallDetails("bash", """{"command":"control.mjs"}"""))
+        assertEquals(ChatToolCallDetails.Command("node other.mjs apps"), parseToolCallDetails("bash", """{"command":"node other.mjs apps"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs batch"), parseToolCallDetails("bash", """{"command":"control.mjs batch"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs batch 'invalid'"), parseToolCallDetails("bash", """{"command":"control.mjs batch 'invalid'"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs batch 'unterminated"), parseToolCallDetails("bash", """{"command":"control.mjs batch 'unterminated"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs batch \"unterminated"), parseToolCallDetails("bash", """{"command":"control.mjs batch \"unterminated"}"""))
+        assertEquals(ChatToolCallDetails.Command("control.mjs tap \\"), parseToolCallDetails("bash", """{"command":"control.mjs tap \\"}"""))
 
+        val batchCommand = "control.mjs batch --no-wait " +
+            "\"[null,{\\\"command\\\":\\\"press\\\"},{\\\"command\\\":\\\"tap\\\",\\\"x\\\":10},{\\\"command\\\":\\\"tap\\\",\\\"y\\\":20},{\\\"command\\\":\\\"tap\\\",\\\"x\\\":12.5,\\\"y\\\":34.25},{\\\"command\\\":\\\"tap\\\",\\\"x\\\":1e20,\\\"y\\\":-1e20},{\\\"command\\\":\\\"type\\\",\\\"value\\\":\\\"a\\nb\\\"}]\""
         val phone = parseToolCallDetails(
-            "phone",
-            """{"actions":[null,{"command":"press"},{"command":"tap","x":10},{"command":"tap","y":20},{"command":"tap","x":12.5,"y":34.25},{"command":"tap","x":1e20,"y":-1e20}]}""",
+            "bash",
+            appJson.encodeToString(mapOf("command" to batchCommand)),
         ) as ChatToolCallDetails.Phone
         assertTrue(phone.includesScreenshot)
         assertEquals(
@@ -97,18 +106,28 @@ class ProtocolAndStorageBranchCoverageTest {
                 PhoneToolAction.Tap(null),
                 PhoneToolAction.Tap(PhoneTapLocation(12.5f, 34.25f, "12.5", "34.25")),
                 PhoneToolAction.Tap(PhoneTapLocation(1e20.toFloat(), (-1e20).toFloat(), (1e20).toString(), (-1e20).toString())),
+                PhoneToolAction.Type,
             ),
             phone.actions,
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Tap(PhoneTapLocation(5f, 6f, "5", "6"))), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs tap \\5 6"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Press("")), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs press"}"""),
         )
     }
 
     @Test
     fun parseScreenshotSizeHandlesBlankEmptyNonScreenshotMissingResultAndMissingWidth() {
         assertNull(parseScreenshotSize("   "))
-        assertNull(parseScreenshotSize("""{"results":[]}"""))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"tap"}]}"""))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"screenshot"}]}"""))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"screenshot","result":{"height":160}}]}"""))
+        assertNull(parseScreenshotSize("""{"ok":false}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"results":[]}}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"results":[{"command":"tap"}]}}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"results":[{"command":"screenshot"}]}}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"results":[{"command":"screenshot","result":{"height":160}}]}}"""))
     }
 
     @Test

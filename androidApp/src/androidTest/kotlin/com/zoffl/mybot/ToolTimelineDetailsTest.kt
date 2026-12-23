@@ -68,10 +68,10 @@ class ToolTimelineDetailsTest {
 
     @Test
     fun appLookupShowsItsTextDetailsWithoutAScreenshotStep() {
-        val output = """{"apps":[]}"""
+        val output = """{"ok":true,"result":{"apps":[]}}"""
         compose.setContent {
             MaterialTheme {
-                TestToolTimeline(listOf(ChatTool("apps", "phone", """{"apps":{"query":"Settings"}}""", output,
+                TestToolTimeline(listOf(ChatTool("apps", "bash", """{"command":"/opt/mybot/.agents/skills/device-control/scripts/control.mjs apps --query Settings"}""", output,
                     status = ChatToolStatus.Complete)), null)
             }
         }
@@ -255,8 +255,8 @@ class ToolTimelineDetailsTest {
 
     @Test
     fun phoneActionsHaveReadableLabelsAndKeepTheirDetailsWhenTheyComplete() {
-        val arguments = """{"actions":[{"command":"tap"},{"command":"long-press"},{"command":"swipe"},{"command":"type","value":"hello"},{"command":"editor-action"},{"command":"press","action":"HOME"},{"command":"intent"},{"command":"wait"},{"command":"unknown"}],"screenshot":false}"""
-        val tool = mutableStateOf(ChatTool("phone", "phone", arguments))
+        val arguments = """{"command":"/opt/mybot/.agents/skills/device-control/scripts/control.mjs batch '[{\"command\":\"tap\"},{\"command\":\"long-press\"},{\"command\":\"swipe\"},{\"command\":\"type\",\"value\":\"hello\"},{\"command\":\"editor-action\"},{\"command\":\"press\",\"action\":\"HOME\"},{\"command\":\"intent\"},{\"command\":\"wait\"},{\"command\":\"unknown\"}]' --no-screenshot"}"""
+        val tool = mutableStateOf(ChatTool("phone", "bash", arguments))
         compose.setContent {
             MaterialTheme {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -280,10 +280,10 @@ class ToolTimelineDetailsTest {
     @Test
     fun phoneCallsWithoutActionsRespectTheScreenshotRequest() {
         val cases = listOf(
-            """{"actions":[],"screenshot":false}""" to "Phone",
-            """{"actions":[null],"screenshot":false}""" to "Phone",
-            "[]" to "phone",
-            """{"screenshot":true}""" to "Screenshot",
+            """{"command":"control.mjs batch '[]' --no-screenshot"}""" to "Phone",
+            """{"command":"control.mjs batch '[null]' --no-screenshot"}""" to "Phone",
+            """{"command":"control.mjs status"}""" to "Run command",
+            """{"command":"control.mjs screenshot"}""" to "Screenshot",
         )
         val tools = mutableStateOf(emptyList<ChatTool>())
         compose.setContent {
@@ -294,7 +294,7 @@ class ToolTimelineDetailsTest {
             }
         }
         for ((index, item) in cases.withIndex()) {
-            compose.runOnIdle { tools.value = listOf(ChatTool("empty-$index", "phone", item.first, status = ChatToolStatus.Complete)) }
+            compose.runOnIdle { tools.value = listOf(ChatTool("empty-$index", "bash", item.first, status = ChatToolStatus.Complete)) }
             compose.onNodeWithText(item.second).performScrollTo().performClick()
             compose.onNodeWithText(item.first).performScrollTo().assertIsDisplayed()
             compose.onAllNodesWithText("Done").assertCountEquals(1)
@@ -306,11 +306,11 @@ class ToolTimelineDetailsTest {
     fun clickPreviewsOnlyMarkLocationsWithCompleteScreenshotCoordinates() {
         val image = image()
         val cases = listOf(
-            ClickPreviewCase("located", """{"actions":[{"command":"tap","x":8,"y":16}],"screenshot":false}""", """{"results":[{"command":"screenshot","result":{"width":80,"height":160}}]}""", "Click at 8, 16", true),
-            ClickPreviewCase("selector", """{"actions":[{"command":"tap","label":"Settings"}],"screenshot":false}""", """{"results":[{"command":"screenshot","result":{"width":80,"height":160}}]}""", "Click", false),
-            ClickPreviewCase("pending", """{"actions":[{"command":"tap","x":8,"y":16}],"screenshot":false}""", null, "Click at 8, 16", false),
-            ClickPreviewCase("incomplete", """{"actions":[{"command":"tap","x":8,"y":16}],"screenshot":false}""", """{"results":[{"command":"screenshot","result":{"width":80}}]}""", "Click at 8, 16", false),
-            ClickPreviewCase("invalid-size", """{"actions":[{"command":"tap","x":8,"y":16}],"screenshot":false}""", """{"results":[{"command":"screenshot","result":{"width":0,"height":160}}]}""", "Click at 8, 16", false),
+            ClickPreviewCase("located", """{"command":"control.mjs tap 8 16"}""", """{"ok":true,"result":{"width":80,"height":160}}""", "Click at 8, 16", true),
+            ClickPreviewCase("selector", """{"command":"control.mjs batch '[{\"command\":\"tap\"}]' --no-screenshot"}""", """{"ok":true,"result":{"results":[{"command":"screenshot","result":{"width":80,"height":160}}]}}""", "Click", false),
+            ClickPreviewCase("pending", """{"command":"control.mjs tap 8 16"}""", null, "Click at 8, 16", false),
+            ClickPreviewCase("incomplete", """{"command":"control.mjs tap 8 16"}""", """{"ok":true,"result":{"width":80}}""", "Click at 8, 16", false),
+            ClickPreviewCase("invalid-size", """{"command":"control.mjs tap 8 16"}""", """{"ok":true,"result":{"width":0,"height":160}}""", "Click at 8, 16", false),
         )
         val selected = mutableStateOf(cases.first())
         compose.setContent {
@@ -318,8 +318,8 @@ class ToolTimelineDetailsTest {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     val item = selected.value
                     TestToolTimeline(
-                        listOf(ChatTool(item.id, "phone", item.arguments, status = ChatToolStatus.Complete)),
-                        ChatTool("previous", "phone", "{}", item.output, listOf(image), ChatToolStatus.Complete),
+                        listOf(ChatTool(item.id, "bash", item.arguments, status = ChatToolStatus.Complete)),
+                        ChatTool("previous", "bash", """{"command":"control.mjs screenshot"}""", item.output, listOf(image), ChatToolStatus.Complete),
                     )
                 }
             }
@@ -383,9 +383,9 @@ class ToolTimelineDetailsTest {
     @Test
     fun groupedPhoneStepsShowTheirActionTypeAndKeepEachCallsDetails() {
         val cases = listOf(
-            Triple("""{"screenshot":true}""", "Screenshots", "Screenshot"),
-            Triple("""{"actions":[{"command":"tap"}],"screenshot":false}""", "Clicks", "Click"),
-            Triple("""{"actions":[{"command":"wait"}],"screenshot":false}""", "Phone actions", "Wait"),
+            Triple("""{"command":"control.mjs screenshot"}""", "Screenshots", "Screenshot"),
+            Triple("""{"command":"control.mjs tap"}""", "Clicks", "Click"),
+            Triple("""{"command":"control.mjs wait idle"}""", "Phone actions", "Wait"),
         )
         val tools = mutableStateOf(emptyList<ChatTool>())
         compose.setContent {
@@ -399,8 +399,8 @@ class ToolTimelineDetailsTest {
             val (arguments, groupLabel, callLabel) = item
             compose.runOnIdle {
                 tools.value = listOf(
-                    ChatTool("phone-first-$index", "phone", arguments, "First call completed", status = ChatToolStatus.Complete),
-                    ChatTool("phone-second-$index", "phone", arguments, "Second call completed", status = ChatToolStatus.Complete),
+                    ChatTool("phone-first-$index", "bash", arguments, "First call completed", status = ChatToolStatus.Complete),
+                    ChatTool("phone-second-$index", "bash", arguments, "Second call completed", status = ChatToolStatus.Complete),
                 )
             }
             compose.onNodeWithText(groupLabel).performScrollTo().assertIsDisplayed()

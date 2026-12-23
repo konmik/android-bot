@@ -56,7 +56,7 @@ Markdown links and bare web URLs are clickable and use Android's ACTION_VIEW int
 - Give screenshots and clicks distinct action rows.
 - Allow opening arguments, results, screenshots, and click locations from the relevant row.
 
-Phone tool results provide screenshot previews and click coordinates. Tool rows retain running, completed, and failed states while preserving the order of conversation content.
+Device-control results provide screenshot previews and click coordinates. Tool rows retain running, completed, and failed states while preserving the order of conversation content.
 
 ### Consecutive tool calls of the same type share an expandable group.
 

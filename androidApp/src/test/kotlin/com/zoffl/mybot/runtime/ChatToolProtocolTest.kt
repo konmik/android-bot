@@ -11,8 +11,10 @@ import com.zoffl.mybot.gateway.runtime.PiSessionEvent
 import com.zoffl.mybot.gateway.runtime.ScreenshotSize
 import com.zoffl.mybot.gateway.runtime.decodeSessionEvent
 import com.zoffl.mybot.gateway.runtime.parseScreenshotSize
+import com.zoffl.mybot.gateway.runtime.parseToolCallDetails
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.ui.chat.ChatTimelineRow
 import com.zoffl.mybot.ui.chat.ToolStepKind
@@ -21,7 +23,6 @@ import com.zoffl.mybot.util.UiText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
-import com.zoffl.mybot.stateful.chat.data
 
 class ChatToolProtocolTest {
     @Test
@@ -60,27 +61,19 @@ class ChatToolProtocolTest {
     }
 
     @Test
-    fun parsesPhoneAppsAndActionsAndNormalizesTapCoordinatesFromScreenshotResult() {
+    fun parsesControlAppsAndActionsAndNormalizesTapCoordinatesFromScreenshotResult() {
+        val batchCommand = "/opt/mybot/.agents/skills/device-control/scripts/control.mjs batch " +
+            "'[{\"command\":\"tap\",\"x\":32,\"y\":64},{\"command\":\"tap\"},{\"command\":\"long-press\"},{\"command\":\"swipe\"},{\"command\":\"type\",\"value\":\"hi\"},{\"command\":\"editor-action\"},{\"command\":\"press\",\"action\":\"HOME\"},{\"command\":\"intent\"},{\"command\":\"wait\"},{\"command\":\"other\"}]' --no-screenshot"
+        val escapedBatch = batchCommand.replace("\\", "\\\\").replace("\"", "\\\"")
         val snapshot = decodeSessionEvent(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
                 {"id":"a","role":"assistant","content":[
-                    {"type":"toolCall","id":"apps","name":"phone","arguments":{"apps":{"query":"Settings"}}},
-                    {"type":"toolCall","id":"shot","name":"phone","arguments":{"screenshot":true}},
-                    {"type":"toolCall","id":"act","name":"phone","arguments":{"actions":[
-                        {"command":"tap","x":32,"y":64},
-                        {"command":"tap","label":"Settings"},
-                        {"command":"long-press"},
-                        {"command":"swipe"},
-                        {"command":"type","value":"hi"},
-                        {"command":"editor-action"},
-                        {"command":"press","action":"HOME"},
-                        {"command":"intent"},
-                        {"command":"wait"},
-                        {"command":"other"}
-                    ],"screenshot":false}}
+                    {"type":"toolCall","id":"apps","name":"bash","arguments":{"command":"node /opt/mybot/.agents/skills/device-control/scripts/control.mjs apps --query Settings"}},
+                    {"type":"toolCall","id":"shot","name":"bash","arguments":{"command":"/opt/mybot/.agents/skills/device-control/scripts/control.mjs screenshot"}},
+                    {"type":"toolCall","id":"act","name":"bash","arguments":{"command":"$escapedBatch"}}
                 ]},
-                {"id":"r-shot","role":"toolResult","toolCallId":"shot","toolName":"phone","content":[
-                    {"type":"text","text":"{\"results\":[{\"command\":\"screenshot\",\"result\":{\"width\":320,\"height\":640}}]}"},
+                {"id":"r-shot","role":"toolResult","toolCallId":"shot","toolName":"bash","content":[
+                    {"type":"text","text":"{\"ok\":true,\"result\":{\"path\":\"/device-control/screenshots/screen.png\",\"width\":320,\"height\":640}}"},
                     {"type":"image","path":"/sessions/s/attachments/screen.png","mimeType":"image/png"}
                 ]}
             ]}}""",
@@ -123,24 +116,33 @@ class ChatToolProtocolTest {
     }
 
     @Test
-    fun ignoresInvalidOrNonPositiveScreenshotDimensions() {
+    fun parsesDirectBatchAndPrefixedScreenshotDimensionsAndIgnoresInvalidValues() {
+        assertEquals(
+            ScreenshotSize(720f, 1616f),
+            parseScreenshotSize("""{"ok":true,"result":{"path":"/device-control/screenshots/1.png","width":720,"height":1616}}"""),
+        )
         assertEquals(
             ScreenshotSize(80f, 160f),
-            parseScreenshotSize("""{"results":[{"command":"screenshot","result":{"width":10,"height":20}},{"command":"screenshot","result":{"width":80,"height":160}}]}"""),
+            parseScreenshotSize("""{"ok":true,"result":{"results":[{"command":"screenshot","result":{"width":10,"height":20}},{"command":"screenshot","result":{"width":80,"height":160}}]}}"""),
+        )
+        assertEquals(
+            ScreenshotSize(320f, 640f),
+            parseScreenshotSize("warning line\n{\"ok\":true,\"result\":{\"width\":320,\"height\":640}}\n"),
         )
         assertNull(parseScreenshotSize(null))
         assertNull(parseScreenshotSize("not json"))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"screenshot","result":{"width":80}}]}"""))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"screenshot","result":{"width":0,"height":160}}]}"""))
-        assertNull(parseScreenshotSize("""{"results":[{"command":"screenshot","result":{"width":80,"height":-1}}]}"""))
+        assertNull(parseScreenshotSize("prefix\nnot json"))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"results":[{"command":"screenshot","result":{"width":80}}]}}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"width":0,"height":160}}"""))
+        assertNull(parseScreenshotSize("""{"ok":true,"result":{"width":80,"height":-1}}"""))
     }
 
     @Test
-    fun parsesPhoneActionVariantsIntoTypedDetails() {
+    fun parsesSingleControlSubcommandsAndBatchFlagsIntoTypedDetails() {
         val snapshot = decodeSessionEvent(
             """{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
                 {"id":"a","role":"assistant","content":[
-                    {"type":"toolCall","id":"p","name":"phone","arguments":{"actions":[{"command":"tap","x":8,"y":16},{"command":"press","action":"BACK"}],"screenshot":false}}
+                    {"type":"toolCall","id":"p","name":"bash","arguments":{"command":"control.mjs batch --no-screenshot --timeout-ms 5000 '[{\"command\":\"tap\",\"x\":8,\"y\":16},{\"command\":\"press\",\"action\":\"BACK\"}]'"}}
                 ]}
             ]}}""",
         ).assertSuccess()
@@ -155,6 +157,47 @@ class ChatToolProtocolTest {
                 includesScreenshot = false,
             ),
             call.details,
+        )
+
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Tap(PhoneTapLocation(8f, 16f, "8", "16"))), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs tap 8 16"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.LongPress), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs long-press 8 16 --duration-ms 700"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Swipe), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs swipe 1 2 3 4"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Type), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs type --value hello"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.EditorAction), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs editor-action"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Press("back")), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs press --timeout-ms back"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.OpenApp), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"/usr/bin/node /opt/mybot/control.mjs intent --package com.android.settings --hidden"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Phone(listOf(PhoneToolAction.Wait), includesScreenshot = false),
+            parseToolCallDetails("bash", """{"command":"control.mjs wait idle --quiet-ms 500"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Command("control.mjs status"),
+            parseToolCallDetails("bash", """{"command":"control.mjs status"}"""),
+        )
+        assertEquals(
+            ChatToolCallDetails.Command("control.mjs release"),
+            parseToolCallDetails("bash", """{"command":"control.mjs release"}"""),
         )
     }
 }

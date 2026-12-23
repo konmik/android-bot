@@ -3,17 +3,32 @@ import net from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
+const pressActions = ['back', 'home', 'recents', 'notifications', 'quick-settings'];
+const intentStringFields = ['uri', 'action', 'data', 'package', 'component', 'type'];
+const intentFields = [...intentStringFields, 'categories', 'extras', 'hidden'];
+const batchActionKeys = {
+  tap: ['command', 'x', 'y', 'timeoutMs'],
+  'long-press': ['command', 'x', 'y', 'durationMs', 'timeoutMs'],
+  swipe: ['command', 'x1', 'y1', 'x2', 'y2', 'durationMs', 'timeoutMs'],
+  type: ['command', 'value', 'timeoutMs'],
+  'editor-action': ['command', 'timeoutMs'],
+  press: ['command', 'action', 'timeoutMs'],
+  intent: ['command', ...intentFields, 'timeoutMs'],
+  wait: ['command', 'quietMs', 'timeoutMs'],
+};
+
 const definitions = {
   apps: { query: 'string' },
   status: {},
   type: { value: 'string' },
   'editor-action': {},
-  tap: { 'screenshot-id': 'string' },
-  'long-press': { 'screenshot-id': 'string', 'duration-ms': 'duration' },
-  swipe: { 'screenshot-id': 'string', 'duration-ms': 'duration' },
+  tap: {},
+  'long-press': { 'duration-ms': 'duration' },
+  swipe: { 'duration-ms': 'duration' },
   press: {},
   intent: { action: 'string', data: 'string', package: 'string', component: 'string', type: 'string', categories: 'array', extras: 'object', hidden: 'boolean' },
   wait: { 'quiet-ms': 'duration' },
+  batch: { 'no-screenshot': 'boolean', 'no-wait': 'boolean' },
   screenshot: {},
   release: {},
 };
@@ -23,23 +38,19 @@ export const help = `.agents/skills/device-control/scripts/control.mjs COMMAND [
   status | screenshot | release
   type TEXT | type --value TEXT
   editor-action
-  tap X Y [--screenshot-id ID]
-  long-press X Y [--screenshot-id ID] [--duration-ms 700]
-  swipe X1 Y1 X2 Y2 [--screenshot-id ID] [--duration-ms 400]
+  tap X Y
+  long-press X Y [--duration-ms 700]
+  swipe X1 Y1 X2 Y2 [--duration-ms 400]
   press back|home|recents|notifications|quick-settings
   intent URI [--hidden] | intent [--action ACTION] [--data URI] [--package PACKAGE]
          [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON] [--hidden]
   wait idle [--quiet-ms 500]
-Coordinates use the latest screenshot for this session unless --screenshot-id selects another.
-Capture a screenshot before using coordinates. Android maps its pixels to the display.
-Type and editor-action use the focused input. Accessibility queries are disabled.
-All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms.
-Hidden launch defaults to 45000 ms. Other commands default to 10000 ms.
-Output is a JSON response. A failed command exits nonzero.
-Use the Android device-control tool (phone) to receive screenshots directly and batch actions.
-Pass --hidden on intent to launch and control the app on a virtual screen in the background. Requires an authorized ADB connection.
-If hidden launch fails, preserve the main screen and report the blocker.
-Selecting the app in recent apps transfers it to the main screen and stops hidden control.
+  batch JSON_ACTIONS [--no-screenshot] [--no-wait]
+Coordinates use the latest screenshot for this session.
+screenshot and batch attach the PNG screenshot image directly to the bash output.
+batch executes up to 20 sequential actions, waits for idle, and captures one final screenshot by default.
+All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms, hidden launch to 45000 ms, others to 10000 ms.
+Output is JSON. A failed command exits nonzero.
 `;
 
 function failure(code, message) {
@@ -50,11 +61,12 @@ function usage(message) {
   throw failure('INVALID_ARGUMENT', message);
 }
 
-function integer(value, label, min, max) {
-  if (!/^\d+$/.test(value) || !Number.isSafeInteger(Number(value)) || Number(value) < min || Number(value) > max) {
+function integer(value, label, min, max, allowString = false) {
+  const num = allowString && typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+  if (typeof num !== 'number' || !Number.isSafeInteger(num) || num < min || num > max) {
     usage(`${label} must be an integer between ${min} and ${max}`);
   }
-  return Number(value);
+  return num;
 }
 
 function parseJson(value, kind, option) {
@@ -66,10 +78,84 @@ function parseJson(value, kind, option) {
   return parsed;
 }
 
-export function parseArgs(argv) {
+function defaultTimeoutMs(command, args, virtualOnly) {
+  if (command === 'wait') return 30000;
+  if (command === 'intent' && (args.hidden === true || virtualOnly)) return 45000;
+  return 10000;
+}
+
+function validateIntent(args) {
+  if (args.hidden !== undefined && typeof args.hidden !== 'boolean') usage('Intent hidden must be a boolean');
+  for (const field of intentStringFields) {
+    if (args[field] !== undefined && (typeof args[field] !== 'string' || !args[field])) usage(`Intent ${field} must be a nonempty string`);
+  }
+  if (args.uri !== undefined && Object.keys(args).some(key => key !== 'uri' && key !== 'hidden')) usage('Use an intent URI or intent options');
+  if (!args.uri && !args.action && !args.package && !args.component) usage('intent requires a URI, action, package, or component');
+  if (args.categories !== undefined && (!Array.isArray(args.categories) || args.categories.some(v => typeof v !== 'string' || !v))) {
+    usage('Intent categories must be nonempty strings');
+  }
+  if (args.extras !== undefined && (
+    args.extras === null || typeof args.extras !== 'object' || Array.isArray(args.extras) ||
+    Object.values(args.extras).some(v => v === null || !['string', 'number', 'boolean'].includes(typeof v) || (typeof v === 'number' && !Number.isFinite(v)))
+  )) usage('Intent extras must be strings, numbers, or booleans');
+}
+
+function normalizeBatchAction(item, virtualOnly) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) usage('Each batch action must be an object');
+  const { command } = item;
+  const allowed = typeof command === 'string' && Object.hasOwn(batchActionKeys, command) ? batchActionKeys[command] : null;
+  if (!allowed) usage(`Unknown batch command ${command}`);
+  for (const key of Object.keys(item)) {
+    if (!allowed.includes(key)) usage(`Unknown property ${key} for ${command}`);
+  }
+  const args = {};
+  if (command === 'tap' || command === 'long-press') {
+    args.x = integer(item.x, 'Coordinate', 0, 100000);
+    args.y = integer(item.y, 'Coordinate', 0, 100000);
+    if (command === 'long-press' && item.durationMs !== undefined) args.durationMs = integer(item.durationMs, 'durationMs', 1, 5000);
+  } else if (command === 'swipe') {
+    for (const key of ['x1', 'y1', 'x2', 'y2']) args[key] = integer(item[key], 'Coordinate', 0, 100000);
+    if (item.durationMs !== undefined) args.durationMs = integer(item.durationMs, 'durationMs', 1, 5000);
+  } else if (command === 'type') {
+    if (typeof item.value !== 'string') usage('type requires a string value');
+    args.value = item.value;
+  } else if (command === 'press') {
+    if (typeof item.action !== 'string' || !pressActions.includes(item.action)) usage('Unsupported device action');
+    args.action = item.action;
+  } else if (command === 'intent') {
+    for (const key of intentFields) if (item[key] !== undefined) args[key] = item[key];
+    validateIntent(args);
+  } else if (command === 'wait') {
+    args.idle = true;
+    args.quietMs = item.quietMs === undefined ? 500 : integer(item.quietMs, 'quietMs', 50, 10000);
+  }
+  const timeoutMs = item.timeoutMs === undefined ? defaultTimeoutMs(command, args, virtualOnly) : integer(item.timeoutMs, 'timeoutMs', 1, 120000);
+  if (command === 'wait' && args.quietMs > timeoutMs) usage('quietMs cannot exceed timeoutMs');
+  return { command, args, timeoutMs };
+}
+
+function buildBatchRequest(positionals, args, timeoutMs, virtualOnly) {
+  if (positionals.length !== 1) usage('batch requires a JSON array of actions');
+  const parsedActions = parseJson(positionals.shift(), 'array', 'batch');
+  if (parsedActions.length > 20) usage('batch accepts at most 20 actions');
+  const batch = parsedActions.map(item => normalizeBatchAction(item, virtualOnly));
+  if (!args.noScreenshot) {
+    if (batch.length && !args.noWait && batch.at(-1).command !== 'wait') {
+      batch.push({ command: 'wait', args: { idle: true, quietMs: 300 }, timeoutMs: 10000 });
+    }
+    batch.push({ command: 'screenshot', args: {}, timeoutMs: 10000 });
+  }
+  if (!batch.length) usage('Batch must contain at least one action');
+  const totalTimeoutMs = batch.reduce((total, action) => total + action.timeoutMs, 0);
+  if (totalTimeoutMs > 120000) usage('Batch actions must fit within a 120000 ms timeout');
+  return { command: 'batch', args: { actions: batch }, timeoutMs: timeoutMs ?? totalTimeoutMs };
+}
+
+export function parseArgs(argv, { displayPolicy = process.env.PHONE_DISPLAY_POLICY } = {}) {
   if (argv.length === 0 || (argv.length === 1 && ['--help', '-h', 'help'].includes(argv[0]))) return { help: true };
   const [command, ...tokens] = argv;
   if (!Object.hasOwn(definitions, command)) usage(`Unknown command ${command}`);
+  const virtualOnly = displayPolicy === 'VirtualOnly';
   const definition = definitions[command];
   const args = {};
   const positionals = [];
@@ -88,50 +174,43 @@ export function parseArgs(argv) {
     const value = kind === 'boolean' ? true : tokens[++i];
     if (value === undefined || (typeof value === 'string' && value.startsWith('--'))) usage(`Missing value for ${token}`);
     const key = option.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (kind === 'timeout') timeoutMs = integer(value, token, 1, 120000);
-    else if (kind === 'duration') args[key] = integer(value, token, option === 'quiet-ms' ? 50 : 1, option === 'quiet-ms' ? 10000 : 5000);
-    else if (kind === 'count') args[key] = integer(value, token, 1, 200);
+    if (kind === 'timeout') timeoutMs = integer(value, token, 1, 120000, true);
+    else if (kind === 'duration') args[key] = integer(value, token, option === 'quiet-ms' ? 50 : 1, option === 'quiet-ms' ? 10000 : 5000, true);
     else if (kind === 'object' || kind === 'array') args[key] = parseJson(value, kind, token);
     else {
       if (value === '' && option !== 'value' && option !== 'query') usage(`${token} cannot be empty`);
       args[key] = value;
     }
   }
+  if (command === 'batch') return buildBatchRequest(positionals, args, timeoutMs, virtualOnly);
   if (command === 'type') {
     if (args.value !== undefined && positionals.length) usage('Use either positional text or --value');
     if (args.value === undefined) {
       if (positionals.length !== 1) usage('type requires a text value');
       args.value = positionals.shift();
     }
-  }
-  if (['tap', 'long-press'].includes(command)) {
+  } else if (command === 'tap' || command === 'long-press') {
     if (positionals.length !== 2) usage('Two screenshot coordinates are required');
-    [args.x, args.y] = positionals.splice(0).map(value => integer(value, 'Coordinate', 0, 100000));
-  }
-  if (command === 'swipe') {
+    [args.x, args.y] = positionals.splice(0).map(v => integer(v, 'Coordinate', 0, 100000, true));
+  } else if (command === 'swipe') {
     if (positionals.length !== 4) usage('swipe requires four coordinates');
-    [args.x1, args.y1, args.x2, args.y2] = positionals.splice(0).map(value => integer(value, 'Coordinate', 0, 100000));
-  }
-  if (command === 'press') {
-    if (positionals.length !== 1 || !['back', 'home', 'recents', 'notifications', 'quick-settings'].includes(positionals[0])) usage('Unsupported device action');
+    [args.x1, args.y1, args.x2, args.y2] = positionals.splice(0).map(v => integer(v, 'Coordinate', 0, 100000, true));
+  } else if (command === 'press') {
+    if (positionals.length !== 1 || !pressActions.includes(positionals[0])) usage('Unsupported device action');
     args.action = positionals.shift();
-  }
-  if (command === 'intent') {
+  } else if (command === 'intent') {
     if (positionals.length) {
       if (positionals.length !== 1 || Object.keys(args).some(key => key !== 'hidden')) usage('Use an intent URI or intent options');
       args.uri = positionals.shift();
     }
-    if (!args.uri && !args.action && !args.package && !args.component) usage('intent requires a URI, action, package, or component');
-    if (args.categories && args.categories.some(value => typeof value !== 'string' || !value)) usage('Intent categories must be nonempty strings');
-    if (args.extras && Object.values(args.extras).some(value => value === null || !['string', 'number', 'boolean'].includes(typeof value) || (typeof value === 'number' && !Number.isFinite(value)))) usage('Intent extras must be strings, numbers, or booleans');
-  }
-  if (command === 'wait') {
+    validateIntent(args);
+  } else if (command === 'wait') {
     if (positionals.length !== 1 || positionals.shift() !== 'idle') usage('Only wait idle is available');
     args.idle = true;
     args.quietMs ??= 500;
   }
   if (positionals.length) usage(`Unexpected argument ${positionals[0]}`);
-  timeoutMs ??= command === 'wait' ? 30000 : command === 'intent' && args.hidden ? 45000 : 10000;
+  timeoutMs ??= defaultTimeoutMs(command, args, virtualOnly);
   if (args.quietMs > timeoutMs) usage('--quiet-ms cannot exceed --timeout-ms');
   return { command, args, timeoutMs };
 }
@@ -167,8 +246,7 @@ export function request(input, { socketPath = process.env.PHONE_SOCKET, owner = 
       size += chunk.length;
       if (size > maxBytes) { finish(failure('RESPONSE_TOO_LARGE', 'Response exceeds the size limit')); return; }
       chunks.push(chunk);
-      const index = chunk.indexOf(10);
-      if (index === -1) return;
+      if (chunk.indexOf(10) === -1) return;
       try {
         const response = JSON.parse(Buffer.concat(chunks).toString('utf8').split('\n', 1)[0]);
         if (!response || response.id !== payload.id || typeof response.ok !== 'boolean' || (!response.ok && (typeof response.error?.code !== 'string' || typeof response.error?.message !== 'string'))) {
@@ -181,11 +259,14 @@ export function request(input, { socketPath = process.env.PHONE_SOCKET, owner = 
   });
 }
 
-function projectCommandResult(value) {
+export function stripPrivateFields(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const { screenshotId, owner, requestId, sessionId, conversationId, inputOwner, inputLease, inputDeadline,
+  const { id, screenshotId, owner, requestId, sessionId, conversationId, inputOwner, inputLease, inputDeadline,
     generation, targetGeneration, connectionGeneration, ...result } = value;
-  if (value.screen) result.screen = projectCommandResult(value.screen);
+  if (value.screen) result.screen = stripPrivateFields(value.screen);
+  if (value.args) result.args = stripPrivateFields(value.args);
+  if (value.result) result.result = stripPrivateFields(value.result);
+  if (Array.isArray(value.results)) result.results = value.results.map(stripPrivateFields);
   return result;
 }
 
@@ -198,8 +279,8 @@ async function main() {
     const parsed = parseArgs(process.argv.slice(2));
     if (parsed.help) { process.stdout.write(help); return; }
     const response = await request(parsed, { signal: controller.signal });
-    if (response.ok) response.result = projectCommandResult(response.result);
-    else if (response.error.details) response.error = { ...response.error, details: projectCommandResult(response.error.details) };
+    if (response.ok) response.result = stripPrivateFields(response.result);
+    else if (response.error.details) response.error = { ...response.error, details: stripPrivateFields(response.error.details) };
     process.stdout.write(JSON.stringify(response) + '\n');
     if (!response.ok) process.exitCode = 1;
   } catch (error) {

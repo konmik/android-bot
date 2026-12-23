@@ -346,7 +346,7 @@ class WireBranchCoverageTest {
             """{"type":"intent","intent":{"action":"a","mode":"broadcast"}}""" to DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."),
             """{"type":"intent","intent":{"action":"a","mode":"service"}}""" to DeviceError("policy_denied", "Scheduled intents must launch an activity on a virtual display."),
             """{"type":"intent","intent":{"action":"a","mode":"bogus"}}""" to DeviceError("invalid_arguments", "Intent mode must be activity, broadcast, or service."),
-            """{"type":"intent","intent":{"action":"a","text":"Click"}}""" to DeviceError("disabled", "Selectors are disabled. Use the phone screenshot tool."),
+            """{"type":"intent","intent":{"action":"a","text":"Click"}}""" to DeviceError("disabled", "Selectors are disabled. Use screenshot coordinates."),
         )) {
             assertEquals(actionJson, expected, decodeScheduleAdd(actionJson).assertFailure())
         }

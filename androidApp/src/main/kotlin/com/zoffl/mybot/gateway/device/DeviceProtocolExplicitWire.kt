@@ -114,7 +114,7 @@ fun isValidDeviceRequestTimeout(timeoutMs: Long): Boolean = timeoutMs in 1..120_
 
 fun rejectDeviceSelectorFields(keys: Set<String>): Result<Unit, DeviceError> {
     if (hasDeviceSelectorField(keys)) {
-        return Result.Failure(DeviceError("disabled", "Selectors are disabled. Use the phone screenshot tool."))
+        return Result.Failure(DeviceError("disabled", "Selectors are disabled. Use screenshot coordinates."))
     }
     return Result.Success(Unit)
 }

@@ -199,18 +199,19 @@ class ChatHistoryTest {
 
     @Test
     fun screenshotResultsMatchTheirCallsAcrossOtherMessages() {
+        val command = "/opt/mybot/.agents/skills/device-control/scripts/control.mjs tap 12 34"
         val state = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":"","messages":[
-            {"id":"result","role":"toolResult","toolCallId":"phone-call","toolName":"phone","content":[{"type":"text","text":"Captured"},{"type":"image","path":"/screenshots/phone.png","mimeType":"image/png"}]},
+            {"id":"result","role":"toolResult","toolCallId":"phone-call","toolName":"bash","content":[{"type":"text","text":"Captured"},{"type":"image","path":"/screenshots/phone.png","mimeType":"image/png"}]},
             {"id":"user","role":"user","content":"Continue"},
-            {"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"actions":[{"command":"tap","x":12,"y":34}]}}]},
+            {"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"bash","arguments":{"command":"$command"}}]},
             {"id":"answer","role":"assistant","content":"Done"}
         ]}}"""))
 
         assertEquals(3, state.data.messages.toChatItems().map { it.row }.size)
         assertEquals(ChatRow.Message(ChatRole.User, "Continue"), state.data.messages.toChatItems().map { it.row }.first())
         val tool = (state.data.messages.toChatItems().map { it.row }[1] as ChatRow.Tools).tools.single()
-        assertEquals("phone", tool.name)
-        assertEquals("{\"actions\":[{\"command\":\"tap\",\"x\":12,\"y\":34}]}", tool.arguments)
+        assertEquals("bash", tool.name)
+        assertEquals("{\"command\":\"$command\"}", tool.arguments)
         assertEquals("Captured", tool.output)
         assertEquals(listOf(ChatImage("/screenshots/phone.png", "image/png")), tool.images)
         assertEquals(ChatToolStatus.Complete, tool.status)
@@ -219,11 +220,12 @@ class ChatHistoryTest {
 
     @Test
     fun partialAndFinalToolSnapshotsKeepTheirRowKey() {
-        val live = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}"""))
-        val done = live.receive(event("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"phone","arguments":{"screenshot":true}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}"""))
+        val command = "/opt/mybot/.agents/skills/device-control/scripts/control.mjs screenshot"
+        val live = ChatState.NotStarted().receive(event("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"bash","arguments":{}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":true,"isBusy":true,"thinkingLevel":"off","activity":"working","activityMessage":"Working..."}}"""))
+        val done = live.receive(event("""{"type":"snapshot","data":{"messages":[{"id":"call","role":"assistant","content":[{"type":"toolCall","id":"phone-call","name":"bash","arguments":{"command":"$command"}}]}],"historyCursor":null,"hasOlderMessages":false,"isStreaming":false,"isBusy":false,"thinkingLevel":"off","activity":"idle","activityMessage":""}}"""))
         assertEquals(live.data.messages.toChatItems().single().key, done.data.messages.toChatItems().single().key)
         assertEquals(
-            ChatTool("phone-call", "phone", "{\"screenshot\":true}", details = ChatToolCallDetails.Phone(emptyList(), includesScreenshot = true)),
+            ChatTool("phone-call", "bash", "{\"command\":\"$command\"}", details = ChatToolCallDetails.Phone(emptyList(), includesScreenshot = true)),
             (done.data.messages.toChatItems().map { it.row }.single() as ChatRow.Tools).tools.single(),
         )
     }

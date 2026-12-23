@@ -46,7 +46,7 @@ ADB starts a detached helper. The app and helper authenticate each other using s
 - Keep the connections open when a socket write stalls or a command sends an invalid frame.
 - Return connection errors to the model so it can decide what to do next.
 
-The app owns the ADB connection independently of the helper. The local writer sends requests and cancellations in order, and callers enforce their own deadlines. A bad frame affects only the command associated with it. A failed release keeps its cleanup pending for the next launch. Each phone tool call reports its own result, and a retry is a new tool call.
+The app owns the ADB connection independently of the helper. The local writer sends requests and cancellations in order, and callers enforce their own deadlines. A bad frame affects only the command associated with it. A failed release keeps its cleanup pending for the next launch. Each device-control command reports its own result, and a retry is a new command.
 
 ### Device-control setup guidance follows connection state.
 
@@ -54,12 +54,12 @@ The app owns the ADB connection independently of the helper. The local writer se
 
 The [main screen](main-screen.md) uses its current ADB connection state to show the setup card and opens Android debugging from the card's action.
 
-### The app controls the device through a phone tool and bundled CLI.
+### The app controls the device through a bundled CLI.
 
-- The phone tool returns screenshots directly as images the model can inspect.
-- Device control supports status, screenshots, coordinate gestures, focused text entry, editor actions, navigation, intents, idle waits, and release.
+- `control.mjs` `screenshot` and `batch` commands automatically attach screenshot PNG images to bash tool results so the model can inspect them directly.
+- Device control supports installed-app lookup, status, screenshots, coordinate gestures, focused text entry, editor actions, navigation, intents, idle waits, batches, and release.
 
-The tool uses the same private bridge as the bundled CLI script `control.mjs`. Screenshot results include the image and its dimensions without a separate image-read call.
+The bundled CLI script `control.mjs` communicates with Android over the private bridge. A zero-tool runtime hook reads the returned screenshot file and attaches the PNG image directly to the bash result without a separate image-read call.
 
 ### The CLI communicates with Android through a private local bridge.
 
@@ -79,14 +79,12 @@ The app focuses a field with a coordinate tap. A bundled input method replaces t
 ### Coordinate taps and gestures are supported.
 
 - Convert taps, long presses, and both swipe endpoints from screenshot coordinates to device coordinates automatically.
-- The phone tool uses the dimensions of the last screenshot returned to the model.
-- CLI coordinate gestures use the latest screenshot captured in the same session when no screenshot ID is supplied.
-- The CLI accepts an optional screenshot ID to select an earlier screenshot from the same session.
+- Coordinate gestures use the latest screenshot captured in the same session.
 - Require a screenshot before coordinate gestures and forget captured screenshots when control is released.
 - Keep screenshot records separate for each conversation and display.
 - Reject out-of-bounds coordinates and screenshots whose display geometry has changed.
 
-Android stores screenshot geometry in capture order for each owner. CLI gestures without an ID select the latest capture for that owner. The phone tool supplies the last delivered screenshot's ID so a capture that was not delivered cannot change its coordinates. Android maps each axis using its actual size ratio and validates the display before dispatching the gesture.
+Android tracks the latest screenshot geometry for each owner without exposing internal screenshot IDs. Coordinate gestures use that latest capture, and Android maps each axis using its actual size ratio and validates the display before dispatching the gesture.
 
 ### The app can open menus and scroll using screenshot coordinates.
 
@@ -117,13 +115,13 @@ The device lease and action lock protect the batch. Idle waits sample screenshot
 
 The 720-pixel short-side bound is chosen because it is optimal for AI image and text recognition. The final encoded image dimensions determine coordinate conversion.
 
-### Device control limits screenshot history sent to the model.
+### Screenshot outputs attach images directly and hide private metadata.
 
-- Keep the latest phone screenshot image in the model request.
-- Remove older phone screenshot images from the model request while retaining their text results.
+- Attach the verified PNG image from `control.mjs` `screenshot` and `batch` outputs directly to bash tool results.
+- Strip internal bridge and coordinate-frame metadata from `control.mjs` outputs before returning them to the model.
 - Preserve user image attachments and saved conversation history.
 
-The phone extension filters generation requests without changing stored messages. It restores the active screenshot ID from the image result in each model request, so a discarded tool result cannot change later gesture coordinates.
+A zero-tool runtime hook inspects successful bash results from `control.mjs`, verifies the PNG header and dimensions against the reported screenshot metadata, and appends the image block directly to the tool result.
 
 ### Only one conversation can operate the device at a time.
 

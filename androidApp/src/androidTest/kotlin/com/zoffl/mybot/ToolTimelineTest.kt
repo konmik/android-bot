@@ -60,16 +60,16 @@ class ToolTimelineTest {
         }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
-        val screenshotOutput = """{"results":[{"command":"screenshot","result":{"width":320,"height":640}}]}"""
+        val screenshotOutput = """{"ok":true,"result":{"path":"/device-control/screenshots/screen.png","width":320,"height":640}}"""
         compose.setContent {
             ChatScreen(ChatState.Ready(ChatConversationData(messages = listOf(
                 ChatMessage(ChatRole.User, "Check the device."),
                 ChatMessage(ChatRole.Assistant, listOf(
-                    parsedToolCall("screen", "phone", """{"screenshot":true}"""),
-                    parsedToolCall("tap", "phone", """{"actions":[{"command":"tap","x":32,"y":64}],"screenshot":false}"""),
+                    parsedToolCall("screen", "bash", """{"command":"/opt/mybot/.agents/skills/device-control/scripts/control.mjs screenshot"}"""),
+                    parsedToolCall("tap", "bash", """{"command":"/opt/mybot/.agents/skills/device-control/scripts/control.mjs tap 32 64"}"""),
                 )),
-                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text(screenshotOutput), ChatContent.Image(image)), toolCallId = "screen", toolName = "phone", screenshotSize = parseScreenshotSize(screenshotOutput)),
-                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Click completed")), toolCallId = "tap", toolName = "phone"),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text(screenshotOutput), ChatContent.Image(image)), toolCallId = "screen", toolName = "bash", screenshotSize = parseScreenshotSize(screenshotOutput)),
+                ChatMessage(ChatRole.Tool, listOf(ChatContent.Text("Click completed")), toolCallId = "tap", toolName = "bash"),
                 ChatMessage(ChatRole.Assistant, "Settings is open."),
             ))), {}, projectName = "Personal")
         }
