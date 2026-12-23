@@ -117,7 +117,7 @@ class SessionServiceLifecycleTest {
             coEvery { start() } returns false
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
-            every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+            every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
             coEvery { ensureLoaded() } returns Unit
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
@@ -250,7 +250,7 @@ class SessionServiceLifecycleTest {
             coEvery { start() } returns false
         }
         val virtualScreenSettings = mockk<VirtualScreenSettings> {
-            every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+            every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
             coEvery { ensureLoaded() } returns Unit
         }
         val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }

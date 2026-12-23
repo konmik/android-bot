@@ -160,11 +160,11 @@ fun fixtureHome(
 
 fun fixtureDevice(
     device: StateFlow<DeviceState>,
-    virtualScreen: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState(loaded = true)),
+    virtualScreen: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState.Loaded(alwaysOn = false)),
 ) = DeviceControlViewModel(mockDeviceControl(device), mockVirtualScreenSettings(virtualScreen))
 
 fun mockVirtualScreenSettings(
-    state: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState(loaded = true)),
+    state: StateFlow<VirtualScreenSettingsState> = MutableStateFlow(VirtualScreenSettingsState.Loaded(alwaysOn = false)),
 ): VirtualScreenSettings = mockk {
     every { this@mockk.state } returns state
     coEvery { ensureLoaded() } just Runs

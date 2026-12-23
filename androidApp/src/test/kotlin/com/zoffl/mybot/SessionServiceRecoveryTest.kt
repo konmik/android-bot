@@ -99,7 +99,7 @@ suspend fun TestScope.withTestSessionService(
     }
     val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
     val virtualScreenSettings = mockk<VirtualScreenSettings> {
-        every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+        every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
         coEvery { ensureLoaded() } returns Unit
     }
     val controller = ServiceController.of(
@@ -318,7 +318,7 @@ class SessionServiceRecoveryTest {
             }
             val socketServer = mockk<DeviceSocketServer> { coEvery { start() } returns Result.Success(Unit) }
             val virtualScreenSettings = mockk<VirtualScreenSettings> {
-                every { state } returns MutableStateFlow(VirtualScreenSettingsState(loaded = true))
+                every { state } returns MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
                 coEvery { ensureLoaded() } returns Unit
             }
             val controller = ServiceController.of(

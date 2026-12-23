@@ -8,6 +8,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.device.AdbConnection
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import com.zoffl.mybot.stateful.device.VirtualScreenSettings
+import com.zoffl.mybot.stateful.device.VirtualScreenSettingsState
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -19,8 +20,6 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -52,8 +51,7 @@ class VirtualScreenSettingsTest {
         val settings = VirtualScreenSettings(store, transport, connection, mockDispatchers(dispatcher))
         settings.ensureLoaded()
         runCurrent()
-        assertTrue(settings.state.value.loaded)
-        assertTrue(settings.state.value.alwaysOn)
+        assertEquals(VirtualScreenSettingsState.Loaded(alwaysOn = true), settings.state.value)
         assertTrue(synced.isEmpty())
 
         connectionState.value = AdbConnectionState.Connected(1L)
@@ -62,7 +60,7 @@ class VirtualScreenSettingsTest {
 
         settings.setAlwaysOn(false).assertSuccess()
         runCurrent()
-        assertFalse(settings.state.value.alwaysOn)
+        assertEquals(VirtualScreenSettingsState.Loaded(alwaysOn = false), settings.state.value)
         assertEquals(listOf(true, false), synced)
 
         connectionState.value = AdbConnectionState.Disconnected(2L)
@@ -91,13 +89,10 @@ class VirtualScreenSettingsTest {
         val settings = VirtualScreenSettings(store, transport, connection, mockDispatchers(dispatcher))
         settings.ensureLoaded()
         runCurrent()
-        assertFalse(settings.state.value.alwaysOn)
-        assertNull(settings.state.value.error)
+        assertEquals(VirtualScreenSettingsState.Loaded(alwaysOn = false), settings.state.value)
 
         assertEquals("Disk full", settings.setAlwaysOn(true).assertFailure())
         runCurrent()
-        assertFalse(settings.state.value.alwaysOn)
-        assertFalse(settings.state.value.saving)
-        assertEquals("Disk full", settings.state.value.error)
+        assertEquals(VirtualScreenSettingsState.Loaded(alwaysOn = false, saving = false), settings.state.value)
     }
 }

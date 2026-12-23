@@ -30,12 +30,12 @@ class DeviceControlScreenTest {
     @Test
     fun togglesKeepVirtualScreenAlwaysOnSetting() {
         val deviceState = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState(connected = true)))
-        val settingsState = MutableStateFlow(VirtualScreenSettingsState(loaded = true, alwaysOn = false))
+        val settingsState = MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Loaded(alwaysOn = false))
         val settings = mockk<VirtualScreenSettings> {
             every { state } returns settingsState
             coEvery { ensureLoaded() } returns Unit
             coEvery { setAlwaysOn(any()) } answers {
-                settingsState.value = settingsState.value.copy(alwaysOn = firstArg())
+                settingsState.value = VirtualScreenSettingsState.Loaded(alwaysOn = firstArg())
                 Result.Success(Unit)
             }
         }
