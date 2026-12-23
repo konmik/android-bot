@@ -78,8 +78,53 @@ class HiddenDisplayLifecycleTest {
         controller.describeOwner("first", first.generation, true).assertFailure()
         assertEquals(first.geometry.displayId, controller.describeOwner("first", next.generation, true).assertSuccess().geometry.displayId)
         assertEquals(first.geometry.displayId, controller.describeOwner("first", null, true).assertSuccess().geometry.displayId)
-        assertTrue(app.launchIntents.first().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
-        assertEquals(0, app.launchIntents.last().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        assertEquals(1, app.launchIntents.size)
+        assertEquals(0, app.launchIntents.first().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
+        assertEquals(listOf(41), app.movedTaskIds)
+    }
+
+    @Test
+    fun sequentialOwnersReuseExistingHiddenTaskWithoutCreatingDuplicates() = withController { controller, _, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.releaseOwner("first")
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        assertEquals(first.geometry.displayId, second.geometry.displayId)
+        assertEquals(first.taskId, second.taskId)
+        assertEquals(1, app.launchIntents.size)
+        assertEquals(listOf(41), app.movedTaskIds)
+    }
+
+    @Test
+    fun launchingAnAppAlreadyOpenOnTheMainDisplayIsolatesTheHiddenTask() = withController { controller, _, _ ->
+        val mainTask = ActivityManager.RunningTaskInfo().apply {
+            taskId = 10
+            topActivity = component
+            javaClass.getField("displayId").setInt(this, 0)
+        }
+        app.currentTasks = listOf(mainTask)
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        assertTrue(app.launchIntents.single().flags and Intent.FLAG_ACTIVITY_MULTIPLE_TASK != 0)
+        assertEquals(41, first.taskId)
+        app.currentTasks = listOf(mainTask) + app.currentTasks
+        controller.releaseOwner("first")
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        assertEquals(41, second.taskId)
+        assertEquals(1, app.launchIntents.size)
+        assertEquals(listOf(41), app.movedTaskIds)
+    }
+
+    @Test
+    fun expiringADisplayRemovesItsTasksWithoutRemovingTakenOverTasks() = withController { controller, advanceBy, _ ->
+        val first = controller.launchChecked("first", launchSpec()).assertSuccess()
+        controller.releaseOwner("first")
+        advanceBy(60_000)
+        assertEquals(listOf(first.taskId), app.removedTaskIds)
+
+        app.removedTaskIds.clear()
+        val second = controller.launchChecked("second", launchSpec()).assertSuccess()
+        app.currentTasks.forEach { it.javaClass.getField("displayId").setInt(it, 0) }
+        controller.monitor()
+        assertTrue(app.removedTaskIds.isEmpty())
     }
 
     @Test

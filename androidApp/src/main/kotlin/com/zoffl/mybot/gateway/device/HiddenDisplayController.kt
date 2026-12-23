@@ -9,6 +9,7 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
+import com.zoffl.mybot.util.map
 import java.io.Closeable
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.milliseconds
@@ -197,7 +198,10 @@ class HiddenDisplayController(
         val old = target
         target = null
         owner = null
-        old?.let { captureResult({}) { it.close() }.handleFailure { } }
+        old?.let {
+            tasks.removeTasksOnDisplay(it.displayId())
+            captureResult({}) { it.close() }.handleFailure { }
+        }
         displayFactory.closeVirtualDevice()
     }
 
@@ -206,7 +210,7 @@ class HiddenDisplayController(
         val continuing = isContinuingOwnerLocked(requestedOwner)
         val acquired = acquireTargetLocked().getOrElse { return Result.Failure(it) }
         claimOwnerLocked(requestedOwner)
-        return executeLaunchLocked(acquired, prepared.first, prepared.second, continuing)
+        return executeLaunchLocked(acquired, spec, prepared.first, prepared.second, continuing)
     }
 
     private fun prepareLaunchIntent(requestedOwner: String, spec: IntentLaunchSpec): Result<Pair<Intent, ComponentName>, DeviceError> {
@@ -238,13 +242,14 @@ class HiddenDisplayController(
 
     private suspend fun executeLaunchLocked(
         acquired: HiddenDisplayTarget,
+        spec: IntentLaunchSpec,
         intent: Intent,
         resolved: ComponentName,
         continuing: Boolean,
     ): Result<HiddenDisplayLaunch, DeviceError> {
         var launched = false
         return try {
-            val result = startAndAwaitHiddenActivityLocked(acquired, intent, resolved, continuing)
+            val result = launchAndAwaitHiddenTaskLocked(acquired, spec, intent, resolved)
             launched = result is Result.Success
             result
         } catch (cancelled: CancellationException) {
@@ -260,58 +265,80 @@ class HiddenDisplayController(
         if (!launched && !continuing) releaseToIdleLocked()
     }
 
-    private suspend fun startAndAwaitHiddenActivityLocked(
+    private suspend fun launchAndAwaitHiddenTaskLocked(
         acquired: HiddenDisplayTarget,
+        spec: IntentLaunchSpec,
         intent: Intent,
         resolved: ComponentName,
-        continuing: Boolean,
     ): Result<HiddenDisplayLaunch, DeviceError> {
-        prepareFreshFrameLocked(acquired, intent, resolved, continuing).handleFailure { return Result.Failure(it) }
-        addHiddenLaunchFlags(intent, continuing)
-        shell.command("am", "start", "-W", "--display", acquired.displayId().toString(), intent.toUri(Intent.URI_INTENT_SCHEME))
-            .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
-        return awaitLaunchedTaskLocked(acquired, resolved.packageName)
-    }
-
-    private suspend fun prepareFreshFrameLocked(
-        acquired: HiddenDisplayTarget,
-        intent: Intent,
-        resolved: ComponentName,
-        continuing: Boolean,
-    ): Result<Unit, DeviceError> {
-        val sameActivity = isSameActivityLocked(acquired, intent, resolved, continuing).getOrElse { return Result.Failure(it) }
-        if (!sameActivity) acquired.expectFreshFrame()
-        return Result.Success(Unit)
-    }
-
-    private suspend fun isSameActivityLocked(
-        acquired: HiddenDisplayTarget,
-        intent: Intent,
-        resolved: ComponentName,
-        continuing: Boolean,
-    ): Result<Boolean, DeviceError> {
-        if (!continuing || hiddenIntentReplacesTask(intent)) return Result.Success(false)
         val currentTasks = tasks.tasks().getOrElse { return Result.Failure(it) }
-        return Result.Success(hasMatchingHiddenTask(currentTasks, acquired, resolved))
+        return when (val plan = planHiddenLaunch(context, currentTasks, acquired.displayId(), spec, intent, resolved)) {
+            is HiddenLaunchPlan.BringToFront -> bringHiddenTaskToFrontLocked(acquired, plan)
+            is HiddenLaunchPlan.StartInTask -> startInHiddenTaskLocked(acquired, intent, plan)
+            is HiddenLaunchPlan.StartActivity -> startHiddenActivityLocked(acquired, intent, plan)
+        }
     }
 
-    private suspend fun awaitLaunchedTaskLocked(acquired: HiddenDisplayTarget, packageName: String): Result<HiddenDisplayLaunch, DeviceError> {
+    private suspend fun bringHiddenTaskToFrontLocked(
+        acquired: HiddenDisplayTarget,
+        plan: HiddenLaunchPlan.BringToFront,
+    ): Result<HiddenDisplayLaunch, DeviceError> {
+        if (!plan.alreadyTop) acquired.expectFreshFrame()
+        tasks.moveTaskToFront(plan.taskId, acquired.displayId())
+            .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+        return awaitAndSelectTaskLocked(acquired, "Android did not bring the app to the front on the hidden display.") { onDisplay ->
+            onDisplay.firstOrNull()?.takeIf { it.taskId == plan.taskId }
+        }
+    }
+
+    private suspend fun startInHiddenTaskLocked(
+        acquired: HiddenDisplayTarget,
+        intent: Intent,
+        plan: HiddenLaunchPlan.StartInTask,
+    ): Result<HiddenDisplayLaunch, DeviceError> {
+        if (!plan.alreadyTop) acquired.expectFreshFrame()
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        tasks.startActivityInTask(intent, acquired.displayId(), plan.taskId)
+            .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+        return awaitAndSelectTaskLocked(acquired, "Android did not start the app on the hidden display.") { onDisplay ->
+            onDisplay.firstOrNull { it.taskId == plan.taskId }
+        }
+    }
+
+    private suspend fun startHiddenActivityLocked(
+        acquired: HiddenDisplayTarget,
+        intent: Intent,
+        plan: HiddenLaunchPlan.StartActivity,
+    ): Result<HiddenDisplayLaunch, DeviceError> {
+        if (!plan.alreadyTop) acquired.expectFreshFrame()
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or if (plan.createSeparateTask) Intent.FLAG_ACTIVITY_MULTIPLE_TASK else 0)
+        shell.command("am", "start", "-W", "--display", acquired.displayId().toString(), intent.toUri(Intent.URI_INTENT_SCHEME)).map {}
+            .handleFailure { return Result.Failure(it.copy(code = "hidden_launch_failed")) }
+        return awaitAndSelectTaskLocked(acquired, "Android did not start the app on the hidden display.") { onDisplay ->
+            onDisplay.firstOrNull { taskMatchesAffinity(context, it, plan.targetAffinity) }
+        }
+    }
+
+    private suspend fun awaitAndSelectTaskLocked(
+        acquired: HiddenDisplayTarget,
+        timeoutMessage: String,
+        select: (List<RunningTaskSummary>) -> RunningTaskSummary?,
+    ): Result<HiddenDisplayLaunch, DeviceError> {
         val deadline = SystemClock.uptimeMillis() + 5000
         while (SystemClock.uptimeMillis() < deadline) {
             currentCoroutineContext().ensureActive()
-            val match = pollLaunchedTaskLocked(acquired, packageName).getOrElse { return Result.Failure(it) }
-            if (match != null) return Result.Success(match)
+            val currentTasks = tasks.tasks().getOrElse { return Result.Failure(it) }
+            val onDisplay = currentTasks.filter { it.displayId == acquired.displayId() }
+            onDisplay.forEach { acquired.recordTask(it.taskId) }
+            val matched = select(onDisplay)
+            if (matched != null) {
+                acquired.recordTask(matched.taskId, selected = true)
+                val geom = readHiddenDisplayGeometry(context, acquired.displayId()).getOrElse { return Result.Failure(it) }
+                return Result.Success(HiddenDisplayLaunch(geom, acquired.taskId(), true, generation))
+            }
             delay(50.milliseconds)
         }
-        return Result.Failure(DeviceError("hidden_launch_failed", "Android did not start the app on the hidden display."))
-    }
-
-    private suspend fun pollLaunchedTaskLocked(acquired: HiddenDisplayTarget, packageName: String): Result<HiddenDisplayLaunch?, DeviceError> {
-        val currentTasks = tasks.tasks().getOrElse { return Result.Failure(it) }
-        val matchedTask = findAndRecordLaunchedHiddenTask(acquired, packageName, currentTasks) ?: return Result.Success(null)
-        acquired.recordTask(matchedTask.taskId, selected = true)
-        val geom = readHiddenDisplayGeometry(context, acquired.displayId()).getOrElse { return Result.Failure(it) }
-        return Result.Success(HiddenDisplayLaunch(geom, acquired.taskId(), true, generation))
+        return Result.Failure(DeviceError("hidden_launch_failed", timeoutMessage))
     }
 
     private suspend fun requireOwnedLocked(requestedOwner: String, expectedGeneration: Long?, strictVirtual: Boolean): Result<HiddenDisplayTarget?, DeviceError> {
@@ -368,7 +395,10 @@ class HiddenDisplayController(
         previewCoordinator.setTarget(null)
         owner = null
         generation += 1L
-        old?.let { captureResult({}) { it.close() }.handleFailure { } }
+        old?.let {
+            tasks.removeTasksOnDisplay(it.displayId())
+            captureResult({}) { it.close() }.handleFailure { }
+        }
         previewCoordinator.notifyFrame()
     }
 
@@ -392,6 +422,9 @@ class HiddenDisplayController(
     }
 
     private fun destroyIfStillIdleLocked(expectedGen: Long) {
-        if (owner == null && generation == expectedGen && !alwaysOn) destroyPoolLocked()
+        if (owner == null && generation == expectedGen && !alwaysOn) {
+            idleJob = null
+            destroyPoolLocked()
+        }
     }
 }

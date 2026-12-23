@@ -277,12 +277,12 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         }
     }
 
-    private fun handleProtocolLine(line: Result<String?, DeviceError>): Boolean {
+    private suspend fun handleProtocolLine(line: Result<String?, DeviceError>): Boolean {
         val source = line.getOrElse { return true } ?: return false
         return handleProtocolPayload(source)
     }
 
-    private fun handleProtocolPayload(source: String): Boolean {
+    private suspend fun handleProtocolPayload(source: String): Boolean {
         val request = parseJsonRequest(source) ?: return true
         val id = request.opt("id") as? String ?: return true
         return dispatchProtocolRequest(id, request.optString("operation"), request)
@@ -291,7 +291,7 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
     private fun parseJsonRequest(source: String): JSONObject? =
         try { JSONObject(source) } catch (_: JSONException) { null }
 
-    private fun dispatchProtocolRequest(id: String, operation: String, request: JSONObject): Boolean {
+    private suspend fun dispatchProtocolRequest(id: String, operation: String, request: JSONObject): Boolean {
         if (operation == "shutdown") return handleShutdownRequest(id)
         if (operation == "cancel") {
             cancelPendingCommand(id)
@@ -301,8 +301,9 @@ class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.servic
         return true
     }
 
-    private fun handleShutdownRequest(id: String): Boolean {
+    private suspend fun handleShutdownRequest(id: String): Boolean {
         shutdownRequested = true
+        captureResult("Destroy displays.") { displays.destroyPool() }.handleFailure { }
         transport.send(JSONObject().put("id", id).put("ok", true).put("result", JSONObject()))
         return false
     }

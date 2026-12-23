@@ -248,12 +248,8 @@ class HiddenInputController(
         return Result.Success(packageName)
     }
 
-    private fun firstPackageOnDisplay(running: List<RunningTaskSummary>, displayId: Int): String? {
-        for (task in running) {
-            if (task.displayId == displayId && task.topPackageName != null) return task.topPackageName
-        }
-        return null
-    }
+    private fun firstPackageOnDisplay(running: List<RunningTaskSummary>, displayId: Int): String? =
+        running.firstOrNull { it.displayId == displayId && it.topActivity != null }?.topActivity?.packageName
 
     private fun buildSessionRequest(displayId: Int, focusedPackage: String, inputOwner: String, inputLease: String): Bundle =
         Bundle().apply {

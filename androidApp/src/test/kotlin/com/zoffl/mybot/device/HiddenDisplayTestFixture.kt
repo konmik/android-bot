@@ -180,16 +180,52 @@ class HiddenDisplayNativeApplication : Application() {
     var authorizeAssociation = false
     val launchIntents = mutableListOf<Intent>()
     val commands = mutableListOf<List<String>>()
+    val movedTaskIds = mutableListOf<Int>()
+    val removedTaskIds = mutableListOf<Int>()
+    val startedInTaskIntents = mutableListOf<Pair<Intent, Int>>()
+    var moveTaskFailure: RuntimeException? = null
+    var removeTaskFailure: RuntimeException? = null
+    var startActivityResult: Int = 0
     val service: Any by lazy {
         val type = Class.forName("android.app.IActivityTaskManager")
-        mockNativeService(type, setOf("getTasks")) { _, _ ->
-            queryFailure?.let { throw it }
-            if (removeDisplayOnQuery) {
-                removeDisplayOnQuery = false
-                currentTasks.map { it.javaClass.getField("displayId").getInt(it) }
-                    .filter { it != 0 }.distinct().forEach(ShadowDisplayManager::removeDisplay)
+        mockNativeService(type, setOf("getTasks", "moveTaskToFront", "removeTask", "startActivityAsUser")) { method, args ->
+            when (method.name) {
+                "getTasks" -> {
+                    queryFailure?.let { throw it }
+                    val hiddenDisplays = currentTasks.map { it.javaClass.getField("displayId").getInt(it) }
+                        .filter { it != 0 }.distinct()
+                    if (removeDisplayOnQuery && hiddenDisplays.isNotEmpty()) {
+                        removeDisplayOnQuery = false
+                        hiddenDisplays.forEach(ShadowDisplayManager::removeDisplay)
+                    }
+                    currentTasks
+                }
+                "moveTaskToFront" -> {
+                    moveTaskFailure?.let { throw it }
+                    val taskId = args[2] as Int
+                    movedTaskIds.add(taskId)
+                    val target = currentTasks.firstOrNull { it.taskId == taskId }
+                    if (target != null) {
+                        currentTasks = listOf(target) + currentTasks.filterNot { it.taskId == taskId }
+                    }
+                    Unit
+                }
+                "removeTask" -> {
+                    removeTaskFailure?.let { throw it }
+                    val taskId = args[0] as Int
+                    removedTaskIds.add(taskId)
+                    currentTasks = currentTasks.filterNot { it.taskId == taskId }
+                    true
+                }
+                "startActivityAsUser" -> {
+                    val intent = args[3] as Intent
+                    val options = args[10] as? android.os.Bundle
+                    val launchTaskId = options?.getInt("android.activity.launchTaskId", -1) ?: -1
+                    startedInTaskIntents.add(intent to launchTaskId)
+                    startActivityResult
+                }
+                else -> throw AssertionError("Unexpected task operation ${method.name}")
             }
-            currentTasks
         }
     }
 }

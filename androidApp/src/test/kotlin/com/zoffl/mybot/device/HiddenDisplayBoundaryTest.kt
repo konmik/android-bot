@@ -130,11 +130,16 @@ class HiddenDisplayBoundaryTest {
         var queryFailure: RuntimeException? = null
         val service: Any by lazy {
             val type = Class.forName("android.app.IActivityTaskManager")
-            mockNativeService(type, setOf("getTasks")) { method, _ ->
+            mockNativeService(type, setOf("getTasks", "removeTask")) { method, args ->
                 when (method.name) {
                     "getTasks" -> {
                         queryFailure?.let { throw it }
                         currentTasks
+                    }
+                    "removeTask" -> {
+                        val taskId = args[0] as Int
+                        currentTasks = currentTasks.filterNot { it.taskId == taskId }
+                        true
                     }
                     else -> throw AssertionError("Unexpected task operation ${method.name}")
                 }

@@ -1,8 +1,6 @@
 package com.zoffl.mybot.gateway.device
 
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.display.DisplayManager
@@ -125,49 +123,6 @@ private fun destroyLiveProcess(process: SystemProcess) {
 private fun closeQuietly(closeable: Closeable) {
     captureResult({}) { closeable.close() }.handleFailure { }
 }
-
-fun hasMatchingHiddenTask(
-    currentTasks: List<RunningTaskSummary>,
-    acquired: HiddenDisplayTarget,
-    resolved: ComponentName,
-): Boolean = currentTasks.any { matchesActiveTask(it, acquired, resolved) }
-
-fun hiddenIntentReplacesTask(intent: Intent): Boolean {
-    val replaceMask = Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
-        Intent.FLAG_ACTIVITY_NEW_DOCUMENT or
-        Intent.FLAG_ACTIVITY_CLEAR_TASK or
-        Intent.FLAG_ACTIVITY_CLEAR_TOP
-    return intent.flags and replaceMask != 0
-}
-
-private fun matchesActiveTask(task: RunningTaskSummary, acquired: HiddenDisplayTarget, resolved: ComponentName): Boolean =
-    task.taskId == acquired.taskId() &&
-        task.displayId == acquired.displayId() &&
-        matchesComponent(task, resolved)
-
-private fun matchesComponent(task: RunningTaskSummary, resolved: ComponentName): Boolean =
-    task.topPackageName == resolved.packageName && task.topClassName == resolved.className
-
-fun addHiddenLaunchFlags(intent: Intent, continuing: Boolean) {
-    val extra = if (continuing) 0 else Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or extra)
-}
-
-fun findAndRecordLaunchedHiddenTask(
-    acquired: HiddenDisplayTarget,
-    packageName: String,
-    currentTasks: List<RunningTaskSummary>,
-): RunningTaskSummary? {
-    for (task in currentTasks) {
-        if (task.displayId != acquired.displayId()) continue
-        acquired.recordTask(task.taskId)
-        if (task.topPackageName == packageName) return task
-    }
-    return null
-}
-
-fun hasHiddenTargetMoved(active: HiddenDisplayTarget, currentTasks: List<RunningTaskSummary>): Boolean =
-    currentTasks.any { it.taskId in active.taskIds() && it.displayId != active.displayId() }
 
 suspend fun resolveHiddenDisplayForInput(
     context: Context,
