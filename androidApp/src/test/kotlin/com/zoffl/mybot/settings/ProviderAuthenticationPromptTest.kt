@@ -7,6 +7,7 @@ import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.working
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -101,7 +102,7 @@ class ProviderAuthenticationPromptTest {
                 transport.respond(secondCommand, configured)
                 assertEquals(Unit, secondRun.await())
                 runCurrent()
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertEquals(ProviderAuthState.Idle, client.authentication.state.value)
                 secondRun.cancelAndJoin()
             } finally { client.close() }
@@ -169,7 +170,7 @@ class ProviderAuthenticationPromptTest {
                 transport.respond(command, configured)
                 assertEquals(Unit, pending.await())
                 runCurrent()
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 pending.cancelAndJoin()
             } finally { client.close() }
         }
@@ -191,7 +192,7 @@ class ProviderAuthenticationPromptTest {
                 assertTrue(transport.commands.tryReceive().isFailure)
                 transport.respond(command, configured)
                 initial.await()
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertFalse(assertProviderPartial(client).working)
             } finally { client.close() }
         }

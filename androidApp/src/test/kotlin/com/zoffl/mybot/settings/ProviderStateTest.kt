@@ -72,7 +72,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(context) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
         try {
             hostEvents.tryEmit(ProviderHostEvent.Catalog(previous))
             runCurrent()
@@ -116,7 +116,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
         try {
             coordinator.getCatalog().assertSuccess()
             runCurrent()
@@ -158,7 +158,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(context) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
         try {
             hostEvents.tryEmit(ProviderHostEvent.Catalog(catalog))
             runCurrent()
@@ -202,7 +202,7 @@ class ProviderStateTest {
         }
         val sessions = mockk<ProjectChats> { coEvery { providerContext() } returns Result.Success(ProviderContext()) }
         val coordinator = ProviderSessionCoordinator(testDeviceControl(dispatcher), mockDispatchers(dispatcher), host, sessions, ProjectLock(mockDispatchers()), AppVisibility(mockDispatchers()))
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
         try {
             hostEvents.tryEmit(ProviderHostEvent.Catalog(ProviderCatalog(models = models, refreshing = true)))
             hostEvents.tryEmit(ProviderHostEvent.Disconnected("Disconnected"))
@@ -222,7 +222,7 @@ class ProviderStateTest {
     @Test
     fun closedAuthenticationIgnoresLatePrompts() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true))
+        val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
         val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 16)
         val coordinator = mockk<ProviderSessionCoordinator> {
             every { state } returns coordState
@@ -236,7 +236,7 @@ class ProviderStateTest {
         runCurrent()
         assertEquals(prompt, (authentication.state.value as ProviderAuthState.Active).prompt)
         signingIn.cancel()
-        coordState.value = ProviderCoordinatorState(available = false)
+        coordState.value = ProviderCoordinatorState.Closed
         runCurrent()
         authEvents.tryEmit(ProviderAuthUpdate.Prompt(prompt))
         runCurrent()

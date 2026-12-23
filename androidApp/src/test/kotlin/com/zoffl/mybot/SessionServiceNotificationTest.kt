@@ -139,7 +139,7 @@ class SessionServiceNotificationTest {
             projects.value = projects.value.copy(lifecycle = null)
             for (state in listOf(
                 Readiness.Loading,
-                Readiness.Partial(ProviderSetupState(working = true)),
+                Readiness.Partial(ProviderSetupState.NeedsDefault(ProviderCatalog(), working = true)),
                 Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true)),
             )) {
                 providers.value = state
@@ -192,7 +192,7 @@ class SessionServiceNotificationTest {
             providers.value = Readiness.Loading
             runCurrent()
             assertEquals("Working", text())
-            providers.value = Readiness.Partial(ProviderSetupState(working = true))
+            providers.value = Readiness.Partial(ProviderSetupState.NeedsDefault(ProviderCatalog(), working = true))
             runCurrent()
             assertEquals("Working", text())
             providers.value = Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true))
@@ -257,7 +257,7 @@ class SessionServiceNotificationTest {
             val notifications = shadowOf(controller.get().getSystemService(NotificationManager::class.java))
             val working = listOf(
                 Readiness.Loading,
-                Readiness.Partial(ProviderSetupState(working = true)),
+                Readiness.Partial(ProviderSetupState.NeedsDefault(ProviderCatalog(), working = true)),
                 Readiness.Ready(ProviderSessionState(ProviderCatalog(), AvailableModel("provider", "model", "Model"), working = true)),
             )
             for (state in working) {

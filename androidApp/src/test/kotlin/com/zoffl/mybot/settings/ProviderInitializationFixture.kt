@@ -15,6 +15,7 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
+import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
@@ -35,6 +36,12 @@ import org.junit.Assert.assertEquals
 
 fun assertProviderPartial(client: ProviderTestClient): ProviderSetupState =
     assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state
+
+fun assertProviderPartialCatalog(client: ProviderTestClient): ProviderCatalog =
+    assertIs<ProviderSetupState.NeedsDefault>(assertProviderPartial(client)).catalog
+
+fun assertProviderPartialError(client: ProviderTestClient): UiText =
+    assertIs<ProviderSetupState.Failed>(assertProviderPartial(client)).error
 
 fun assertProviderReady(client: ProviderTestClient): ProviderSessionState =
     assertIs<Readiness.Ready<ProviderSessionState>>(client.state.value).state

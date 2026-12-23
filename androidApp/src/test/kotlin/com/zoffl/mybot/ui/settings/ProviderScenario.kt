@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 
 fun providerFixtureState(catalog: ProviderCatalog): ProviderState {
     val model = catalog.availableDefaultModel()
-    return if (model == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
+    return if (model == null) Readiness.Partial(ProviderSetupState.NeedsDefault(catalog = catalog))
     else Readiness.Ready(ProviderSessionState(catalog, model))
 }
 
@@ -32,7 +32,7 @@ class ProviderScenario {
     var queryAction: suspend (ProviderQuery) -> Result<ProviderCatalog, String> = { query ->
         val catalog = when (val source = state.value) {
             is Readiness.Ready -> source.state.catalog
-            is Readiness.Partial -> source.state.catalog
+            is Readiness.Partial -> (source.state as? ProviderSetupState.NeedsDefault)?.catalog
             Readiness.Loading, Readiness.NotSetUp -> null
         }
         Result.Success(catalog?.copy(scope = query.scope ?: "scoped") ?: ProviderCatalog(scope = query.scope ?: "scoped"))
@@ -41,14 +41,14 @@ class ProviderScenario {
     var saveAction: suspend (ModelRef) -> Result<ProviderCatalog, String> = {
         when (val source = state.value) {
             is Readiness.Ready -> Result.Success(source.state.catalog)
-            is Readiness.Partial -> Result.Success(source.state.catalog ?: ProviderCatalog())
+            is Readiness.Partial -> Result.Success((source.state as? ProviderSetupState.NeedsDefault)?.catalog ?: ProviderCatalog())
             Readiness.Loading, Readiness.NotSetUp -> Result.Success(ProviderCatalog())
         }
     }
     var refreshAction: suspend () -> Result<ProviderCatalog, String> = {
         when (val source = state.value) {
             is Readiness.Ready -> Result.Success(source.state.catalog)
-            is Readiness.Partial -> Result.Success(source.state.catalog ?: ProviderCatalog())
+            is Readiness.Partial -> Result.Success((source.state as? ProviderSetupState.NeedsDefault)?.catalog ?: ProviderCatalog())
             Readiness.Loading, Readiness.NotSetUp -> Result.Success(ProviderCatalog())
         }
     }
@@ -96,7 +96,7 @@ class ProviderScenario {
         coEvery { load() } coAnswers {
             when (val source = this@ProviderScenario.state.value) {
                 is Readiness.Ready -> return@coAnswers Result.Success(Unit)
-                is Readiness.Partial -> if (source.state.catalog != null) return@coAnswers Result.Success(Unit)
+                is Readiness.Partial -> if (source.state is ProviderSetupState.NeedsDefault) return@coAnswers Result.Success(Unit)
                 Readiness.Loading, Readiness.NotSetUp -> Unit
             }
             loadAction().map { this@ProviderScenario.state.value = providerFixtureState(it) }

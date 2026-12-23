@@ -98,7 +98,12 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
     private fun publishState(value: ProviderState) {
         state.value = when (value) {
             is Readiness.Ready -> Readiness.Ready(value.state.copy(working = working))
-            is Readiness.Partial -> Readiness.Partial(value.state.copy(working = working))
+            is Readiness.Partial -> Readiness.Partial(
+                when (val partial = value.state) {
+                    is ProviderSetupState.NeedsDefault -> partial.copy(working = working)
+                    is ProviderSetupState.Failed -> partial.copy(working = working)
+                },
+            )
             Readiness.Loading -> Readiness.Loading
             Readiness.NotSetUp -> Readiness.NotSetUp
         }
@@ -106,7 +111,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
 
     private fun catalog(): ProviderCatalog? = when (val current = state.value) {
         is Readiness.Ready -> current.state.catalog
-        is Readiness.Partial -> current.state.catalog
+        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog
         Readiness.Loading, Readiness.NotSetUp -> null
     }
 
@@ -118,7 +123,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
             currentCoroutineContext().ensureActive()
             if (publish) when (result) {
                 is Result.Success -> publishState(fixtureProvider(result.value))
-                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState(error = UiText.Literal(result.error))))
+                is Result.Failure -> if (catalog() == null) publishState(Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal(result.error))))
             }
             return result
         } finally {
@@ -136,7 +141,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
                 dependencies.actions.load().map { loaded ->
                     if (dependencies.service.providers.value == previous) loaded else when (val current = dependencies.service.providers.value) {
                         is Readiness.Ready -> current.state.catalog
-                        is Readiness.Partial -> current.state.catalog ?: loaded
+                        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog ?: loaded
                         Readiness.Loading, Readiness.NotSetUp -> loaded
                     }
                 }

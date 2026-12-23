@@ -19,6 +19,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.working
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
@@ -63,7 +64,7 @@ class ProviderInitializationTest {
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
         try {
             assertEquals(Readiness.Loading, client.state.value)
             assertEquals(0, connections)
@@ -82,7 +83,7 @@ class ProviderInitializationTest {
                 val initial = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 assertEquals(Unit, initial.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 repeat(3) { assertEquals(Unit, client.load().assertSuccess()) }
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
@@ -103,7 +104,7 @@ class ProviderInitializationTest {
                 assertEquals(Readiness.Loading, client.state.value)
                 transport.respond(command, configured)
                 assertEquals(Unit, waiting.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
@@ -125,7 +126,7 @@ class ProviderInitializationTest {
                 val retried = backgroundScope.async { client.load().assertSuccess() }
                 transport.respond(transport.command(), configured)
                 assertEquals(Unit, retried.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
             } finally { client.close() }
         }
     }
@@ -139,17 +140,13 @@ class ProviderInitializationTest {
                 val failed = backgroundScope.async { client.load().assertFailure() }
                 transport.fail(transport.command(), "Unavailable")
                 assertEquals("Unavailable", failed.await())
-                assertNull(assertProviderPartial(client).catalog)
-                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertEquals(UiText.Literal("Unavailable"), assertProviderPartial(client).error)
+                assertEquals(UiText.Literal("Unavailable"), assertProviderPartialError(client))
                 val retried = backgroundScope.async { client.load().assertSuccess() }
                 val retryCommand = transport.command()
                 assertTrue(assertProviderPartial(client).working)
                 transport.respond(retryCommand, configured)
                 assertEquals(Unit, retried.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
-                assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertNull(assertProviderPartial(client).error)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, transport.connections.get())
                 assertTrue(transport.commands.tryReceive().isFailure)
@@ -166,7 +163,7 @@ class ProviderInitializationTest {
                 transport.fail(transport.command(), "")
                 pending.await()
                 assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertProviderPartial(client).error)
+                assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertProviderPartialError(client))
             } finally { client.close() }
         }
     }
@@ -183,7 +180,7 @@ class ProviderInitializationTest {
                 client.state.first { current ->
                     when (current) {
                         is Readiness.Ready -> current.state.catalog == latest
-                        is Readiness.Partial -> current.state.catalog == latest
+                        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog == latest
                         Readiness.Loading, Readiness.NotSetUp -> false
                     }
                 }
@@ -211,12 +208,12 @@ class ProviderInitializationTest {
                 client.state.first { current ->
                     when (current) {
                         is Readiness.Ready -> current.state.catalog == signedOut
-                        is Readiness.Partial -> current.state.catalog == signedOut
+                        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog == signedOut
                         Readiness.Loading, Readiness.NotSetUp -> false
                     }
                 }
                 assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-                assertEquals(configured.models, assertProviderPartial(client).catalog?.models)
+                assertEquals(configured.models, assertProviderPartialCatalog(client).models)
             } finally { client.close() }
         }
     }
@@ -233,14 +230,14 @@ class ProviderInitializationTest {
                 client.state.first { current ->
                     when (current) {
                         is Readiness.Ready -> current.state.catalog == latest
-                        is Readiness.Partial -> current.state.catalog == latest
+                        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog == latest
                         Readiness.Loading, Readiness.NotSetUp -> false
                     }
                 }
                 transport.respond(command, configured)
                 assertEquals(Unit, pending.await())
                 runCurrent()
-                assertEquals(latest, assertProviderPartial(client).catalog)
+                assertEquals(latest, assertProviderPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
             } finally { client.close() }
         }
@@ -261,13 +258,13 @@ class ProviderInitializationTest {
                 client.state.first { current ->
                     when (current) {
                         is Readiness.Ready -> current.state.catalog == latest
-                        is Readiness.Partial -> current.state.catalog == latest
+                        is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog == latest
                         Readiness.Loading, Readiness.NotSetUp -> false
                     }
                 }
                 transport.respond(command, configured)
                 assertEquals(Unit, saving.await())
-                assertEquals(latest, assertProviderPartial(client).catalog)
+                assertEquals(latest, assertProviderPartialCatalog(client))
             } finally { client.close() }
         }
     }
@@ -285,7 +282,7 @@ class ProviderInitializationTest {
                 val searching = backgroundScope.async { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)
                 assertEquals(projected, searching.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertEquals(projected, client.query(query).assertSuccess())
                 assertTrue(transport.commands.tryReceive().isFailure)
             } finally { client.close() }
@@ -310,11 +307,11 @@ class ProviderInitializationTest {
                 transport.respond(expiredCommand, ProviderCatalog())
                 runCurrent()
                 assertFalse(saving.isCompleted)
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 val latest = configured.copy(models = listOf(first, second), defaultModel = modelRefOf(second))
                 transport.respond(currentCommand, latest)
                 saving.await()
-                assertEquals(latest, assertProviderPartial(client).catalog)
+                assertEquals(latest, assertProviderPartialCatalog(client))
             } finally { client.close() }
         }
     }
@@ -328,7 +325,7 @@ class ProviderInitializationTest {
                 transport.respond(transport.command(), configured)
                 transport.fatal("Disconnected")
                 assertEquals("Provider settings stopped.", initial.await())
-                assertNull(assertProviderPartial(client).catalog)
+                assertIs<ProviderSetupState.Failed>(assertProviderPartial(client))
                 assertFalse(assertProviderPartial(client).working)
             } finally { client.close() }
         }
@@ -347,7 +344,7 @@ class ProviderInitializationTest {
                 transport.respond(command, configured.copy(refreshing = true))
                 transport.fatal("Disconnected")
                 assertEquals("Provider settings stopped.", refresh.await())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
                 assertFalse(assertProviderPartial(client).working)
             } finally { client.close() }
         }

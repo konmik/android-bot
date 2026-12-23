@@ -38,7 +38,7 @@ class ProviderAuthenticationFlowTest {
     @Test
     fun previewPromptCapturesFirstPromptAndDiscardsItsPreviewDraft() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true))
+        val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
         val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
         val prompt = AuthPrompt("secret", "API key")
         var discardedDraft: String? = null
@@ -60,7 +60,7 @@ class ProviderAuthenticationFlowTest {
             assertTrue(!discardedDraft.isNullOrBlank())
             coVerify(exactly = 1) { coordinator.discardProvider(any()) }
         } finally {
-            coordState.value = ProviderCoordinatorState(available = false)
+            coordState.value = ProviderCoordinatorState.Closed
             runCurrent()
         }
     }
@@ -68,7 +68,7 @@ class ProviderAuthenticationFlowTest {
     @Test
     fun preparedAnswerAutoSubmitsMatchingPromptAndLeavesNextPromptForTheCaller() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true))
+        val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
         val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
         val preview = AuthPrompt("secret", "Access token")
         val next = AuthPrompt("select", "Choose account", options = listOf(AuthOption("acct", "Account")))
@@ -101,7 +101,7 @@ class ProviderAuthenticationFlowTest {
             signingIn.await().assertSuccess()
             assertEquals(ProviderAuthState.Idle, authentication.state.value)
         } finally {
-            coordState.value = ProviderCoordinatorState(available = false)
+            coordState.value = ProviderCoordinatorState.Closed
             runCurrent()
         }
     }
@@ -109,7 +109,7 @@ class ProviderAuthenticationFlowTest {
     @Test
     fun mismatchedLivePromptDoesNotConsumePreparedAnswer() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val coordState = MutableStateFlow(ProviderCoordinatorState(connected = true))
+        val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
         val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
         val preview = AuthPrompt("secret", "Access token")
         val changed = AuthPrompt("secret", "Different prompt")
@@ -139,7 +139,7 @@ class ProviderAuthenticationFlowTest {
             assertEquals("fresh-value", answered.await())
             assertEquals("Rejected", signingIn.await().assertFailure())
         } finally {
-            coordState.value = ProviderCoordinatorState(available = false)
+            coordState.value = ProviderCoordinatorState.Closed
             runCurrent()
         }
     }

@@ -53,7 +53,7 @@ class ProvidersViewModelTest {
         var attempts = 0
         val catalog = ProviderCatalog()
         val session = ProviderScenario().apply {
-            state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Startup failed")))
+            state.value = Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal("Startup failed")))
             loadAction = {
                 if (++attempts == 1) Result.Failure("Still unavailable") else Result.Success(catalog)
             }
@@ -69,7 +69,8 @@ class ProvidersViewModelTest {
         runCurrent()
         assertEquals(2, attempts)
         val loaded = assertIs<ProvidersUiState.Loaded>(secondEntry.state.value)
-        assertEquals(UiText.Resource(R.string.providers_no_default_model), loaded.defaultModelName)
+        assertEquals(UiText.Resource(R.string.providers_no_default_model), loaded.defaultModel.modelName)
+        assertNull(loaded.defaultModel.providerName)
     }
 
     @Test fun leavingProvidersCancelsItsWaitForTheCatalogue() = test { store ->
@@ -104,13 +105,17 @@ class ProvidersViewModelTest {
         runCurrent()
         assertFalse(saving.isCompleted)
         val whileSaving = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals(UiText.Literal("First"), whileSaving.defaultModelName)
-        assertEquals(firstEffort, whileSaving.effort)
+        assertEquals(UiText.Literal("First"), whileSaving.defaultModel.modelName)
+        assertEquals("low", whileSaving.defaultModel.effort?.selectedLevel)
+        assertTrue(whileSaving.defaultModel.effort?.saving == true)
 
         saved.complete(Unit)
         saving.await().assertSuccess()
         runCurrent()
-        assertEquals(updated.modelEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        val afterSave = assertIs<ProvidersUiState.Loaded>(model.state.value)
+        assertEquals("high", afterSave.defaultModel.effort?.selectedLevel)
+        assertFalse(afterSave.defaultModel.effort?.saving == true)
+        assertNull(afterSave.defaultModel.effort?.error)
 
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(first), "high")) }
         assertTrue(session.queries.isEmpty())
@@ -124,7 +129,10 @@ class ProvidersViewModelTest {
         runCurrent()
 
         assertEquals("Save failed", model.selectEffort(modelRefOf(first), "high").assertFailure())
-        assertEquals(firstEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        runCurrent()
+        val afterFailure = assertIs<ProvidersUiState.Loaded>(model.state.value)
+        assertEquals("low", afterFailure.defaultModel.effort?.selectedLevel)
+        assertEquals("Save failed", afterFailure.defaultModel.effort?.error)
         assertTrue(session.queries.isEmpty())
     }
 
@@ -136,7 +144,7 @@ class ProvidersViewModelTest {
 
         session.state.value = providerFixtureState(initial.copy(defaultModel = modelRefOf(second), modelEffort = secondEffort))
         runCurrent()
-        assertEquals(secondEffort, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        assertEquals("medium", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort?.selectedLevel)
 
         val updated = secondEffort.copy(level = "high")
         coEvery { session.mock.setModelEffort(modelRefOf(second), "high") } coAnswers {
@@ -145,7 +153,7 @@ class ProvidersViewModelTest {
         }
         model.selectEffort(modelRefOf(second), "high").assertSuccess()
         runCurrent()
-        assertEquals(updated, assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        assertEquals("high", assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort?.selectedLevel)
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(second), "high")) }
     }
 
@@ -161,12 +169,12 @@ class ProvidersViewModelTest {
 
         session.state.value = providerFixtureState(initial.copy(modelEffort = firstEffort.copy(supportedLevels = emptyList())))
         runCurrent()
-        assertNull(assertIs<ProvidersUiState.Loaded>(model.state.value).effort)
+        assertNull(assertIs<ProvidersUiState.Loaded>(model.state.value).defaultModel.effort)
 
         session.state.value = providerFixtureState(initial.copy(refreshing = true))
         runCurrent()
         val refreshing = assertIs<ProvidersUiState.Loaded>(model.state.value)
-        assertEquals(firstEffort, refreshing.effort)
+        assertEquals("low", refreshing.defaultModel.effort?.selectedLevel)
         assertTrue(refreshing.refreshing)
     }
 

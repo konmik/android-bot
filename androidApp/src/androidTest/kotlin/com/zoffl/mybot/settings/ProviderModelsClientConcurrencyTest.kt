@@ -11,6 +11,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
@@ -133,7 +134,7 @@ class ProviderModelsClientConcurrencyTest {
                 assertFalse(request.isCompleted)
                 while (!request.isCompleted) checkNotNull(continuations.poll(5, TimeUnit.SECONDS)).run()
                 assertEquals(Unit, withTimeout(5_000) { request.await() })
-                assertEquals(completed, assertPartial(client).catalog)
+                assertEquals(completed, assertPartialCatalog(client))
             } finally {
                 request.cancel()
                 while (true) (continuations.poll() ?: break).run()
@@ -326,18 +327,18 @@ class ProviderModelsClientConcurrencyTest {
                     client.state.first { current ->
                         when (current) {
                             is Readiness.Ready -> current.state.catalog.refreshError != null
-                            is Readiness.Partial -> current.state.catalog?.refreshError != null
+                            is Readiness.Partial -> (current.state as? ProviderSetupState.NeedsDefault)?.catalog?.refreshError != null
                             Readiness.Loading, Readiness.NotSetUp -> false
                         }
                     }
                 }
                 val stopped = when (stoppedState) {
-                    is Readiness.Partial -> stoppedState.state.catalog
+                    is Readiness.Partial -> (stoppedState.state as? ProviderSetupState.NeedsDefault)?.catalog
                     is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $stoppedState")
                 }
                 assertEquals(if (fatal) "Native worker disconnected." else "Provider settings stopped.", stopped?.refreshError)
-                assertEquals(expected.models, assertPartial(client).catalog?.models)
-                assertFalse(requireNotNull(assertPartial(client).catalog).refreshing)
+                assertEquals(expected.models, assertPartialCatalog(client).models)
+                assertFalse(assertPartialCatalog(client).refreshing)
             } finally { client.close() }
         }
     }

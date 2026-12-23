@@ -20,6 +20,7 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
+import com.zoffl.mybot.stateful.settings.working
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.appJson
@@ -28,6 +29,7 @@ import io.mockk.every
 import io.mockk.mockk
 import java.io.Closeable
 import java.io.IOException
+import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -85,10 +87,10 @@ class ProviderProtocolFailureTest {
             transport.events.send("""{"type":"catalog","data":"invalid catalog"}""")
             loading.await().assertFailure()
             runCurrent()
-            val catalog = (transport.client.state.value as Readiness.Partial<ProviderSetupState>).state.catalog
-            assertEquals(previous.models, catalog?.models)
-            assertEquals(false, catalog?.refreshing)
-            assertTrue(catalog?.refreshError?.isNotBlank() == true)
+            val catalog = assertIs<ProviderSetupState.NeedsDefault>((transport.client.state.value as Readiness.Partial<ProviderSetupState>).state).catalog
+            assertEquals(previous.models, catalog.models)
+            assertEquals(false, catalog.refreshing)
+            assertTrue(catalog.refreshError?.isNotBlank() == true)
             assertEquals(1, transport.closures)
         }
     }
@@ -255,7 +257,7 @@ class ProviderProtocolFailureTest {
             ProjectLock(mockDispatchers()),
             AppVisibility(mockDispatchers()),
         )
-        val client = ProviderModelsClient(coordinator, mockDispatchers(dispatcher))
+        val client = ProviderModelsClient(coordinator)
 
         fun working(): Boolean = when (val current = client.state.value) {
             is Readiness.Ready -> current.state.working

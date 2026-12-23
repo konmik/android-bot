@@ -9,6 +9,7 @@ import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.working
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.testDeviceControl
 import com.zoffl.mybot.util.Result
@@ -61,13 +62,13 @@ class ProviderModelsClientTest {
                 advanceTimeBy(900_000)
                 runCurrent()
                 first.closed.await()
-                assertEquals(catalog, assertPartial(client).catalog)
+                assertEquals(catalog, assertPartialCatalog(client))
                 assertEquals(Unit, client.load().assertSuccess())
                 assertEquals(1, connections)
                 assertTrue(second.commands.isEmpty())
                 val next = backgroundScope.async { client.query(ProviderQuery()).assertSuccess() }
                 val command = second.command()
-                assertEquals(catalog, assertPartial(client).catalog)
+                assertEquals(catalog, assertPartialCatalog(client))
                 second.respond(command, catalog)
                 assertEquals(catalog, next.await())
                 assertEquals(2, connections)
@@ -196,7 +197,7 @@ class ProviderModelsClientTest {
                         Readiness.NotSetUp -> true
                     }
                 }
-                assertEquals(ProviderCatalog(), assertPartial(client).catalog)
+                assertEquals(ProviderCatalog(), assertPartialCatalog(client))
                 assertFalse(transport.closed.isCompleted)
             } finally { client.close() }
         }
@@ -238,7 +239,7 @@ class ProviderModelsClientTest {
                 val first = async(Dispatchers.IO) { client.load().assertSuccess() }
                 transport.respond(transport.command(), catalog)
                 assertEquals(Unit, withTimeout(5_000) { first.await() })
-                assertEquals(catalog, assertPartial(client).catalog)
+                assertEquals(catalog, assertPartialCatalog(client))
                 assertFalse(transport.closed.isCompleted)
                 assertEquals(Unit, client.load().assertSuccess())
                 assertTrue(transport.commands.isEmpty())
@@ -276,7 +277,7 @@ class ProviderModelsClientTest {
                 assertEquals(projected, withTimeout(5_000) { first.await() })
                 assertEquals(projected, withTimeout(5_000) { client.query(query).assertSuccess() })
                 assertTrue(transport.commands.isEmpty())
-                assertEquals(canonical, assertPartial(client).catalog)
+                assertEquals(canonical, assertPartialCatalog(client))
                 context = context.copy(cwd = "/projects/second")
                 val second = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 val command = transport.command()
@@ -285,7 +286,7 @@ class ProviderModelsClientTest {
                 assertEquals("second", withTimeout(5_000) { second.await() }.scope)
                 assertEquals(1, connections)
                 assertFalse(transport.closed.isCompleted)
-                assertEquals(canonical, assertPartial(client).catalog)
+                assertEquals(canonical, assertPartialCatalog(client))
             } finally { client.close() }
         }
     }
@@ -311,11 +312,11 @@ class ProviderModelsClientTest {
                 withTimeout(5_000) { client.state.first { hasCatalog(it, fresh) } }
                 transport.respond(command, projected)
                 assertEquals(projected, withTimeout(5_000) { request.await() })
-                assertEquals(fresh, assertPartial(client).catalog)
+                assertEquals(fresh, assertPartialCatalog(client))
                 val repeat = async(Dispatchers.IO) { client.query(query).assertSuccess() }
                 transport.respond(transport.command(), projected)
                 assertEquals(projected, withTimeout(5_000) { repeat.await() })
-                assertEquals(fresh, assertPartial(client).catalog)
+                assertEquals(fresh, assertPartialCatalog(client))
             } finally { client.close() }
         }
     }
@@ -345,7 +346,7 @@ class ProviderModelsClientTest {
                     put("error", "Query failed")
                 })
                 assertEquals("Query failed", withTimeout(5_000) { query.await() })
-                assertEquals(canonical, assertPartial(client).catalog)
+                assertEquals(canonical, assertPartialCatalog(client))
             } finally { client.close() }
         }
     }

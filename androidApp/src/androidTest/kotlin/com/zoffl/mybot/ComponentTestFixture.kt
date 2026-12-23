@@ -40,7 +40,7 @@ import com.zoffl.mybot.stateful.chat.data
 fun fixtureProvider(catalog: ProviderCatalog?): ProviderState {
     if (catalog == null) return Readiness.Loading
     val selected = catalog.availableDefaultModel()
-    return if (selected == null) Readiness.Partial(ProviderSetupState(catalog = catalog))
+    return if (selected == null) Readiness.Partial(ProviderSetupState.NeedsDefault(catalog = catalog))
         else Readiness.Ready(ProviderSessionState(catalog, selected))
 }
 
@@ -108,7 +108,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         if (state.value.providers != Readiness.Loading) return
         when (result) {
             is Result.Success -> Unit
-            is Result.Failure -> update { it.copy(providers = Readiness.Partial(ProviderSetupState(error = UiText.Literal(result.error)))) }
+            is Result.Failure -> update { it.copy(providers = Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal(result.error)))) }
         }
     }
 }

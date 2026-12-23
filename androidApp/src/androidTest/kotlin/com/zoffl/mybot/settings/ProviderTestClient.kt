@@ -35,7 +35,7 @@ class ProviderTestClient(
         visibility,
     )
     val authentication = ProviderAuthentication(gateway, mockDispatchers(ioDispatcher))
-    private val client = ProviderModelsClient(gateway, mockDispatchers(ioDispatcher))
+    private val client = ProviderModelsClient(gateway)
     val state = client.state
     suspend fun load() = client.load()
     suspend fun query(query: ProviderQuery) = client.query(query)

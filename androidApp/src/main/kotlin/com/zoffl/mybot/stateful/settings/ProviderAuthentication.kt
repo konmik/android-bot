@@ -49,10 +49,14 @@ sealed interface ProviderAuthState {
     data object Closed : ProviderAuthState
 }
 
-private fun reduceAuthState(current: ProviderAuthState, coord: ProviderCoordinatorState): ProviderAuthState = when {
-    !coord.available -> ProviderAuthState.Closed
-    !coord.connected && current is ProviderAuthState.Active -> current.copy(prompt = null, submitting = false, preparedAnswer = null)
-    else -> current
+private fun reduceAuthState(current: ProviderAuthState, coord: ProviderCoordinatorState): ProviderAuthState = when (coord) {
+    ProviderCoordinatorState.Closed -> ProviderAuthState.Closed
+    is ProviderCoordinatorState.Active ->
+        if (!coord.connected && current is ProviderAuthState.Active) {
+            current.copy(prompt = null, submitting = false, preparedAnswer = null)
+        } else {
+            current
+        }
 }
 
 @OptIn(ExperimentalUuidApi::class)

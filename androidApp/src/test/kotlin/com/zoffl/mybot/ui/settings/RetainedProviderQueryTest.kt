@@ -279,7 +279,7 @@ class RetainedProviderQueryTest {
             val fresh = ProviderCatalog(scope = "scoped")
             service.state.value = providerFixtureState(fresh); runCurrent()
             assertIs<ProvidersUiState.Loaded>(model.state.value)
-            service.state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Disconnected"))); runCurrent()
+            service.state.value = Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal("Disconnected"))); runCurrent()
             assertEquals(ProvidersUiState.Failed(UiText.Literal("Disconnected")), model.state.value)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
@@ -290,7 +290,7 @@ class RetainedProviderQueryTest {
         val store = ViewModelStore()
         try {
             val service = ProviderScenario()
-            service.state.value = Readiness.Partial(ProviderSetupState(error = UiText.Literal("Startup failed")))
+            service.state.value = Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal("Startup failed")))
             val choice = AvailableModel("test", "model", "Model")
             val catalog = ProviderCatalog(
                 providers = listOf(ModelProvider("test", "Test", true, emptyList(), null)),
@@ -302,8 +302,8 @@ class RetainedProviderQueryTest {
             service.state.value = providerFixtureState(catalog); runCurrent()
             assertIs<Readiness.Ready<ProviderSessionState>>(service.state.value)
             val loaded = assertIs<ProvidersUiState.Loaded>(model.state.value)
-            assertEquals(UiText.Literal("Model"), loaded.defaultModelName)
-            assertEquals("Test", loaded.defaultProviderName)
+            assertEquals(UiText.Literal("Model"), loaded.defaultModel.modelName)
+            assertEquals("Test", loaded.defaultModel.providerName)
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 

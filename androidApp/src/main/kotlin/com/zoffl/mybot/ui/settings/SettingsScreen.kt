@@ -25,7 +25,8 @@ import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlScreen
 import com.zoffl.mybot.ui.settings.home.SettingsHomeScreen
 import com.zoffl.mybot.ui.settings.licenses.LicensesScreen
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
-import com.zoffl.mybot.ui.settings.providers.ProviderDialogs
+import com.zoffl.mybot.ui.settings.providers.ProviderMethodsDialog
+import com.zoffl.mybot.ui.settings.providers.ProviderSetupDialog
 import com.zoffl.mybot.ui.settings.providers.ProvidersScreen
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionScreen
@@ -70,8 +71,11 @@ fun SettingsScreen(
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator(), rememberViewModelStoreNavEntryDecorator()),
         entryProvider = entryProvider {
             entry<SettingsDestination.Home> { SettingsHomeScreen(::navigate) }
-            entry<SettingsDestination.Providers> {
-                ProvidersScreen({ navigate(SettingsDestination.DefaultModel()) }, ::navigate)
+            entry<SettingsDestination.Providers> { route ->
+                ProvidersScreen(
+                    onDefaultModel = { if (backStack.lastOrNull() == route) navigate(SettingsDestination.DefaultModel()) },
+                    onNavigate = { next -> if (backStack.lastOrNull() == route) navigate(next) },
+                )
             }
             entry<SettingsDestination.DefaultModel> {
                 DefaultModelScreen()
@@ -106,8 +110,25 @@ fun SettingsScreen(
             entry<SettingsDestination.AppInformation> { AppInformationScreen() }
             entry<SettingsDestination.DataPolicy> { DataPolicyScreen() }
             entry<SettingsDestination.Licenses> { LicensesScreen() }
-            entry<ProviderRoute.ProviderMethods>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
-            entry<ProviderRoute.Setup>(metadata = DialogSceneStrategy.dialog()) { route -> ProviderDialogs(route, ::navigate) }
+            entry<ProviderRoute.ProviderMethods>(
+                clazzContentKey = { "provider-methods:${it.provider}" },
+                metadata = DialogSceneStrategy.dialog(),
+            ) { route ->
+                ProviderMethodsDialog(
+                    destination = route,
+                    onNavigate = { next -> if (backStack.lastOrNull() == route) navigate(next) },
+                    onDismiss = { if (backStack.lastOrNull() == route) pop() },
+                )
+            }
+            entry<ProviderRoute.Setup>(
+                clazzContentKey = { "provider-setup:${it.provider}:${it.method}" },
+                metadata = DialogSceneStrategy.dialog(),
+            ) { route ->
+                ProviderSetupDialog(
+                    destination = route,
+                    onDismiss = { if (backStack.lastOrNull() == route) pop() },
+                )
+            }
             entry<ProviderRoute.Selection> {
                 ProviderSelectionScreen(::navigate, back)
             }

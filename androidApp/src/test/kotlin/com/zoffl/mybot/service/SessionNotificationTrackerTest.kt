@@ -116,7 +116,7 @@ class SessionNotificationTrackerTest {
         runCurrent()
         assertVisible(R.string.session_working, false, tracker.state.value)
 
-        providers.value = Readiness.Partial(ProviderSetupState(working = true))
+        providers.value = Readiness.Partial(ProviderSetupState.NeedsDefault(ProviderCatalog(), working = true))
         runCurrent()
         assertVisible(R.string.session_working, false, tracker.state.value)
 

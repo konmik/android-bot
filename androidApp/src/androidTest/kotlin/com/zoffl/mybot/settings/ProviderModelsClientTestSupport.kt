@@ -37,9 +37,14 @@ fun assertPartial(client: ProviderTestClient): ProviderSetupState = when (val cu
     is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> throw AssertionError("Expected incomplete provider settings, got $current")
 }
 
+fun assertPartialCatalog(client: ProviderTestClient): ProviderCatalog = when (val partial = assertPartial(client)) {
+    is ProviderSetupState.NeedsDefault -> partial.catalog
+    is ProviderSetupState.Failed -> throw AssertionError("Expected catalog setup state, got $partial")
+}
+
 fun hasCatalog(state: ProviderState, catalog: ProviderCatalog): Boolean = when (state) {
     is Readiness.Ready -> state.state.catalog == catalog
-    is Readiness.Partial -> state.state.catalog == catalog
+    is Readiness.Partial -> (state.state as? ProviderSetupState.NeedsDefault)?.catalog == catalog
     Readiness.Loading, Readiness.NotSetUp -> false
 }
 

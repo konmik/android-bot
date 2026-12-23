@@ -14,8 +14,9 @@ import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.licenses.LicensesViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
+import com.zoffl.mybot.ui.settings.providers.ProviderMethodsViewModel
+import com.zoffl.mybot.ui.settings.providers.ProviderSetupViewModel
 import com.zoffl.mybot.ui.settings.providers.ProvidersViewModel
-import com.zoffl.mybot.ui.settings.providers.ProviderDialogViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
@@ -41,7 +42,8 @@ fun viewModelModule() = module {
     viewModelOf(::LicensesViewModel)
     viewModelOf(::ProviderAuthViewModel)
     viewModelOf(::ProvidersViewModel)
-    viewModelOf(::ProviderDialogViewModel)
+    viewModelOf(::ProviderMethodsViewModel)
+    viewModelOf(::ProviderSetupViewModel)
     viewModelOf(::ProviderSelectionViewModel)
     viewModelOf(::ProviderEditorViewModel)
     viewModelOf(::ScreenCredentialViewModel)

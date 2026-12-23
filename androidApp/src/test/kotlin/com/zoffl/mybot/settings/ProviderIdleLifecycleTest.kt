@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.working
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.mockk
@@ -52,7 +53,7 @@ class ProviderIdleLifecycleTest {
                 advanceTimeBy(899_999)
                 runCurrent()
                 assertEquals(1, transport.closures.get())
-                assertEquals(configured, assertProviderPartial(client).catalog)
+                assertEquals(configured, assertProviderPartialCatalog(client))
             } finally { client.close() }
         }
     }

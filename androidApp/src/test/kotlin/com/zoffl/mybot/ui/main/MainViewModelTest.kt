@@ -116,7 +116,7 @@ class MainViewModelTest {
     @Test fun refreshingConfiguredDefaultModelStaysReadyUntilRefreshFailsOrModelIsUnavailable() = runTest(dispatcher) {
         val ready = assertIs<Readiness.Ready<ProviderSessionState>>(readyProvider()).state.catalog
         val unavailable = ready.copy(models = emptyList(), displayModels = emptyList())
-        val providerState = MutableStateFlow<ProviderState>(Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true))))
+        val providerState = MutableStateFlow<ProviderState>(Readiness.Partial(ProviderSetupState.NeedsDefault(unavailable.copy(refreshing = true))))
         val readiness = fixtureReadiness(
             providerState,
             MutableStateFlow(Readiness.Ready(DeviceControlState())),
@@ -128,13 +128,13 @@ class MainViewModelTest {
 
         assertIs<MainUiState.Ready>(model.state.value)
 
-        providerState.value = Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true), error = UiText.Literal("Provider error")))
+        providerState.value = Readiness.Partial(ProviderSetupState.Failed(error = UiText.Literal("Provider error")))
         runCurrent()
         val withError = assertIs<MainUiState.Setup>(model.state.value)
-        assertFalse(SetupCardKind.Model in withError.cards)
+        assertTrue(SetupCardKind.Model in withError.cards)
         assertEquals(listOf(UiText.Literal("Provider error")), withError.errors)
 
-        providerState.value = Readiness.Partial(ProviderSetupState(unavailable))
+        providerState.value = Readiness.Partial(ProviderSetupState.NeedsDefault(unavailable))
         runCurrent()
         assertTrue(SetupCardKind.Model in assertIs<MainUiState.Setup>(model.state.value).cards)
 

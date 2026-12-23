@@ -92,10 +92,10 @@ class ProviderConnectionFailureTest {
         try {
             repeat(2) { assertEquals("unavailable", client.load().assertFailure()) }
             assertEquals(2, owners.size)
-            assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value)
-            assertEquals(UiText.Literal("unavailable"), assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.error)
+            val failed = assertIs<ProviderSetupState.Failed>(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state)
+            assertEquals(UiText.Literal("unavailable"), failed.error)
             owners.forEach { assertEquals("invalid_owner", deviceControl.displayPolicy(it).assertFailure().code) }
-            assertFalse(assertIs<Readiness.Partial<ProviderSetupState>>(client.state.value).state.working)
+            assertFalse(failed.working)
         } finally { client.close() }
     }
 

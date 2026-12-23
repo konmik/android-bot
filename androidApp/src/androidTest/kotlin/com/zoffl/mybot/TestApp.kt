@@ -59,6 +59,7 @@ import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
+import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.ui.App
@@ -315,7 +316,7 @@ fun TestApp(
     loadProviders: suspend () -> Result<ProviderCatalog, String> = {
         Result.Success(when (val provider = components.providers.value) {
             is Readiness.Ready -> provider.state.catalog
-            is Readiness.Partial -> provider.state.catalog ?: ProviderCatalog()
+            is Readiness.Partial -> (provider.state as? ProviderSetupState.NeedsDefault)?.catalog ?: ProviderCatalog()
             Readiness.Loading, Readiness.NotSetUp -> ProviderCatalog()
         })
     },
@@ -364,7 +365,7 @@ fun TestApp(
         dependencies.providers.state.collect { state ->
             when (state) {
                 is Readiness.Ready -> components.publishCatalog(state.state.catalog)
-                is Readiness.Partial -> state.state.catalog?.let { components.publishCatalog(it) }
+                is Readiness.Partial -> (state.state as? ProviderSetupState.NeedsDefault)?.catalog?.let { components.publishCatalog(it) }
                 Readiness.Loading, Readiness.NotSetUp -> Unit
             }
         }
