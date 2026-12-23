@@ -115,7 +115,7 @@ fun App(
                         onOpenChat = { openChat(Destination.Chat()) },
                         onSelectProject = ::openChat,
                         onInspectProject = { destination -> if (setupReady && destination !in backStack) backStack.add(destination) },
-                        onNewProject = { backStack.add(Destination.NewProject()) },
+                        onNewProject = { if (setupReady && backStack.none { it is Destination.NewProject }) backStack.add(Destination.NewProject()) },
                         onOpenSettings = { backStack.add(Destination.Settings(SettingsDestination.Home())) },
                         onDeviceControlSettings = { backStack.add(Destination.AdbSetup()) },
                         onModelSettings = { backStack.add(Destination.Settings(SettingsDestination.Providers())) },
