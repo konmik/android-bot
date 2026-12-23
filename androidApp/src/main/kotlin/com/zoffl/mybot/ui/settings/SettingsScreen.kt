@@ -83,9 +83,10 @@ fun SettingsScreen(
                     onEdit = { editor -> if (backStack.lastOrNull() == route) navigate(editor) },
                 )
             }
-            entry<SettingsDestination.SearchCatalogue> {
+            entry<SettingsDestination.SearchCatalogue> { route ->
                 SearchCatalogueScreen(
-                        ::navigate)
+                    onSelect = { editor -> if (backStack.lastOrNull() == route) navigate(editor) },
+                )
             }
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
                 SearchEngineScreen(route, pop, {
