@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -25,11 +26,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,16 +64,12 @@ fun ProjectDetailsDialog(
     val state by model.state.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var confirmingDeleteName by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleting by remember { mutableStateOf(false) }
-    var deleteError by remember { mutableStateOf<String?>(null) }
 
-    fun dismissConfirmation() {
-        confirmingDeleteName = null
-        deleteError = null
-    }
-
-    val canDismissSheet = canDismissProjectDetailsSheet(deleting, confirmingDeleteName)
+    val readyState = state as? ProjectDetailsUiState.Ready
+    val deleteState = readyState?.deleteState
+    val deleting = deleteState is ProjectDeleteState.Deleting
+    val showConfirmation = deleteState is ProjectDeleteState.Confirming || deleting
+    val canDismissSheet = !showConfirmation
 
     ModalBottomSheet(
         onDismissRequest = { if (canDismissSheet) onDismiss() },
@@ -85,46 +78,40 @@ fun ProjectDetailsDialog(
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = canDismissSheet),
     ) {
         when (val current = state) {
+            ProjectDetailsUiState.Loading -> ProjectDetailsLoadingContent()
             is ProjectDetailsUiState.Ready -> ProjectDetailsReadyContent(
                 state = current,
                 deleting = deleting,
-                onRequestDelete = {
-                    deleteError = null
-                    confirmingDeleteName = current.name
-                },
+                onRequestDelete = model::requestDelete,
             )
-            ProjectDetailsUiState.Missing -> ProjectDetailsMissingContent(
-                activeName = confirmingDeleteName,
-                onDismiss = onDismiss,
-            )
+            ProjectDetailsUiState.Missing -> ProjectDetailsMissingContent(onDismiss = onDismiss)
+            ProjectDetailsUiState.Deleted -> ProjectDetailsDeletedContent(onDismiss = onDismiss)
         }
     }
 
-    confirmingDeleteName?.let { projectName ->
+    if (readyState != null && showConfirmation) {
+        val deleteError = (deleteState as? ProjectDeleteState.Confirming)?.error
         DeleteProjectConfirmationDialog(
-            projectName = projectName,
+            projectName = readyState.name,
             deleting = deleting,
             deleteError = deleteError,
-            onDismiss = ::dismissConfirmation,
+            onDismiss = model::cancelDelete,
             onConfirm = {
-                if (deleting) return@DeleteProjectConfirmationDialog
-                deleting = true
-                deleteError = null
                 scope.launch {
-                    try {
-                        when (val result = model.delete()) {
-                            is Result.Success -> {
-                                confirmingDeleteName = null
-                                onDismiss()
-                            }
-                            is Result.Failure -> deleteError = result.error
-                        }
-                    } finally {
-                        deleting = false
-                    }
+                    if (model.delete() is Result.Success) onDismiss()
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ProjectDetailsLoadingContent() {
+    Box(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp).padding(horizontal = 24.dp, vertical = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        LoadingPill(true, containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     }
 }
 
@@ -187,15 +174,17 @@ private fun ProjectDetailsReadyContent(
             title = stringResource(R.string.project_details_disk_usage),
             loading = state.diskUsage is ProjectDiskUsageState.Loading,
         ) {
-            val diskRows = when (val disk = state.diskUsage) {
-                ProjectDiskUsageState.Loading -> formatProjectDiskRows(null)
-                is ProjectDiskUsageState.Loaded -> disk.rows
-            }
-            for (row in diskRows) {
-                SettingsRow(
-                    title = stringResource(row.labelRes),
-                    summary = row.value?.asString().orEmpty(),
-                )
+            when (val disk = state.diskUsage) {
+                is ProjectDiskUsageState.Loading -> {
+                    for (labelRes in disk.labelResIds) {
+                        SettingsRow(title = stringResource(labelRes), summary = "")
+                    }
+                }
+                is ProjectDiskUsageState.Loaded -> {
+                    for (row in disk.rows) {
+                        SettingsRow(title = stringResource(row.labelRes), summary = row.value.asString())
+                    }
+                }
             }
         }
         Box(Modifier.fillMaxWidth()) {
@@ -217,31 +206,30 @@ private fun ProjectDetailsReadyContent(
 
 @Composable
 private fun ProjectDetailsMissingContent(
-    activeName: String?,
     onDismiss: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (activeName != null) {
-            ProjectHeaderText(activeName)
-        } else {
-            Text(stringResource(R.string.project_details_missing), style = MaterialTheme.typography.bodyMedium)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
-            }
+        Text(stringResource(R.string.project_details_missing), style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
         }
     }
 }
 
-private fun canDismissProjectDetailsSheet(deleting: Boolean, confirmingDeleteName: String?): Boolean {
-    if (deleting) return false
-    return isNoDeleteConfirmation(confirmingDeleteName)
+@Composable
+private fun ProjectDetailsDeletedContent(
+    onDismiss: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp),
+        horizontalArrangement = Arrangement.End,
+    ) {
+        AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) }
+    }
 }
-
-private fun isNoDeleteConfirmation(confirmingDeleteName: String?): Boolean =
-    confirmingDeleteName == null
 
 @Composable
 private fun readingSummary(reading: ProjectDetailReading): String = when (reading) {

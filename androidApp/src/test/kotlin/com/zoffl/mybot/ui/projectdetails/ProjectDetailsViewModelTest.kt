@@ -131,7 +131,10 @@ class ProjectDetailsViewModelTest {
         val projectFlow = MutableStateFlow(projectsState(Project("Alpha", "alpha")))
         val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Loading)
         val diskGate = CompletableDeferred<Result<ProjectDiskSnapshot, String>>()
-        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val projects = mockk<ProjectChats> {
+            every { state } returns projectFlow
+            coEvery { initialize() } returns Result.Success(Unit)
+        }
         val monitor = mockk<DeviceSystemMonitor> {
             coEvery { projectDisk("alpha") } coAnswers { diskGate.await() }
         }
@@ -153,7 +156,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading,
+                diskUsage = ProjectDiskUsageState.Loading(),
                 nextScheduledRun = ProjectDetailReading.Loading,
             ),
             model.state.value,
@@ -163,7 +166,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading,
+                diskUsage = ProjectDiskUsageState.Loading(),
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
@@ -229,7 +232,10 @@ class ProjectDetailsViewModelTest {
     fun reportsMissingProjectAndUnavailableDiskOnFailure() = runTest(dispatcher) {
         val projectFlow = MutableStateFlow(projectsState())
         val scheduleFlow = MutableStateFlow<ScheduleState>(ScheduleState.Ready(emptyMap()))
-        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val projects = mockk<ProjectChats> {
+            every { state } returns projectFlow
+            coEvery { initialize() } returns Result.Success(Unit)
+        }
         val monitor = mockk<DeviceSystemMonitor> {
             coEvery { projectDisk("missing") } returns Result.Failure("Disk error")
             coEvery { projectDisk("alpha") } returns Result.Failure("Disk error")
@@ -280,7 +286,10 @@ class ProjectDetailsViewModelTest {
         val started = CompletableDeferred<Unit>()
         val gate = CompletableDeferred<Result<ProjectDiskSnapshot, String>>()
         var diskCancelled = false
-        val projects = mockk<ProjectChats> { every { state } returns projectFlow }
+        val projects = mockk<ProjectChats> {
+            every { state } returns projectFlow
+            coEvery { initialize() } returns Result.Success(Unit)
+        }
         val monitor = mockk<DeviceSystemMonitor> {
             coEvery { projectDisk("alpha") } coAnswers {
                 started.complete(Unit)
@@ -313,7 +322,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading,
+                diskUsage = ProjectDiskUsageState.Loading(),
                 nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
             ),
             model.state.value,
@@ -324,7 +333,8 @@ class ProjectDetailsViewModelTest {
     fun deleteDelegatesToProjectChats() = runTest(dispatcher) {
         val projects = mockk<ProjectChats> {
             every { state } returns MutableStateFlow(projectsState(Project("Alpha", "alpha")))
-            coEvery { delete("alpha") } returns Result.Success(Unit)
+            coEvery { initialize() } returns Result.Success(Unit)
+            coEvery { delete("alpha") } returns Result.Failure("Unknown project.")
         }
         val monitor = mockk<DeviceSystemMonitor> {
             coEvery { projectDisk("alpha") } returns Result.Success(
@@ -343,10 +353,10 @@ class ProjectDetailsViewModelTest {
         )
         store.put("delete", model)
 
-        model.delete().assertSuccess()
-        coVerify(exactly = 1) { projects.delete("alpha") }
-
-        coEvery { projects.delete("alpha") } returns Result.Failure("Unknown project.")
         assertEquals("Unknown project.", model.delete().assertFailure())
+        coEvery { projects.delete("alpha") } returns Result.Success(Unit)
+        model.delete().assertSuccess()
+        assertEquals(ProjectDetailsUiState.Deleted, model.state.value)
+        coVerify(exactly = 2) { projects.delete("alpha") }
     }
 }
