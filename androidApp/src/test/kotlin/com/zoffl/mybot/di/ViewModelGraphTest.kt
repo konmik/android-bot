@@ -103,7 +103,7 @@ class ViewModelGraphTest {
             assertEquals(null, home.state.value.defaultModelSummary)
             assertEquals(false, home.state.value.deviceConnected)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
-                information.state.value.version.resolve(owner))
+                information.state.value.version?.resolve(owner))
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
             assertSame(koin.get<ProjectChats>(), koin.get<ProjectChats>())
             assertSame(koin.get<DeviceSocketServer>(), koin.get<DeviceSocketServer>())

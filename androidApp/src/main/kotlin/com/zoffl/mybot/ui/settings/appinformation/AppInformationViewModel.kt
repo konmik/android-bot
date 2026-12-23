@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
-import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.R
@@ -16,31 +15,44 @@ import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 
-data class UsageRow(@StringRes val labelRes: Int, val value: UiText?)
+sealed interface RamSectionState {
+    data object Loading : RamSectionState
+    data class Loaded(
+        val app: UiText,
+        val runtime: UiText,
+        val other: UiText,
+    ) : RamSectionState
+}
 
-sealed interface UsageSectionState {
-    data class Loading(val rows: List<UsageRow>) : UsageSectionState
-    data class Loaded(val rows: List<UsageRow>) : UsageSectionState
+sealed interface DiskSectionState {
+    data object Loading : DiskSectionState
+    data class Loaded(
+        val bots: UiText,
+        val runtime: UiText,
+        val sandbox: UiText,
+        val other: UiText,
+    ) : DiskSectionState
 }
 
 data class AppInformationUiState(
-    val version: UiText = UiText.Resource(R.string.common_unavailable),
-    val ram: UsageSectionState = UsageSectionState.Loading(formatRamRows(null)),
-    val disk: UsageSectionState = UsageSectionState.Loading(formatDiskRows(null)),
+    val version: UiText? = null,
+    val ram: RamSectionState = RamSectionState.Loading,
+    val disk: DiskSectionState = DiskSectionState.Loading,
 )
 
 class AppInformationViewModel(
     private val appVersion: AndroidAppVersion,
     private val monitor: DeviceSystemMonitor,
 ) : ViewModel() {
+    private var ramPollingJob: Job? = null
     private val stateful: Stateful<AppInformationUiState> = stateful(
         scope = viewModelScope,
         initial = AppInformationUiState(),
@@ -49,18 +61,10 @@ class AppInformationViewModel(
     )
     val state: StateFlow<AppInformationUiState> = stateful.state
 
-    val ramUpdates: Flow<Unit> = flow {
-        monitor.observeRam(waitFirst = state.value.ram is UsageSectionState.Loaded).collect { result ->
-            val snapshot = result.getOrElse { MonitorSnapshot() }
-            stateful.update { copy(ram = UsageSectionState.Loaded(formatRamRows(snapshot))) }
-            emit(Unit)
-        }
-    }
-
     init {
         viewModelScope.launch {
             val loadedVersion = appVersion.read().fold(
-                onSuccess = { UiText.Literal(it) },
+                onSuccess = { if (it.isBlank()) UiText.Resource(R.string.common_unavailable) else UiText.Literal(it) },
                 onFailure = { UiText.Resource(R.string.common_unavailable) },
             )
             currentCoroutineContext().ensureActive()
@@ -69,8 +73,32 @@ class AppInformationViewModel(
         viewModelScope.launch {
             val loadedDisk = monitor.disk().getOrElse { DiskSnapshot() }
             currentCoroutineContext().ensureActive()
-            stateful.update { copy(disk = UsageSectionState.Loaded(formatDiskRows(loadedDisk))) }
+            stateful.update { copy(disk = formatDiskSection(loadedDisk)) }
         }
+    }
+
+    fun startRamPolling() {
+        if (ramPollingJob?.isActive == true) return
+        val waitFirst = state.value.ram is RamSectionState.Loaded
+        lateinit var job: Job
+        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                monitor.observeRam(waitFirst = waitFirst).collect { result ->
+                    val snapshot = result.getOrElse { MonitorSnapshot() }
+                    currentCoroutineContext().ensureActive()
+                    stateful.update { copy(ram = formatRamSection(snapshot)) }
+                }
+            } finally {
+                if (ramPollingJob === job) ramPollingJob = null
+            }
+        }
+        ramPollingJob = job
+        job.start()
+    }
+
+    fun stopRamPolling() {
+        ramPollingJob?.cancel()
+        ramPollingJob = null
     }
 }
 
@@ -80,32 +108,15 @@ private fun formatRamReading(reading: RamReading): UiText = when (reading) {
     RamReading.Unavailable -> UiText.Resource(R.string.common_unavailable)
 }
 
-private fun formatRamRows(snapshot: MonitorSnapshot?): List<UsageRow> = if (snapshot == null) {
-    listOf(
-        UsageRow(R.string.app_info_row_app, null),
-        UsageRow(R.string.app_info_row_runtime, null),
-        UsageRow(R.string.app_info_row_other, null),
-    )
-} else {
-    listOf(
-        UsageRow(R.string.app_info_row_app, formatRamReading(snapshot.app)),
-        UsageRow(R.string.app_info_row_runtime, formatRamReading(snapshot.pi)),
-        UsageRow(R.string.app_info_row_other, formatRamReading(snapshot.other)),
-    )
-}
+private fun formatRamSection(snapshot: MonitorSnapshot): RamSectionState.Loaded = RamSectionState.Loaded(
+    app = formatRamReading(snapshot.app),
+    runtime = formatRamReading(snapshot.pi),
+    other = formatRamReading(snapshot.other),
+)
 
-private fun formatDiskRows(disk: DiskSnapshot?): List<UsageRow> = if (disk == null) {
-    listOf(
-        UsageRow(R.string.app_info_row_bots, null),
-        UsageRow(R.string.app_info_row_runtime, null),
-        UsageRow(R.string.app_info_row_sandbox, null),
-        UsageRow(R.string.app_info_row_other, null),
-    )
-} else {
-    listOf(
-        UsageRow(R.string.app_info_row_bots, formatDiskReading(disk.bots)),
-        UsageRow(R.string.app_info_row_runtime, formatDiskReading(disk.pi)),
-        UsageRow(R.string.app_info_row_sandbox, formatDiskReading(disk.sandbox)),
-        UsageRow(R.string.app_info_row_other, formatDiskReading(disk.other)),
-    )
-}
+private fun formatDiskSection(disk: DiskSnapshot): DiskSectionState.Loaded = DiskSectionState.Loaded(
+    bots = formatDiskReading(disk.bots),
+    runtime = formatDiskReading(disk.pi),
+    sandbox = formatDiskReading(disk.sandbox),
+    other = formatDiskReading(disk.other),
+)

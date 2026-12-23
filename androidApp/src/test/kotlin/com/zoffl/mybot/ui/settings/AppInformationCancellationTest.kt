@@ -7,7 +7,7 @@ import com.zoffl.mybot.gateway.monitor.DeviceSystemMonitor
 import com.zoffl.mybot.gateway.monitor.DiskSnapshot
 import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
-import com.zoffl.mybot.ui.settings.appinformation.UsageSectionState
+import com.zoffl.mybot.ui.settings.appinformation.RamSectionState
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
@@ -23,7 +23,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -53,11 +52,11 @@ class AppInformationCancellationTest {
             }
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val polling = launch { model.ramUpdates.collect {} }
+            model.startRamPolling()
             runCurrent()
             assertEquals(1, reads)
-            assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<UsageSectionState.Loaded>(model.state.value.ram).rows.first().value)
-            polling.cancel()
+            assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
+            model.stopRamPolling()
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -78,13 +77,13 @@ class AppInformationCancellationTest {
         try {
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val polling = launch { model.ramUpdates.collect {} }
+            model.startRamPolling()
             runCurrent()
-            polling.cancel()
+            model.stopRamPolling()
             store.clear()
             pending.await().resume(Result.Success(MonitorSnapshot(app = RamReading.Resident(2048))))
             runCurrent()
-            assertIs<UsageSectionState.Loading>(model.state.value.ram)
+            assertIs<RamSectionState.Loading>(model.state.value.ram)
             assertEquals(UiText.Literal("1.0"), model.state.value.version)
         } finally {
             store.clear()

@@ -4,8 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -17,32 +16,44 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    model.ramUpdates.collectAsStateWithLifecycle(initialValue = Unit, minActiveState = Lifecycle.State.RESUMED)
-    val ramRows = when (val section = state.ram) {
-        is UsageSectionState.Loading -> section.rows
-        is UsageSectionState.Loaded -> section.rows
-    }
-    val diskRows = when (val section = state.disk) {
-        is UsageSectionState.Loading -> section.rows
-        is UsageSectionState.Loaded -> section.rows
+    LifecycleResumeEffect(model) {
+        model.startRamPolling()
+        onPauseOrDispose { model.stopRamPolling() }
     }
     SettingsPage(SettingsDestination.AppInformation()) {
         SettingsCategory(stringResource(R.string.app_info_category_app)) {
-            SettingsRow(stringResource(R.string.app_info_version), state.version.asString())
+            SettingsRow(stringResource(R.string.app_info_version), state.version?.asString().orEmpty())
         }
-        SettingsCategory(
-            stringResource(R.string.app_info_category_ram),
-            loading = state.ram is UsageSectionState.Loading,
-            loadingLabel = stringResource(R.string.app_info_ram_reading),
-        ) {
-            for (row in ramRows) SettingsRow(stringResource(row.labelRes), row.value?.asString().orEmpty())
-        }
-        SettingsCategory(
-            stringResource(R.string.app_info_category_disk),
-            loading = state.disk is UsageSectionState.Loading,
-            loadingLabel = stringResource(R.string.app_info_disk_scanning),
-        ) {
-            for (row in diskRows) SettingsRow(stringResource(row.labelRes), row.value?.asString().orEmpty())
-        }
+        RamUsageCategory(state.ram)
+        DiskUsageCategory(state.disk)
+    }
+}
+
+@Composable
+private fun RamUsageCategory(section: RamSectionState) {
+    val loaded = section as? RamSectionState.Loaded
+    SettingsCategory(
+        stringResource(R.string.app_info_category_ram),
+        loading = section is RamSectionState.Loading,
+        loadingLabel = stringResource(R.string.app_info_ram_reading),
+    ) {
+        SettingsRow(stringResource(R.string.app_info_row_app), loaded?.app?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_runtime), loaded?.runtime?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_other), loaded?.other?.asString().orEmpty())
+    }
+}
+
+@Composable
+private fun DiskUsageCategory(section: DiskSectionState) {
+    val loaded = section as? DiskSectionState.Loaded
+    SettingsCategory(
+        stringResource(R.string.app_info_category_disk),
+        loading = section is DiskSectionState.Loading,
+        loadingLabel = stringResource(R.string.app_info_disk_scanning),
+    ) {
+        SettingsRow(stringResource(R.string.app_info_row_bots), loaded?.bots?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_runtime), loaded?.runtime?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_sandbox), loaded?.sandbox?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_other), loaded?.other?.asString().orEmpty())
     }
 }
