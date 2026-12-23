@@ -34,10 +34,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,44 +45,37 @@ import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
+import com.zoffl.mybot.stateful.permissions.PermissionLaunchDecision
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.asString
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.getOrElse
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
-private fun nextMissingPermission(
-    candidates: List<AppPermission>,
-    missing: Collection<AppPermission>,
-): AppPermission? = candidates.firstOrNull { it in missing }
-
-private fun remainingAfter(
-    candidates: List<AppPermission>,
-    current: AppPermission,
-): List<AppPermission> = candidates.dropWhile { it != current }.drop(1)
-
-private fun shouldShowPermissionRationale(
-    activity: Activity,
-    permission: AppPermission,
-): Boolean {
-    val request = permission.request
-    if (request !is PermissionRequest.Runtime) return false
-    return activity.shouldShowRequestPermissionRationale(request.name)
-}
+private fun rationalePermissions(activity: Activity): Set<AppPermission> =
+    AppPermission.entries.filterTo(mutableSetOf()) { permission ->
+        val request = permission.request
+        request is PermissionRequest.Runtime && activity.shouldShowRequestPermissionRationale(request.name)
+    }
 
 private fun launchRuntimePermission(
     name: String,
     runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
-) {
-    runtimeLauncher?.launch(name)
+): Boolean {
+    val launcher = runtimeLauncher ?: return false
+    return captureResult({}) { launcher.launch(name); true }.getOrElse { false }
 }
 
 private fun launchSettingsAction(
     activity: Activity,
     action: String,
     settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
-) {
-    settingsLauncher?.launch(Intent(action, "package:${activity.packageName}".toUri()))
+): Boolean {
+    val launcher = settingsLauncher ?: return false
+    return captureResult({}) { launcher.launch(Intent(action, "package:${activity.packageName}".toUri())); true }.getOrElse { false }
 }
 
 private fun executePermissionDecision(
@@ -93,13 +83,12 @@ private fun executePermissionDecision(
     decision: PermissionLaunchDecision,
     runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
     settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
-) {
+): Boolean =
     if (decision is PermissionLaunchDecision.Runtime) {
         launchRuntimePermission(decision.name, runtimeLauncher)
     } else {
         launchSettingsAction(activity, settingsActionForDecision(decision), settingsLauncher)
     }
-}
 
 private fun settingsActionForDecision(decision: PermissionLaunchDecision): String =
     if (decision is PermissionLaunchDecision.Settings) decision.action else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
@@ -121,40 +110,31 @@ fun MainScreen(
     val state by model.state.collectAsState()
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
-    var remainingPermissions by remember { mutableStateOf<List<AppPermission>?>(null) }
 
     var runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>? = null
     var settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>? = null
 
-    fun launchNextForActivity(currentActivity: Activity, candidates: List<AppPermission>) {
-        val currentState = model.state.value.permissions
-        val next = nextMissingPermission(candidates, currentState.missing)
-        if (next == null) {
-            remainingPermissions = null
-            return
-        }
-        remainingPermissions = remainingAfter(candidates, next)
-        model.markPermissionRequested(next)
-        val rationale = shouldShowPermissionRationale(currentActivity, next)
-        val decision = model.decidePermissionLaunch(next, currentState, rationale)
-        executePermissionDecision(currentActivity, decision, runtimeLauncher, settingsLauncher)
-    }
-
-    fun launchNext(candidates: List<AppPermission>) {
+    fun launchPermissionStep(step: suspend (Set<AppPermission>) -> PermissionLaunchDecision?) {
         val currentActivity = activity
         if (currentActivity == null) {
-            remainingPermissions = null
+            model.cancelPermissionGrant()
             return
         }
-        launchNextForActivity(currentActivity, candidates)
+        scope.launch {
+            var launched = false
+            try {
+                val decision = step(rationalePermissions(currentActivity)) ?: return@launch
+                launched = executePermissionDecision(currentActivity, decision, runtimeLauncher, settingsLauncher)
+                if (!launched) model.cancelPermissionGrant()
+            } catch (cancelled: CancellationException) {
+                if (!launched) model.cancelPermissionGrant()
+                throw cancelled
+            }
+        }
     }
 
     fun onPermissionResult() {
-        val rest = remainingPermissions ?: return
-        scope.launch {
-            model.refreshPermissions()
-            launchNext(rest)
-        }
+        launchPermissionStep(model::continuePermissionGrant)
     }
 
     runtimeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onPermissionResult() }
@@ -183,65 +163,56 @@ fun MainScreen(
             Modifier.fillMaxSize().padding(insets).consumeWindowInsets(insets),
             contentPadding = PaddingValues(bottom = 88.dp),
         ) {
-                if (state.permissions.missing.isNotEmpty()) {
+            when (val current = state) {
+                is MainUiState.Ready -> {
                     item {
-                        GrantPermissionsCard(
-                            onGrant = {
-                                if (remainingPermissions == null) {
-                                    scope.launch {
-                                        model.refreshPermissions()
-                                        launchNext(model.state.value.permissions.missing)
-                                    }
-                                }
-                            },
-                            enabled = remainingPermissions == null,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                            headlineContent = { Text(stringResource(R.string.main_open_chat)) },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
+                            modifier = Modifier.clickable(onClick = onOpenChat),
+                        )
+                    }
+                    items(current.projects, key = { it.folder }) { project ->
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
+                            headlineContent = { Text(project.name) },
+                            leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
+                            modifier = Modifier.combinedClickable(
+                                onClick = { onSelectProject(Destination.Chat(project.folder)) },
+                                onLongClick = { onInspectProject(Destination.ProjectDetails(project.folder)) },
+                            ),
                         )
                     }
                 }
-                when (val current = state) {
-                    is MainUiState.Ready -> {
-                        item {
-                            ListItem(
-                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                headlineContent = { Text(stringResource(R.string.main_open_chat)) },
-                                leadingContent = { Icon(painterResource(R.drawable.ic_chat), contentDescription = null) },
-                                modifier = Modifier.clickable(onClick = onOpenChat),
-                            )
-                        }
-                        items(current.projects, key = { it.folder }) { project ->
-                            ListItem(
-                                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.background),
-                                headlineContent = { Text(project.name) },
-                                leadingContent = { Icon(painterResource(R.drawable.ic_folder), contentDescription = null) },
-                                modifier = Modifier.combinedClickable(
-                                    onClick = { onSelectProject(Destination.Chat(project.folder)) },
-                                    onLongClick = { onInspectProject(Destination.ProjectDetails(project.folder)) },
-                                ),
+                is MainUiState.Setup -> {
+                    current.permissionGrant?.let { grant ->
+                        item(key = "grant-permissions") {
+                            GrantPermissionsCard(
+                                onGrant = { launchPermissionStep(model::startPermissionGrant) },
+                                enabled = grant == PermissionGrantUiState.Idle,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                             )
                         }
                     }
-                    is MainUiState.Setup -> {
-                        current.modelSetupError?.let { error ->
-                            item { Text(error.asString(), modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
-                        }
-                        current.searchSetupError?.let { error ->
-                            item { Text(error, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.bodyMedium) }
-                        }
-                        if (current.showModelSetup) {
-                            item { ModelSetupCard(onModelSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), true) }
-                        }
-                        if (current.showDeviceControlSetup) {
-                            item { DeviceControlAccessCard(onDeviceControlSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                        }
-                        if (current.showScreenCredentialSetup) {
-                            item { ScreenCredentialCard(onScreenCredentialSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
-                        }
-                        if (current.showSearchSetup) {
-                            item { SearchSetupCard(onSearchSettings, Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) }
+                    items(current.errors) { error ->
+                        Text(
+                            error.asString(),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    items(current.cards, key = { it.name }) { card ->
+                        val cardModifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        when (card) {
+                            SetupCardKind.Model -> ModelSetupCard(onModelSettings, cardModifier, true)
+                            SetupCardKind.DeviceControl -> DeviceControlAccessCard(onDeviceControlSettings, cardModifier)
+                            SetupCardKind.ScreenCredential -> ScreenCredentialCard(onScreenCredentialSettings, cardModifier)
+                            SetupCardKind.Search -> SearchSetupCard(onSearchSettings, cardModifier)
                         }
                     }
                 }
+            }
         }
     }
 }

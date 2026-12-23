@@ -107,10 +107,10 @@ class MainViewModelTest {
             runCurrent()
             assertIs<MainUiState.Ready>(model.state.value)
         }
-        verifyMissingTriggersSetup(provider, assertIs(readyProvider())) { it.showModelSetup }
-        verifyMissingTriggersSetup(device, Readiness.Ready(DeviceControlState())) { it.showDeviceControlSetup }
-        verifyMissingTriggersSetup(credential, Readiness.Ready(ScreenCredentialState(CredentialKind.None))) { it.showScreenCredentialSetup }
-        verifyMissingTriggersSetup(search, assertIs(readySearch())) { it.showSearchSetup }
+        verifyMissingTriggersSetup(provider, assertIs(readyProvider())) { SetupCardKind.Model in it.cards }
+        verifyMissingTriggersSetup(device, Readiness.Ready(DeviceControlState())) { SetupCardKind.DeviceControl in it.cards }
+        verifyMissingTriggersSetup(credential, Readiness.Ready(ScreenCredentialState(CredentialKind.None))) { SetupCardKind.ScreenCredential in it.cards }
+        verifyMissingTriggersSetup(search, assertIs(readySearch())) { SetupCardKind.Search in it.cards }
     }
 
     @Test fun refreshingConfiguredDefaultModelStaysReadyUntilRefreshFailsOrModelIsUnavailable() = runTest(dispatcher) {
@@ -131,12 +131,12 @@ class MainViewModelTest {
         providerState.value = Readiness.Partial(ProviderSetupState(unavailable.copy(refreshing = true), error = UiText.Literal("Provider error")))
         runCurrent()
         val withError = assertIs<MainUiState.Setup>(model.state.value)
-        assertFalse(withError.showModelSetup)
-        assertEquals(UiText.Literal("Provider error"), withError.modelSetupError)
+        assertFalse(SetupCardKind.Model in withError.cards)
+        assertEquals(listOf(UiText.Literal("Provider error")), withError.errors)
 
         providerState.value = Readiness.Partial(ProviderSetupState(unavailable))
         runCurrent()
-        assertTrue(assertIs<MainUiState.Setup>(model.state.value).showModelSetup)
+        assertTrue(SetupCardKind.Model in assertIs<MainUiState.Setup>(model.state.value).cards)
 
         providerState.value = readyProvider()
         runCurrent()
@@ -159,7 +159,7 @@ class MainViewModelTest {
         assertIs<MainUiState.Ready>(model.state.value)
 
         val setup = assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup })
-        assertTrue(setup.showSearchSetup)
+        assertTrue(SetupCardKind.Search in setup.cards)
     }
 
     @Test fun savingAndDeletingTheDefaultUpdateTheCard() = runTest(dispatcher) {
@@ -172,14 +172,14 @@ class MainViewModelTest {
 
         settings.deleteEngine("free").assertSuccess()
 
-        assertTrue(assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup }).showSearchSetup)
+        assertTrue(SetupCardKind.Search in assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup }).cards)
     }
 
     @Test fun failedLoadShowsSetupAndClearsItsErrorAfterRecovery() = runTest(dispatcher) {
         File(directory.root, "search.json").apply { writeText("invalid-json") }
         val model = open()
-        val failed = assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup && it.searchSetupError != null })
-        assertEquals("Could not load search settings.", failed.searchSetupError)
+        val failed = assertIs<MainUiState.Setup>(model.state.first { it is MainUiState.Setup && it.errors.isNotEmpty() })
+        assertEquals(listOf(UiText.Literal("Could not load search settings.")), failed.errors)
 
         searchStore.write(SearchConfiguration(engines = setOf("free"), defaultEngine = "free")).assertSuccess()
         settings.load().assertSuccess()

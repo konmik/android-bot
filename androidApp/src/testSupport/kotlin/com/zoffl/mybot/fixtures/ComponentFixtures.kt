@@ -36,6 +36,7 @@ import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.device.VirtualScreenSettingsState
 import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.permissions.PermissionGrantWorkflow
 import com.zoffl.mybot.stateful.projects.BackupReservation
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectChatsState
@@ -129,7 +130,7 @@ fun mockProjects(state: StateFlow<ProjectChatsState>): ProjectChats = mockk {
 }
 
 fun fixtureMain(projects: StateFlow<ProjectsState>, readiness: SetupReadiness, permissions: AppPermissions = mockPermissions()) =
-    MainViewModel(mockProjects(MutableStateFlow(ProjectChatsState(projects.value))), readiness, permissions)
+    MainViewModel(mockProjects(MutableStateFlow(ProjectChatsState(projects.value))), readiness, PermissionGrantWorkflow(permissions, mockDispatchers()))
 
 fun fixtureHome(
     providers: ProviderModelsClient,

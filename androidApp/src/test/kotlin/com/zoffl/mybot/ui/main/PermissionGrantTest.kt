@@ -10,6 +10,7 @@ import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.permissions.PermissionLaunchDecision
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.readiness.SetupPartial
@@ -60,7 +61,6 @@ class PermissionGrantTest {
 
     @Test fun requestsEveryMissingPermissionOnceAndContinuesAfterDenial() = runTest(dispatcher) {
         val model = open()
-        model.refreshPermissions()
         val expectedOrder = listOf(
             AppPermission.Notifications,
             AppPermission.Microphone,
@@ -68,33 +68,34 @@ class PermissionGrantTest {
             AppPermission.ExactAlarms,
             AppPermission.AllFilesAccess,
         )
-        for (permission in expectedOrder) {
-            val decision = model.decidePermissionLaunch(permission, model.state.value.permissions, shouldShowRationale = false)
-            assertEquals(permission, when (decision) {
+        val requestedOrder = mutableListOf<AppPermission>()
+        var decision = model.startPermissionGrant(emptySet())
+        while (decision != null) {
+            requestedOrder += when (decision) {
                 is PermissionLaunchDecision.Runtime -> decision.permission
                 is PermissionLaunchDecision.Settings -> decision.permission
                 is PermissionLaunchDecision.AppDetails -> decision.permission
-            })
-            model.markPermissionRequested(permission)
-            runCurrent()
-            model.refreshPermissions()
+            }
+            decision = model.continuePermissionGrant(emptySet())
         }
-        assertEquals(expectedOrder, model.state.value.permissions.missing)
-        assertEquals(expectedOrder.toSet(), model.state.value.permissions.requested)
+        runCurrent()
+        assertEquals(expectedOrder, requestedOrder)
+        assertEquals(expectedOrder, access.value.missing)
+        assertEquals(expectedOrder.toSet(), access.value.requested)
+        assertEquals(PermissionGrantUiState.Idle, assertIs<MainUiState.Setup>(model.state.value).permissionGrant)
         assertIs<SetupPartial>(readiness.state.value)
     }
 
     @Test fun actualGrantsUnblockSetupAndSkipPermissionsGrantedElsewhere() = runTest(dispatcher) {
         val model = open()
         assertIs<MainUiState.Setup>(model.state.value)
-        model.refreshPermissions()
-        model.markPermissionRequested(AppPermission.Notifications)
+        assertIs<PermissionLaunchDecision.Runtime>(model.startPermissionGrant(emptySet()))
         access.value = AppPermissionState(listOf(AppPermission.ExactAlarms))
         runCurrent()
-        assertIs<PermissionLaunchDecision.Settings>(model.decidePermissionLaunch(AppPermission.ExactAlarms, model.state.value.permissions, false))
-        model.markPermissionRequested(AppPermission.ExactAlarms)
+        assertIs<PermissionLaunchDecision.Settings>(model.continuePermissionGrant(emptySet()))
         access.value = AppPermissionState(emptyList())
         runCurrent()
+        assertEquals(null, model.continuePermissionGrant(emptySet()))
         assertIs<MainUiState.Ready>(model.state.value)
         assertIs<SetupReady>(readiness.state.value)
         access.value = AppPermissionState(listOf(AppPermission.Microphone))

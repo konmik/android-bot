@@ -24,6 +24,7 @@ import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.stateful.permissions.AppPermissions
+import com.zoffl.mybot.stateful.permissions.PermissionGrantWorkflow
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
@@ -74,5 +75,6 @@ fun sharedModule() = module {
     singleOf(::ProviderModelsClient)
     singleOf(::AndroidPermissions)
     singleOf(::AppPermissions)
+    singleOf(::PermissionGrantWorkflow)
     singleOf(::SetupReadiness)
 }
