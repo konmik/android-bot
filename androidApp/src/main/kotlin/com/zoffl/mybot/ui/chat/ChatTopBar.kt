@@ -171,11 +171,7 @@ private fun ChatTopBarActions(
             Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = stringResource(R.string.chat_virtual_screen_preview))
         }
         if (state.showStop) {
-            ChatTopBarButton(
-                onClick = onStop,
-                enabled = stopEnabled,
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-            ) {
+            ChatTopBarButton(onClick = onStop, enabled = stopEnabled) {
                 Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.chat_stop))
             }
         } else {
