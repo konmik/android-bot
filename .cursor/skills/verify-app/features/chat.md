@@ -4,14 +4,14 @@ Send a message to the bot, read the bot response, continue the same conversation
 
 ## Sub-features
 
-- Open Main, choose Open chat, and reach an idle enabled composer.
-- Submit with Send, keyboard Send, Enter, or keypad Enter.
-- Insert a line break with Shift+Enter; ignore blank submissions.
+- Open Main, choose Open chat (or a project row), and reach an idle enabled composer.
+- Submit with Send, keyboard Send, Enter, or keypad Enter; ignore blank text-only submissions.
+- Insert a line break with Shift+Enter.
 - Retain replies and the Linux Node host across Home/reopen.
-- Animate submitted messages toward the middle while retaining previous history.
-- Keep the submitted turn still while its reply streams.
-- Load older history when scrolling upward; Retry is available after a history error.
-- Attach images with the Attach image control before sending.
+- Animate submitted messages toward the middle while retaining previous history and keeping the submitted turn still while its reply streams.
+- Load older history when scrolling upward; on a history error, show the error text and pause auto-paging (no Retry button).
+- Attach images (`Pick image` / `Take photo` / `Remove`) and submit image-only or captioned prompts.
+- Dictate via offline speech recognition (`Dictate`), steer or stop an active reply (`Steer` / `Stop`), clear an idle conversation (`Clear`), and toggle the `Virtual screen preview` overlay from the top bar.
 
 ## How to get to it (user POV)
 
@@ -19,7 +19,7 @@ Open the app from Android's launcher, then choose Open chat. Type into Message, 
 
 ## Driving it with ADB
 
-Preconditions: launch and doctor pass, the composer is empty, and DeepSeek can answer.
+Preconditions: launch and doctor pass, the composer is empty, and the configured model can answer.
 
 - **Send and continue.** Run `python $verify drive --run $run --feature chat`. The UI harness enters `Reply with only CHAT_` followed by a random token, taps Send, then asks bot to repeat the previous token. Each reply must show the same token when it is reached, and the Linux Node host PID must stay unchanged.
 - **Return.** The same command presses Home and reopens `.MainActivity`. The latest token reply must remain visible and the Linux Node host PID must match. Scroll to earlier replies rather than requiring every reply to be visible at once.

@@ -47,7 +47,8 @@ def select_device(adb, selected=None):
         command = [adb, "-s", serial]
         name = run(command + ["shell", "getprop", "ro.product.model"])
         if serial.startswith("emulator-"):
-            name += " " + run(command + ["emu", "avd", "name"])
+            avd = run(command + ["emu", "avd", "name"]).splitlines()[0].strip()
+            name += " " + avd
         else:
             name += " " + run(
                 command + ["shell", "settings", "get", "global", "device_name"]
@@ -110,10 +111,21 @@ class Instance:
 
     def snapshot(self, label):
         remote = self.state["remote_xml"]
-        self.shell("rm", "-f", remote)
-        self.shell("uiautomator", "dump", remote)
-        source = self.shell("cat", remote)
-        saved = ET.fromstring(source)
+        last_error = None
+        source = None
+        saved = None
+        for _ in range(5):
+            try:
+                self.shell("rm", "-f", remote)
+                self.shell("uiautomator", "dump", remote)
+                source = self.shell("cat", remote)
+                saved = ET.fromstring(source)
+                break
+            except (subprocess.CalledProcessError, ET.ParseError) as error:
+                last_error = error
+                time.sleep(0.5)
+        if saved is None:
+            raise last_error
         for node in saved.iter("node"):
             if node.get("password") == "true":
                 node.set("text", "[redacted]")
@@ -152,25 +164,10 @@ class Instance:
             except (subprocess.CalledProcessError, ET.ParseError):
                 time.sleep(1)
                 continue
-            deny = next(
-                (
-                    node
-                    for node in tree.iter("node")
-                    if node.get("resource-id", "").endswith(
-                        ":id/permission_deny_button"
-                    )
-                ),
-                None,
-            )
-            if deny is not None:
-                self.tap(deny)
-                continue
-            if "Session unavailable" in texts(tree):
-                raise RuntimeError("Session unavailable; inspect ready.xml")
             if predicate(tree):
                 return tree
             time.sleep(1)
-        raise RuntimeError("Chat did not become usable; inspect ready.xml")
+        raise RuntimeError("Expected UI state did not appear; inspect ready.xml")
 
     def tap(self, node):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
@@ -262,7 +259,15 @@ def launch(adb, selected=None):
     (directory / "state.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
     instance = Instance(directory)
     try:
-        installed_path = instance.shell("pm", "path", PACKAGE)
+        installed_probe = subprocess.run(
+            command + ["shell", "pm", "path", PACKAGE],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=15,
+        )
+        installed_path = installed_probe.stdout.strip() if installed_probe.returncode == 0 else ""
         installed_hash = (
             instance.shell(
                 "sha256sum", installed_path.removeprefix("package:")
@@ -335,13 +340,18 @@ def editor(tree):
 
 def idle(tree):
     field = editor(tree)
+    visible = texts(tree)
+    descriptions = [node.get("content-desc", "") for node in tree.iter("node")]
     return (
         field is not None
         and field.get("enabled") == "true"
-        and any(node.get("content-desc") == "Send" for node in tree.iter("node"))
+        and "Send" in descriptions
+        and "Stop" not in descriptions
+        and "Steer" not in visible
+        and not any(label in visible for label in ("Opening", "Starting", "Importing"))
         and not any(
-            node.get("content-desc", "").startswith(f"{app_label()} status:")
-            for node in tree.iter("node")
+            desc.startswith(f"{app_label()} status:")
+            for desc in descriptions
         )
     )
 
@@ -538,19 +548,52 @@ def verify_tools(instance, output):
         "After both finish reply with only " + token
     )
     tree = prompt(instance, message, "(?m)^" + token + "$", label="tools")
-    visible = texts(tree)
-    if "Tool [2]" not in visible:
-        raise RuntimeError("Expected Tool [2]")
-    group_index = max(index for index, text in enumerate(visible) if text == "Tool [2]")
+    visible = [value for value in texts(tree) if value != message]
+    if "Run commands" not in visible or "2" not in visible or "Done" not in visible:
+        raise RuntimeError("Expected collapsed Run commands group with count 2 and Done")
+    group_index = max(index for index, text in enumerate(visible) if text == "Run commands")
     if not group_index < visible.index(token):
         raise RuntimeError("Tool group must be between the current prompt and answer")
     if any(
-        value in visible for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Tool", "…")
+        value in visible
+        for value in ("HIDDEN_FIRST", "HIDDEN_SECOND", "Run command", "Arguments", "Output")
     ):
-        raise RuntimeError("Raw tool results or empty bot bubbles are visible")
+        raise RuntimeError("Raw tool details or ungrouped labels are visible while collapsed")
+    group_node = [node for node in tree.iter("node") if node.get("text") == "Run commands"][-1]
+    instance.tap(group_node)
+    expanded = instance.wait_for(
+        lambda current: "printf HIDDEN_FIRST" in texts(current)
+        and "printf HIDDEN_SECOND" in texts(current),
+        timeout=15,
+    )
+    instance.snapshot("tools-expanded")
+    step_node = [
+        node for node in expanded.iter("node") if node.get("text") == "printf HIDDEN_FIRST"
+    ][-1]
+    instance.tap(step_node)
+    instance.wait_for(
+        lambda current: "Arguments" in texts(current)
+        and "Output" in texts(current)
+        and "HIDDEN_FIRST" in [value for value in texts(current) if value != message],
+        timeout=15,
+    )
+    instance.snapshot("tools-step-detail")
+    collapse_node = [
+        node for node in instance.snapshot("tools-before-collapse").iter("node")
+        if node.get("text") == "Run commands"
+    ][-1]
+    instance.tap(collapse_node)
+    instance.wait_for(
+        lambda current: "Arguments" not in texts(current) and "Output" not in texts(current),
+        timeout=15,
+    )
     instance.shell("input", "keyevent", "KEYCODE_HOME")
     return_to_chat(instance)
-    instance.wait_for(lambda tree: "Tool [2]" in texts(tree) and token in texts(tree))
+    instance.wait_for(
+        lambda current: "Run commands" in texts(current)
+        and "2" in texts(current)
+        and token in texts(current)
+    )
     session_proof(
         instance, output, token, ("printf HIDDEN_FIRST", "printf HIDDEN_SECOND")
     )
@@ -560,22 +603,44 @@ def verify_notification(instance, output):
     permission = "android.permission.POST_NOTIFICATIONS"
     shell = instance.shell
 
-    def foreground(label, visible=True):
-        services = shell("dumpsys", "activity", "services", PACKAGE)
-        (output / (label + "-services.txt")).write_text(services, encoding="utf-8")
-        if ".SessionService" not in services or "isForeground=true" not in services:
-            raise RuntimeError("agent service is not running in the foreground")
-        notifications = shell("dumpsys", "notification", "--noredact")
-        (output / (label + "-notifications.txt")).write_text(
-            notifications, encoding="utf-8"
-        )
-        active = notifications.split("Notification List:", 1)[-1].split(
-            "Historical Notifications", 1
-        )[0]
-        if visible and not re.search(
-            r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active
-        ):
-            raise RuntimeError("The agent notification is missing")
+    def dismiss_keyboard():
+        keyboard = shell("dumpsys", "input_method")
+        if "mInputShown=true" in keyboard:
+            shell("input", "keyevent", "KEYCODE_BACK")
+
+    def wait_foreground(label, expected_foreground=True, visible=True, timeout=15):
+        deadline = time.monotonic() + timeout
+        last_error = None
+        while time.monotonic() < deadline:
+            try:
+                services = shell("dumpsys", "activity", "services", PACKAGE)
+                (output / (label + "-services.txt")).write_text(services, encoding="utf-8")
+                is_fg = ".SessionService" in services and "isForeground=true" in services
+                if is_fg != expected_foreground:
+                    raise RuntimeError(
+                        "Expected foreground=" + str(expected_foreground) + " for SessionService"
+                    )
+                notifications = shell("dumpsys", "notification", "--noredact")
+                (output / (label + "-notifications.txt")).write_text(
+                    notifications, encoding="utf-8"
+                )
+                active = notifications.split("Notification List:", 1)[-1].split(
+                    "Historical Notifications", 1
+                )[0]
+                has_record = bool(
+                    re.search(
+                        r"NotificationRecord\([^\n]*pkg=com\.zoffl\.mybot\b", active
+                    )
+                )
+                if expected_foreground and visible and not has_record:
+                    raise RuntimeError("The agent notification is missing")
+                if not visible and has_record:
+                    raise RuntimeError("Unexpected agent notification is visible")
+                return
+            except RuntimeError as error:
+                last_error = error
+                time.sleep(0.5)
+        raise last_error
 
     def background(process, label, visible=True):
         shell("input", "keyevent", "KEYCODE_HOME")
@@ -583,8 +648,16 @@ def verify_notification(instance, output):
         while time.monotonic() < deadline:
             retained(instance, process)
             time.sleep(min(1, max(0, deadline - time.monotonic())))
-        foreground(label, visible)
+        wait_foreground(label, expected_foreground=True, visible=visible)
         retained(instance, process)
+
+    def sync_owned_pid():
+        if not instance.state["original_pid"]:
+            deadline = time.monotonic() + 10
+            while not instance.pids() and time.monotonic() < deadline:
+                time.sleep(0.1)
+            instance.state["owned_pid"] = instance.pids()
+            instance.save()
 
     permissions = shell("dumpsys", "package", PACKAGE)
     granted = bool(re.search(re.escape(permission) + r": granted=true", permissions))
@@ -598,49 +671,38 @@ def verify_notification(instance, output):
     }
     try:
         tree = instance.ready()
-        editor = next(
-            node
-            for node in tree.iter("node")
-            if node.get("class") == "android.widget.EditText"
-        )
-        if editor.get("text"):
+        field = editor(tree)
+        if field.get("text"):
             raise RuntimeError(
                 "Composer contains an existing draft; refusing to replace it"
             )
         shell("pm", "grant", PACKAGE, permission)
         return_to_chat(instance)
         process = instance.child_pid()
+        wait_foreground("visible", expected_foreground=False, visible=False)
         tree = instance.ready()
-        editor = next(
-            node
-            for node in tree.iter("node")
-            if node.get("class") == "android.widget.EditText"
-        )
-        instance.tap(editor)
+        field = editor(tree)
+        instance.tap(field)
         draft = "NotificationDraft"
         shell("input", "text", draft)
         instance.snapshot("notification-draft")
         background(process, "home")
         shell("cmd", "statusbar", "expand-notifications")
-        tree = instance.wait_for(lambda tree: app_label() in texts(tree), timeout=20)
+        tree = instance.wait_for(lambda current: app_label() in texts(current), timeout=20)
         instance.snapshot("notification-shade")
         instance.tap(
             next(node for node in tree.iter("node") if node.get("text") == app_label())
         )
         tree = instance.ready()
         retained(instance, process)
-        editor = next(
-            node
-            for node in tree.iter("node")
-            if node.get("class") == "android.widget.EditText"
-        )
-        if editor.get("text") != draft:
+        field = editor(tree)
+        if field.get("text") != draft:
             raise RuntimeError("Returning from notification lost the unsent draft")
         instance.snapshot("notification-returned")
-        instance.tap(editor)
+        instance.tap(field)
         shell("input", "keyevent", "KEYCODE_MOVE_END")
         shell("input", "keyevent", *(["KEYCODE_DEL"] * len(draft)))
-        shell("input", "keyevent", "KEYCODE_BACK")
+        dismiss_keyboard()
         shell("settings", "put", "system", "accelerometer_rotation", "0")
         for value in ("1", "0"):
             shell("settings", "put", "system", "user_rotation", value)
@@ -649,7 +711,10 @@ def verify_notification(instance, output):
             retained(instance, process)
         for cycle in range(3):
             shell("input", "keyevent", "KEYCODE_BACK")
-            foreground("back-" + str(cycle))
+            instance.wait_for(lambda current: "Open chat" in texts(current), timeout=15)
+            wait_foreground("back-main-" + str(cycle), expected_foreground=False, visible=False)
+            shell("input", "keyevent", "KEYCODE_BACK")
+            wait_foreground("back-" + str(cycle), expected_foreground=True, visible=True)
             return_to_chat(instance)
             retained(instance, process)
             background(process, "cycle-" + str(cycle))
@@ -668,29 +733,34 @@ def verify_notification(instance, output):
             finish if finish != "null" else "0",
         )
         shell("pm", "revoke", PACKAGE, permission)
-        return_to_chat(instance)
-        denied_process = instance.child_pid()
+        shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+        sync_owned_pid()
+        instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
+        deadline = time.monotonic() + 30
+        denied_process = None
+        while time.monotonic() < deadline:
+            try:
+                denied_process = instance.child_pid()
+                break
+            except RuntimeError:
+                time.sleep(0.5)
+        if not denied_process:
+            raise RuntimeError("Agent process did not start after revoking notification permission")
         background(denied_process, "denied", visible=False)
-        return_to_chat(instance)
+        shell("am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
+        instance.wait_for(lambda current: "Grant Permissions" in texts(current), timeout=20)
         retained(instance, denied_process)
     finally:
         try:
             tree = instance.snapshot("notification-cleanup")
-            field = next(
-                (
-                    node
-                    for node in tree.iter("node")
-                    if node.get("class") == "android.widget.EditText"
-                ),
-                None,
-            )
+            field = editor(tree)
             if field is not None and field.get("text") == "NotificationDraft":
                 instance.tap(field)
                 shell("input", "keyevent", "KEYCODE_MOVE_END")
                 shell(
                     "input", "keyevent", *(["KEYCODE_DEL"] * len("NotificationDraft"))
                 )
-                shell("input", "keyevent", "KEYCODE_BACK")
+                dismiss_keyboard()
         finally:
             shell("pm", "grant" if granted else "revoke", PACKAGE, permission)
             for (scope, key), value in original.items():
@@ -698,6 +768,10 @@ def verify_notification(instance, output):
                     shell("settings", "delete", scope, key)
                 else:
                     shell("settings", "put", scope, key, value)
+            if granted:
+                return_to_chat(instance)
+            else:
+                sync_owned_pid()
 
 
 def open_link(instance, output, label):
@@ -735,14 +809,15 @@ def verify_markdown(instance, output):
     message = (
         "Reply using Markdown. A heading "
         + token
-        + ". A two column table Name Value with row Result 42. A bold word Bold. A code block with printf hello. A link labeled "
+        + ". A two column table Name Value with row Result 42. A bold word Bold. A code block with printf hello. "
+        + "Put only a Markdown link labeled "
         + link_label
-        + " to https://example.com."
+        + " to https://example.com in its own final paragraph with no other text or punctuation."
     )
     tree = prompt(instance, message, "(?m)^" + token + "$", label="markdown")
-    visible = "\n".join(texts(tree))
+    visible = "\n".join(value for value in texts(tree) if value != message)
     if not all(value in visible for value in ("Name", "Value", "Result", "42")):
-        raise RuntimeError("The model response omitted the required table or link")
+        raise RuntimeError("The model response omitted the required table cells")
     open_link(instance, output, link_label)
     session_proof(instance, output, token)
 
@@ -755,12 +830,13 @@ def verify_search(instance, output):
         + token
         + " in one paragraph and only a Markdown source link labeled "
         + link_label
-        + " in a separate paragraph."
+        + " in a separate paragraph with no other text or punctuation."
     )
     tree = prompt(instance, message, "(?m)^.*" + token + ".*$", label="search")
-    if not any(re.fullmatch(r"Tool \[\d+\]", value) for value in texts(tree)):
+    visible = [value for value in texts(tree) if value != message]
+    if not any(value in ("Run command", "Run commands") for value in visible):
         raise RuntimeError("The search response has no collapsed tool row")
-    session_proof(instance, output, token, ("search.sh",))
+    session_proof(instance, output, token, ("search.mjs",))
     open_link(instance, output, link_label)
 
 
@@ -771,18 +847,26 @@ def verify_device(instance, output):
     )
     tree = instance.wait_for(
         lambda current: any(
-            node.get("content-desc") == "Menu" for node in current.iter("node")
+            node.get("content-desc") == "Settings" for node in current.iter("node")
         )
     )
     instance.tap(
-        next(node for node in tree.iter("node") if node.get("content-desc") == "Menu")
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Settings")
     )
-    tree = instance.wait_for(lambda current: "Settings" in texts(current))
-    instance.tap(
-        next(node for node in tree.iter("node") if node.get("text") == "Settings")
-    )
-    tree = instance.wait_for(lambda current: "Android debugging" in texts(current))
+    tree = instance.wait_for(lambda current: "Device control" in texts(current))
     instance.snapshot("device-settings")
+    instance.tap(
+        next(
+            node
+            for node in tree.iter("node")
+            if node.get("text") == "Device control"
+        )
+    )
+    tree = instance.wait_for(
+        lambda current: "Android debugging" in texts(current)
+        and "Keep virtual screen always on" in texts(current)
+    )
+    instance.snapshot("device-control")
     instance.tap(
         next(
             node
@@ -790,18 +874,34 @@ def verify_device(instance, output):
             if node.get("text") == "Android debugging"
         )
     )
+    statuses = {
+        "Connected",
+        "Authorization timeout enabled",
+        "Waiting for Wireless debugging",
+        "Disconnected",
+    }
     tree = instance.wait_for(
-        lambda current: "Start pairing" in texts(current) and "Done" in texts(current)
+        lambda current: "Android debugging" in texts(current)
+        and "Pair this phone" in texts(current)
+        and any(value in statuses for value in texts(current))
     )
     instance.snapshot("device-setup")
     (output / "activity.txt").write_text(
         instance.shell("dumpsys", "activity", "activities"), encoding="utf-8"
     )
-    instance.tap(next(node for node in tree.iter("node") if node.get("text") == "Done"))
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
+    )
     tree = instance.wait_for(
-        lambda current: (
-            "Settings" in texts(current) and "Android debugging" in texts(current)
-        )
+        lambda current: "Device control" in texts(current)
+        and "Android debugging" in texts(current)
+    )
+    instance.tap(
+        next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
+    )
+    tree = instance.wait_for(
+        lambda current: "Settings" in texts(current)
+        and "Device control" in texts(current)
     )
     instance.tap(
         next(node for node in tree.iter("node") if node.get("content-desc") == "Back")
@@ -882,11 +982,9 @@ def prompt(instance, text, expected, label="prompt"):
     scrolls = 0
     while time.monotonic() < deadline:
         tree = instance.snapshot(label + "-after")
-        texts = [node.get("text", "") for node in tree.iter("node")]
-        if "Session unavailable" in texts:
-            raise RuntimeError("Session unavailable")
+        visible_texts = [node.get("text", "") for node in tree.iter("node")]
         if idle(tree) and re.search(
-            expected, "\n".join(value for value in texts if value != text)
+            expected, "\n".join(value for value in visible_texts if value != text)
         ):
             print("PASS prompt: " + str(instance.capture_directory))
             return tree

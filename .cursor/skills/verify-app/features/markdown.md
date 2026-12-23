@@ -15,15 +15,16 @@ Ask the bot for a formatted answer in chat, read it, and tap a link in the answe
 
 ## Driving it with ADB
 
-Preconditions: launch and doctor pass, the composer is empty, DeepSeek can answer, and a browser/link handler is installed.
+Preconditions: launch and doctor pass, the composer is empty, the configured model can answer, and a browser/link handler is installed.
 
-- **Request formatting and open a link.** Run `python $verify drive --run $run --feature markdown`. Inspect the resulting PNG for the unique rendered heading, table, bold word, and code block. The helper requires the table labels and Website, taps the unique Website link, captures the external resumed activity, and returns to chat.
+- **Request formatting and open a link.** Run `python $verify drive --run $run --feature markdown`. Inspect the resulting PNG for the unique rendered heading, table, bold word, and code block. The helper requires the table labels outside the user prompt bubble and a standalone Website link in its own final paragraph, taps the Website link, captures the external resumed activity, and returns to chat.
 - **Proof.** Retain the unique `markdown-<id>/` directory, including the prompt action, XML/PNGs, Website activity dump, and matching SQLite conversation. Inspect the image; token matching alone does not prove typography or table layout.
-- **Other links and appearance.** Ask for a bare `https://example.org/plain` URL and repeat the link path. For telephone/email/custom links, require a registered handler and inspect its resulting activity. For appearance, switch Android's system theme through Settings and capture the returned chat in each appearance, restoring the original setting.
+- **Other links and appearance.** Ask for a bare `https://example.org/plain` URL alone in its own paragraph and repeat the link path. For telephone/email/custom links, require a registered handler and inspect its resulting activity. For appearance, switch Android's system theme (`cmd uimode night yes` / `no`) and capture the returned chat in each appearance, restoring the original setting.
 - **Component checks.** `ChatMarkdownTest` can supplement visual evidence for spans, streaming, and intent dispatch.
 
 ## Gotchas
 
+- Markdown links render as URL spans inside a merged paragraph text node rather than separate accessibility nodes. Exact-text link tapping only matches when the link is the sole content of its paragraph with no extra words or punctuation.
 - A real model may omit requested formatting. Report the unmet response precondition; do not claim table/link coverage from a heading.
 - Accessibility text alone does not prove typography or table layout; inspect the PNG.
 - A visible URL alone does not prove Android opened it.
