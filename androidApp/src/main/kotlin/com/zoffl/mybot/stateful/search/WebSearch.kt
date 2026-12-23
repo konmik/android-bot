@@ -10,15 +10,23 @@ import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class StoredWebSearch(
     private val store: SearchSettingsStore,
@@ -27,6 +35,8 @@ class StoredWebSearch(
 ) {
     private data class LoadedSearch(val configuration: SearchConfiguration, val settings: SearchSettings, val defaultEngine: String?)
 
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val operations = Mutex()
     private val stateful: Stateful<SearchState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = Readiness.Loading,
@@ -37,10 +47,13 @@ class StoredWebSearch(
 
     fun findEngine(id: String): SearchEngine? = catalogue.find(id)
 
-    suspend fun load(): Result<Unit, String> = readAndPublishSettings().map {}
+    suspend fun load(): Result<Unit, String> = operations.withLock {
+        readAndPublishLocked().map {}
+    }
 
-    suspend fun readApiKey(id: String): Result<String, String> =
-        readAndPublishSettings().map { it.configuration.apiKeys[id].orEmpty() }
+    suspend fun readApiKey(id: String): Result<String, String> = operations.withLock {
+        readAndPublishLocked().map { it.configuration.apiKeys[id].orEmpty() }
+    }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> =
         updateSettings { loaded -> buildSavedConfiguration(loaded, id, apiKey, useAsDefault) }
@@ -81,40 +94,64 @@ class StoredWebSearch(
         if (findEngine(id) == null) {
             return@updateSettings Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
         }
-        Result.Success(current.copy(
-            engines = current.engines.orEmpty() - id,
-            apiKeys = current.apiKeys - id,
-            defaultEngine = if (current.defaultEngine == id) (searchEngineIds(settings) - id).firstOrNull() else current.defaultEngine,
-        ))
+        Result.Success(
+            current.copy(
+                engines = current.engines.orEmpty() - id,
+                apiKeys = current.apiKeys - id,
+                defaultEngine = if (current.defaultEngine == id) replacementSearchEngine(settings, id)?.id else current.defaultEngine,
+            ),
+        )
     }
 
-    suspend fun readDefaultEngine(): Result<DefaultSearchEngine, DefaultSearchEngineFailure> {
-        val loaded = readAndPublishSettings().getOrElse {
-            return Result.Failure(DefaultSearchEngineFailure.SettingsUnreadable)
+    suspend fun readDefaultEngine(): Result<DefaultSearchEngine, DefaultSearchEngineFailure> = operations.withLock {
+        val loaded = readAndPublishLocked().getOrElse {
+            return@withLock Result.Failure(DefaultSearchEngineFailure.SettingsUnreadable)
         }
-        val selected = loaded.defaultEngine ?: return Result.Failure(DefaultSearchEngineFailure.DefaultUnavailable)
-        return Result.Success(DefaultSearchEngine(selected, loaded.configuration.apiKeys[selected]))
+        val selected = loaded.defaultEngine ?: return@withLock Result.Failure(DefaultSearchEngineFailure.DefaultUnavailable)
+        Result.Success(DefaultSearchEngine(selected, loaded.configuration.apiKeys[selected]))
     }
 
-    private suspend fun readAndPublishSettings(): Result<LoadedSearch, String> {
+    private suspend fun readAndPublishLocked(): Result<LoadedSearch, String> {
         val loaded = store.read().map(::projectSettings).getOrElse { return failedLoad(it) }
         publishSettings(loaded)
         return Result.Success(loaded)
     }
 
     private fun failedLoad(error: String): Result<Nothing, String> {
-        stateful.update { Readiness.Partial(SearchSetupState(error = error)) }
+        stateful.update { Readiness.Partial(SearchSetupState.Failed(error)) }
         return Result.Failure(error)
     }
 
-    private suspend fun updateSettings(transform: (LoadedSearch) -> Result<SearchConfiguration, UiText>): Result<Unit, UiText> {
-        val current = store.read().map(::projectSettings).getOrElse {
-            failedLoad(it)
-            return Result.Failure(UiText.Literal(it))
+    private suspend fun updateSettings(
+        transform: (LoadedSearch) -> Result<SearchConfiguration, UiText>,
+    ): Result<Unit, UiText> {
+        currentCoroutineContext().ensureActive()
+        var result: Result<Unit, UiText> = Result.Failure(UiText.Resource(R.string.search_settings_error_save))
+        val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            operations.withLock {
+                val read = captureResult({ UiText.Resource(R.string.search_settings_error_load) }) {
+                    store.read().fold(
+                        onSuccess = { Result.Success(projectSettings(it)) },
+                        onFailure = {
+                            failedLoad(it)
+                            Result.Failure(UiText.Literal(it))
+                        },
+                    )
+                }.flatMap { it }
+                val current = read.getOrElse { error ->
+                    result = Result.Failure(error)
+                    return@withLock
+                }
+                val saved = captureResult({ UiText.Resource(R.string.search_settings_error_save) }) {
+                    transform(current).flatMap { writeSettings(it) }
+                }.flatMap { it }
+                publishSettings(saved.getOrElse { current })
+                result = saved.map {}
+            }
         }
-        val saved = transform(current).flatMap { writeSettings(it) }
-        publishSettings(saved.getOrElse { current })
-        return saved.map {}
+        job.join()
+        if (job.isCancelled) throw CancellationException("Search settings update was cancelled.")
+        return result
     }
 
     private suspend fun writeSettings(configuration: SearchConfiguration): Result<LoadedSearch, UiText> {
@@ -158,7 +195,7 @@ class StoredWebSearch(
 
     private fun publishSettings(loaded: LoadedSearch) {
         stateful.update {
-            if (loaded.defaultEngine == null) Readiness.Partial(SearchSetupState(loaded.settings))
+            if (loaded.defaultEngine == null) Readiness.Partial(SearchSetupState.NeedsDefault(loaded.settings))
             else Readiness.Ready(SearchPreferences(loaded.settings, loaded.defaultEngine))
         }
     }

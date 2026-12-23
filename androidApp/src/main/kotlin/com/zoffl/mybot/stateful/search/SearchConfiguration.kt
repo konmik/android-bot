@@ -71,9 +71,15 @@ data class SearchSettings(
 
 fun searchEngineIds(settings: SearchSettings): Set<String> = settings.providers.map(SearchEngine::id).toSet()
 
+fun replacementSearchEngine(settings: SearchSettings, removedId: String): SearchEngine? =
+    settings.providers.firstOrNull { it.id != removedId }
+
 data class SearchPreferences(val settings: SearchSettings, val defaultEngine: String)
 
-data class SearchSetupState(val settings: SearchSettings? = null, val error: String? = null)
+sealed interface SearchSetupState {
+    data class NeedsDefault(val settings: SearchSettings) : SearchSetupState
+    data class Failed(val error: String) : SearchSetupState
+}
 
 data class DefaultSearchEngine(val id: String, val apiKey: String?)
 

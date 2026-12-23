@@ -10,6 +10,7 @@ import android.app.Application
 
 import io.mockk.mockk
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.readiness.Readiness
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +48,7 @@ class SearchSetupCardTest {
         compose.waitUntil {
             when (val current = search.state.value) {
                 is Readiness.Ready -> true
-                is Readiness.Partial -> current.state.settings != null
+                is Readiness.Partial -> current.state is SearchSetupState.NeedsDefault
                 Readiness.Loading, Readiness.NotSetUp -> false
             }
         }

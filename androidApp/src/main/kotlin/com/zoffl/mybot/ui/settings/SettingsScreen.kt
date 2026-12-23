@@ -77,10 +77,11 @@ fun SettingsScreen(
                 DefaultModelScreen()
             }
             entry<SettingsDestination.DeviceControl> { DeviceControlScreen(onOpenAdbSetup) }
-            entry<SettingsDestination.Search> {
+            entry<SettingsDestination.Search> { route ->
                 SearchScreen(
-                        { navigate(SettingsDestination.SearchCatalogue()) },
-                        ::navigate)
+                    onAdd = { if (backStack.lastOrNull() == route) navigate(SettingsDestination.SearchCatalogue()) },
+                    onEdit = { editor -> if (backStack.lastOrNull() == route) navigate(editor) },
+                )
             }
             entry<SettingsDestination.SearchCatalogue> {
                 SearchCatalogueScreen(

@@ -7,6 +7,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.search.SearchEngineCatalogue
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
@@ -65,7 +66,7 @@ val SearchCatalogueUiState.settingsReady: Boolean
 
 private fun savedSearchEngineIds(search: SearchState): Set<String>? = when (search) {
     is Readiness.Ready -> searchEngineIds(search.state.settings)
-    is Readiness.Partial -> search.state.settings?.let(::searchEngineIds)
+    is Readiness.Partial -> (search.state as? SearchSetupState.NeedsDefault)?.settings?.let(::searchEngineIds)
     else -> null
 }
 

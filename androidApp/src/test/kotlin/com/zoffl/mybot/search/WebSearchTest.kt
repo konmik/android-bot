@@ -30,12 +30,11 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.assertIs
-import kotlin.test.assertNotNull
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchSettings
 import com.zoffl.mybot.stateful.search.SearchSetupState
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
@@ -63,20 +62,24 @@ class WebSearchTest {
         assertIs<Readiness.Ready<SearchPreferences>>(service.state.value).state
     private fun assertPartial(service: StoredWebSearch = search): SearchSetupState =
         assertIs<Readiness.Partial<SearchSetupState>>(service.state.value).state
+    private fun assertNeedsDefault(service: StoredWebSearch = search): SearchSettings =
+        assertIs<SearchSetupState.NeedsDefault>(assertPartial(service)).settings
+    private fun assertFailed(service: StoredWebSearch = search): String =
+        assertIs<SearchSetupState.Failed>(assertPartial(service)).error
 
     @Test fun readinessTracksLoadingSetupAndDefaultRemoval() = runTest(dispatcher) {
         assertEquals(Readiness.Loading, search.state.value)
         search.load().assertSuccess()
-        assertNotNull(assertPartial().settings)
+        assertNeedsDefault()
         search.saveEngine("new free engine", "", true).assertSuccess()
         assertEquals("new free engine", assertReady().defaultEngine)
         search.deleteEngine("new free engine").assertSuccess()
-        assertNotNull(assertPartial().settings)
+        assertNeedsDefault()
     }
 
     @Test fun settingsExposeOnlySavedProviders() = runTest(dispatcher) {
         search.load().assertSuccess()
-        val preferences = assertNotNull(assertPartial().settings)
+        val preferences = assertNeedsDefault()
         assertTrue(preferences.providers.isEmpty())
         assertTrue(searchEngineIds(preferences).isEmpty())
         search.load().assertSuccess()
@@ -90,13 +93,11 @@ class WebSearchTest {
         file.writeText("invalid-json")
         search.load().assertFailure()
         search.saveEngine("new free engine", "", true).assertFailure()
-        assertNull(assertPartial().settings)
-        assertEquals("Could not load search settings.", assertPartial().error)
+        assertEquals("Could not load search settings.", assertFailed())
         assertEquals("invalid-json", file.readText())
         file.writeText("{}")
         search.load().assertSuccess()
-        assertNull(assertPartial().error)
-        assertNotNull(assertPartial().settings)
+        assertNeedsDefault()
     }
 
     @Test fun savedIdsUseDisplayNamesFromTheBundledCatalogue() = runTest(dispatcher) {
@@ -114,8 +115,8 @@ class WebSearchTest {
     @Test fun failedEngineValidationDoesNotAddAProviderToSettings() = runTest(dispatcher) {
         search.saveEngine("new paid engine", "", true).assertFailure()
         search.load().assertSuccess()
-        assertTrue(assertNotNull(assertPartial().settings).providers.isEmpty())
-        assertTrue(searchEngineIds(assertNotNull(assertPartial().settings)).isEmpty())
+        assertTrue(assertNeedsDefault().providers.isEmpty())
+        assertTrue(searchEngineIds(assertNeedsDefault()).isEmpty())
     }
 
     @Test fun agentConfigurationContainsOnlyTheCurrentDefaultAndItsKey() = runTest(dispatcher) {
@@ -147,8 +148,7 @@ class WebSearchTest {
         assertEquals("new free engine", assertReady().defaultEngine)
         assertEquals("", search.readApiKey("new paid engine").assertSuccess())
         search.deleteEngine("new free engine").assertSuccess()
-        assertTrue(searchEngineIds(assertNotNull(assertPartial().settings)).isEmpty())
-        assertNotNull(assertPartial().settings)
+        assertTrue(searchEngineIds(assertNeedsDefault()).isEmpty())
         assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
     }
 
@@ -193,9 +193,8 @@ class WebSearchTest {
     @Test fun savedConfigurationWithoutNewDefaultRetainsKeysAndRequiresSelection() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":["new paid engine"],"apiKeys":{"new paid engine":"saved-key"}}""")
         search.load().assertSuccess()
-        assertEquals(setOf("new paid engine"), searchEngineIds(assertNotNull(assertPartial().settings)))
+        assertEquals(setOf("new paid engine"), searchEngineIds(assertNeedsDefault()))
         assertEquals("saved-key", search.readApiKey("new paid engine").assertSuccess())
-        assertNotNull(assertPartial().settings)
         assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
         search.saveEngine("new paid engine", search.readApiKey("new paid engine").assertSuccess(), true).assertSuccess()
         search.readDefaultEngine().assertSuccess()
@@ -204,7 +203,7 @@ class WebSearchTest {
     @Test fun anUnsavedDefaultCannotProduceReadyConfiguration() = runTest(dispatcher) {
         File(directory.root, "search.json").writeText("""{"engines":[],"defaultEngine":"missing"}""")
         search.load().assertSuccess()
-        assertTrue(searchEngineIds(assertNotNull(assertPartial().settings)).isEmpty())
+        assertTrue(searchEngineIds(assertNeedsDefault()).isEmpty())
         assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
     }
 
@@ -222,7 +221,7 @@ class WebSearchTest {
         search.saveEngine("new free engine", "", true).assertFailure()
         search.deleteEngine("new free engine").assertFailure()
         assertEquals(DefaultSearchEngineFailure.SettingsUnreadable, search.readDefaultEngine().assertFailure())
-        assertNull(assertPartial().settings)
+        assertFailed()
         assertEquals("{", File(directory.root, "search.json").readText())
     }
 
@@ -230,7 +229,7 @@ class WebSearchTest {
         val local = StoredWebSearch(SearchSettingsStore(mockApp(directory.newFile()), mockDispatchers(dispatcher)),
             fixtureSearchCatalogue(catalogue), mockDispatchers())
         local.saveEngine("new free engine", "", true).assertFailure()
-        assertTrue(searchEngineIds(assertNotNull(assertPartial(local).settings)).isEmpty())
+        assertTrue(searchEngineIds(assertNeedsDefault(local)).isEmpty())
     }
 
     @Test fun unsupportedDefaultIsHiddenAndAddingASupportedDefaultPreservesTheOldEntry() = runTest(dispatcher) {
@@ -238,7 +237,7 @@ class WebSearchTest {
         val original = """{"engines":["old engine"],"apiKeys":{"old engine":"old-key"},"defaultEngine":"old engine"}"""
         file.writeText(original)
         search.load().assertSuccess()
-        assertTrue(searchEngineIds(assertNotNull(assertPartial().settings)).isEmpty())
+        assertTrue(searchEngineIds(assertNeedsDefault()).isEmpty())
         assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
         assertEquals(original, file.readText())
         search.saveEngine("new paid engine", "new-key", false).assertSuccess()
@@ -256,7 +255,7 @@ class WebSearchTest {
                 put("defaultEngine", "new paid engine")
             }.toString())
             assertEquals(DefaultSearchEngineFailure.DefaultUnavailable, search.readDefaultEngine().assertFailure())
-            assertEquals(setOf("new paid engine"), searchEngineIds(assertNotNull(assertPartial().settings)))
+            assertEquals(setOf("new paid engine"), searchEngineIds(assertNeedsDefault()))
         }
         search.saveEngine("new paid engine", "valid-key", true).assertSuccess()
         assertEquals(DefaultSearchEngine("new paid engine", "valid-key"), search.readDefaultEngine().assertSuccess())

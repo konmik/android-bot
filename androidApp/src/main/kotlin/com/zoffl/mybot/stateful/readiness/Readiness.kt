@@ -6,6 +6,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.search.SearchPreferences
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.settings.CredentialStatus
@@ -63,7 +64,7 @@ fun shouldShowModelSetup(partial: SetupPartial): Boolean =
     !isCheckingConfiguredModel(partial) && (providerSetupOf(partial) != null || partial.provider == Readiness.NotSetUp)
 
 fun searchErrorOf(partial: SetupPartial): String? =
-    (partial.search as? Readiness.Partial)?.state?.error
+    ((partial.search as? Readiness.Partial)?.state as? SearchSetupState.Failed)?.error
 
 private fun hasSetupError(partial: SetupPartial): Boolean =
     providerSetupOf(partial)?.error != null || searchErrorOf(partial) != null

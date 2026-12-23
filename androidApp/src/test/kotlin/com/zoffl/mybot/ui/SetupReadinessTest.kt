@@ -76,7 +76,7 @@ class SetupReadinessTest {
             runCurrent()
             assertIs<SetupReady>(fixture.readiness.state.value)
         }
-        fixture.search.value = Readiness.Partial(SearchSetupState(SearchSettings()))
+        fixture.search.value = Readiness.Partial(SearchSetupState.NeedsDefault(SearchSettings()))
         runCurrent()
         assertIs<SetupPartial>(fixture.readiness.state.value)
     }

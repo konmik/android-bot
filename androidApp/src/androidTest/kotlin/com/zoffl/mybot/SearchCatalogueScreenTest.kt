@@ -132,7 +132,7 @@ class SearchCatalogueScreenTest {
         val progress = compose.onNodeWithTag("content-reload-progress").assertIsDisplayed()
         assertTrue(progress.fetchSemanticsNode().boundsInRoot.bottom <= field.fetchSemanticsNode().boundsInRoot.top)
         compose.runOnIdle {
-            source.value = Readiness.Partial(SearchSetupState(SearchSettings()))
+            source.value = Readiness.Partial(SearchSetupState.NeedsDefault(SearchSettings()))
         }
         compose.onNodeWithText("Optional engine").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()

@@ -53,7 +53,7 @@ class NewProjectViewModelTest {
 
     @Test fun missingDefaultSearchSetsSetupRequired() = runTest {
         val service = readyService()
-        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
+        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState.NeedsDefault(SearchSettings()))) }
         val model = createNewProjectViewModel(service, mockk<ProjectChats>())
         assertEquals(NewProjectUiState.SetupRequired, model.state.value)
     }
@@ -62,7 +62,7 @@ class NewProjectViewModelTest {
         val service = readyService()
         val model = createNewProjectViewModel(service, mockk<ProjectChats>())
         assertEquals(NewProjectUiState.Ready, model.state.value)
-        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState(SearchSettings()))) }
+        service.update { it.copy(searchSettings = Readiness.Partial(SearchSetupState.NeedsDefault(SearchSettings()))) }
         runCurrent()
         assertEquals(NewProjectUiState.SetupRequired, model.state.value)
     }

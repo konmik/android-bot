@@ -7,6 +7,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
@@ -47,7 +48,7 @@ val SearchEngineUiState.adding: Boolean
 
 private fun searchPreferencesOf(source: SearchState): SearchSettings? = when (source) {
     is Readiness.Ready -> source.state.settings
-    is Readiness.Partial -> source.state.settings
+    is Readiness.Partial -> (source.state as? SearchSetupState.NeedsDefault)?.settings
     else -> null
 }
 
@@ -107,18 +108,14 @@ private fun deleteDetail(engineId: String, source: SearchState): Triple<Set<Stri
 private fun loadSearchSettingsError(error: String?): UiText =
     error?.let(UiText::Literal) ?: UiText.Resource(R.string.search_engine_error_load)
 
-private fun partialPreferencesResult(
-    settings: SearchSettings?,
-    error: String?,
-): Result<Pair<SearchSettings, String?>, UiText> = if (settings != null) {
-    Result.Success(settings to null)
-} else {
-    Result.Failure(loadSearchSettingsError(error))
+private fun partialPreferencesResult(partial: SearchSetupState): Result<Pair<SearchSettings, String?>, UiText> = when (partial) {
+    is SearchSetupState.NeedsDefault -> Result.Success(partial.settings to null)
+    is SearchSetupState.Failed -> Result.Failure(UiText.Literal(partial.error))
 }
 
 private fun resolveLoadedPreferences(source: SearchState): Result<Pair<SearchSettings, String?>, UiText> = when (source) {
     is Readiness.Ready -> Result.Success(source.state.settings to source.state.defaultEngine)
-    is Readiness.Partial -> partialPreferencesResult(source.state.settings, source.state.error)
+    is Readiness.Partial -> partialPreferencesResult(source.state)
     Readiness.NotSetUp -> Result.Success(SearchSettings() to null)
     Readiness.Loading -> Result.Failure(UiText.Resource(R.string.search_engine_error_load))
 }

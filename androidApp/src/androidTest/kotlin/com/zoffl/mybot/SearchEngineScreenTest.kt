@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
@@ -130,7 +131,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
         when (val source = settings.state.value) {
-            is Readiness.Partial -> assertTrue(source.state.settings?.let(::searchEngineIds).isNullOrEmpty())
+            is Readiness.Partial -> assertTrue((source.state as? SearchSetupState.NeedsDefault)?.settings?.let(::searchEngineIds).isNullOrEmpty())
             is Readiness.Ready, Readiness.Loading, Readiness.NotSetUp -> fail("Deleting the only engine must require search setup.")
         }
     }

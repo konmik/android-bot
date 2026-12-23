@@ -1,8 +1,6 @@
 package com.zoffl.mybot.ui.settings.search
 
-import com.zoffl.mybot.ui.settings.components.SettingsPage
-
-import org.koin.compose.viewmodel.koinViewModel
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,55 +19,63 @@ import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
+import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
-fun SearchScreen(onAdd: () -> Unit, onEdit: (SettingsDestination.SearchEditor) -> Unit,
-    model: SearchViewModel = koinViewModel()) {
+fun SearchScreen(
+    onAdd: () -> Unit,
+    onEdit: (SettingsDestination.SearchEditor) -> Unit,
+    model: SearchViewModel = koinViewModel(),
+) {
     val state by model.state.collectAsState()
-    val preferences = state as? SearchScreenState.Loaded
-    val loading = state == SearchScreenState.Loading
-    val message = (state as? SearchScreenState.Unavailable)?.message
     val engineIcon = ImageVector.vectorResource(R.drawable.ic_search_engine)
-    SettingsPage(SettingsDestination.Search(), loading = loading) {
+    SettingsPage(SettingsDestination.Search(), loading = state == SearchScreenState.Loading) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             item { Text(stringResource(R.string.search_intro), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            if (message != null) item { Text(message, color = MaterialTheme.colorScheme.error) }
-            if (preferences != null) item {
-                SearchEnginesCard(preferences, engineIcon, onAdd, onEdit)
-            }
-            if (hasConfiguredSearchEngines(preferences)) item {
-                SearchDefaultEngineNote(preferences)
+            when (val current = state) {
+                SearchScreenState.Loading -> Unit
+                is SearchScreenState.Unavailable -> item {
+                    Text(current.message, color = MaterialTheme.colorScheme.error)
+                }
+                is SearchScreenState.Loaded -> {
+                    item { SearchEnginesCard(current.engines, engineIcon, onAdd, onEdit) }
+                    current.footerNoteRes?.let { noteRes ->
+                        item { SearchDefaultEngineNote(noteRes) }
+                    }
+                }
             }
         }
     }
 }
 
-private fun hasConfiguredSearchEngines(preferences: SearchScreenState.Loaded?): Boolean =
-    if (preferences != null) preferences.engines.isNotEmpty() else false
-
 @Composable
 private fun SearchEnginesCard(
-    preferences: SearchScreenState.Loaded,
+    engines: List<SearchEngineRow>,
     engineIcon: ImageVector,
     onAdd: () -> Unit,
     onEdit: (SettingsDestination.SearchEditor) -> Unit,
 ) {
     SettingsCategory(stringResource(R.string.search_category_engines)) {
-        if (preferences.engines.isEmpty()) SettingsRow(stringResource(R.string.search_empty_engines))
-        preferences.engines.forEach { engine ->
-            SettingsRow(engine.name, stringResource(engine.descriptionRes), icon = engineIcon, onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) })
+        if (engines.isEmpty()) SettingsRow(stringResource(R.string.search_empty_engines))
+        engines.forEach { engine ->
+            SettingsRow(
+                engine.name,
+                stringResource(engine.descriptionRes),
+                icon = engineIcon,
+                onClick = { onEdit(SettingsDestination.SearchEditor(engine.id, adding = false)) },
+            )
         }
         SettingsRow(stringResource(R.string.settings_add_search_engine_title), icon = Icons.Outlined.Add, onClick = onAdd)
     }
 }
 
 @Composable
-private fun SearchDefaultEngineNote(preferences: SearchScreenState.Loaded?) {
-    if (preferences == null) return
-    val text = stringResource(
-        if (preferences.defaultEngine == null) R.string.search_note_select_default
-        else R.string.search_note_default_only,
+private fun SearchDefaultEngineNote(@StringRes noteRes: Int) {
+    Text(
+        stringResource(noteRes),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.bodyMedium,
     )
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
 }

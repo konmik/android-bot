@@ -10,6 +10,7 @@ import android.app.Application
 
 import io.mockk.mockk
 import com.zoffl.mybot.gateway.search.SearchSettingsStore
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
@@ -106,7 +107,7 @@ class SearchSettingsBehaviorTest {
 
         compose.waitUntil {
             val state = search.state.value
-            state is Readiness.Partial && state.state.error != null
+            state is Readiness.Partial && state.state is SearchSetupState.Failed
         }
         compose.onNodeWithText("Could not load search settings.").assertIsDisplayed()
         compose.onNodeWithText("Add search engine").assertDoesNotExist()
@@ -117,7 +118,7 @@ class SearchSettingsBehaviorTest {
         }
         compose.waitUntil {
             val state = search.state.value
-            state is Readiness.Partial && state.state.settings != null && state.state.error == null
+            state is Readiness.Partial && state.state is SearchSetupState.NeedsDefault
         }
         compose.onNodeWithText("No engines added yet").assertIsDisplayed()
         compose.onNodeWithText("Add search engine").assertIsDisplayed()

@@ -51,6 +51,7 @@ import com.zoffl.mybot.stateful.projects.projectCwd
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.schedule.ScheduleState
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.stateful.settings.BackupSettings
@@ -263,7 +264,7 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
     private val initialSearch = service.state.value.searchSettings
     private val searchSettings = when (initialSearch) {
         is Readiness.Ready -> initialSearch.state.settings
-        is Readiness.Partial -> initialSearch.state.settings
+        is Readiness.Partial -> (initialSearch.state as? SearchSetupState.NeedsDefault)?.settings
         Readiness.Loading, Readiness.NotSetUp -> null
     }
     private val searchDirectory = File(context.cacheDir, "search-fixture-${UUID.randomUUID()}").apply { mkdirs() }

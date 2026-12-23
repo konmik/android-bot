@@ -48,7 +48,7 @@ fun fixtureDevice(connected: Boolean): DeviceState =
     if (connected) Readiness.Ready(DeviceControlState()) else Readiness.NotSetUp
 
 fun fixtureSearch(defaultEngine: String? = null): SearchState =
-    if (defaultEngine == null) Readiness.Partial(SearchSetupState(SearchSettings()))
+    if (defaultEngine == null) Readiness.Partial(SearchSetupState.NeedsDefault(SearchSettings()))
     else Readiness.Ready(SearchPreferences(SearchSettings(listOf(SearchEngine(defaultEngine, defaultEngine, false, false))), defaultEngine))
 
 data class TestComponentState(

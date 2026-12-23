@@ -7,6 +7,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchSettings
+import com.zoffl.mybot.stateful.search.SearchSetupState
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.util.Stateful
@@ -19,18 +20,23 @@ data class SearchEngineRow(val id: String, val name: String, @StringRes val desc
 
 sealed interface SearchScreenState {
     data object Loading : SearchScreenState
-    data class Unavailable(val message: String?) : SearchScreenState
-    data class Loaded(val engines: List<SearchEngineRow>, val defaultEngine: String?) : SearchScreenState
+    data class Unavailable(val message: String) : SearchScreenState
+    data class Loaded(
+        val engines: List<SearchEngineRow>,
+        @StringRes val footerNoteRes: Int? = null,
+    ) : SearchScreenState
 }
 
-private fun partialSearchScreenState(settings: SearchSettings?, error: String?): SearchScreenState =
-    if (settings != null) searchRows(settings, null) else SearchScreenState.Unavailable(error)
+private fun partialSearchScreenState(partial: SearchSetupState): SearchScreenState = when (partial) {
+    is SearchSetupState.NeedsDefault -> searchRows(partial.settings, defaultEngine = null)
+    is SearchSetupState.Failed -> SearchScreenState.Unavailable(partial.error)
+}
 
 private fun searchScreenState(source: SearchState): SearchScreenState = when (source) {
     Readiness.Loading -> SearchScreenState.Loading
-    Readiness.NotSetUp -> SearchScreenState.Unavailable(null)
+    Readiness.NotSetUp -> searchRows(SearchSettings(), defaultEngine = null)
     is Readiness.Ready -> searchRows(source.state.settings, source.state.defaultEngine)
-    is Readiness.Partial -> partialSearchScreenState(source.state.settings, source.state.error)
+    is Readiness.Partial -> partialSearchScreenState(source.state)
 }
 
 @StringRes
@@ -46,12 +52,19 @@ private fun searchEngineDescriptionRes(
     else -> R.string.search_engine_description_no_key
 }
 
+@StringRes
+private fun footerNoteResOf(settings: SearchSettings, defaultEngine: String?): Int? = when {
+    settings.providers.isEmpty() -> null
+    defaultEngine == null -> R.string.search_note_select_default
+    else -> R.string.search_note_default_only
+}
+
 private fun searchRows(settings: SearchSettings, defaultEngine: String?): SearchScreenState.Loaded =
     SearchScreenState.Loaded(
-        settings.providers.map { engine ->
+        engines = settings.providers.map { engine ->
             SearchEngineRow(engine.id, engine.displayName, searchEngineDescriptionRes(engine, settings.configuredKeys, defaultEngine))
         },
-        defaultEngine,
+        footerNoteRes = footerNoteResOf(settings, defaultEngine),
     )
 
 class SearchViewModel(private val settings: StoredWebSearch) : ViewModel() {
