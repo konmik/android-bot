@@ -71,9 +71,7 @@ data class ChatHistoryState(
 )
 
 data class ChatComposerState(
-    val activity: PiActivity = PiActivity.Idle,
-    val activityMessage: String? = null,
-    val thinkingLevel: ThinkingLevel = ThinkingLevel.Off,
+    val statusMessage: String? = null,
     val inputEnabled: Boolean = false,
     val sendEnabled: Boolean = false,
     val showSteer: Boolean = false,
@@ -300,9 +298,7 @@ private fun buildComposerState(
     data: ChatConversationData,
     availability: ChatActionAvailability,
 ): ChatComposerState = ChatComposerState(
-    activity = data.activity,
-    activityMessage = data.activityMessage,
-    thinkingLevel = data.thinkingLevel,
+    statusMessage = data.activityMessage?.takeIf { data.activity != PiActivity.Idle && it.isNotEmpty() },
     inputEnabled = !opening && !availability.isFailed,
     sendEnabled = availability.canSend,
     showSteer = availability.isResponding,

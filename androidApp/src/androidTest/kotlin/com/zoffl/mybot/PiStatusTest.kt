@@ -7,17 +7,21 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.getOrNull
@@ -40,12 +44,10 @@ import com.zoffl.mybot.stateful.chat.receive
 import com.zoffl.mybot.stateful.chat.withData
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.ChatTestScreen as ChatScreen
-import com.zoffl.mybot.ui.chat.PiStatus
 import org.junit.Rule
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import kotlin.math.abs
 import java.io.File
 import com.zoffl.mybot.stateful.chat.data
 
@@ -75,87 +77,76 @@ class PiStatusTest {
     }
 
     @Test
-    fun nativeFramesAdvanceEveryEightyMillisecondsWithoutChangingTheStatusDescription() {
-        compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working...") }
-        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...")
-        fun renderedDots(): Int {
-            val pixels = status.captureToImage().toPixelMap()
-            var dots = 0
-            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
-                val pixel = pixels[x, y]
-                if (abs(pixel.red - 151f / 255) < 0.04f &&
-                    abs(pixel.green - 118f / 255) < 0.04f &&
-                    abs(pixel.blue - 229f / 255) < 0.04f) {
-                    val column = if (x < pixels.width / 2) 0 else 1
-                    val row = y * 3 / pixels.height
-                    dots = dots or (1 shl (column * 3 + row))
-                }
-            }
-            return dots
-        }
-        val nativeFrames = listOf(11, 25, 57, 56, 60, 52, 38, 39, 7, 15)
-        assertEquals("The first native frame must be visible", nativeFrames.first(), renderedDots())
-        compose.mainClock.advanceTimeBy(64)
-        assertEquals("The frame must remain visible before 80 ms", nativeFrames.first(), renderedDots())
-        compose.mainClock.advanceTimeBy(16)
-        compose.mainClock.advanceTimeByFrame()
-        for (frame in 1 until nativeFrames.size) {
-            assertEquals("Native frame $frame must render its dots in place", nativeFrames[frame], renderedDots())
-            status.assertIsDisplayed()
-            compose.mainClock.advanceTimeBy(80)
-        }
-        assertEquals("The animation must repeat its first frame", nativeFrames.first(), renderedDots())
-    }
-
-    @Test
-    fun rightColumnStaysInPlaceWhenTheLeftDotsDisappear() {
-        compose.mainClock.autoAdvance = false
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High, dark = true, activityMessage = "Working...") }
-        compose.mainClock.advanceTimeBy(160)
-        compose.mainClock.advanceTimeByFrame()
-        val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Working...")
-        fun rightmostDot(): Float {
-            val pixels = status.captureToImage().toPixelMap()
-            var rightmost = -1
-            for (y in 0 until pixels.height) for (x in 0 until pixels.width) {
-                val pixel = pixels[x, y]
-                if (abs(pixel.red - 151f / 255) < 0.04f &&
-                    abs(pixel.green - 118f / 255) < 0.04f &&
-                    abs(pixel.blue - 229f / 255) < 0.04f) rightmost = maxOf(rightmost, x)
-            }
-            assertTrue("The spinner must have visible dots", rightmost >= 0)
-            return status.fetchSemanticsNode().boundsInRoot.left + rightmost
-        }
-        val before = rightmostDot()
-        compose.mainClock.advanceTimeBy(80)
-        assertEquals("The right column must stay fixed between frames", before, rightmostDot())
-    }
-
-    @Test
     fun retryDisplaysTheNativeMessageWithoutALocalCountdown() {
-        compose.mainClock.autoAdvance = false
         val retry = PiActivity.Retrying(2, null, 1500)
-        compose.setContent { PiStatus(retry, ThinkingLevel.Off, activityMessage = "Retrying (attempt 2): service unavailable") }
+        compose.setContent {
+            ChatScreen(
+                ChatState.Responding(ChatConversationData(activity = retry, activityMessage = "Retrying (attempt 2): service unavailable")),
+                {},
+            )
+        }
         val status = compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Retrying (attempt 2): service unavailable")
         status.assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
         compose.mainClock.advanceTimeBy(5000)
         status.assertIsDisplayed()
+        compose.mainClock.autoAdvance = true
     }
 
     @Test
     fun activityClassificationDoesNotInventANativeMessage() {
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.High) }
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentDescription)).assertCountEquals(0)
+        compose.setContent {
+            ChatScreen(
+                ChatState.Responding(ChatConversationData(activity = PiActivity.Working, thinkingLevel = ThinkingLevel.High)),
+                {},
+            )
+        }
+        compose.onNodeWithTag("chat-working-status").assertDoesNotExist()
+        compose.onAllNodes(SemanticsMatcher("a status description") { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("${BuildConfig.APP_NAME} status:") } == true
+        }).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
     }
 
     @Test
     fun deferredAndToolMessagesComeDirectlyFromPi() {
-        val message = mutableStateOf("Waiting for deferred response...")
-        compose.setContent { PiStatus(PiActivity.Working, ThinkingLevel.Off, activityMessage = message.value) }
+        val state = mutableStateOf<ChatState>(
+            ChatState.Responding(ChatConversationData(activity = PiActivity.Working, activityMessage = "Waiting for deferred response...")),
+        )
+        compose.setContent { ChatScreen(state.value, {}) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Waiting for deferred response...").assertIsDisplayed()
-        compose.runOnIdle { message.value = "Running bash..." }
+        compose.runOnIdle { state.value = state.value.withData(state.value.data.copy(activityMessage = "Running bash...")) }
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Running bash...").assertIsDisplayed()
+    }
+
+    @Test
+    fun workingStatusUsesAlignedLoadingPillAtNormalFontScale() {
+        val message = "Working..."
+        compose.setContent {
+            ChatScreen(
+                ChatState.Responding(ChatConversationData(agentBusy = true, activity = PiActivity.Working, activityMessage = message)),
+                {},
+            )
+        }
+        assertWorkingStatusPillAlignment(message)
+    }
+
+    private fun assertWorkingStatusPillAlignment(message: String) {
+        compose.onNode(
+            hasTestTag("chat-working-status") and hasAnyDescendant(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate)),
+        ).assertIsDisplayed()
+        val indicator = compose.onNode(
+            hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate) and hasAnyAncestor(hasTestTag("chat-working-status")),
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val text = compose.onNode(
+            hasText(message) and hasAnyAncestor(hasTestTag("chat-working-status")),
+        ).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val attach = compose.onNodeWithContentDescription("Attach image").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val tolerance = with(compose.density) { 1.dp.toPx() }
+        assertEquals(attach.center.y, indicator.center.y, tolerance)
+        assertEquals(attach.center.y, text.center.y, tolerance)
+        assertEquals(indicator.center.y, text.center.y, tolerance)
+        assertTrue("Progress indicator must sit to the left of the status text", indicator.right < text.left)
     }
 
     @Test
@@ -298,7 +289,7 @@ class PiStatusTest {
         val attach = compose.onNodeWithContentDescription("Attach image").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onNodeWithContentDescription("Back").assertIsDisplayed()
         compose.onNodeWithContentDescription("Clear").assertDoesNotExist()
-        assertEquals(attach.center.y, status.center.y, with(compose.density) { 1.dp.toPx() })
+        assertWorkingStatusPillAlignment(message)
         assertTrue("Status must leave Attach image reachable", status.right <= attach.left)
         saveScreenshot("chat-controls-large-font.png")
         compose.runOnIdle { state.value = ChatState.Ready(state.value.data.copy(agentBusy = false,

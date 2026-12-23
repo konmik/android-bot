@@ -11,6 +11,7 @@ import com.zoffl.mybot.gateway.runtime.ChatContent
 import com.zoffl.mybot.gateway.runtime.ChatMessage
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.ChatRole
+import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.result.assertFailure
@@ -367,5 +368,22 @@ class ChatViewModelTest {
         store.clear()
         verify(atLeast = 2) { preview.hide() }
         assertEquals(VirtualScreenPreviewState.Hidden, previewState.value)
+    }
+
+    @Test
+    fun composerStatusMessageRequiresActiveNonEmptyMessage() {
+        val service = TestComponents(TestComponentState(chat = ChatState.Responding(ChatConversationData(
+            cwd = "/projects/first",
+            activity = PiActivity.Working,
+            activityMessage = "Working...",
+        ))))
+        val model = createChatViewModel(SavedStateHandle(), "/projects/first", service, actions = mockChatActions({}, null, {}))
+        assertEquals("Working...", model.conversation().composer.statusMessage)
+        service.updateChat("/projects/first") { ChatState.Responding(it.data.copy(activity = PiActivity.Working, activityMessage = "")) }
+        assertNull(model.conversation().composer.statusMessage)
+        service.updateChat("/projects/first") { ChatState.Responding(it.data.copy(activity = PiActivity.Working, activityMessage = null)) }
+        assertNull(model.conversation().composer.statusMessage)
+        service.updateChat("/projects/first") { ChatState.Ready(it.data.copy(activity = PiActivity.Idle, activityMessage = "Working...")) }
+        assertNull(model.conversation().composer.statusMessage)
     }
 }

@@ -27,6 +27,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
@@ -37,21 +41,16 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.BuildConfig
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
-import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.stateful.speech.error
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingPill
@@ -131,22 +130,11 @@ fun ChatPromptComposer(
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val statusMessage = state.activityMessage?.takeIf { state.activity != PiActivity.Idle && it.isNotEmpty() }
-                    Row(Modifier.weight(1f).padding(end = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LoadingPill(isImporting, label = stringResource(R.string.chat_importing))
-                        if (!isImporting && statusMessage != null) {
-                            val statusDescription = stringResource(R.string.chat_status_content_description, BuildConfig.APP_NAME, statusMessage)
-                            PiStatus(state.activity, state.thinkingLevel, modifier = Modifier.size(20.dp).clearAndSetSemantics {}, activityMessage = statusMessage)
-                            Text(
-                                statusMessage,
-                                modifier = Modifier.semantics { contentDescription = statusDescription },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    ComposerStatusPill(
+                        isImporting = isImporting,
+                        statusMessage = state.statusMessage,
+                        modifier = Modifier.weight(1f).padding(end = 10.dp),
+                    )
                     if (state.showSteer) {
                         AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text(stringResource(R.string.chat_steer)) }
                         Spacer(Modifier.width(4.dp))
@@ -166,6 +154,43 @@ fun ChatPromptComposer(
                 }
             }
         }
+    }
+}
+
+private data class ComposerStatus(
+    val label: String,
+    val contentDescription: String? = null,
+    val testTag: String = "content-reload-progress",
+)
+
+@Composable
+private fun activeComposerStatus(isImporting: Boolean, statusMessage: String?): ComposerStatus? = when {
+    isImporting -> ComposerStatus(label = stringResource(R.string.chat_importing))
+    statusMessage != null -> ComposerStatus(
+        label = statusMessage,
+        contentDescription = stringResource(R.string.chat_status_content_description, BuildConfig.APP_NAME, statusMessage),
+        testTag = "chat-working-status",
+    )
+    else -> null
+}
+
+@Composable
+private fun ComposerStatusPill(
+    isImporting: Boolean,
+    statusMessage: String?,
+    modifier: Modifier = Modifier,
+) {
+    val activeStatus = activeComposerStatus(isImporting, statusMessage)
+    var renderedStatus by remember { mutableStateOf(activeStatus) }
+    if (activeStatus != null) renderedStatus = activeStatus
+    val displayed = activeStatus ?: renderedStatus
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        LoadingPill(
+            loading = activeStatus != null,
+            label = displayed?.label.orEmpty(),
+            labelContentDescription = displayed?.contentDescription,
+            testTag = displayed?.testTag ?: "chat-working-status",
+        )
     }
 }
 

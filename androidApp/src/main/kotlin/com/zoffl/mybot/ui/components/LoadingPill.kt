@@ -25,6 +25,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 
@@ -34,6 +37,7 @@ fun LoadingPill(
     loading: Boolean,
     modifier: Modifier = Modifier,
     label: String = stringResource(R.string.common_loading),
+    labelContentDescription: String? = null,
     containerColor: Color = Color.Transparent,
     testTag: String = "content-reload-progress",
 ) {
@@ -49,7 +53,7 @@ fun LoadingPill(
             color = containerColor,
             border = buttonFrameBorder(),
         ) {
-            LoadingPillBody(label) {
+            LoadingPillBody(label, labelContentDescription = labelContentDescription) {
                 LoadingIndicator(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.primary)
             }
         }
@@ -78,8 +82,14 @@ fun TopBarLoadingSlot(
 private fun LoadingPillBody(
     label: String,
     modifier: Modifier = Modifier,
+    labelContentDescription: String? = null,
     indicator: @Composable () -> Unit,
 ) {
+    val labelModifier = if (labelContentDescription != null) {
+        Modifier.semantics { contentDescription = labelContentDescription }
+    } else {
+        Modifier
+    }
     Row(
         modifier.heightIn(min = 28.dp).padding(start = 7.dp, end = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -88,9 +98,11 @@ private fun LoadingPillBody(
         indicator()
         Text(
             label,
+            modifier = labelModifier,
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
