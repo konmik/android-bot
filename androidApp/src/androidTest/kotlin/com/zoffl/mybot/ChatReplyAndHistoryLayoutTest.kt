@@ -28,6 +28,7 @@ import com.zoffl.mybot.stateful.chat.ChatConversationData
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.data
 import com.zoffl.mybot.stateful.chat.withData
+import com.zoffl.mybot.ui.chat.ChatContentState
 import com.zoffl.mybot.ui.chat.ChatConversationLayout
 import com.zoffl.mybot.ui.chat.ChatHistoryState
 import com.zoffl.mybot.ui.chat.chatTimeline
@@ -358,7 +359,7 @@ class ChatReplyAndHistoryLayoutTest {
         }
         val history = ChatHistoryState(
             isStarting = false,
-            timeline = chatTimeline(messages),
+            content = ChatContentState.Messages(chatTimeline(messages)),
         )
         var topBarCompositions = 0
         compose.setContent {

@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onPlaced
@@ -32,6 +33,7 @@ import com.mikepenz.markdown.compose.components.markdownComponents
 import com.mikepenz.markdown.m3.elements.MarkdownCheckBox
 import com.mikepenz.markdown.m3.markdownColor
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.MarkdownTypography
 import com.mikepenz.markdown.model.NoOpImageTransformerImpl
 import com.mikepenz.markdown.model.State
 import com.mikepenz.markdown.model.markdownAnimations
@@ -51,6 +53,23 @@ import kotlinx.coroutines.withContext
 import org.intellij.markdown.flavours.gfm.GFMFlavourDescriptor
 import org.intellij.markdown.parser.CancellationToken
 import org.intellij.markdown.parser.MarkdownParser
+
+class ParsedMarkdownCache(private val maxEntries: Int = 64) {
+    private val entries = object : LinkedHashMap<String, State.Success>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, State.Success>): Boolean =
+            size > maxEntries
+    }
+
+    @Synchronized
+    operator fun get(content: String): State.Success? = entries[content]
+
+    @Synchronized
+    operator fun set(content: String, state: State.Success) {
+        entries[content] = state
+    }
+}
+
+val LocalParsedMarkdownCache = compositionLocalOf { ParsedMarkdownCache() }
 
 fun interface AssistantContentPlacementListener {
     fun onContentPlaced(content: String, heightPx: Int)
@@ -116,6 +135,16 @@ private suspend fun parseMarkdownOnDefault(
     val result = parseMarkdown(text, flavour = flavour, parser = parser)
     parseContext.ensureActive()
     result as? State.Success
+}
+
+@Composable
+fun rememberParsedMarkdown(content: String?): State? {
+    if (content == null) return null
+    val cache = LocalParsedMarkdownCache.current
+    cache[content]?.let { return it }
+    val state = rememberMarkdownState(content, retainState = true, immediate = false).state.collectAsState().value
+    if (state is State.Success) cache[content] = state
+    return state.takeUnless { it is State.Loading }
 }
 
 private suspend fun parseSingleAssistantMessage(
@@ -221,33 +250,11 @@ private fun resolveDisplayedMarkdown(
 }
 
 @Composable
-fun ChatMarkdownScope(
-    content: @Composable (TextStyle, MarkdownComponents) -> Unit,
+fun MarkdownScope(
+    typography: MarkdownTypography,
+    content: @Composable (MarkdownComponents) -> Unit,
 ) {
-    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
-    val messageTextStyle = remember(onSurfaceColor) {
-        TextStyle(
-            color = onSurfaceColor,
-            fontFamily = FontFamily.Default,
-            fontWeight = FontWeight.Normal,
-            fontSize = 15.sp,
-            lineHeight = 24.sp,
-        )
-    }
     val markdownColors = markdownColor()
-    val markdownTypography = markdownTypography(
-        h1 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold) },
-        h2 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold) },
-        h3 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold) },
-        h4 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold) },
-        h5 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold) },
-        h6 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold) },
-        text = messageTextStyle,
-        paragraph = messageTextStyle,
-        ordered = messageTextStyle,
-        inlineCode = messageTextStyle,
-        code = remember(messageTextStyle) { messageTextStyle.copy(fontFamily = FontFamily.Monospace) },
-    )
     val markdownPadding = markdownPadding()
     val markdownDimens = markdownDimens(codeBackgroundCornerSize = 8.dp)
     val markdownAnimations = markdownAnimations(animateTextSize = { this })
@@ -262,7 +269,7 @@ fun ChatMarkdownScope(
         LocalMarkdownPadding provides markdownPadding,
         LocalMarkdownDimens provides markdownDimens,
         LocalMarkdownColors provides markdownColors,
-        LocalMarkdownTypography provides markdownTypography,
+        LocalMarkdownTypography provides typography,
         LocalImageTransformer provides markdownImageTransformer,
         LocalMarkdownAnnotator provides markdownAnnotator,
         LocalMarkdownExtendedSpans provides markdownExtendedSpans,
@@ -270,6 +277,38 @@ fun ChatMarkdownScope(
         LocalMarkdownComponents provides markdownComponents,
         LocalMarkdownAnimations provides markdownAnimations,
     ) {
+        content(markdownComponents)
+    }
+}
+
+@Composable
+fun ChatMarkdownScope(
+    content: @Composable (TextStyle, MarkdownComponents) -> Unit,
+) {
+    val onSurfaceColor = MaterialTheme.colorScheme.onSurface
+    val messageTextStyle = remember(onSurfaceColor) {
+        TextStyle(
+            color = onSurfaceColor,
+            fontFamily = FontFamily.Default,
+            fontWeight = FontWeight.Normal,
+            fontSize = 15.sp,
+            lineHeight = 24.sp,
+        )
+    }
+    val markdownTypography = markdownTypography(
+        h1 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.SemiBold) },
+        h2 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 21.sp, lineHeight = 29.sp, fontWeight = FontWeight.SemiBold) },
+        h3 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 18.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold) },
+        h4 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 16.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold) },
+        h5 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 15.sp, lineHeight = 23.sp, fontWeight = FontWeight.SemiBold) },
+        h6 = remember(messageTextStyle) { messageTextStyle.copy(fontSize = 14.sp, lineHeight = 22.sp, fontWeight = FontWeight.SemiBold) },
+        text = messageTextStyle,
+        paragraph = messageTextStyle,
+        ordered = messageTextStyle,
+        inlineCode = messageTextStyle,
+        code = remember(messageTextStyle) { messageTextStyle.copy(fontFamily = FontFamily.Monospace) },
+    )
+    MarkdownScope(markdownTypography) { markdownComponents ->
         content(messageTextStyle, markdownComponents)
     }
 }

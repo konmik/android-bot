@@ -14,7 +14,6 @@ import com.zoffl.mybot.util.UiText
 
 data class ChatTimelineState(
     val turns: List<ChatTurn> = emptyList(),
-    val hasMessages: Boolean = false,
 )
 
 data class ChatTimelineItem(val key: String, val row: ChatTimelineRow)
@@ -119,7 +118,7 @@ fun chatTimeline(messages: List<ChatMessage>): ChatTimelineState {
         precedingScreenshotTool = nextScreenshotTool(item.row, precedingScreenshotTool)
         ChatTimelineItem(item.key, row)
     }
-    return ChatTimelineState(chatTurns(items, keys), hasMessages = messages.isNotEmpty())
+    return ChatTimelineState(chatTurns(items, keys))
 }
 
 private data class ToolStep(

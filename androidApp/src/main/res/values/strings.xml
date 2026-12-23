@@ -82,7 +82,6 @@
 
     <string name="chat_title_default">Chat</string>
     <string name="chat_opening">Opening</string>
-    <string name="chat_starting">Starting</string>
     <string name="chat_importing">Importing</string>
     <string name="chat_message_placeholder">Message</string>
     <string name="chat_steer">Steer</string>
@@ -133,8 +132,6 @@
     <string name="dictation_error_cancel">Could not cancel dictation.</string>
     <string name="dictation_error_failed">Offline dictation failed. Try again.</string>
 
-    <string name="empty_chat_title">Start a conversation</string>
-    <string name="empty_chat_subtitle">Your messages stay in this conversation.</string>
     <string name="empty_chat_working_folder">Working folder</string>
     <string name="empty_chat_agents_file" translatable="false">AGENTS.md</string>
     <string name="empty_chat_invitation_title">What would you like to do?</string>

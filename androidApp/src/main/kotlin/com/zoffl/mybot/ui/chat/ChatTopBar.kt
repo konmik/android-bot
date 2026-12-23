@@ -1,10 +1,14 @@
 package com.zoffl.mybot.ui.chat
 
 import android.view.Surface
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.runtime.ThinkingLevel
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.components.buttonFrameBorder
@@ -113,8 +118,6 @@ fun ChatTopBar(
 
 @Composable
 private fun ChatTopBarTitle(state: ChatTopBarState, modifier: Modifier) {
-    val subtitleStyle = MaterialTheme.typography.bodySmall
-    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier) {
         Text(
             state.title.asString(),
@@ -122,27 +125,47 @@ private fun ChatTopBarTitle(state: ChatTopBarState, modifier: Modifier) {
             overflow = TextOverflow.Ellipsis,
             style = MaterialTheme.typography.titleLarge,
         )
-        Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 20.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        ChatModelSubtitle(state.modelName, state.thinkingLevel)
+    }
+}
+
+@Composable
+private fun ChatModelSubtitle(modelName: String?, thinkingLevel: ThinkingLevel) {
+    val subtitleStyle = MaterialTheme.typography.bodySmall
+    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    var lastModelSubtitle by remember { mutableStateOf(modelName?.let { it to thinkingLevel }) }
+    modelName?.let { lastModelSubtitle = it to thinkingLevel }
+    Box(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 20.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        AnimatedVisibility(
+            visible = modelName != null,
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(120)),
         ) {
-            state.modelName?.let { name ->
-                Text(
-                    name,
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = subtitleStyle,
-                    color = subtitleColor,
-                )
-                Box(Modifier.padding(horizontal = 5.dp).size(3.dp).background(subtitleColor, CircleShape))
-                Text(
-                    state.thinkingLevel.name,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = subtitleStyle,
-                    color = subtitleColor,
-                )
+            lastModelSubtitle?.let { (name, level) ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = subtitleStyle,
+                        color = subtitleColor,
+                    )
+                    Box(Modifier.padding(horizontal = 5.dp).size(3.dp).background(subtitleColor, CircleShape))
+                    Text(
+                        level.name,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = subtitleStyle,
+                        color = subtitleColor,
+                    )
+                }
             }
         }
     }
@@ -170,13 +193,21 @@ private fun ChatTopBarActions(
         ) {
             Icon(painterResource(R.drawable.ic_virtual_screen), contentDescription = stringResource(R.string.chat_virtual_screen_preview))
         }
-        if (state.showStop) {
-            ChatTopBarButton(onClick = onStop, enabled = stopEnabled) {
-                Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.chat_stop))
-            }
-        } else {
-            ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
-                Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = stringResource(R.string.chat_clear))
+        AnimatedContent(
+            targetState = state.showStop,
+            transitionSpec = {
+                (fadeIn(tween(150)) togetherWith fadeOut(tween(120))).using(SizeTransform(clip = false))
+            },
+            label = "chat-primary-action",
+        ) { showStop ->
+            if (showStop) {
+                ChatTopBarButton(onClick = onStop, enabled = stopEnabled) {
+                    Icon(painterResource(R.drawable.ic_chat_stop), contentDescription = stringResource(R.string.chat_stop))
+                }
+            } else {
+                ChatTopBarButton(onClick = onClear, enabled = clearEnabled) {
+                    Icon(painterResource(R.drawable.ic_chat_clear), contentDescription = stringResource(R.string.chat_clear))
+                }
             }
         }
     }

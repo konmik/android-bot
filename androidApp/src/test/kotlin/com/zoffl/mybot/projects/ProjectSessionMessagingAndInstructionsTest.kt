@@ -286,6 +286,7 @@ class ProjectSessionMessagingAndInstructionsTest {
             fixture.session.open().assertSuccess()
             fixture.ready()
             runCurrent()
+            assertFalse(fixture.session.state.value.botInstructionsLoaded)
 
             fixture.ready(fixture.snapshot(historyCursor = "rev-2"))
             runCurrent()
@@ -293,10 +294,12 @@ class ProjectSessionMessagingAndInstructionsTest {
             runCurrent()
 
             assertNull(fixture.session.state.value.botInstructions)
+            assertFalse(fixture.session.state.value.botInstructionsLoaded)
             coVerify(exactly = 2) { store.readInstructions(any()) }
             secondRead.complete(Result.Failure("Could not read instructions"))
             runCurrent()
             assertNull(fixture.session.state.value.botInstructions)
+            assertTrue(fixture.session.state.value.botInstructionsLoaded)
         } finally {
             firstRead.complete(Result.Success(null))
             secondRead.complete(Result.Success(null))

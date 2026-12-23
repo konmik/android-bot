@@ -6,6 +6,7 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.fixtures.fixtureChat
 import com.zoffl.mybot.fixtures.mockProjects
+import com.zoffl.mybot.fixtures.mockVirtualScreenPreview
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatContent
 import com.zoffl.mybot.gateway.runtime.ChatMessage
@@ -23,6 +24,7 @@ import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.VirtualScreenPreview
 import com.zoffl.mybot.stateful.device.VirtualScreenPreviewState
 import com.zoffl.mybot.stateful.projects.Project
+import com.zoffl.mybot.stateful.projects.ProjectChatsState
 import com.zoffl.mybot.stateful.projects.ProjectSessionState
 import com.zoffl.mybot.stateful.projects.ProjectsState
 import com.zoffl.mybot.stateful.projects.SessionAvailability
@@ -82,22 +84,70 @@ class ChatViewModelTest {
         credentialStatus = Readiness.Ready(ScreenCredentialState(CredentialKind.Pin))))
 
     @Test
-    fun botDetailsReflectConfirmedEmptyBotSessionAndInstructions() = runTest {
+    fun chatContentStateReflectsLoadingEmptyAndMessages() = runTest {
         val bot = Project("Bot", "first")
         val cwd = projectCwd(bot)
         val chat = ChatState.Ready(ChatConversationData(cwd = cwd))
         val components = TestComponents(TestComponentState(chat = chat, projects = ProjectsState(listOf(bot))))
-        val session = MutableStateFlow(ProjectSessionState("fixture", cwd, chat, hasConfirmedEmptyHistory = true, botInstructions = "# Bot instructions"))
+        val session = MutableStateFlow(ProjectSessionState(
+            "fixture", cwd, chat, hasConfirmedEmptyHistory = true, botInstructions = null, botInstructionsLoaded = false,
+        ))
         val model = createChatViewModel(SavedStateHandle(), cwd, components, actions = mockChatActions({}, null, {}), chat = Result.Success(session))
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            assertEquals(BotChatDetails(cwd, "# Bot instructions"), model.conversation().history.botDetails)
+            assertEquals(ChatContentState.Loading, model.conversation().history.content)
+            session.value = session.value.copy(botInstructions = "# Bot instructions", botInstructionsLoaded = true)
+            assertEquals(ChatContentState.Empty.Bot(cwd, "# Bot instructions"), model.conversation().history.content)
             session.value = session.value.copy(
                 chat = ChatState.Ready(chat.data.copy(messages = listOf(ChatMessage(ChatRole.Assistant, listOf(ChatContent.Text("Reply")))))),
                 hasConfirmedEmptyHistory = false,
                 botInstructions = null,
             )
-            assertNull(model.conversation().history.botDetails)
+            assertIs<ChatContentState.Messages>(model.conversation().history.content)
+        } finally { store.clear() }
+    }
+
+    @Test
+    fun generalChatEmptyContentRequiresConfirmedEmptyHistory() = runTest {
+        val chat = ChatState.Starting(ChatConversationData(cwd = "/workspace"))
+        val components = TestComponents(TestComponentState(chat = chat))
+        val session = MutableStateFlow(ProjectSessionState("fixture", "/workspace", chat, hasConfirmedEmptyHistory = false))
+        val model = createChatViewModel(SavedStateHandle(), "/workspace", components, actions = mockChatActions({}, null, {}), chat = Result.Success(session))
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            assertEquals(ChatContentState.Loading, model.conversation().history.content)
+            session.value = session.value.copy(chat = ChatState.Ready(chat.data), hasConfirmedEmptyHistory = true)
+            assertEquals(ChatContentState.Empty.General, model.conversation().history.content)
+        } finally { store.clear() }
+    }
+
+    @Test
+    fun alreadyOpenSessionStartsReadyWithoutOpeningPhase() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val bot = Project("Bot", "first")
+        val cwd = projectCwd(bot)
+        val chat = ChatState.Ready(ChatConversationData(cwd = cwd))
+        val session = ProjectSessionState("fixture", cwd, chat, loaded = true, hasConfirmedEmptyHistory = true)
+        val state = MutableStateFlow(ProjectChatsState(
+            projects = ProjectsState(listOf(bot), selectedFolder = bot.folder),
+            sessions = mapOf(cwd to session),
+            chat = chat,
+        ))
+        val projects = mockProjects(state).apply {
+            coEvery { select(bot.folder) } returns Result.Success(cwd)
+        }
+        val model = ChatViewModel(
+            SavedStateHandle(mapOf("project-folder" to bot.folder)),
+            projects,
+            mockk<Dictation>(relaxed = true) { every { this@mockk.state } returns MutableStateFlow(DictationState.Idle()) },
+            mockk(relaxed = true),
+            mockVirtualScreenPreview(),
+        )
+        val store = ViewModelStore().apply { put("chat", model) }
+        try {
+            assertFalse(model.conversation().opening)
+            assertTrue(model.conversation().routeReady)
+            assertEquals(ChatContentState.Empty.Bot(cwd, null), model.conversation().history.content)
         } finally { store.clear() }
     }
 

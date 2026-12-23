@@ -67,13 +67,15 @@ fun ChatConversationLayout(
 ) {
     val cwd = history.cwd
     val previousBottomClearanceRef = remember(cwd) { Ref<Dp>().apply { value = 0.dp } }
-    val chronologicalRows = remember(history.timeline.turns) { buildChronologicalRows(history.timeline.turns) }
+    val turns = chatTurnsOf(history.content)
+    val parsedInstructions = rememberParsedMarkdown((history.content as? ChatContentState.Empty.Bot)?.instructions)
+    val chronologicalRows = remember(turns) { buildChronologicalRows(turns) }
     val latestHistory by rememberUpdatedState(history)
     val latestRows by rememberUpdatedState(chronologicalRows)
     val newestRowKey = lastRowKey(chronologicalRows)
     val firstLoadedItemKey = firstRowKey(chronologicalRows)
     var previousNewestRowKey by remember(cwd) { mutableStateOf(newestRowKey) }
-    val newestUserTurnKey = remember(history.timeline.turns) { findNewestUserTurnKey(history.timeline.turns) }
+    val newestUserTurnKey = remember(turns) { findNewestUserTurnKey(turns) }
     var previousUserTurnKey by remember(cwd) { mutableStateOf(newestUserTurnKey) }
     var reserveLatestTurn by remember(cwd) { mutableStateOf(false) }
     var submittedPlacement by remember(cwd) { mutableStateOf<SubmittedTurnPlacement?>(null) }
@@ -85,8 +87,8 @@ fun ChatConversationLayout(
         awaitingSubmittedTurn,
     )
     val reservedTurnKey = resolveReservedTurnKey(newestUserTurnKey, hasNewSubmittedTurn, reserveLatestTurn)
-    val reservedTurnRows = remember(history.timeline.turns, reservedTurnKey) {
-        findReservedTurnRows(history.timeline.turns, reservedTurnKey)
+    val reservedTurnRows = remember(turns, reservedTurnKey) {
+        findReservedTurnRows(turns, reservedTurnKey)
     }
     val reservedRowKeys = remember(reservedTurnRows) { timelineRowKeySet(reservedTurnRows) }
     var positioningInitialHistory by remember(cwd) { mutableStateOf(true) }
@@ -97,6 +99,7 @@ fun ChatConversationLayout(
     val displayedRows = remember(chronologicalRows, useReverseHistoryLayout) {
         orderDisplayedRows(chronologicalRows, useReverseHistoryLayout)
     }
+    val bodyStage = resolveChatBodyStage(history.content, parsedInstructions != null)
     var activeHistoryListState by remember(cwd) { mutableStateOf(LazyListState()) }
     val historyListState = activeHistoryListState
     val lastRowListIndex = listIndexWithOlderHeader(chronologicalRows.lastIndex, history.hasOlderMessages)
@@ -107,7 +110,7 @@ fun ChatConversationLayout(
     val completionId = completedDurableIdOf(history)
     val newestIsCompletedReply = isNewestCompletedReply(completedMessageId, chronologicalRows)
     var observedCompletionId by remember(cwd) { mutableStateOf(completionId) }
-    val latestTurn = history.timeline.turns.lastOrNull()
+    val latestTurn = turns.lastOrNull()
     val latestTurnRowKeys = remember(latestTurn) { turnRowKeySet(latestTurn) }
     val completedReply = remember(completedMessageId, latestTurn) { findCompletedReply(completedMessageId, latestTurn) }
     var replyToReveal by remember(cwd) { mutableStateOf<CompletedReply?>(null) }
@@ -353,6 +356,8 @@ fun ChatConversationLayout(
             ChatHistoryList(
                 history = history,
                 opening = opening,
+                bodyStage = bodyStage,
+                parsedInstructions = parsedInstructions,
                 displayedRows = displayedRows,
                 historyListState = historyListState,
                 useReverseHistoryLayout = useReverseHistoryLayout,
@@ -375,8 +380,8 @@ fun ChatConversationLayout(
                 onUpdateSubmissionBubbleHeight = ::updateSubmissionBubbleHeight,
             )
             LoadingPill(
-                shouldShowStartingPill(opening, history),
-                label = stringResource(R.string.chat_starting),
+                shouldShowChatLoadingPill(history.content, bodyStage),
+                label = stringResource(R.string.chat_opening),
                 containerColor = MaterialTheme.colorScheme.background,
                 testTag = "loading-layer",
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = metrics.topClearance + 8.dp),

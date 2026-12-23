@@ -75,8 +75,12 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
     val projects = MutableStateFlow(initial.projects)
     private val chats = mutableMapOf<String?, MutableStateFlow<ProjectSessionState>>()
 
+    private fun confirmedEmpty(chat: ChatState): Boolean =
+        chat is ChatState.Ready && chat.data.messages.isEmpty() && !chat.data.hasOlderMessages && !chat.data.loadingHistory
+
     fun chat(cwd: String?): StateFlow<ProjectSessionState> = chats.getOrPut(cwd) {
-        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = if (sessions.value.chat.data.cwd == cwd) sessions.value.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))))
+        val chat = if (sessions.value.chat.data.cwd == cwd) sessions.value.chat else ChatState.NotStarted(ChatConversationData(cwd = cwd))
+        MutableStateFlow(ProjectSessionState(id = "fixture", cwd = cwd ?: "/workspace", chat = chat, hasConfirmedEmptyHistory = confirmedEmpty(chat)))
     }
 
     fun updateSession(cwd: String, suspended: Boolean, scheduledRuns: Int) {
@@ -93,7 +97,7 @@ class TestComponents(initial: TestComponentState = TestComponentState()) {
         credentials.value = current.credentialStatus
         search.value = current.searchSettings
         permissionState.value = current.permissions
-        chats[current.chat.data.cwd]?.let { it.value = it.value.copy(chat = current.chat) }
+        chats[current.chat.data.cwd]?.let { it.value = it.value.copy(chat = current.chat, hasConfirmedEmptyHistory = confirmedEmpty(current.chat)) }
         sessions.value = ProjectChatsState(chat = current.chat, projects = current.projects)
         projects.value = current.projects
     }

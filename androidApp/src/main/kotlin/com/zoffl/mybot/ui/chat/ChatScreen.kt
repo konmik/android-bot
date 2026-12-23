@@ -3,9 +3,6 @@ package com.zoffl.mybot.ui.chat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -16,20 +13,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.coerceIn
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.stateful.speech.DictationState
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
@@ -49,16 +43,7 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         when (val current = state) {
             is ChatUiState.Failed -> Column { Text(current.error.asString()); AppOutlinedButton(onClick = onBack) { Text(stringResource(R.string.common_back)) } }
-            is ChatUiState.Conversation -> {
-                ChatContent(state = current, onBack = onBack, chatModel = model)
-                LoadingPill(
-                    current.opening,
-                    label = stringResource(R.string.chat_opening),
-                    containerColor = MaterialTheme.colorScheme.background,
-                    testTag = "loading-layer",
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp),
-                )
-            }
+            is ChatUiState.Conversation -> ChatContent(state = current, onBack = onBack, chatModel = model)
         }
     }
 }

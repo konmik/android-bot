@@ -43,7 +43,15 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-data class BotChatDetails(val workingFolder: String, val instructions: String?)
+sealed interface ChatContentState {
+    data object Loading : ChatContentState
+    data object Failed : ChatContentState
+    sealed interface Empty : ChatContentState {
+        data object General : Empty
+        data class Bot(val workingFolder: String, val instructions: String?) : Empty
+    }
+    data class Messages(val timeline: ChatTimelineState) : ChatContentState
+}
 
 data class ChatTopBarState(
     val title: UiText = UiText.Resource(R.string.chat_title_default),
@@ -58,16 +66,14 @@ data class ChatTopBarState(
 
 data class ChatHistoryState(
     val cwd: String = OPEN_CHAT_CWD,
-    val isGeneralChat: Boolean = true,
     val isStarting: Boolean = true,
     val isResponding: Boolean = false,
-    val timeline: ChatTimelineState = ChatTimelineState(),
+    val content: ChatContentState = ChatContentState.Loading,
     val pageRevision: Long = 0,
     val hasOlderMessages: Boolean = false,
     val loadingHistory: Boolean = false,
     val historyError: UiText? = null,
     val completedAssistantMessage: CompletedAssistantMessage? = null,
-    val botDetails: BotChatDetails? = null,
 )
 
 data class ChatComposerState(
@@ -217,9 +223,28 @@ private fun canAttachImage(
     return !pendingControl && isPromptIdleChat(chat)
 }
 
-private fun botDetailsFor(project: Project?, session: ProjectSessionState?): BotChatDetails? {
-    if (project == null || session == null || !session.hasConfirmedEmptyHistory) return null
-    return BotChatDetails(projectCwd(project), session.botInstructions)
+private fun chatContentFor(
+    cwd: String,
+    project: Project?,
+    session: ProjectSessionState?,
+    data: ChatConversationData,
+    isFailed: Boolean,
+): ChatContentState {
+    val timeline = if (session != null) chatTimeline(data.messages) else ChatTimelineState()
+    return when {
+        timeline.turns.isNotEmpty() -> ChatContentState.Messages(timeline)
+        isFailed -> ChatContentState.Failed
+        session == null || !session.hasConfirmedEmptyHistory -> ChatContentState.Loading
+        cwd == OPEN_CHAT_CWD -> ChatContentState.Empty.General
+        project == null || !session.botInstructionsLoaded -> ChatContentState.Loading
+        else -> ChatContentState.Empty.Bot(projectCwd(project), session.botInstructions)
+    }
+}
+
+private fun isActiveSessionLoaded(cwd: String, projectFolder: String?, projects: ProjectChatsState): Boolean {
+    if (projects.projects.selectedFolder != projectFolder) return false
+    val session = projects.sessions[cwd] ?: return false
+    return session.loaded && session.availability == SessionAvailability.Open && projects.chat.data.cwd == cwd
 }
 
 private fun projectTitle(project: Project?): UiText =
@@ -281,16 +306,14 @@ private fun buildHistoryState(
     availability: ChatActionAvailability,
 ): ChatHistoryState = ChatHistoryState(
     cwd = cwd,
-    isGeneralChat = cwd == OPEN_CHAT_CWD,
     isStarting = availability.isStarting,
     isResponding = availability.isResponding,
-    timeline = if (session != null) chatTimeline(data.messages) else ChatTimelineState(),
+    content = chatContentFor(cwd, project, session, data, availability.isFailed),
     pageRevision = data.historyPageRevision,
     hasOlderMessages = data.hasOlderMessages,
     loadingHistory = data.loadingHistory,
     historyError = data.historyError,
     completedAssistantMessage = data.completedAssistantMessage,
-    botDetails = botDetailsFor(project, session),
 )
 
 private fun buildComposerState(
@@ -344,7 +367,7 @@ class ChatViewModel(
         scope = viewModelScope,
         initial = buildChatUiState(
             cwd,
-            OpenPhase.Opening,
+            if (isActiveSessionLoaded(cwd, projectFolder, projectChats.state.value)) OpenPhase.Ready else OpenPhase.Opening,
             ChatSources(
                 projects = projectChats.state.value,
                 dictation = dictation.state.value,

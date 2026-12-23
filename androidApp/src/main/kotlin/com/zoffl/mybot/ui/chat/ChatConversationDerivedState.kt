@@ -195,10 +195,13 @@ private fun resolveReservedBubbleHeight(
     return if (reservedTurnKey == null) 0 else reservedRowHeights[reservedTurnKey] ?: 0
 }
 
+fun chatTurnsOf(content: ChatContentState): List<ChatTurn> =
+    (content as? ChatContentState.Messages)?.timeline?.turns.orEmpty()
+
 private fun isFirstTurnReserved(
     reservedTurnKey: String?,
     history: ChatHistoryState,
-): Boolean = !history.hasOlderMessages && reservedTurnKey == history.timeline.turns.firstOrNull()?.key
+): Boolean = !history.hasOlderMessages && reservedTurnKey == chatTurnsOf(history.content).firstOrNull()?.key
 
 private fun computeReservedTurnMinimumHeight(
     turnMinimumHeight: Dp,
@@ -292,5 +295,21 @@ fun computeChatViewportMetrics(
     )
 }
 
-fun shouldShowStartingPill(opening: Boolean, history: ChatHistoryState): Boolean =
-    !opening && history.isStarting && !history.timeline.hasMessages
+enum class ChatBodyStage {
+    Loading,
+    Empty,
+    Messages,
+}
+
+fun resolveChatBodyStage(
+    content: ChatContentState,
+    hasParsedInstructions: Boolean,
+): ChatBodyStage = when (content) {
+    is ChatContentState.Messages -> ChatBodyStage.Messages
+    ChatContentState.Empty.General -> ChatBodyStage.Empty
+    is ChatContentState.Empty.Bot -> if (content.instructions == null || hasParsedInstructions) ChatBodyStage.Empty else ChatBodyStage.Loading
+    ChatContentState.Loading, ChatContentState.Failed -> ChatBodyStage.Loading
+}
+
+fun shouldShowChatLoadingPill(content: ChatContentState, bodyStage: ChatBodyStage): Boolean =
+    bodyStage == ChatBodyStage.Loading && content !is ChatContentState.Failed

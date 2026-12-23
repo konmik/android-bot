@@ -17,6 +17,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -25,30 +26,28 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.compose.LocalReferenceLinkHandler
+import com.mikepenz.markdown.compose.MarkdownSuccess
 import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.State
 import com.zoffl.mybot.R
 
 @Composable
 fun EmptyChatContent(
-    isGeneralChat: Boolean,
-    botDetails: BotChatDetails?,
+    state: ChatContentState.Empty,
+    parsedInstructions: State?,
     modifier: Modifier = Modifier,
 ) {
-    Box(modifier, contentAlignment = if (botDetails == null) Alignment.Center else Alignment.TopStart) {
-        when {
-            isGeneralChat -> GeneralChatInvitation()
-            botDetails != null -> BotChatIntroduction(botDetails)
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(stringResource(R.string.empty_chat_title), style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.empty_chat_subtitle), style = MaterialTheme.typography.bodyMedium)
-            }
+    Box(modifier, contentAlignment = if (state is ChatContentState.Empty.General) Alignment.Center else Alignment.TopStart) {
+        when (state) {
+            ChatContentState.Empty.General -> GeneralChatInvitation()
+            is ChatContentState.Empty.Bot -> BotChatIntroduction(state, parsedInstructions)
         }
     }
 }
 
 @Composable
-private fun BotChatIntroduction(details: BotChatDetails) {
+private fun BotChatIntroduction(details: ChatContentState.Empty.Bot, parsedInstructions: State?) {
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -63,21 +62,31 @@ private fun BotChatIntroduction(details: BotChatDetails) {
             HorizontalDivider()
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.empty_chat_agents_file), modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
-                val typography = MaterialTheme.typography
-                SelectionContainer {
-                    Markdown(
-                        content = instructions,
-                        typography = markdownTypography(
-                            h1 = typography.titleLarge,
-                            h2 = typography.titleMedium,
-                            h3 = typography.titleSmall,
-                            text = typography.bodyMedium,
-                            paragraph = typography.bodyMedium,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                BotInstructionsMarkdown(instructions, parsedInstructions)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BotInstructionsMarkdown(instructions: String, parsedInstructions: State?) {
+    val typography = MaterialTheme.typography
+    val markdownTypography = markdownTypography(
+        h1 = typography.titleLarge,
+        h2 = typography.titleMedium,
+        h3 = typography.titleSmall,
+        text = typography.bodyMedium,
+        paragraph = typography.bodyMedium,
+    )
+    SelectionContainer {
+        if (parsedInstructions is State.Success) {
+            MarkdownScope(markdownTypography) { components ->
+                CompositionLocalProvider(LocalReferenceLinkHandler provides parsedInstructions.referenceLinkHandler) {
+                    MarkdownSuccess(parsedInstructions, components, Modifier.fillMaxWidth())
                 }
             }
+        } else {
+            Text(instructions, style = typography.bodyMedium, modifier = Modifier.fillMaxWidth())
         }
     }
 }

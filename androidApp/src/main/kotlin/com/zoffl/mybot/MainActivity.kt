@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import com.zoffl.mybot.gateway.chat.ChatImageLoader
@@ -15,6 +16,8 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.ui.App
 import com.zoffl.mybot.ui.Destination
 import com.zoffl.mybot.ui.chat.LocalChatImageLoader
+import com.zoffl.mybot.ui.chat.LocalParsedMarkdownCache
+import com.zoffl.mybot.ui.chat.ParsedMarkdownCache
 import com.zoffl.mybot.ui.openChatFromNotification
 import com.zoffl.mybot.ui.savedAppBackStack
 import com.zoffl.mybot.util.handleFailure
@@ -38,7 +41,11 @@ class MainActivity(
         val stack = backStack
         val loader = imageLoader.imageLoader()
         setContent {
-            CompositionLocalProvider(LocalChatImageLoader provides loader) {
+            val markdownCache = remember { ParsedMarkdownCache() }
+            CompositionLocalProvider(
+                LocalChatImageLoader provides loader,
+                LocalParsedMarkdownCache provides markdownCache,
+            ) {
                 App(backStack = stack)
             }
         }

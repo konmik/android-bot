@@ -132,15 +132,23 @@ class ChatConversationDerivedStateTest {
         assertTrue(shouldUseReverseHistoryLayout(positioningInitialHistory = true, hasNewSubmittedTurn = false))
         assertFalse(shouldUseReverseHistoryLayout(positioningInitialHistory = true, hasNewSubmittedTurn = true))
 
+        val messagesContent = ChatContentState.Messages(ChatTimelineState(turns = listOf(ChatTurn("message:u1:0", listOf(userItem)))))
         val history = ChatHistoryState(
             isStarting = true,
             hasOlderMessages = true,
-            timeline = ChatTimelineState(turns = listOf(ChatTurn("message:u1:0", listOf(userItem))), hasMessages = false),
+            content = messagesContent,
         )
-        assertTrue(shouldShowStartingPill(opening = false, history = history))
-        assertFalse(shouldShowStartingPill(opening = true, history = history))
-        assertFalse(shouldShowStartingPill(opening = false, history = history.copy(isStarting = false)))
-        assertFalse(shouldShowStartingPill(opening = false, history = history.copy(timeline = history.timeline.copy(hasMessages = true))))
+        assertEquals(ChatBodyStage.Loading, resolveChatBodyStage(ChatContentState.Loading, false))
+        assertEquals(ChatBodyStage.Loading, resolveChatBodyStage(ChatContentState.Failed, false))
+        assertEquals(ChatBodyStage.Messages, resolveChatBodyStage(messagesContent, false))
+        assertEquals(ChatBodyStage.Empty, resolveChatBodyStage(ChatContentState.Empty.General, false))
+        assertEquals(ChatBodyStage.Empty, resolveChatBodyStage(ChatContentState.Empty.Bot("/projects/a", null), false))
+        assertEquals(ChatBodyStage.Loading, resolveChatBodyStage(ChatContentState.Empty.Bot("/projects/a", "# Hi"), false))
+        assertEquals(ChatBodyStage.Empty, resolveChatBodyStage(ChatContentState.Empty.Bot("/projects/a", "# Hi"), true))
+        assertTrue(shouldShowChatLoadingPill(ChatContentState.Loading, bodyStage = ChatBodyStage.Loading))
+        assertFalse(shouldShowChatLoadingPill(ChatContentState.Empty.General, bodyStage = ChatBodyStage.Empty))
+        assertFalse(shouldShowChatLoadingPill(messagesContent, bodyStage = ChatBodyStage.Messages))
+        assertFalse(shouldShowChatLoadingPill(ChatContentState.Failed, bodyStage = ChatBodyStage.Loading))
 
         val metrics = computeChatViewportMetrics(
             maxHeight = 600.dp,

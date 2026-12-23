@@ -1,5 +1,12 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,7 +22,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -25,6 +35,8 @@ import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.ui.components.LoadingPill
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.util.UiText
+
+private data class RetainedEmptyContent(val content: ChatContentState.Empty, val parsedInstructions: State?)
 
 private enum class ChatRowContentType {
     UserMessage,
@@ -46,6 +58,8 @@ private fun ChatTimelineRow.contentType(): ChatRowContentType = when (this) {
 fun ChatHistoryList(
     history: ChatHistoryState,
     opening: Boolean,
+    bodyStage: ChatBodyStage,
+    parsedInstructions: State?,
     displayedRows: List<ChatListRow>,
     historyListState: LazyListState,
     useReverseHistoryLayout: Boolean,
@@ -67,36 +81,55 @@ fun ChatHistoryList(
     onRecordReservedRowHeight: (String, Int) -> Unit,
     onUpdateSubmissionBubbleHeight: (String, Int) -> Unit,
 ) {
-    if (displayedRows.isEmpty()) {
-        EmptyChatContent(
-            isGeneralChat = history.isGeneralChat,
-            botDetails = history.botDetails,
-            modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
-        )
-    } else {
-        ChatHistoryLazyColumn(
-            history = history,
-            opening = opening,
-            displayedRows = displayedRows,
-            historyListState = historyListState,
-            useReverseHistoryLayout = useReverseHistoryLayout,
-            barPadding = barPadding,
-            bottomClearance = bottomClearance,
-            extraHistoryTopPadding = extraHistoryTopPadding,
-            preserveComposerClearance = preserveComposerClearance,
-            reservedRowKeys = reservedRowKeys,
-            submittedPlacement = submittedPlacement,
-            newestRowKey = newestRowKey,
-            revealRowKeys = revealRowKeys,
-            parsedMessages = parsedMessages,
-            newestMarkdownState = newestMarkdownState,
-            measuredMessages = measuredMessages,
-            settledReplyRows = settledReplyRows,
-            showReservedSpacer = showReservedSpacer,
-            reservedSpacerHeight = reservedSpacerHeight,
-            onRecordReservedRowHeight = onRecordReservedRowHeight,
-            onUpdateSubmissionBubbleHeight = onUpdateSubmissionBubbleHeight,
-        )
+    var retainedEmptyContent by remember(history.cwd) { mutableStateOf<RetainedEmptyContent?>(null) }
+    var retainedRows by remember(history.cwd) { mutableStateOf(displayedRows) }
+    if (bodyStage == ChatBodyStage.Empty) {
+        (history.content as? ChatContentState.Empty)?.let { retainedEmptyContent = RetainedEmptyContent(it, parsedInstructions) }
+    }
+    if (displayedRows.isNotEmpty()) retainedRows = displayedRows
+
+    AnimatedContent(
+        targetState = bodyStage,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(durationMillis = 120, easing = FastOutLinearInEasing))
+        },
+        label = "chat-body-stage",
+    ) { stage ->
+        when (stage) {
+            ChatBodyStage.Loading -> Box(Modifier.fillMaxSize())
+            ChatBodyStage.Empty -> retainedEmptyContent?.let { empty ->
+                EmptyChatContent(
+                    state = empty.content,
+                    parsedInstructions = empty.parsedInstructions,
+                    modifier = Modifier.fillMaxSize().padding(top = topClearance, bottom = bottomClearance),
+                )
+            }
+            ChatBodyStage.Messages -> ChatHistoryLazyColumn(
+                history = history,
+                opening = opening,
+                displayedRows = displayedRows.ifEmpty { retainedRows },
+                historyListState = historyListState,
+                useReverseHistoryLayout = useReverseHistoryLayout,
+                barPadding = barPadding,
+                bottomClearance = bottomClearance,
+                extraHistoryTopPadding = extraHistoryTopPadding,
+                preserveComposerClearance = preserveComposerClearance,
+                reservedRowKeys = reservedRowKeys,
+                submittedPlacement = submittedPlacement,
+                newestRowKey = newestRowKey,
+                revealRowKeys = revealRowKeys,
+                parsedMessages = parsedMessages,
+                newestMarkdownState = newestMarkdownState,
+                measuredMessages = measuredMessages,
+                settledReplyRows = settledReplyRows,
+                showReservedSpacer = showReservedSpacer,
+                reservedSpacerHeight = reservedSpacerHeight,
+                onRecordReservedRowHeight = onRecordReservedRowHeight,
+                onUpdateSubmissionBubbleHeight = onUpdateSubmissionBubbleHeight,
+            )
+        }
     }
 }
 

@@ -234,7 +234,7 @@ fun nonBlankInstruction(result: Result<String?, String>): String? {
 
 fun applyLoadedInstructions(current: ProjectSessionDetails, rev: Long, text: String?): ProjectSessionDetails =
     if (current.instructionsRevision == rev && current.chat.data.historyPageRevision == rev) {
-        current.copy(botInstructions = text)
+        current.copy(botInstructions = text, loadedInstructionsRevision = rev)
     } else current
 
 fun hasQueuedPromptBlocker(cur: ProjectSessionDetails): Boolean =

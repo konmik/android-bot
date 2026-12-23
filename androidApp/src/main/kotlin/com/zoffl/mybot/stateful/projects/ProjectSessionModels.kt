@@ -44,6 +44,7 @@ data class ProjectSessionDetails(
     val requiresDeviceAccess: Boolean = false,
     val botInstructions: String? = null,
     val instructionsRevision: Long = -1L,
+    val loadedInstructionsRevision: Long = -1L,
     val idleRevision: Long = 0L,
     val scheduledIdleRevision: Long = -1L,
     val backupToken: String? = null,
@@ -64,6 +65,7 @@ data class ProjectSessionState(
     val availability: SessionAvailability = SessionAvailability.Open,
     val hasConfirmedEmptyHistory: Boolean = false,
     val botInstructions: String? = null,
+    val botInstructionsLoaded: Boolean = true,
     val details: ProjectSessionDetails = ProjectSessionDetails(chat),
 )
 
@@ -148,9 +150,13 @@ fun projectSessionState(location: SessionLocation, local: ProjectSessionDetails)
         availability = local.availability,
         hasConfirmedEmptyHistory = emptyHistory,
         botInstructions = if (emptyHistory) local.botInstructions else null,
+        botInstructionsLoaded = areBotInstructionsLoaded(location.cwd, local, chat),
         details = local,
     )
 }
+
+private fun areBotInstructionsLoaded(cwd: String, local: ProjectSessionDetails, chat: ChatState): Boolean =
+    projectFolderFromCwd(cwd) == null || local.loadedInstructionsRevision == chat.data.historyPageRevision
 
 private fun deriveProjectChat(location: SessionLocation, local: ProjectSessionDetails): ChatState {
     val requiresAccess = !isWorkerTerminal(local.workerPhase) && local.requiresDeviceAccess

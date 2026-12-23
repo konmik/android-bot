@@ -1,5 +1,11 @@
 package com.zoffl.mybot.ui.chat
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,9 +141,15 @@ fun ChatPromptComposer(
                         statusMessage = state.statusMessage,
                         modifier = Modifier.weight(1f).padding(end = 10.dp),
                     )
-                    if (state.showSteer) {
-                        AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text(stringResource(R.string.chat_steer)) }
-                        Spacer(Modifier.width(4.dp))
+                    AnimatedVisibility(
+                        visible = state.showSteer,
+                        enter = fadeIn(tween(150)) + expandHorizontally(tween(150)),
+                        exit = fadeOut(tween(120)) + shrinkHorizontally(tween(120)),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppOutlinedButton(onClick = onSteer, enabled = steerEnabled) { Text(stringResource(R.string.chat_steer)) }
+                            Spacer(Modifier.width(4.dp))
+                        }
                     }
                     attachmentMenu()
                     Spacer(Modifier.width(4.dp))
