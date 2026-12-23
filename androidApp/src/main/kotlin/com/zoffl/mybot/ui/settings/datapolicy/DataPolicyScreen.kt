@@ -30,6 +30,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -129,12 +130,6 @@ private fun badgeColors(category: DataPolicyCategory): Pair<Color, Color> = when
 @Composable
 fun DataPolicyScreen(model: DataPolicyViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    val resources = LocalResources.current
-    val scope = rememberCoroutineScope()
-    var selectedCategory by rememberSaveable { mutableStateOf<DataPolicyCategory?>(null) }
-    var showFullText by rememberSaveable { mutableStateOf(false) }
-    var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
-    var dialogCopyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
 
     SettingsPage(SettingsDestination.DataPolicy(), loading = state is DataPolicyUiState.Loading) {
         when (val current = state) {
@@ -143,35 +138,54 @@ fun DataPolicyScreen(model: DataPolicyViewModel = koinViewModel()) {
                 Text(current.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyLarge)
             }
             is DataPolicyUiState.Loaded -> {
-                val plainText = remember(current.document, resources) { formatPlainTextPolicy(current.document, resources) }
-                val copiedMessage = stringResource(R.string.data_policy_copied)
-                fun copyPolicy(onResult: (CopyFeedback) -> Unit) {
-                    scope.launch { onResult(toCopyFeedback(model.copyToClipboard(plainText), copiedMessage)) }
-                }
-                DataPolicyContent(
+                DataPolicyLoaded(
                     document = current.document,
-                    selectedCategory = selectedCategory,
-                    copyFeedback = copyFeedback,
-                    onSelectCategory = { selectedCategory = it },
-                    onOpenFullText = {
-                        dialogCopyFeedback = null
-                        showFullText = true
-                    },
-                    onCopyPolicy = { copyPolicy { copyFeedback = it } },
+                    onCopyToClipboard = model::copyToClipboard,
                 )
-                if (showFullText) {
-                    DataPolicyTextDialog(
-                        text = plainText,
-                        feedback = dialogCopyFeedback,
-                        onCopy = { copyPolicy { dialogCopyFeedback = it } },
-                        onDismiss = {
-                            showFullText = false
-                            dialogCopyFeedback = null
-                        },
-                    )
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun DataPolicyLoaded(
+    document: DataPolicyDocument,
+    onCopyToClipboard: suspend (String) -> Result<Unit, String>,
+) {
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val plainText = remember(document, resources) { formatPlainTextPolicy(document, resources) }
+    val copiedMessage = stringResource(R.string.data_policy_copied)
+    val copyVersion = remember { mutableIntStateOf(0) }
+    var selectedCategory by rememberSaveable { mutableStateOf<DataPolicyCategory?>(null) }
+    var showFullText by rememberSaveable { mutableStateOf(false) }
+    var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
+
+    val copyPolicy: suspend () -> CopyFeedback = {
+        toCopyFeedback(onCopyToClipboard(plainText), copiedMessage)
+    }
+
+    DataPolicyContent(
+        document = document,
+        selectedCategory = selectedCategory,
+        copyFeedback = copyFeedback,
+        onSelectCategory = { selectedCategory = it },
+        onOpenFullText = { showFullText = true },
+        onCopyPolicy = {
+            val version = copyVersion.intValue + 1
+            copyVersion.intValue = version
+            scope.launch {
+                val result = copyPolicy()
+                if (copyVersion.intValue == version) copyFeedback = result
+            }
+        },
+    )
+    if (showFullText) {
+        DataPolicyPlainTextModal(
+            text = plainText,
+            onCopy = copyPolicy,
+            onDismiss = { showFullText = false },
+        )
     }
 }
 
@@ -184,7 +198,7 @@ private fun DataPolicyContent(
     onOpenFullText: () -> Unit,
     onCopyPolicy: () -> Unit,
 ) {
-    val visibleSections = filterPolicySections(document, selectedCategory)
+    val visibleSections = remember(document, selectedCategory) { filterPolicySections(document, selectedCategory) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -301,12 +315,15 @@ private fun CopyFeedbackText(feedback: CopyFeedback?) {
 }
 
 @Composable
-private fun DataPolicyTextDialog(
+private fun DataPolicyPlainTextModal(
     text: String,
-    feedback: CopyFeedback?,
-    onCopy: () -> Unit,
+    onCopy: suspend () -> CopyFeedback,
     onDismiss: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val copyVersion = remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf<CopyFeedback?>(null) }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.data_policy_dialog_title)) },
@@ -320,7 +337,20 @@ private fun DataPolicyTextDialog(
                 }
             }
         },
-        dismissButton = { TextButton(onClick = onCopy) { Text(stringResource(R.string.common_copy)) } },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    val version = copyVersion.intValue + 1
+                    copyVersion.intValue = version
+                    scope.launch {
+                        val result = onCopy()
+                        if (copyVersion.intValue == version) feedback = result
+                    }
+                },
+            ) {
+                Text(stringResource(R.string.common_copy))
+            }
+        },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_close)) } },
     )
 }
