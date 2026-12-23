@@ -47,20 +47,13 @@ fun ProviderSelectionScreen(
     model: ProviderSelectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val search = when (val current = state) {
-        is ProviderSelectionUiState.Loading -> current.search
-        is ProviderSelectionUiState.Loaded -> current.search
-        is ProviderSelectionUiState.Failed -> current.search
+    val content = state.content
+    val initialLoading = content is ProviderSelectionContent.Loading
+    val loading = when (content) {
+        ProviderSelectionContent.Loading -> true
+        is ProviderSelectionContent.Loaded -> content.searching
+        is ProviderSelectionContent.Failed -> false
     }
-    val searching = when (val current = state) {
-        is ProviderSelectionUiState.Loading -> current.searching
-        is ProviderSelectionUiState.Loaded -> current.searching
-        is ProviderSelectionUiState.Failed -> current.searching
-    }
-    val loaded = state as? ProviderSelectionUiState.Loaded
-    val filtered = loaded?.providers.orEmpty()
-    val error = loaded?.error ?: (state as? ProviderSelectionUiState.Failed)?.error
-    val initialLoading = state is ProviderSelectionUiState.Loading
 
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
@@ -75,7 +68,7 @@ fun ProviderSelectionScreen(
                 },
                 actions = {
                     TopBarLoadingSlot(
-                        loading = isProviderSelectionLoading(initialLoading, searching),
+                        loading = loading,
                         label = stringResource(providerSelectionLoadingLabelRes(initialLoading)),
                         reservedLabel = stringResource(R.string.provider_selection_searching),
                         testTag = providerSelectionLoadingTag(initialLoading),
@@ -89,44 +82,66 @@ fun ProviderSelectionScreen(
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
-                SettingsSearchField(search, model::setSearch, stringResource(R.string.provider_selection_search_label))
-                error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
-                val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
-                LazyColumn(
-                    Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
-                    contentPadding = PaddingValues(top = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                        itemsIndexed(filtered, key = { _, provider -> provider.id }) { index, provider ->
-                            SettingsRow(
-                                provider.name,
-                                provider.status.orEmpty(),
-                                enabled = !searching && !initialLoading,
-                                icon = providerIcon,
-                                shape = RoundedCornerShape(
-                                    topStart = if (index == 0) 20.dp else 4.dp,
-                                    topEnd = if (index == 0) 20.dp else 4.dp,
-                                    bottomStart = if (index == filtered.lastIndex) 20.dp else 4.dp,
-                                    bottomEnd = if (index == filtered.lastIndex) 20.dp else 4.dp,
-                                ),
-                                onClick = { onNavigate(ProviderRoute.Editor(provider.id)) },
-                            )
-                        }
-                        if (filtered.isEmpty() && !initialLoading && !searching) item {
-                            Text(
-                                stringResource(R.string.provider_selection_empty),
-                                modifier = Modifier.padding(16.dp),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+            SettingsSearchField(state.search, model::setSearch, stringResource(R.string.provider_selection_search_label))
+            when (content) {
+                ProviderSelectionContent.Loading -> Unit
+                is ProviderSelectionContent.Failed -> {
+                    Text(content.error.asString(), color = MaterialTheme.colorScheme.error)
                 }
+                is ProviderSelectionContent.Loaded -> {
+                    content.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+                    ProviderSelectionList(
+                        providers = content.providers,
+                        searching = content.searching,
+                        onNavigate = onNavigate,
+                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
+                    )
+                }
+            }
         }
     }
 }
 
-private fun isProviderSelectionLoading(initialLoading: Boolean, searching: Boolean): Boolean =
-    initialLoading || searching
+@Composable
+private fun ProviderSelectionList(
+    providers: List<ProviderSelectionRow>,
+    searching: Boolean,
+    onNavigate: (ProviderRoute) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val providerIcon = ImageVector.vectorResource(R.drawable.ic_provider_ai)
+    LazyColumn(
+        modifier,
+        contentPadding = PaddingValues(top = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        itemsIndexed(providers, key = { _, provider -> provider.id }) { index, provider ->
+            SettingsRow(
+                provider.name,
+                provider.status.orEmpty(),
+                enabled = !searching,
+                icon = providerIcon,
+                shape = RoundedCornerShape(
+                    topStart = if (index == 0) 20.dp else 4.dp,
+                    topEnd = if (index == 0) 20.dp else 4.dp,
+                    bottomStart = if (index == providers.lastIndex) 20.dp else 4.dp,
+                    bottomEnd = if (index == providers.lastIndex) 20.dp else 4.dp,
+                ),
+                onClick = { onNavigate(ProviderRoute.Editor(provider.id)) },
+            )
+        }
+        if (providers.isEmpty() && !searching) {
+            item {
+                Text(
+                    stringResource(R.string.provider_selection_empty),
+                    modifier = Modifier.padding(16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
 
 @StringRes
 private fun providerSelectionLoadingLabelRes(initialLoading: Boolean): Int =

@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.settings
 
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -44,8 +43,6 @@ fun SettingsScreen(
 ) {
     val backStack = rememberNavBackStack(destination.page)
     fun navigate(route: SettingsRoute) { backStack.add(route) }
-    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
-    val back = { dispatcher.onBackPressed() }
     val pop = {
         if (backStack.size > 1) backStack.removeLastOrNull() else onExit()
         Unit
@@ -129,8 +126,11 @@ fun SettingsScreen(
                     onDismiss = { if (backStack.lastOrNull() == route) pop() },
                 )
             }
-            entry<ProviderRoute.Selection> {
-                ProviderSelectionScreen(::navigate, back)
+            entry<ProviderRoute.Selection> { route ->
+                ProviderSelectionScreen(
+                    onNavigate = { next -> if (backStack.lastOrNull() == route) navigate(next) },
+                    onBack = { if (backStack.lastOrNull() == route) pop() },
+                )
             }
             entry<ProviderRoute.Editor>(clazzContentKey = { "provider-editor:${it.provider}" }) { route ->
                 ProviderEditorScreen(route, pop, { authentication ->

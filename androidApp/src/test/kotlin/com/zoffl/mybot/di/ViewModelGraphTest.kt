@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.ExternalStorageAccessRule
+import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.stateful.backup.ProjectBackup
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
 import com.zoffl.mybot.service.device.DeviceSocketServer
@@ -29,7 +30,7 @@ import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.BackupSectionState
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
-import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionUiState
+import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionContent
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
@@ -123,7 +124,7 @@ class ViewModelGraphTest {
             assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
-            assertTrue(selection.state.value is ProviderSelectionUiState.Loading)
+            assertTrue(selection.state.value.content is ProviderSelectionContent.Loading)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
             assertTrue(authentication.state.value is ProviderAuthUiState.Finished)
@@ -151,7 +152,10 @@ class ViewModelGraphTest {
         app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         val container = koinApplication {
             androidContext(app)
-            modules(sharedModule(), deviceModule(), viewModelModule(), module { singleOf(::testDispatcher) })
+            modules(sharedModule(), deviceModule(), viewModelModule(), module {
+                singleOf(::testDispatcher)
+                single { mockDispatchers(dispatcher) }
+            })
         }
         val scope = container.koin.createScope("graph", named("graph"))
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
