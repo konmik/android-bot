@@ -26,6 +26,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.zoffl.mybot.gateway.search.SearchEngine
 import com.zoffl.mybot.gateway.settings.BackupConnection
+import com.zoffl.mybot.gateway.settings.CredentialKind
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -98,10 +99,15 @@ class BottomActionSpacingTest {
 
     @Test
     fun screenCredentialActionsKeepTheStandardGapAboveNavigationControls() {
-        val source = MutableStateFlow<ScreenCredentialUiState>(ScreenCredentialUiState.NotSetUp)
+        val source = MutableStateFlow<ScreenCredentialUiState>(
+            ScreenCredentialUiState.Ready(
+                selectedKind = CredentialKind.None,
+                statusMessageRes = R.string.screen_credential_status_none,
+                canRemove = false,
+            ),
+        )
         val model = mockk<ScreenCredentialViewModel>(relaxed = true) { every { state } returns source }
         open { ScreenCredentialScreen(model) }
-        compose.onNodeWithText("No PIN or password").performClick()
         assertScrollableActionGap("Save")
     }
 

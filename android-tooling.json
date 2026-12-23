@@ -75,6 +75,13 @@
       "reason": "Applies and restores WindowManager.LayoutParams.FLAG_SECURE on the hosting Activity window and clears the secret input on ON_STOP and disposal."
     },
     {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/screencredential/ScreenCredentialScreen.kt",
+      "owner": "ScreenCredentialReadyContent",
+      "effect": "LaunchedEffect",
+      "count": 1,
+      "reason": "Scrolls completed save/remove feedback into view via BringIntoViewRequester when ScreenCredentialViewModel publishes a feedback message."
+    },
+    {
       "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ChatSetupNavigationTest.kt",
       "owner": "restoringChatWithIncompleteSetupDoesNotRecreateChat",
       "effect": "DisposableEffect",
