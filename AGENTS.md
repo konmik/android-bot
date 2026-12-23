@@ -32,6 +32,8 @@ When starting the Android emulator is necessary, use `Start-Process -WindowStyle
 
 Pass `-allow-host-audio` when starting the emulator to enable microphone input.
 
+Release signing keys are stored in `C:/g/_p/MyPrivateBot/`.
+
 ## Editing Constraints
 
 - Mutable state in static context is forbidden.
