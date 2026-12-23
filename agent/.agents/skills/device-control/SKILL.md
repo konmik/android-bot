@@ -7,8 +7,9 @@ Run `scripts/control.mjs` through bash for app lookup, screen actions, and scree
 
 ## Virtual screen vs. main screen
 
+- `intent` launches apps on a virtual screen by default in all chats. Later commands in the turn target that virtual screen automatically.
 - Bots and scheduled tasks always run on a virtual screen. Launch the target app with `intent` before taking screenshots or sending input.
-- In Open Chat, launch apps on a virtual screen with `--hidden` on `intent` (or `"hidden": true` in a `batch` intent action). Use virtual screen mode by default unless the user explicitly asks to open the app on the main screen. Later commands in the turn target that virtual screen automatically.
+- In Open Chat, pass `--main-screen` on `intent` (or `"mainScreen": true` in a `batch` intent action) only when the user explicitly asks to open an app on the main screen.
 - Virtual screen control supports `press back`. `home`, `recents`, `notifications`, and `quick-settings` are only available on the main screen.
 - If the user opens the controlled app from recent apps, it moves to the main screen and commands return `user_takeover`. Stop device actions and report the takeover.
 
@@ -18,7 +19,7 @@ Run `scripts/control.mjs` through bash for app lookup, screen actions, and scree
 - Batch predictable actions (such as `tap`, `type`, and `editor-action`) with `scripts/control.mjs batch '<JSON_ARRAY>'`. A batch stops at the first failure, waits for idle, and captures one final screenshot by default. Pass `--no-wait` to skip the trailing idle wait or `--no-screenshot` to omit the final screenshot.
 - Tap an input field to focus it before `type` or `editor-action`.
 - Leave apps and tabs open unless the user asks to close them.
-- After controlling the main screen, return to the bot app with `scripts/control.mjs intent --component com.zoffl.mybot/.MainActivity`. After virtual screen control, finish without opening the bot app.
+- After controlling the main screen, return to the bot app with `scripts/control.mjs intent --main-screen --component com.zoffl.mybot/.MainActivity`. After virtual screen control, finish without opening the bot app.
 
 ## Errors and control lease
 

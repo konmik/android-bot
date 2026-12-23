@@ -13,6 +13,7 @@ import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.InputLeaseGrant
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.gateway.device.controlStepCommand
+import com.zoffl.mybot.gateway.device.requestedIntentDisplay
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.util.AppDispatchers
@@ -232,7 +233,7 @@ class AndroidDeviceControl(
         policy: DisplayPolicy,
         item: BatchStep,
     ): Result<DeviceResult, DeviceError> = withTimeout(item.timeoutMs.milliseconds) {
-        val requestedDisplay = if (item.hidden == true) ActionDisplay.Hidden else ActionDisplay.Physical
+        val requestedDisplay = requestedIntentDisplay(item.hidden)
         dispatch(held, policy, item.step, requestedDisplay)
     }
 

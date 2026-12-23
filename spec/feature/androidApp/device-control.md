@@ -96,7 +96,7 @@ The press command supports Back, Home, recent apps, notifications, and quick set
 
 ### The app can send Android intents.
 
-The intent command dispatches an intent URI or structured action, data, component, package, categories, and primitive extras under Android's permission and activity launch rules. Bot and scheduled conversations use hidden control automatically. Other conversations can request it with the `hidden` parameter. The command acquires the shared hidden display and binds later commands to the selected app. Its reuse and one-minute idle expiry are defined in [Hidden launch](hidden-launch.md). Selecting that app in Recents transfers it to the main display and ends hidden control.
+The intent command dispatches an intent URI or structured action, data, component, package, categories, and primitive extras under Android's permission and activity launch rules. App launches default to hidden control on the virtual display in all conversations. Open Chat conversations can opt into the main screen with `--main-screen` (`hidden: false`). Hidden launches acquire the shared hidden display and bind later commands to the selected app. Its reuse and one-minute idle expiry are defined in [Hidden launch](hidden-launch.md). Selecting that app in Recents transfers it to the main display and ends hidden control.
 
 ### The app can group predictable actions and observe their result.
 

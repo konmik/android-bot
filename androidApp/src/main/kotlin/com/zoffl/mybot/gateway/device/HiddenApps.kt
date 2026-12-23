@@ -21,6 +21,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 enum class ActionDisplay { Physical, Hidden }
 
+fun requestedIntentDisplay(hidden: Boolean?): ActionDisplay = if (hidden == false) ActionDisplay.Physical else ActionDisplay.Hidden
+
 data class LaunchResult(val hidden: Boolean, val displayId: Int? = null, val taskId: Int? = null)
 
 class HiddenApps(private val transport: AdbTransport, dispatchers: AppDispatchers) {

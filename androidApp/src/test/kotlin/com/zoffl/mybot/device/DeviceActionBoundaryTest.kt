@@ -1,6 +1,7 @@
 package com.zoffl.mybot.device
 
 import android.app.Application
+import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.gateway.device.DisplayPolicy
@@ -13,6 +14,7 @@ import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
@@ -102,6 +104,31 @@ class DeviceActionBoundaryTest {
         rejects("unknown-command", "{}", code = "invalid_request")
         accepts("intent", """{"component":"com.example/.MainActivity"}""")
         accepts("intent", """{"uri":"intent:#Intent;action=example.OPEN;end"}""")
+    }
+
+    @Test
+    fun intentLaunchDefaultsToHiddenAndAllowsMainScreenOptInOnlyWhenPhysicalAllowed() {
+        val control = mockk<AndroidDeviceControl>()
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk())
+
+        every { control.displayPolicy("owner") } returns Result.Success(DisplayPolicy.PhysicalAllowed)
+        coEvery { control.executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
+
+        val defaultRequest = decodeDeviceRequest(
+            """{"id":"req-1","owner":"owner","command":"intent","args":{"package":"com.example"}}""",
+        ).assertSuccess()
+        runBlocking { router.execute(defaultRequest) }.assertSuccess()
+        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Hidden, any()) }
+
+        val mainScreenRequest = decodeDeviceRequest(
+            """{"id":"req-2","owner":"owner","command":"intent","args":{"package":"com.example","hidden":false}}""",
+        ).assertSuccess()
+        runBlocking { router.execute(mainScreenRequest) }.assertSuccess()
+        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Physical, any()) }
+
+        every { control.displayPolicy("owner") } returns Result.Success(DisplayPolicy.VirtualOnly)
+        assertEquals("policy_denied", runBlocking { router.execute(mainScreenRequest) }.assertFailure().code)
+        coVerify(exactly = 1) { control.executeStep("owner", any(), ActionDisplay.Physical, any()) }
     }
 
     @Test

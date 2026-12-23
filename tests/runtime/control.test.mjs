@@ -49,17 +49,6 @@ function run(args, socketPath, extraEnv = {}) {
   return once(child, 'close').then(([code]) => ({ code, stdout, stderr }));
 }
 
-function withPolicy(policy, fn) {
-  const previous = process.env.PHONE_DISPLAY_POLICY;
-  if (policy === undefined) delete process.env.PHONE_DISPLAY_POLICY;
-  else process.env.PHONE_DISPLAY_POLICY = policy;
-  try { return fn(); }
-  finally {
-    if (previous === undefined) delete process.env.PHONE_DISPLAY_POLICY;
-    else process.env.PHONE_DISPLAY_POLICY = previous;
-  }
-}
-
 test('CLI sends coordinate gestures without a screenshot ID for session lookup', async t => {
   const received = [];
   const socketPath = await bridge(t, (payload, socket) => {
@@ -131,6 +120,8 @@ test('CLI rejects invalid commands before connecting and help documents batch wi
   assert.equal(output.code, 0);
   assert.match(output.stdout, /control\.mjs COMMAND/);
   assert.match(output.stdout, /batch JSON_ACTIONS/);
+  assert.match(output.stdout, /--main-screen/);
+  assert.ok(!help.includes('--hidden'));
   assert.ok(!help.includes('--screenshot-id'));
   assert.ok(!help.includes('(phone)'));
 });
@@ -141,8 +132,10 @@ test('focused input, idle wait, gestures and intents produce the documented argu
   assert.deepEqual(parseArgs(['wait', 'idle']), { command: 'wait', args: { idle: true, quietMs: 500 }, timeoutMs: 30000 });
   assert.deepEqual(parseArgs(['type', '']).args, { value: '' });
   assert.deepEqual(parseArgs(['type', '--value', '']).args, { value: '' });
-  assert.deepEqual(parseArgs(['intent', '--action', 'android.intent.action.VIEW', '--data', 'https://example.com']).args, {
-    action: 'android.intent.action.VIEW', data: 'https://example.com',
+  assert.deepEqual(parseArgs(['intent', '--action', 'android.intent.action.VIEW', '--data', 'https://example.com']), {
+    command: 'intent',
+    args: { action: 'android.intent.action.VIEW', data: 'https://example.com' },
+    timeoutMs: 45000,
   });
   assert.deepEqual(parseArgs(['swipe', '10', '20', '30', '40', '--duration-ms', '800']).args,
     { durationMs: 800, x1: 10, y1: 20, x2: 30, y2: 40 });
@@ -152,23 +145,43 @@ test('focused input, idle wait, gestures and intents produce the documented argu
   assert.throws(() => parseArgs(['type', 'text', '--text', 'Entry']), /Unknown option/);
 });
 
-test('hidden launch pins the launch request without changing intent fields', async t => {
+test('intent defaults to virtual screen and --main-screen opts into main screen without changing intent fields', async t => {
+  const received = [];
   const socketPath = await bridge(t, (payload, socket) => {
-    assert.equal(payload.command, 'intent');
-    assert.deepEqual(payload.args, { hidden: true, package: 'com.android.settings' });
-    assert.equal(payload.timeoutMs, 45000);
-    socket.end(JSON.stringify({ id: payload.id, ok: true, result: { hidden: true, displayId: 4, taskId: 12 } }) + '\n');
+    received.push(payload);
+    const hidden = payload.args.hidden !== false;
+    socket.end(JSON.stringify({ id: payload.id, ok: true, result: hidden ? { hidden: true, displayId: 4, taskId: 12 } : { hidden: false } }) + '\n');
   });
-  const output = await run(['intent', '--hidden', '--package', 'com.android.settings'], socketPath);
-  assert.equal(output.code, 0);
-  assert.equal(JSON.parse(output.stdout).result.hidden, true);
-  assert.equal(parseArgs(['intent', '--hidden', '--package', 'com.android.settings', '--timeout-ms', '5000']).timeoutMs, 5000);
-  assert.deepEqual(parseArgs(['intent', 'intent:#Intent;action=android.settings.SETTINGS;end', '--hidden']).args, {
-    uri: 'intent:#Intent;action=android.settings.SETTINGS;end', hidden: true,
+  const virtualOutput = await run(['intent', '--package', 'com.android.settings'], socketPath);
+  assert.equal(virtualOutput.code, 0);
+  assert.equal(JSON.parse(virtualOutput.stdout).result.hidden, true);
+  assert.equal(received[0].command, 'intent');
+  assert.deepEqual(received[0].args, { package: 'com.android.settings' });
+  assert.equal(received[0].timeoutMs, 45000);
+
+  const mainOutput = await run(['intent', '--main-screen', '--package', 'com.android.settings'], socketPath);
+  assert.equal(mainOutput.code, 0);
+  assert.equal(JSON.parse(mainOutput.stdout).result.hidden, false);
+  assert.equal(received[1].command, 'intent');
+  assert.deepEqual(received[1].args, { hidden: false, package: 'com.android.settings' });
+  assert.equal(received[1].timeoutMs, 10000);
+
+  assert.equal(parseArgs(['intent', '--package', 'com.android.settings', '--timeout-ms', '5000']).timeoutMs, 5000);
+  assert.equal(parseArgs(['intent', '--main-screen', '--package', 'com.android.settings', '--timeout-ms', '5000']).timeoutMs, 5000);
+  assert.deepEqual(parseArgs(['intent', 'intent:#Intent;action=android.settings.SETTINGS;end']), {
+    command: 'intent',
+    args: { uri: 'intent:#Intent;action=android.settings.SETTINGS;end' },
+    timeoutMs: 45000,
   });
-  assert.throws(() => parseArgs(['screenshot', '--hidden']), /Unknown option/);
-  assert.throws(() => parseArgs(['intent', '--hidden']), /intent requires/);
-  assert.throws(() => parseArgs(['intent', 'intent:#Intent;end', '--hidden', '--package', 'com.android.settings']), /intent URI or intent options/);
+  assert.deepEqual(parseArgs(['intent', 'intent:#Intent;action=android.settings.SETTINGS;end', '--main-screen']), {
+    command: 'intent',
+    args: { uri: 'intent:#Intent;action=android.settings.SETTINGS;end', hidden: false },
+    timeoutMs: 10000,
+  });
+  assert.throws(() => parseArgs(['intent', '--hidden', '--package', 'com.android.settings']), /Unknown option/);
+  assert.throws(() => parseArgs(['screenshot', '--main-screen']), /Unknown option/);
+  assert.throws(() => parseArgs(['intent', '--main-screen']), /intent requires/);
+  assert.throws(() => parseArgs(['intent', 'intent:#Intent;end', '--main-screen', '--package', 'com.android.settings']), /intent URI or intent options/);
 });
 
 test('batch builds multi-step requests with default idle wait and final screenshot', async t => {
@@ -290,31 +303,58 @@ test('batch supports --no-screenshot, --no-wait, empty screenshot batch, wait en
     timeoutMs: 42000,
   });
   assert.deepEqual(parseArgs(['batch', JSON.stringify([
-    { command: 'intent', package: 'com.android.settings', hidden: true },
+    { command: 'intent', package: 'com.android.settings' },
   ])]), {
     command: 'batch',
     args: {
       actions: [
-        { command: 'intent', args: { package: 'com.android.settings', hidden: true }, timeoutMs: 45000 },
+        { command: 'intent', args: { package: 'com.android.settings' }, timeoutMs: 45000 },
         { command: 'wait', args: { idle: true, quietMs: 300 }, timeoutMs: 10000 },
         { command: 'screenshot', args: {}, timeoutMs: 10000 },
       ],
     },
     timeoutMs: 65000,
   });
+  assert.deepEqual(parseArgs(['batch', JSON.stringify([
+    { command: 'intent', package: 'com.android.settings', mainScreen: true },
+  ])]), {
+    command: 'batch',
+    args: {
+      actions: [
+        { command: 'intent', args: { package: 'com.android.settings', hidden: false }, timeoutMs: 10000 },
+        { command: 'wait', args: { idle: true, quietMs: 300 }, timeoutMs: 10000 },
+        { command: 'screenshot', args: {}, timeoutMs: 10000 },
+      ],
+    },
+    timeoutMs: 30000,
+  });
+  assert.deepEqual(parseArgs(['batch', JSON.stringify([
+    { command: 'intent', package: 'com.android.settings', mainScreen: false },
+  ]), '--no-screenshot']), {
+    command: 'batch',
+    args: {
+      actions: [
+        { command: 'intent', args: { package: 'com.android.settings' }, timeoutMs: 45000 },
+      ],
+    },
+    timeoutMs: 45000,
+  });
 });
 
-test('VirtualOnly policy uses hidden launch timeout budget for intent and batch', () => {
-  withPolicy('VirtualOnly', () => {
-    const intent = parseArgs(['intent', '--package', 'com.example']);
-    assert.equal(intent.timeoutMs, 45000);
-    const batch = parseArgs(['batch', JSON.stringify([
-      { command: 'intent', package: 'com.example' },
-      { command: 'press', action: 'back' },
-    ]), '--no-screenshot']);
-    assert.equal(batch.args.actions[0].timeoutMs, 45000);
-    assert.equal(batch.timeoutMs, 55000);
-  });
+test('batch intent uses virtual-screen timeout budget by default and main-screen budget when mainScreen is true', () => {
+  const virtualBatch = parseArgs(['batch', JSON.stringify([
+    { command: 'intent', package: 'com.example' },
+    { command: 'press', action: 'back' },
+  ]), '--no-screenshot']);
+  assert.equal(virtualBatch.args.actions[0].timeoutMs, 45000);
+  assert.equal(virtualBatch.timeoutMs, 55000);
+
+  const mainBatch = parseArgs(['batch', JSON.stringify([
+    { command: 'intent', package: 'com.example', mainScreen: true },
+    { command: 'press', action: 'back' },
+  ]), '--no-screenshot']);
+  assert.equal(mainBatch.args.actions[0].timeoutMs, 10000);
+  assert.equal(mainBatch.timeoutMs, 20000);
 });
 
 test('batch validates action count, schemas, fields, and total timeout limits', () => {
@@ -342,7 +382,9 @@ test('batch validates action count, schemas, fields, and total timeout limits', 
     ['batch', JSON.stringify([{ command: 'press', action: 'power' }]), '--no-screenshot'],
     ['batch', JSON.stringify([{ command: 'intent' }]), '--no-screenshot'],
     ['batch', JSON.stringify([{ command: 'intent', uri: 'https://example.com', package: 'com.example' }]), '--no-screenshot'],
-    ['batch', JSON.stringify([{ command: 'intent', package: 'com.example', hidden: 'true' }]), '--no-screenshot'],
+    ['batch', JSON.stringify([{ command: 'intent', package: 'com.example', hidden: true }]), '--no-screenshot'],
+    ['batch', JSON.stringify([{ command: 'intent', package: 'com.example', hidden: false }]), '--no-screenshot'],
+    ['batch', JSON.stringify([{ command: 'intent', package: 'com.example', mainScreen: 'true' }]), '--no-screenshot'],
     ['batch', JSON.stringify([{ command: 'intent', package: '' }]), '--no-screenshot'],
     ['batch', JSON.stringify([{ command: 'intent', action: 'x', categories: [1] }]), '--no-screenshot'],
     ['batch', JSON.stringify([{ command: 'intent', action: 'x', extras: { nested: {} } }]), '--no-screenshot'],
@@ -541,6 +583,6 @@ test('CLI installed-app lookup sends the optional query and returns all matching
 test('CLI installed-app lookup rejects malformed arguments', () => {
   for (const args of [
     ['apps', 'Waterfox'], ['apps', '--query'], ['apps', '--query', 'One', '--query', 'Two'],
-    ['apps', '--hidden'], ['apps', '--package', 'net.waterfox.android.release'],
+    ['apps', '--hidden'], ['apps', '--main-screen'], ['apps', '--package', 'net.waterfox.android.release'],
   ]) assert.throws(() => parseArgs(args), { code: 'INVALID_ARGUMENT' });
 });

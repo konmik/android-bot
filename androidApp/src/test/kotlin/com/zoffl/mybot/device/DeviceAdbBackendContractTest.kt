@@ -6,7 +6,6 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.util.Base64
-import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.gateway.device.AdbTransportEvent
 import com.zoffl.mybot.gateway.device.AdbTransportStatus
@@ -22,6 +21,7 @@ import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.gateway.device.ScreenshotFrames
 import com.zoffl.mybot.gateway.device.decodeDeviceRequest
+import com.zoffl.mybot.gateway.device.requestedIntentDisplay
 import com.zoffl.mybot.gateway.settings.ScreenCredentialStore
 import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.result.assertFailure
@@ -127,7 +127,10 @@ class DeviceAdbBackendContractTest {
     @Test
     fun hiddenLaunchDoesNotRequireTheMainScreenCredentialInAnOpenChat() = runTest {
         val fixture = Fixture(temporary.newFolder(), StandardTestDispatcher(testScheduler), DisplayPolicy.PhysicalAllowed)
-        fixture.execute("intent", """{"action":"android.intent.action.VIEW","hidden":true}""").assertSuccess()
+        fixture.execute("intent", """{"action":"android.intent.action.VIEW"}""").assertSuccess()
+        assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
+        assertEquals("screen_unlock_required", fixture.execute("intent",
+            """{"action":"android.intent.action.VIEW","hidden":false}""").assertFailure().code)
         assertEquals(listOf("bind-owner", "launch"), fixture.connection.operations)
     }
 
@@ -378,7 +381,7 @@ class DeviceAdbBackendContractTest {
         suspend fun execute(command: String, args: String = "{}"): Result<DeviceResult, DeviceError> {
             val request = decodeDeviceRequest("""{"id":"req","owner":"$owner","command":"$command","args":$args,"timeoutMs":120000}""").assertSuccess()
             val op = request.operation as IncomingDeviceOperation.Control
-            val display = if (op.hidden == true) ActionDisplay.Hidden else ActionDisplay.Physical
+            val display = requestedIntentDisplay(op.hidden)
             return control.executeStep(owner, op.step, display, request.timeoutMs)
         }
     }

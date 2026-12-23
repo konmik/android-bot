@@ -185,7 +185,7 @@ class ChatToolProtocolTest {
         )
         assertEquals(
             ChatToolCallDetails.Phone(listOf(PhoneToolAction.OpenApp), includesScreenshot = false),
-            parseToolCallDetails("bash", """{"command":"/usr/bin/node /opt/mybot/control.mjs intent --package com.android.settings --hidden"}"""),
+            parseToolCallDetails("bash", """{"command":"/usr/bin/node /opt/mybot/control.mjs intent --package com.android.settings --main-screen"}"""),
         )
         assertEquals(
             ChatToolCallDetails.Phone(listOf(PhoneToolAction.Wait), includesScreenshot = false),

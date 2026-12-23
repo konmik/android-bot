@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 
 const pressActions = ['back', 'home', 'recents', 'notifications', 'quick-settings'];
 const intentStringFields = ['uri', 'action', 'data', 'package', 'component', 'type'];
-const intentFields = [...intentStringFields, 'categories', 'extras', 'hidden'];
+const intentFields = [...intentStringFields, 'categories', 'extras'];
 const batchActionKeys = {
   tap: ['command', 'x', 'y', 'timeoutMs'],
   'long-press': ['command', 'x', 'y', 'durationMs', 'timeoutMs'],
@@ -13,7 +13,7 @@ const batchActionKeys = {
   type: ['command', 'value', 'timeoutMs'],
   'editor-action': ['command', 'timeoutMs'],
   press: ['command', 'action', 'timeoutMs'],
-  intent: ['command', ...intentFields, 'timeoutMs'],
+  intent: ['command', ...intentFields, 'mainScreen', 'timeoutMs'],
   wait: ['command', 'quietMs', 'timeoutMs'],
 };
 
@@ -26,7 +26,7 @@ const definitions = {
   'long-press': { 'duration-ms': 'duration' },
   swipe: { 'duration-ms': 'duration' },
   press: {},
-  intent: { action: 'string', data: 'string', package: 'string', component: 'string', type: 'string', categories: 'array', extras: 'object', hidden: 'boolean' },
+  intent: { action: 'string', data: 'string', package: 'string', component: 'string', type: 'string', categories: 'array', extras: 'object', 'main-screen': 'boolean' },
   wait: { 'quiet-ms': 'duration' },
   batch: { 'no-screenshot': 'boolean', 'no-wait': 'boolean' },
   screenshot: {},
@@ -42,14 +42,15 @@ export const help = `.agents/skills/device-control/scripts/control.mjs COMMAND [
   long-press X Y [--duration-ms 700]
   swipe X1 Y1 X2 Y2 [--duration-ms 400]
   press back|home|recents|notifications|quick-settings
-  intent URI [--hidden] | intent [--action ACTION] [--data URI] [--package PACKAGE]
-         [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON] [--hidden]
+  intent URI [--main-screen] | intent [--action ACTION] [--data URI] [--package PACKAGE]
+         [--component COMPONENT] [--type MIME] [--categories JSON] [--extras JSON] [--main-screen]
   wait idle [--quiet-ms 500]
   batch JSON_ACTIONS [--no-screenshot] [--no-wait]
 Coordinates use the latest screenshot for this session.
+intent launches apps on a virtual screen by default (45000 ms timeout); pass --main-screen to open on the main screen (10000 ms timeout).
 screenshot and batch attach the PNG screenshot image directly to the bash output.
 batch executes up to 20 sequential actions, waits for idle, and captures one final screenshot by default.
-All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms, hidden launch to 45000 ms, others to 10000 ms.
+All commands accept --timeout-ms 1..120000. Wait defaults to 30000 ms, virtual-screen intent to 45000 ms, others to 10000 ms.
 Output is JSON. A failed command exits nonzero.
 `;
 
@@ -78,14 +79,13 @@ function parseJson(value, kind, option) {
   return parsed;
 }
 
-function defaultTimeoutMs(command, args, virtualOnly) {
+function defaultTimeoutMs(command, args) {
   if (command === 'wait') return 30000;
-  if (command === 'intent' && (args.hidden === true || virtualOnly)) return 45000;
+  if (command === 'intent' && args.hidden !== false) return 45000;
   return 10000;
 }
 
 function validateIntent(args) {
-  if (args.hidden !== undefined && typeof args.hidden !== 'boolean') usage('Intent hidden must be a boolean');
   for (const field of intentStringFields) {
     if (args[field] !== undefined && (typeof args[field] !== 'string' || !args[field])) usage(`Intent ${field} must be a nonempty string`);
   }
@@ -100,7 +100,7 @@ function validateIntent(args) {
   )) usage('Intent extras must be strings, numbers, or booleans');
 }
 
-function normalizeBatchAction(item, virtualOnly) {
+function normalizeBatchAction(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) usage('Each batch action must be an object');
   const { command } = item;
   const allowed = typeof command === 'string' && Object.hasOwn(batchActionKeys, command) ? batchActionKeys[command] : null;
@@ -124,21 +124,25 @@ function normalizeBatchAction(item, virtualOnly) {
     args.action = item.action;
   } else if (command === 'intent') {
     for (const key of intentFields) if (item[key] !== undefined) args[key] = item[key];
+    if (item.mainScreen !== undefined) {
+      if (typeof item.mainScreen !== 'boolean') usage('Intent mainScreen must be a boolean');
+      if (item.mainScreen === true) args.hidden = false;
+    }
     validateIntent(args);
   } else if (command === 'wait') {
     args.idle = true;
     args.quietMs = item.quietMs === undefined ? 500 : integer(item.quietMs, 'quietMs', 50, 10000);
   }
-  const timeoutMs = item.timeoutMs === undefined ? defaultTimeoutMs(command, args, virtualOnly) : integer(item.timeoutMs, 'timeoutMs', 1, 120000);
+  const timeoutMs = item.timeoutMs === undefined ? defaultTimeoutMs(command, args) : integer(item.timeoutMs, 'timeoutMs', 1, 120000);
   if (command === 'wait' && args.quietMs > timeoutMs) usage('quietMs cannot exceed timeoutMs');
   return { command, args, timeoutMs };
 }
 
-function buildBatchRequest(positionals, args, timeoutMs, virtualOnly) {
+function buildBatchRequest(positionals, args, timeoutMs) {
   if (positionals.length !== 1) usage('batch requires a JSON array of actions');
   const parsedActions = parseJson(positionals.shift(), 'array', 'batch');
   if (parsedActions.length > 20) usage('batch accepts at most 20 actions');
-  const batch = parsedActions.map(item => normalizeBatchAction(item, virtualOnly));
+  const batch = parsedActions.map(normalizeBatchAction);
   if (!args.noScreenshot) {
     if (batch.length && !args.noWait && batch.at(-1).command !== 'wait') {
       batch.push({ command: 'wait', args: { idle: true, quietMs: 300 }, timeoutMs: 10000 });
@@ -151,11 +155,10 @@ function buildBatchRequest(positionals, args, timeoutMs, virtualOnly) {
   return { command: 'batch', args: { actions: batch }, timeoutMs: timeoutMs ?? totalTimeoutMs };
 }
 
-export function parseArgs(argv, { displayPolicy = process.env.PHONE_DISPLAY_POLICY } = {}) {
+export function parseArgs(argv) {
   if (argv.length === 0 || (argv.length === 1 && ['--help', '-h', 'help'].includes(argv[0]))) return { help: true };
   const [command, ...tokens] = argv;
   if (!Object.hasOwn(definitions, command)) usage(`Unknown command ${command}`);
-  const virtualOnly = displayPolicy === 'VirtualOnly';
   const definition = definitions[command];
   const args = {};
   const positionals = [];
@@ -182,7 +185,7 @@ export function parseArgs(argv, { displayPolicy = process.env.PHONE_DISPLAY_POLI
       args[key] = value;
     }
   }
-  if (command === 'batch') return buildBatchRequest(positionals, args, timeoutMs, virtualOnly);
+  if (command === 'batch') return buildBatchRequest(positionals, args, timeoutMs);
   if (command === 'type') {
     if (args.value !== undefined && positionals.length) usage('Use either positional text or --value');
     if (args.value === undefined) {
@@ -199,6 +202,10 @@ export function parseArgs(argv, { displayPolicy = process.env.PHONE_DISPLAY_POLI
     if (positionals.length !== 1 || !pressActions.includes(positionals[0])) usage('Unsupported device action');
     args.action = positionals.shift();
   } else if (command === 'intent') {
+    if (args.mainScreen) {
+      delete args.mainScreen;
+      args.hidden = false;
+    }
     if (positionals.length) {
       if (positionals.length !== 1 || Object.keys(args).some(key => key !== 'hidden')) usage('Use an intent URI or intent options');
       args.uri = positionals.shift();
@@ -210,7 +217,7 @@ export function parseArgs(argv, { displayPolicy = process.env.PHONE_DISPLAY_POLI
     args.quietMs ??= 500;
   }
   if (positionals.length) usage(`Unexpected argument ${positionals[0]}`);
-  timeoutMs ??= defaultTimeoutMs(command, args, virtualOnly);
+  timeoutMs ??= defaultTimeoutMs(command, args);
   if (args.quietMs > timeoutMs) usage('--quiet-ms cannot exceed --timeout-ms');
   return { command, args, timeoutMs };
 }

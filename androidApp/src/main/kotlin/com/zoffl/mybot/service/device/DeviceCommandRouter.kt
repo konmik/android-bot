@@ -1,7 +1,6 @@
 package com.zoffl.mybot.service.device
 
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.gateway.device.ActionDisplay
 import com.zoffl.mybot.gateway.device.ControlStep
 import com.zoffl.mybot.gateway.device.DeviceActions
 import com.zoffl.mybot.gateway.device.DeviceError
@@ -12,6 +11,7 @@ import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
 import com.zoffl.mybot.gateway.device.IncomingDeviceOperation
 import com.zoffl.mybot.gateway.device.IncomingDeviceRequest
+import com.zoffl.mybot.gateway.device.requestedIntentDisplay
 import com.zoffl.mybot.gateway.notifications.NotificationFailure
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.schedule.AndroidScheduleAlarms
@@ -423,7 +423,7 @@ class DeviceCommandRouter(
     private suspend fun runControl(owner: String, step: ControlStep, hidden: Boolean?, timeoutMs: Long): Result<DeviceResult, DeviceError> {
         val policy = deviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
         validateControlPolicy(policy, step, hidden).handleFailure { return Result.Failure(it) }
-        val display = if (hidden == true) ActionDisplay.Hidden else ActionDisplay.Physical
+        val display = requestedIntentDisplay(hidden)
         return deviceControl.executeStep(owner, step, display, timeoutMs)
     }
 

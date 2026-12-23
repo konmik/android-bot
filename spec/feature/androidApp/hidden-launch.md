@@ -2,12 +2,12 @@
 
 ### Launch and control an app on a hidden screen
 
-- App launch accepts a hidden parameter.
+- App launch defaults to the virtual display in all conversations; Open Chat can opt into the main screen with `--main-screen` (`hidden: false`).
 - Hidden launch starts the app on a virtual display without replacing the user's main screen.
 - Later control commands in the conversation target the hidden display.
 - Hidden control supports screenshots, coordinate gestures, focused text entry, editor actions, and Back.
 
-`control.mjs intent --hidden` launches an app through a detached shell helper started by ADB. Bot and scheduled conversations always use hidden control. The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
+`control.mjs intent` launches an app on the virtual display by default through a detached shell helper started by ADB. Bot and scheduled conversations always use hidden control, while Open Chat can opt into the main screen with `--main-screen` (`hidden: false`). The helper supplies the display automatically. The first launch requests a separate task so Android does not move an existing main-screen activity into the hidden display. Screenshots and actions use the selected task, and failed hidden launches never fall back to the main screen.
 
 Hidden actions temporarily focus the virtual display and restore the previous task afterward. Focus restoration does not override a user takeover.
 

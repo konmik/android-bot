@@ -232,7 +232,7 @@ class HiddenLaunchTest {
             val tasks = harness.shell("dumpsys activity activities")
             harness.evidence.resolve("tasks-after-takeover.txt").writeText(tasks)
             assertTrue("The same task must be on display 0", Regex("(?:#| t)$taskId\\b").containsMatchIn(tasks.substringAfter("Display #0").substringBefore("Display #")))
-            harness.success(owner, "intent", JSONObject().put("component", "${harness.app.packageName}/com.zoffl.mybot.MainActivity"))
+            harness.success(owner, "intent", JSONObject().put("hidden", false).put("component", "${harness.app.packageName}/com.zoffl.mybot.MainActivity"))
             harness.await { harness.displayNode(0) { it.packageName?.toString() == harness.app.packageName } != null }
             helperCoverage.disconnect().assertSuccess()
             harness.await { testDeviceControl().state.value !is Readiness.Ready }
@@ -289,6 +289,7 @@ class HiddenLaunchTest {
             assertEquals(frame.getInt("displayId"), relaunched.getInt("displayId"))
             assertEquals(frame.getInt("displayId"), harness.success(owner, "screenshot").getInt("displayId"))
             harness.assertError("intent_failed", harness.request(owner, "intent", JSONObject()
+                .put("hidden", false)
                 .put("component", "${harness.app.packageName}/com.zoffl.mybot.MissingActivity")))
             assertEquals(frame.getInt("displayId"), harness.success(owner, "screenshot").getInt("displayId"))
             helperCoverage.disconnect().assertSuccess()
