@@ -19,6 +19,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -36,6 +41,7 @@ import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -43,11 +49,14 @@ fun DefaultModelScreen(
     model: DefaultModelViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var search by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
     val current = state
     val initialLoading = current is DefaultModelUiState.Loading
     val loading = when (current) {
         DefaultModelUiState.Loading -> true
-        is DefaultModelUiState.Loaded -> current.activity == DefaultModelActivity.Reloading
+        is DefaultModelUiState.Loaded -> current.reloading
         is DefaultModelUiState.Failed -> false
     }
 
@@ -61,9 +70,28 @@ fun DefaultModelScreen(
             is DefaultModelUiState.Failed -> Text(current.error.asString())
             is DefaultModelUiState.Loaded -> DefaultModelContent(
                 state = current,
-                onSearchChange = model::setSearch,
-                onSelectScope = model::setScope,
-                onSelectModel = model::select,
+                search = search,
+                saving = saving,
+                onSearchChange = { value ->
+                    if (!saving) {
+                        search = value
+                        model.setSearch(value)
+                    }
+                },
+                onSelectScope = { selectedScope ->
+                    if (!saving) model.setScope(selectedScope)
+                },
+                onSelectModel = { ref ->
+                    if (saving || current.reloading) return@DefaultModelContent
+                    saving = true
+                    scope.launch {
+                        try {
+                            model.select(ref)
+                        } finally {
+                            saving = false
+                        }
+                    }
+                },
             )
         }
     }
@@ -72,14 +100,16 @@ fun DefaultModelScreen(
 @Composable
 private fun DefaultModelContent(
     state: DefaultModelUiState.Loaded,
+    search: String,
+    saving: Boolean,
     onSearchChange: (String) -> Unit,
     onSelectScope: (DefaultModelScope) -> Unit,
     onSelectModel: (ModelRef) -> Unit,
 ) {
-    val enabled = state.activity != DefaultModelActivity.Saving
-    val canSelect = state.activity == DefaultModelActivity.Idle
+    val enabled = !saving
+    val canSelect = !saving && !state.reloading
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SettingsSearchField(state.search, onSearchChange, stringResource(R.string.default_model_search_label), enabled)
+        SettingsSearchField(search, onSearchChange, stringResource(R.string.default_model_search_label), enabled)
         Column {
             Text(
                 stringResource(R.string.default_model_hint_configured),
@@ -125,7 +155,7 @@ private fun DefaultModelContent(
                     onSelect = { onSelectModel(choice.ref) },
                 )
             }
-            if (state.models.isEmpty() && state.activity != DefaultModelActivity.Reloading) item {
+            if (state.models.isEmpty() && !state.reloading) item {
                 Text(
                     stringResource(R.string.default_model_empty),
                     modifier = Modifier.padding(vertical = 16.dp),

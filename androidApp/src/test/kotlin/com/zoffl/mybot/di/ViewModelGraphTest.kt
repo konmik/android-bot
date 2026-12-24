@@ -30,7 +30,7 @@ import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.BackupSectionState
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
-import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionContent
+import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionUiState
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
@@ -123,7 +123,7 @@ class ViewModelGraphTest {
             assertEquals(null, koin.get<ProjectChats>().state.value.projects.selectedFolder)
 
             val selection = model<ProviderSelectionViewModel>(owner, scope)
-            assertTrue(selection.state.value.content is ProviderSelectionContent.Loading)
+            assertTrue(selection.state.value is ProviderSelectionUiState.Loading)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
             assertTrue(authentication.state.value.stage is ProviderAuthStage.Finished)

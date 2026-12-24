@@ -16,21 +16,20 @@ import com.zoffl.mybot.stateful.settings.setupError
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -44,7 +43,6 @@ data class ModelEffortUi(
     val selectedLevel: String,
     val selectedLabel: String,
     val options: List<EffortOptionUi>,
-    val saving: Boolean = false,
     val error: String? = null,
 )
 
@@ -73,28 +71,12 @@ sealed interface ProvidersUiState {
     ) : ProvidersUiState
 }
 
-private data class EffortSubmissionState(
-    val saving: Boolean = false,
+private data class ProvidersInternals(
+    val source: ProviderState,
+    val savingEffort: Boolean = false,
     val errorModel: ModelRef? = null,
     val error: String? = null,
 )
-
-@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-private class DerivedProvidersStateFlow(
-    private val sessionState: StateFlow<ProviderState>,
-    private val effortState: StateFlow<EffortSubmissionState>,
-) : StateFlow<ProvidersUiState> {
-    override val value: ProvidersUiState
-        get() = providersUiState(sessionState.value, effortState.value)
-
-    override val replayCache: List<ProvidersUiState>
-        get() = listOf(value)
-
-    override suspend fun collect(collector: FlowCollector<ProvidersUiState>): Nothing {
-        combine(sessionState, effortState, ::providersUiState).distinctUntilChanged().collect(collector)
-        awaitCancellation()
-    }
-}
 
 fun providerMethodDestination(providerId: String, method: ProviderMethod): ProviderRoute =
     if (method.interactive) {
@@ -130,7 +112,7 @@ private fun defaultProviderNameOf(catalog: ProviderCatalog, selected: ModelRef?)
 private fun activeModelEffortOf(
     catalog: ProviderCatalog,
     selected: ModelRef?,
-    effortState: EffortSubmissionState,
+    internals: ProvidersInternals,
 ): ModelEffortUi? {
     val effort: ModelEffort = catalog.modelEffort ?: return null
     if (effort.model != selected || effort.supportedLevels.isEmpty()) return null
@@ -139,8 +121,7 @@ private fun activeModelEffortOf(
         selectedLevel = effort.level,
         selectedLabel = formatEffortLabel(effort.level),
         options = effort.supportedLevels.map { level -> EffortOptionUi(level, formatEffortLabel(level)) },
-        saving = effortState.saving,
-        error = if (effortState.errorModel == effort.model) effortState.error else null,
+        error = if (internals.errorModel == effort.model) internals.error else null,
     )
 }
 
@@ -166,17 +147,14 @@ private fun configuredProviderRowsOf(catalog: ProviderCatalog): List<ConfiguredP
     return rows
 }
 
-private fun providersUiState(
-    source: ProviderState,
-    effortState: EffortSubmissionState,
-): ProvidersUiState {
-    val catalog = source.catalog() ?: return unavailableProvidersState(source)
+private fun projectProvidersUiState(internals: ProvidersInternals): ProvidersUiState {
+    val catalog = internals.source.catalog() ?: return unavailableProvidersState(internals.source)
     val selected = catalog.defaultModel
     return ProvidersUiState.Loaded(
         defaultModel = DefaultModelSectionUi(
             modelName = defaultModelNameOf(catalog, selected),
             providerName = defaultProviderNameOf(catalog, selected),
-            effort = activeModelEffortOf(catalog, selected, effortState),
+            effort = activeModelEffortOf(catalog, selected, internals),
         ),
         configuredProviders = configuredProviderRowsOf(catalog),
         refreshing = catalog.refreshing,
@@ -194,60 +172,68 @@ private fun isSelectableEffort(source: ProviderState, model: ModelRef, level: St
 }
 
 class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val effortState = MutableStateFlow(EffortSubmissionState())
-    val state: StateFlow<ProvidersUiState> = DerivedProvidersStateFlow(session.state, effortState)
+    private val internals = MutableStateFlow(ProvidersInternals(source = session.state.value))
+    val state: StateFlow<ProvidersUiState> = internals
+        .map(::projectProvidersUiState)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, projectProvidersUiState(internals.value))
 
     init {
-        viewModelScope.launch { session.load().handleFailure { } }
+        viewModelScope.launch {
+            captureResult({ it.message ?: "Could not load providers." }) {
+                session.load()
+            }.flatMap { it }.handleFailure { }
+        }
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            session.state
-                .map { it.catalog()?.defaultModel }
-                .distinctUntilChanged()
-                .drop(1)
-                .collect {
-                    effortState.update { current ->
-                        if (current.error != null || current.errorModel != null) {
-                            current.copy(errorModel = null, error = null)
-                        } else {
-                            current
-                        }
+            session.state.collect { providerState ->
+                internals.update { current ->
+                    val previousDefault = current.source.catalog()?.defaultModel
+                    val nextDefault = providerState.catalog()?.defaultModel
+                    if (previousDefault != nextDefault) {
+                        current.copy(source = providerState, errorModel = null, error = null)
+                    } else {
+                        current.copy(source = providerState)
                     }
                 }
-        }
-    }
-
-    fun submitEffort(model: ModelRef, level: String) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            selectEffort(model, level)
+            }
         }
     }
 
     suspend fun selectEffort(model: ModelRef, level: String): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        if (!isSelectableEffort(session.state.value, model, level)) return Result.Success(Unit)
-        val previous = effortState.getAndUpdate { current ->
-            if (current.saving) current else EffortSubmissionState(saving = true)
+        val previous = internals.getAndUpdate { current ->
+            if (current.savingEffort || !isSelectableEffort(current.source, model, level)) {
+                current
+            } else {
+                current.copy(savingEffort = true, errorModel = null, error = null)
+            }
         }
-        if (previous.saving) return Result.Failure("Effort is already being updated.")
+        if (previous.savingEffort) return Result.Failure("Effort is already being updated.")
+        if (!isSelectableEffort(previous.source, model, level)) return Result.Success(Unit)
+        var outcome: Result<Unit, String> = Result.Failure("Could not update effort.")
         var launched = false
         try {
-            if (!isSelectableEffort(session.state.value, model, level)) {
-                effortState.value = EffortSubmissionState()
-                return Result.Success(Unit)
-            }
-            var outcome: Result<Unit, String> = Result.Failure("Could not update effort.")
             val job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 launched = true
                 try {
-                    val result = session.setModelEffort(model, level)
+                    val result = captureResult({ it.message ?: "Could not update effort." }) {
+                        session.setModelEffort(model, level)
+                    }.flatMap { it }
                     outcome = result
-                    effortState.value = when (result) {
-                        is Result.Success -> EffortSubmissionState()
-                        is Result.Failure -> EffortSubmissionState(errorModel = model, error = result.error)
+                    internals.update { current ->
+                        val sameModel = current.source.catalog()?.defaultModel == model
+                        when (result) {
+                            is Result.Success -> current.copy(savingEffort = false, errorModel = null, error = null)
+                            is Result.Failure -> if (sameModel) {
+                                current.copy(savingEffort = false, errorModel = model, error = result.error)
+                            } else {
+                                current.copy(savingEffort = false, errorModel = null, error = null)
+                            }
+                        }
                     }
                 } finally {
-                    effortState.update { current ->
-                        if (current.saving) current.copy(saving = false) else current
+                    internals.update { current ->
+                        if (current.savingEffort) current.copy(savingEffort = false) else current
                     }
                 }
             }
@@ -256,8 +242,8 @@ class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel(
             return outcome
         } finally {
             if (!launched) {
-                effortState.update { current ->
-                    if (current.saving) current.copy(saving = false) else current
+                internals.update { current ->
+                    if (current.savingEffort) current.copy(savingEffort = false) else current
                 }
             }
         }

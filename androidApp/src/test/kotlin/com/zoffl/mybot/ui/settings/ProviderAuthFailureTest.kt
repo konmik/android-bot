@@ -104,11 +104,11 @@ class ProviderAuthFailureTest {
         scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
         runCurrent()
         interaction.browser = { Result.Failure("No browser installed") }
-        model.openBrowser()
+        model.openBrowser("https://example.test/sign-in")
         runCurrent()
         assertEquals(UiText.Literal("No browser installed"), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
-        model.openBrowser()
+        model.openBrowser("https://example.test/sign-in")
         runCurrent()
         assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
         assertFalse(model.state.value.stage is ProviderAuthStage.Finished)
@@ -124,7 +124,7 @@ class ProviderAuthFailureTest {
         runCurrent()
         scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
         runCurrent()
-        model.copyUrl()
+        model.copyUrl("https://example.test/sign-in")
         runCurrent()
         assertEquals(
             ProviderAuthCopyFeedback.Failed(UiText.Literal("Clipboard unavailable")),
@@ -143,7 +143,7 @@ class ProviderAuthFailureTest {
         runCurrent()
         scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
         runCurrent()
-        model.copyUrl()
+        model.copyUrl("https://example.test/sign-in")
         runCurrent()
         assertEquals("https://example.test/sign-in", copied)
         assertEquals(

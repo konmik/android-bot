@@ -110,7 +110,7 @@ class ProviderConnectionFailureTest {
         val agentHost = mockk<AgentHostGateway> {
             coEvery { openSession(any(), any(), any(), any(), any()) } coAnswers {
                 owner = thirdArg()
-                release.await()
+                withContext(NonCancellable) { release.await() }
                 Result.Success(worker)
             }
             every { events(worker) } returns flow { }

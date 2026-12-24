@@ -107,14 +107,12 @@ class ProvidersViewModelTest {
         val whileSaving = assertIs<ProvidersUiState.Loaded>(model.state.value)
         assertEquals(UiText.Literal("First"), whileSaving.defaultModel.modelName)
         assertEquals("low", whileSaving.defaultModel.effort?.selectedLevel)
-        assertTrue(whileSaving.defaultModel.effort?.saving == true)
 
         saved.complete(Unit)
         saving.await().assertSuccess()
         runCurrent()
         val afterSave = assertIs<ProvidersUiState.Loaded>(model.state.value)
         assertEquals("high", afterSave.defaultModel.effort?.selectedLevel)
-        assertFalse(afterSave.defaultModel.effort?.saving == true)
         assertNull(afterSave.defaultModel.effort?.error)
 
         coVerify(exactly = 1) { assertNotNull(session.mock.setModelEffort(modelRefOf(first), "high")) }

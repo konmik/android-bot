@@ -39,6 +39,8 @@ import com.zoffl.mybot.ui.settings.components.ProviderChoice
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
+import com.zoffl.mybot.util.captureResult
+import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
@@ -143,7 +145,11 @@ class ProviderMethodsViewModel(
     val state: StateFlow<ProviderMethodsUiState> = stateful.state
 
     init {
-        viewModelScope.launch { session.load().handleFailure { } }
+        viewModelScope.launch {
+            captureResult({ it.message ?: "Could not load provider methods." }) {
+                session.load()
+            }.flatMap { it }.handleFailure { }
+        }
     }
 }
 
@@ -162,7 +168,11 @@ class ProviderSetupViewModel(
     val state: StateFlow<ProviderSetupUiState> = stateful.state
 
     init {
-        viewModelScope.launch { session.load().handleFailure { } }
+        viewModelScope.launch {
+            captureResult({ it.message ?: "Could not load provider setup." }) {
+                session.load()
+            }.flatMap { it }.handleFailure { }
+        }
     }
 }
 

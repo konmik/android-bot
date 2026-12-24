@@ -19,6 +19,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +35,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -43,6 +45,8 @@ fun ProvidersScreen(
     model: ProvidersViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var savingEffort by remember { mutableStateOf(false) }
 
     SettingsPage(SettingsDestination.Providers(), loading = state is ProvidersUiState.Loading) {
         when (val current = state) {
@@ -50,9 +54,20 @@ fun ProvidersScreen(
             is ProvidersUiState.Failed -> Text(current.error.asString())
             is ProvidersUiState.Loaded -> ProvidersLoadedContent(
                 loaded = current,
+                savingEffort = savingEffort,
                 onDefaultModel = onDefaultModel,
                 onNavigate = onNavigate,
-                onSelectEffort = model::submitEffort,
+                onSelectEffort = { targetModel, level ->
+                    if (savingEffort) return@ProvidersLoadedContent
+                    savingEffort = true
+                    scope.launch {
+                        try {
+                            model.selectEffort(targetModel, level)
+                        } finally {
+                            savingEffort = false
+                        }
+                    }
+                },
             )
         }
     }
@@ -61,6 +76,7 @@ fun ProvidersScreen(
 @Composable
 private fun ProvidersLoadedContent(
     loaded: ProvidersUiState.Loaded,
+    savingEffort: Boolean,
     onDefaultModel: () -> Unit,
     onNavigate: (ProviderRoute) -> Unit,
     onSelectEffort: (ModelRef, String) -> Unit,
@@ -69,6 +85,7 @@ private fun ProvidersLoadedContent(
     DefaultModelSection(
         section = loaded.defaultModel,
         enabled = enabled,
+        savingEffort = savingEffort,
         onDefaultModel = onDefaultModel,
         onSelectEffort = onSelectEffort,
     )
@@ -109,6 +126,7 @@ private fun ProvidersLoadedContent(
 private fun DefaultModelSection(
     section: DefaultModelSectionUi,
     enabled: Boolean,
+    savingEffort: Boolean,
     onDefaultModel: () -> Unit,
     onSelectEffort: (ModelRef, String) -> Unit,
 ) {
@@ -123,7 +141,7 @@ private fun DefaultModelSection(
             section.effort?.let { effort ->
                 EffortSelector(
                     effort = effort,
-                    enabled = enabled && !effort.saving,
+                    enabled = enabled && !savingEffort,
                     onSelect = { level -> onSelectEffort(effort.model, level) },
                 )
             }

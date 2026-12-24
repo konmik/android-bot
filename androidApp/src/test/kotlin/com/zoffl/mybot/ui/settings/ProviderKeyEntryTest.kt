@@ -61,6 +61,7 @@ class ProviderKeyEntryTest {
         assertEquals(ProviderKeyPrompt.Idle, oauthReady.keyPrompt)
 
         model.selectMethod("api_key")
+        runCurrent()
         val apiKeyReady = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertNull(apiKeyReady.error)
         assertEquals(
@@ -91,6 +92,7 @@ class ProviderKeyEntryTest {
         val model = editor(scenario, store)
         runCurrent()
         model.selectMethod("api_key")
+        runCurrent()
         assertEquals(ProviderKeyPrompt.Prepared(preview), assertIs<ProviderEditorUiState.Ready>(model.state.value).keyPrompt)
 
         model.submitApiKey("token")

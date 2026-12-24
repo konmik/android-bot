@@ -42,6 +42,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -130,10 +131,11 @@ class SettingsMutationContractsTest {
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
         runCurrent()
-        model.select(modelRefOf(choice))
+        val saving = launch { model.select(modelRefOf(choice)) }
         runCurrent()
         val queries = session.queries.toList()
         val visible = assertIs<DefaultModelUiState.Loaded>(model.state.value).models
+        saving.cancel()
         store.clear()
         runCurrent()
         assertTrue(cancelled.isCompleted)

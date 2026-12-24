@@ -27,6 +27,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,7 @@ import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,9 +62,14 @@ fun ProviderAuthScreen(
     }),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
     val stage = state.stage
     val active = stage as? ProviderAuthStage.Active
+    var lastActive by remember { mutableStateOf<ProviderAuthStage.Active?>(null) }
+    if (active != null) lastActive = active
     var response by remember(active?.prompt?.id) { mutableStateOf("") }
+    var openingBrowser by remember { mutableStateOf(false) }
+    var copyingUrl by remember { mutableStateOf(false) }
 
     val cancelling = stage is ProviderAuthStage.Cancelling
     val canCancel = stage !is ProviderAuthStage.Cancelling &&
@@ -110,7 +117,7 @@ fun ProviderAuthScreen(
                 }
                 Button(
                     onClick = { model.respond(response) },
-                    enabled = active?.prompt?.let { !it.submitting && it.prompt is AuthPrompt.Input } == true,
+                    enabled = !cancelling && active?.prompt?.let { !it.submitting && it.prompt is AuthPrompt.Input } == true,
                 ) { Text(stringResource(R.string.provider_auth_continue)) }
             }
         },
@@ -121,13 +128,52 @@ fun ProviderAuthScreen(
         ) {
             state.providerName?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
             when (stage) {
-                ProviderAuthStage.Starting, ProviderAuthStage.Cancelling, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
+                ProviderAuthStage.Starting, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
+                ProviderAuthStage.Cancelling -> lastActive?.let { displayed ->
+                    ActiveProviderAuthContent(
+                        active = displayed,
+                        response = response,
+                        enabled = false,
+                        openingBrowser = true,
+                        copyingUrl = true,
+                        onOpenBrowser = {},
+                        onCopyUrl = {},
+                        onEditResponse = {},
+                        onSubmitResponse = {},
+                        onChooseOption = {},
+                    )
+                }
                 is ProviderAuthStage.Failed -> Text(stage.error.asString(), color = MaterialTheme.colorScheme.error)
                 is ProviderAuthStage.Active -> ActiveProviderAuthContent(
                     active = stage,
                     response = response,
-                    onOpenBrowser = model::openBrowser,
-                    onCopyUrl = model::copyUrl,
+                    enabled = true,
+                    openingBrowser = openingBrowser,
+                    copyingUrl = copyingUrl,
+                    onOpenBrowser = {
+                        val url = stage.urlAction?.url ?: return@ActiveProviderAuthContent
+                        if (openingBrowser) return@ActiveProviderAuthContent
+                        openingBrowser = true
+                        scope.launch {
+                            try {
+                                model.openBrowser(url, stage.userCode)
+                            } finally {
+                                openingBrowser = false
+                            }
+                        }
+                    },
+                    onCopyUrl = {
+                        val url = stage.urlAction?.url ?: return@ActiveProviderAuthContent
+                        if (copyingUrl) return@ActiveProviderAuthContent
+                        copyingUrl = true
+                        scope.launch {
+                            try {
+                                model.copyUrl(url, stage.userCode)
+                            } finally {
+                                copyingUrl = false
+                            }
+                        }
+                    },
                     onEditResponse = { response = it },
                     onSubmitResponse = { model.respond(response) },
                     onChooseOption = { optionId -> model.choose(optionId) },
@@ -141,6 +187,9 @@ fun ProviderAuthScreen(
 private fun ActiveProviderAuthContent(
     active: ProviderAuthStage.Active,
     response: String,
+    enabled: Boolean,
+    openingBrowser: Boolean,
+    copyingUrl: Boolean,
     onOpenBrowser: () -> Unit,
     onCopyUrl: () -> Unit,
     onEditResponse: (String) -> Unit,
@@ -153,6 +202,8 @@ private fun ActiveProviderAuthContent(
     active.urlAction?.let { urlAction ->
         ProviderAuthUrlContent(
             urlAction = urlAction,
+            browserEnabled = enabled && !openingBrowser,
+            copyEnabled = enabled && !copyingUrl,
             onOpenBrowser = onOpenBrowser,
             onCopyUrl = onCopyUrl,
         )
@@ -161,7 +212,7 @@ private fun ActiveProviderAuthContent(
         ProviderAuthPromptSection(
             prompt = promptState.prompt,
             response = response,
-            enabled = !promptState.submitting,
+            enabled = enabled && !promptState.submitting,
             onEditResponse = onEditResponse,
             onSubmitResponse = onSubmitResponse,
             onChooseOption = onChooseOption,
@@ -172,6 +223,8 @@ private fun ActiveProviderAuthContent(
 @Composable
 private fun ProviderAuthUrlContent(
     urlAction: ProviderAuthUrlState,
+    browserEnabled: Boolean,
+    copyEnabled: Boolean,
     onOpenBrowser: () -> Unit,
     onCopyUrl: () -> Unit,
 ) {
@@ -183,8 +236,8 @@ private fun ProviderAuthUrlContent(
         overflow = TextOverflow.Ellipsis,
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        AppOutlinedButton(onClick = onOpenBrowser) { Text(stringResource(R.string.provider_auth_open_browser)) }
-        AppOutlinedButton(onClick = onCopyUrl) { Text(stringResource(R.string.provider_auth_copy_url)) }
+        AppOutlinedButton(onClick = onOpenBrowser, enabled = browserEnabled) { Text(stringResource(R.string.provider_auth_open_browser)) }
+        AppOutlinedButton(onClick = onCopyUrl, enabled = copyEnabled) { Text(stringResource(R.string.provider_auth_copy_url)) }
     }
     when (val feedback = urlAction.copyFeedback) {
         is ProviderAuthCopyFeedback.Copied -> Text(feedback.message.asString(), style = MaterialTheme.typography.bodySmall)

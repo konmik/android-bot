@@ -23,6 +23,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
@@ -47,12 +50,12 @@ fun ProviderSelectionScreen(
     model: ProviderSelectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    val content = state.content
-    val initialLoading = content is ProviderSelectionContent.Loading
-    val loading = when (content) {
-        ProviderSelectionContent.Loading -> true
-        is ProviderSelectionContent.Loaded -> content.searching
-        is ProviderSelectionContent.Failed -> false
+    var search by rememberSaveable { mutableStateOf("") }
+    val initialLoading = state is ProviderSelectionUiState.Loading
+    val loading = when (val current = state) {
+        ProviderSelectionUiState.Loading -> true
+        is ProviderSelectionUiState.Loaded -> current.searching
+        is ProviderSelectionUiState.Failed -> false
     }
 
     Scaffold(
@@ -82,17 +85,24 @@ fun ProviderSelectionScreen(
         },
     ) { insets ->
         Column(Modifier.fillMaxSize().padding(insets).padding(horizontal = 16.dp).padding(top = 16.dp)) {
-            SettingsSearchField(state.search, model::setSearch, stringResource(R.string.provider_selection_search_label))
-            when (content) {
-                ProviderSelectionContent.Loading -> Unit
-                is ProviderSelectionContent.Failed -> {
-                    Text(content.error.asString(), color = MaterialTheme.colorScheme.error)
+            SettingsSearchField(
+                value = search,
+                onValueChange = { value ->
+                    search = value
+                    model.setSearch(value)
+                },
+                label = stringResource(R.string.provider_selection_search_label),
+            )
+            when (val current = state) {
+                ProviderSelectionUiState.Loading -> Unit
+                is ProviderSelectionUiState.Failed -> {
+                    Text(current.error.asString(), color = MaterialTheme.colorScheme.error)
                 }
-                is ProviderSelectionContent.Loaded -> {
-                    content.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+                is ProviderSelectionUiState.Loaded -> {
+                    current.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
                     ProviderSelectionList(
-                        providers = content.providers,
-                        searching = content.searching,
+                        providers = current.providers,
+                        searching = current.searching,
                         onNavigate = onNavigate,
                         modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
                     )
