@@ -40,7 +40,7 @@ fun LicenseAccordionCard(
     onToggleGroup: () -> Unit,
     onOpenFamily: (LicenseFamily) -> Unit,
     onToggleComponent: (String) -> Unit,
-    onCopyComponent: suspend (LicensedComponentUi) -> LicenseCopyFeedback,
+    copyComponent: suspend (LicensedComponentUi) -> LicenseCopyFeedback,
 ) {
     val countLabel = pluralStringResource(R.plurals.licenses_component_count, group.items.size, group.items.size)
     Surface(
@@ -86,7 +86,7 @@ fun LicenseAccordionCard(
                                 expanded = expandedComponentId == component.id,
                                 onToggle = { onToggleComponent(component.id) },
                                 onOpenFamily = { component.family?.let(onOpenFamily) },
-                                onCopy = { onCopyComponent(component) },
+                                copyComponent = { copyComponent(component) },
                             )
                         }
                     }
@@ -102,7 +102,7 @@ private fun LicenseComponentCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     onOpenFamily: () -> Unit,
-    onCopy: suspend () -> LicenseCopyFeedback,
+    copyComponent: suspend () -> LicenseCopyFeedback,
 ) {
     Surface(
         onClick = onToggle,
@@ -119,7 +119,7 @@ private fun LicenseComponentCard(
                 LicenseComponentDetails(
                     component = component,
                     onOpenFamily = onOpenFamily,
-                    onCopy = onCopy,
+                    copyComponent = copyComponent,
                 )
             }
         }
@@ -163,7 +163,7 @@ private fun expandIconDescription(componentName: String, expanded: Boolean): Str
 private fun LicenseComponentDetails(
     component: LicensedComponentUi,
     onOpenFamily: () -> Unit,
-    onCopy: suspend () -> LicenseCopyFeedback,
+    copyComponent: suspend () -> LicenseCopyFeedback,
 ) {
     val scope = rememberCoroutineScope()
     val copyVersion = remember { mutableIntStateOf(0) }
@@ -184,7 +184,7 @@ private fun LicenseComponentDetails(
             val version = copyVersion.intValue + 1
             copyVersion.intValue = version
             scope.launch {
-                val result = onCopy()
+                val result = copyComponent()
                 if (copyVersion.intValue == version) feedback = result
             }
         },

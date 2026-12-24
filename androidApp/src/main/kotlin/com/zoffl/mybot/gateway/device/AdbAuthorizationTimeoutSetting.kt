@@ -23,7 +23,7 @@ class AdbAuthorizationTimeoutSetting(
         isAdbAuthorizationTimeoutDisabled(Settings.Global.getString(context.contentResolver, SETTING))
     }
 
-    fun changes(): Flow<Unit> = callbackFlow {
+    fun changesWithInitial(): Flow<Unit> = callbackFlow {
         val resolver = context.contentResolver
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {

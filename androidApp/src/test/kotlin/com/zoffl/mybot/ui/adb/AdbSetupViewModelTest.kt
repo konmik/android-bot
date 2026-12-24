@@ -54,14 +54,14 @@ class AdbSetupViewModelTest {
         val service = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val timeout = MutableStateFlow(AdbAuthorizationTimeoutState())
         val model = fixtureAdb(service, MutableStateFlow(AdbSetupState()), MutableStateFlow<PairingStatus>(PairingStatus.Ready()), timeout)
-        assertIs<AdbSetupConnection.TimeoutRequired>(model.state.value.connection)
+        assertIs<AdbSetupConnection.DisableTimeoutRequired>(model.state.value.connection)
         runCurrent()
         timeout.value = AdbAuthorizationTimeoutState(disabled = true)
         runCurrent()
         assertIs<AdbSetupConnection.Connected>(model.state.value.connection)
         timeout.value = AdbAuthorizationTimeoutState()
         runCurrent()
-        assertIs<AdbSetupConnection.TimeoutRequired>(model.state.value.connection)
+        assertIs<AdbSetupConnection.DisableTimeoutRequired>(model.state.value.connection)
     }
 
     @Test

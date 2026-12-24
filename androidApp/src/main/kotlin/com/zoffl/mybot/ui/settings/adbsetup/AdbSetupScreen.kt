@@ -65,40 +65,40 @@ import org.koin.compose.viewmodel.koinViewModel
 
 private fun isTimeoutDisabled(connection: AdbSetupConnection): Boolean = when (connection) {
     AdbSetupConnection.Connected -> true
-    AdbSetupConnection.TimeoutRequired -> false
+    AdbSetupConnection.DisableTimeoutRequired -> false
     is AdbSetupConnection.NotConnected -> connection.timeoutDisabled
 }
 
 @StringRes
 private fun adbStatusTitleRes(connection: AdbSetupConnection): Int = when (connection) {
     AdbSetupConnection.Connected -> R.string.common_connected
-    AdbSetupConnection.TimeoutRequired -> R.string.adb_setup_status_timeout_enabled
+    AdbSetupConnection.DisableTimeoutRequired -> R.string.adb_setup_status_timeout_enabled
     is AdbSetupConnection.NotConnected -> if (connection.waiting) R.string.adb_setup_status_waiting else R.string.common_disconnected
 }
 
 @StringRes
 private fun adbStatusSummaryRes(connection: AdbSetupConnection): Int? = when (connection) {
-    AdbSetupConnection.TimeoutRequired -> R.string.adb_setup_status_timeout_summary
+    AdbSetupConnection.DisableTimeoutRequired -> R.string.adb_setup_status_timeout_summary
     else -> null
 }
 
 private fun adbStatusIcon(connection: AdbSetupConnection): ImageVector = when (connection) {
     AdbSetupConnection.Connected -> Icons.Outlined.Check
-    AdbSetupConnection.TimeoutRequired -> Icons.Outlined.Warning
+    AdbSetupConnection.DisableTimeoutRequired -> Icons.Outlined.Warning
     else -> Icons.Outlined.Settings
 }
 
 @Composable
 private fun adbStatusContainerColor(connection: AdbSetupConnection): Color = when (connection) {
     AdbSetupConnection.Connected -> MaterialTheme.colorScheme.primaryContainer
-    AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.errorContainer
+    AdbSetupConnection.DisableTimeoutRequired -> MaterialTheme.colorScheme.errorContainer
     else -> MaterialTheme.colorScheme.surfaceContainerHigh
 }
 
 @Composable
 private fun adbStatusIconColor(connection: AdbSetupConnection): Color = when (connection) {
     AdbSetupConnection.Connected -> MaterialTheme.colorScheme.onPrimaryContainer
-    AdbSetupConnection.TimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
+    AdbSetupConnection.DisableTimeoutRequired -> MaterialTheme.colorScheme.onErrorContainer
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
@@ -201,7 +201,7 @@ private fun AdbSetupBottomBar(
 ) {
     when (connection) {
         AdbSetupConnection.Connected -> Unit
-        AdbSetupConnection.TimeoutRequired -> TimeoutRequiredBottomBar(onOpenDeveloperOptions)
+        AdbSetupConnection.DisableTimeoutRequired -> DisableTimeoutRequiredBottomBar(onOpenDeveloperOptions)
         is AdbSetupConnection.NotConnected -> PairingBottomBar(
             requesting = requesting,
             blockedPermission = blockedPermission,
@@ -212,7 +212,7 @@ private fun AdbSetupBottomBar(
 }
 
 @Composable
-private fun TimeoutRequiredBottomBar(onOpenDeveloperOptions: () -> Unit) {
+private fun DisableTimeoutRequiredBottomBar(onOpenDeveloperOptions: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,

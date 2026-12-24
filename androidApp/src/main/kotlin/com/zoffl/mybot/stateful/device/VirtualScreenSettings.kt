@@ -29,7 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 
-private const val VIRTUAL_SCREEN_SAVE_TIMEOUT_MS = 30_000L
+private const val VIRTUAL_SCREEN_SETTINGS_TIMEOUT_MS = 30_000L
 
 sealed interface VirtualScreenSettingsState {
     data object Unloaded : VirtualScreenSettingsState
@@ -103,7 +103,7 @@ class VirtualScreenSettings(
         if (mutableState.value is VirtualScreenSettingsState.Loaded) return
         currentCoroutineContext().ensureActive()
         val job = scope.launch {
-            withTimeout(VIRTUAL_SCREEN_SAVE_TIMEOUT_MS) {
+            withTimeout(VIRTUAL_SCREEN_SETTINGS_TIMEOUT_MS) {
                 policyLock.withLock {
                     if (mutableState.value is VirtualScreenSettingsState.Loaded) return@withLock
                     val enabled = captureResult("Could not read virtual screen setting.") {
@@ -131,7 +131,7 @@ class VirtualScreenSettings(
         var result: Result<Unit, String> = Result.Failure("Could not save the virtual screen setting.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
             try {
-                val written = withTimeout(VIRTUAL_SCREEN_SAVE_TIMEOUT_MS) {
+                val written = withTimeout(VIRTUAL_SCREEN_SETTINGS_TIMEOUT_MS) {
                     policyLock.withLock {
                         captureResult("Could not save the virtual screen setting.") {
                             settings.setVirtualScreenAlwaysOn(enabled)

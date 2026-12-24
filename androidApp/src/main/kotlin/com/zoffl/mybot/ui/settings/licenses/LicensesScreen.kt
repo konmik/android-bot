@@ -161,7 +161,7 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
             is LicensesUiState.Loaded -> {
                 LicensesLoadedContent(
                     loaded = current,
-                    onCopyText = model::copyText,
+                    copyText = model::copyText,
                 )
             }
         }
@@ -171,7 +171,7 @@ fun LicensesScreen(model: LicensesViewModel = koinViewModel()) {
 @Composable
 private fun LicensesLoadedContent(
     loaded: LicensesUiState.Loaded,
-    onCopyText: suspend (String) -> Result<Unit, String>,
+    copyText: suspend (String) -> Result<Unit, String>,
 ) {
     val resources = LocalResources.current
     var query by rememberSaveable { mutableStateOf("") }
@@ -230,9 +230,9 @@ private fun LicensesLoadedContent(
                     onToggleComponent = { id ->
                         expandedComponentId = if (expandedComponentId == id) null else id
                     },
-                    onCopyComponent = { component ->
+                    copyComponent = { component ->
                         toLicenseCopyFeedback(
-                            result = onCopyText(formatComponentNotice(component, resources)),
+                            result = copyText(formatComponentNotice(component, resources)),
                             copiedMessage = resources.getString(R.string.licenses_copied_component, component.name),
                         )
                     },
@@ -246,9 +246,9 @@ private fun LicensesLoadedContent(
         key(dialogFamily.id) {
             LicenseTextModal(
                 family = dialogFamily,
-                onCopy = {
+                copyLicenseText = {
                     toLicenseCopyFeedback(
-                        result = onCopyText(dialogFamily.text),
+                        result = copyText(dialogFamily.text),
                         copiedMessage = resources.getString(R.string.licenses_copied_family, dialogFamily.id),
                     )
                 },
@@ -261,7 +261,7 @@ private fun LicensesLoadedContent(
 @Composable
 private fun LicenseTextModal(
     family: LicenseFamily,
-    onCopy: suspend () -> LicenseCopyFeedback,
+    copyLicenseText: suspend () -> LicenseCopyFeedback,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -292,7 +292,7 @@ private fun LicenseTextModal(
                     val version = copyVersion.intValue + 1
                     copyVersion.intValue = version
                     scope.launch {
-                        val result = onCopy()
+                        val result = copyLicenseText()
                         if (copyVersion.intValue == version) feedback = result
                     }
                 },

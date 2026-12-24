@@ -129,12 +129,12 @@ class StoredWebSearch(
     }
 
     private suspend fun readAndPublishLocked(): Result<LoadedSearch, String> {
-        val loaded = store.read().map(::projectSettings).getOrElse { return failedLoad(it) }
+        val loaded = store.read().map(::projectSettings).getOrElse { return publishLoadFailure(it) }
         publishSettings(loaded)
         return Result.Success(loaded)
     }
 
-    private fun failedLoad(error: String): Result<Nothing, String> {
+    private fun publishLoadFailure(error: String): Result<Nothing, String> {
         mutableState.update { Readiness.Partial(SearchSetupState.Failed(error)) }
         return Result.Failure(error)
     }
@@ -149,7 +149,7 @@ class StoredWebSearch(
                         store.read().fold(
                             onSuccess = { Result.Success(projectSettings(it)) },
                             onFailure = {
-                                failedLoad(it)
+                                publishLoadFailure(it)
                                 Result.Failure(UiText.Literal(it))
                             },
                         )

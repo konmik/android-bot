@@ -140,7 +140,7 @@ fun DataPolicyScreen(model: DataPolicyViewModel = koinViewModel()) {
             is DataPolicyUiState.Loaded -> {
                 DataPolicyLoaded(
                     document = current.document,
-                    onCopyToClipboard = model::copyToClipboard,
+                    copyToClipboard = model::copyToClipboard,
                 )
             }
         }
@@ -150,7 +150,7 @@ fun DataPolicyScreen(model: DataPolicyViewModel = koinViewModel()) {
 @Composable
 private fun DataPolicyLoaded(
     document: DataPolicyDocument,
-    onCopyToClipboard: suspend (String) -> Result<Unit, String>,
+    copyToClipboard: suspend (String) -> Result<Unit, String>,
 ) {
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
@@ -162,7 +162,7 @@ private fun DataPolicyLoaded(
     var copyFeedback by remember { mutableStateOf<CopyFeedback?>(null) }
 
     val copyPolicy: suspend () -> CopyFeedback = {
-        toCopyFeedback(onCopyToClipboard(plainText), copiedMessage)
+        toCopyFeedback(copyToClipboard(plainText), copiedMessage)
     }
 
     DataPolicyContent(
@@ -183,7 +183,7 @@ private fun DataPolicyLoaded(
     if (showFullText) {
         DataPolicyPlainTextModal(
             text = plainText,
-            onCopy = copyPolicy,
+            copyPolicy = copyPolicy,
             onDismiss = { showFullText = false },
         )
     }
@@ -317,7 +317,7 @@ private fun CopyFeedbackText(feedback: CopyFeedback?) {
 @Composable
 private fun DataPolicyPlainTextModal(
     text: String,
-    onCopy: suspend () -> CopyFeedback,
+    copyPolicy: suspend () -> CopyFeedback,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -343,7 +343,7 @@ private fun DataPolicyPlainTextModal(
                     val version = copyVersion.intValue + 1
                     copyVersion.intValue = version
                     scope.launch {
-                        val result = onCopy()
+                        val result = copyPolicy()
                         if (copyVersion.intValue == version) feedback = result
                     }
                 },

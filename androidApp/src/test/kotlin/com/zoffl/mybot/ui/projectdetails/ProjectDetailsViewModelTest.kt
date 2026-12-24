@@ -107,11 +107,11 @@ class ProjectDetailsViewModelTest {
         store.put("beta", beta)
 
         assertEquals(
-            ProjectDetailReading.Scheduled(Instant.parse("2026-06-10T14:30:00Z")),
+            NextScheduledRunState.Scheduled(Instant.parse("2026-06-10T14:30:00Z")),
             assertIs<ProjectDetailsUiState.Ready>(alpha.state.value).nextScheduledRun,
         )
         assertEquals(
-            ProjectDetailReading.None,
+            NextScheduledRunState.None,
             assertIs<ProjectDetailsUiState.Ready>(beta.state.value).nextScheduledRun,
         )
     }
@@ -183,7 +183,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDiskUsageState.Loading,
-                nextScheduledRun = ProjectDetailReading.Loading,
+                nextScheduledRun = NextScheduledRunState.Loading,
             ),
             model.state.value,
         )
@@ -193,7 +193,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDiskUsageState.Loading,
-                nextScheduledRun = ProjectDetailReading.None,
+                nextScheduledRun = NextScheduledRunState.None,
             ),
             model.state.value,
         )
@@ -219,7 +219,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.None,
+                nextScheduledRun = NextScheduledRunState.None,
             ),
             model.state.value,
         )
@@ -232,7 +232,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.Scheduled(future),
+                nextScheduledRun = NextScheduledRunState.Scheduled(future),
             ),
             model.state.value,
         )
@@ -243,7 +243,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.Unavailable,
+                nextScheduledRun = NextScheduledRunState.Unavailable,
             ),
             model.state.value,
         )
@@ -298,7 +298,7 @@ class ProjectDetailsViewModelTest {
                         ProjectDiskUsageRow(R.string.project_details_disk_images, UiText.Resource(R.string.common_unavailable)),
                     ),
                 ),
-                nextScheduledRun = ProjectDetailReading.None,
+                nextScheduledRun = NextScheduledRunState.None,
             ),
             failingModel.state.value,
         )
@@ -348,7 +348,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDiskUsageState.Loading,
-                nextScheduledRun = ProjectDetailReading.None,
+                nextScheduledRun = NextScheduledRunState.None,
             ),
             model.state.value,
         )

@@ -364,16 +364,16 @@ class ProviderAuthViewModel(
         return authentication.choose(optionId, token)
     }
 
-    suspend fun openBrowser(url: String, userCode: String? = null) {
+    suspend fun openBrowserAndCopyCode(url: String, userCode: String? = null) {
         val token = runningToken() ?: return
         val copyKey = CopyKey(url, userCode)
         if (userCode != null) performCopy(userCode, R.string.provider_auth_code_copied, copyKey, token)
         performOpenBrowser(url, token)
     }
 
-    suspend fun copyUrl(url: String, userCode: String? = null) {
+    suspend fun copyUrl(url: String, feedbackUserCode: String? = null) {
         val token = runningToken() ?: return
-        performCopy(url, R.string.provider_auth_url_copied, CopyKey(url, userCode), token)
+        performCopy(url, R.string.provider_auth_url_copied, CopyKey(url, feedbackUserCode), token)
     }
 
     private suspend fun performOpenBrowser(url: String, token: String) {

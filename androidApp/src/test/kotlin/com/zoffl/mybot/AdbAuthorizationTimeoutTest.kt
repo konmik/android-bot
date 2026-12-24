@@ -45,7 +45,7 @@ class AdbAuthorizationTimeoutTest {
         Settings.Global.putString(resolver, AdbAuthorizationTimeoutSetting.SETTING, "0")
         val dispatcher = StandardTestDispatcher(testScheduler)
         val setting = AdbAuthorizationTimeoutSetting(app, mockDispatchers(dispatcher))
-        val observation = launch { setting.changes().collect {} }
+        val observation = launch { setting.changesWithInitial().collect {} }
         runCurrent()
         assertEquals(1, shadowOf(resolver).getContentObservers(uri).size)
         observation.cancelAndJoin()

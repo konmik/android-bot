@@ -36,7 +36,7 @@ class AdbAuthorizationTimeout(
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    setting.changes().collectLatest { refresh() }
+                    setting.changesWithInitial().collectLatest { refresh() }
                 } finally {
                     synchronized(observerLock) {
                         if (observerJob === job) observerJob = null

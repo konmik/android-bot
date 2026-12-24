@@ -41,11 +41,11 @@ sealed interface ProjectDiskUsageState {
     data class Loaded(val rows: List<ProjectDiskUsageRow>) : ProjectDiskUsageState
 }
 
-sealed interface ProjectDetailReading {
-    data object Loading : ProjectDetailReading
-    data object None : ProjectDetailReading
-    data object Unavailable : ProjectDetailReading
-    data class Scheduled(val runAt: Instant) : ProjectDetailReading
+sealed interface NextScheduledRunState {
+    data object Loading : NextScheduledRunState
+    data object None : NextScheduledRunState
+    data object Unavailable : NextScheduledRunState
+    data class Scheduled(val runAt: Instant) : NextScheduledRunState
 }
 
 sealed interface ProjectDetailsUiState {
@@ -55,7 +55,7 @@ sealed interface ProjectDetailsUiState {
     data class Ready(
         val name: String,
         val diskUsage: ProjectDiskUsageState,
-        val nextScheduledRun: ProjectDetailReading,
+        val nextScheduledRun: NextScheduledRunState,
     ) : ProjectDetailsUiState
 }
 
@@ -114,13 +114,13 @@ fun formatScheduledRunInstant(
     return formatScheduledRunDay(days, formatted)
 }
 
-private fun nextScheduledReading(schedules: ScheduleState, folder: String): ProjectDetailReading =
+private fun nextScheduledRunState(schedules: ScheduleState, folder: String): NextScheduledRunState =
     when (schedules) {
-        ScheduleState.Loading -> ProjectDetailReading.Loading
+        ScheduleState.Loading -> NextScheduledRunState.Loading
         is ScheduleState.Ready -> earliestScheduledRun(schedules.tasks.values, projectCwd(folder))
-            ?.let(ProjectDetailReading::Scheduled)
-            ?: ProjectDetailReading.None
-        is ScheduleState.Failed -> ProjectDetailReading.Unavailable
+            ?.let(NextScheduledRunState::Scheduled)
+            ?: NextScheduledRunState.None
+        is ScheduleState.Failed -> NextScheduledRunState.Unavailable
     }
 
 private fun reduceProjectDetailsState(
@@ -138,7 +138,7 @@ private fun reduceProjectDetailsState(
     return ProjectDetailsUiState.Ready(
         name = project.name,
         diskUsage = diskUsage,
-        nextScheduledRun = nextScheduledReading(schedules, folder),
+        nextScheduledRun = nextScheduledRunState(schedules, folder),
     )
 }
 

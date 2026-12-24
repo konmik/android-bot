@@ -87,7 +87,7 @@ private fun isActiveRequest(state: DictationState, requestId: String): Boolean =
     is DictationState.Idle -> false
 }
 
-private fun isOwnedBy(state: DictationState, owner: String?): Boolean =
+private fun matchesOwnerFilter(state: DictationState, owner: String?): Boolean =
     owner == null || state.owner == owner
 
 class Dictation(
@@ -156,7 +156,7 @@ class Dictation(
     }
 
     private suspend fun stopIfListeningLocked(current: DictationState, owner: String?) {
-        if (current is DictationState.Listening && isOwnedBy(current, owner)) {
+        if (current is DictationState.Listening && matchesOwnerFilter(current, owner)) {
             stopListeningLocked(current.requestId)
         }
     }
@@ -311,7 +311,7 @@ class Dictation(
     fun cancel(owner: String? = null) {
         val cancelToken = UUID.randomUUID().toString()
         mutableState.update { current ->
-            if (!isOwnedBy(current, owner)) {
+            if (!matchesOwnerFilter(current, owner)) {
                 current
             } else if (current is DictationState.Listening || current is DictationState.Finishing) {
                 DictationState.Idle(
@@ -335,12 +335,12 @@ class Dictation(
 
     fun consumeTranscript(id: String, owner: String? = null): Boolean {
         val previous = mutableState.getAndUpdate { current ->
-            if (current is DictationState.Idle && current.transcript?.id == id && isOwnedBy(current, owner)) {
+            if (current is DictationState.Idle && current.transcript?.id == id && matchesOwnerFilter(current, owner)) {
                 current.copy(transcript = null)
             } else {
                 current
             }
         }
-        return previous is DictationState.Idle && previous.transcript?.id == id && isOwnedBy(previous, owner)
+        return previous is DictationState.Idle && previous.transcript?.id == id && matchesOwnerFilter(previous, owner)
     }
 }

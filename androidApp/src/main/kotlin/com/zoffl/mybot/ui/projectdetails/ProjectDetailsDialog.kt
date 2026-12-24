@@ -219,12 +219,12 @@ private fun ProjectDetailsReadyContent(
             SettingsGroup {
                 SettingsRow(
                     title = stringResource(R.string.project_details_next_scheduled_run),
-                    summary = readingSummary(state.nextScheduledRun),
+                    summary = nextScheduledRunSummary(state.nextScheduledRun),
                     icon = ImageVector.vectorResource(R.drawable.ic_schedule),
                 )
             }
             LoadingPill(
-                state.nextScheduledRun is ProjectDetailReading.Loading,
+                state.nextScheduledRun is NextScheduledRunState.Loading,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.align(Alignment.TopEnd).padding(top = 12.dp, end = 12.dp),
             )
@@ -260,12 +260,12 @@ private fun ProjectDetailsDeletedContent(
 }
 
 @Composable
-private fun readingSummary(reading: ProjectDetailReading): String = when (reading) {
-    ProjectDetailReading.Loading -> ""
-    ProjectDetailReading.None -> stringResource(R.string.project_details_not_scheduled)
-    ProjectDetailReading.Unavailable -> stringResource(R.string.common_unavailable)
-    is ProjectDetailReading.Scheduled -> formatScheduledRunInstant(
-        reading.runAt,
+private fun nextScheduledRunSummary(nextScheduledRun: NextScheduledRunState): String = when (nextScheduledRun) {
+    NextScheduledRunState.Loading -> ""
+    NextScheduledRunState.None -> stringResource(R.string.project_details_not_scheduled)
+    NextScheduledRunState.Unavailable -> stringResource(R.string.common_unavailable)
+    is NextScheduledRunState.Scheduled -> formatScheduledRunInstant(
+        nextScheduledRun.runAt,
         Instant.now(),
         ZoneId.systemDefault(),
         Locale.getDefault(),

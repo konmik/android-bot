@@ -52,7 +52,7 @@ sealed interface AdbPairingFeedback {
 
 sealed interface AdbSetupConnection {
     data object Connected : AdbSetupConnection
-    data object TimeoutRequired : AdbSetupConnection
+    data object DisableTimeoutRequired : AdbSetupConnection
     data class NotConnected(
         val waiting: Boolean,
         val timeoutDisabled: Boolean,
@@ -99,7 +99,7 @@ private fun pairingFeedbackOf(pairing: PairingStatus): AdbPairingFeedback {
 
 private fun connectionOf(sources: AdbSetupSources): AdbSetupConnection {
     if (isDeviceConnected(sources.device)) {
-        return if (sources.timeout.disabled) AdbSetupConnection.Connected else AdbSetupConnection.TimeoutRequired
+        return if (sources.timeout.disabled) AdbSetupConnection.Connected else AdbSetupConnection.DisableTimeoutRequired
     }
     return AdbSetupConnection.NotConnected(
         waiting = sources.device is Readiness.Ready || sources.setup.enabled,

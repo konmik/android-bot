@@ -156,7 +156,7 @@ fun ProviderAuthScreen(
                         openingBrowser = true
                         scope.launch {
                             try {
-                                model.openBrowser(url, stage.userCode)
+                                model.openBrowserAndCopyCode(url, stage.userCode)
                             } finally {
                                 openingBrowser = false
                             }
