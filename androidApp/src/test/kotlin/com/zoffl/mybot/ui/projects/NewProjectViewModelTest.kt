@@ -33,6 +33,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 
@@ -90,7 +91,7 @@ class NewProjectViewModelTest {
         runCurrent()
         assertEquals(NewProjectUiState.SetupRequired, model.state.value)
         pending.complete("late")
-        assertEquals("late", creation.await().assertSuccess())
+        assertNull(creation.await().assertFailure())
     }
 
     @Test fun unexpectedCreationFailuresReturnErrorsAndAllowRetry() = runTest {

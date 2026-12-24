@@ -44,6 +44,7 @@ fun NewProjectDialog(
     var projectError by remember { mutableStateOf<UiText?>(null) }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val controlsEnabled = !saving && ui is NewProjectUiState.Ready
     val canCreateProject = projectName.isNotBlank() && projectFolder.isNotBlank()
 
     val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
@@ -61,7 +62,7 @@ fun NewProjectDialog(
                     { projectName = it },
                     label = { Text(stringResource(R.string.new_project_name_label)) },
                     singleLine = true,
-                    enabled = !saving,
+                    enabled = controlsEnabled,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -69,33 +70,33 @@ fun NewProjectDialog(
                     { projectFolder = it; projectError = null },
                     label = { Text(stringResource(R.string.new_project_folder_label)) },
                     singleLine = true,
-                    enabled = !saving,
+                    enabled = controlsEnabled,
                     modifier = Modifier.fillMaxWidth(),
                     supportingText = { Text(stringResource(R.string.new_project_folder_supporting)) },
                 )
                 projectError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                AppOutlinedButton(onClick = { dispatcher.onBackPressed() }, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
+                AppOutlinedButton(onClick = { if (!saving) dispatcher.onBackPressed() }, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
                 AppOutlinedButton(
                     onClick = {
-                        if (saving || ui !is NewProjectUiState.Ready || !canCreateProject) return@AppOutlinedButton
+                        if (saving || ui !is NewProjectUiState.Ready || projectName.isBlank() || projectFolder.isBlank()) return@AppOutlinedButton
+                        val name = projectName
+                        val folder = projectFolder
                         saving = true
                         projectError = null
                         scope.launch {
                             try {
-                                when (val result = model.create(projectName, projectFolder)) {
-                                    is Result.Success -> if (ui is NewProjectUiState.Ready) {
-                                        onCreated(Destination.Chat(result.value))
-                                    }
-                                    is Result.Failure -> if (result.error != UiText.Literal("")) projectError = result.error
+                                when (val result = model.create(name, folder)) {
+                                    is Result.Success -> onCreated(Destination.Chat(result.value))
+                                    is Result.Failure -> result.error?.let { projectError = it }
                                 }
                             } finally {
                                 saving = false
                             }
                         }
                     },
-                    enabled = !saving && canCreateProject,
+                    enabled = controlsEnabled && canCreateProject,
                 ) { LoadingButtonContent(saving) { Text(stringResource(R.string.new_project_create)) } }
             }
         }
