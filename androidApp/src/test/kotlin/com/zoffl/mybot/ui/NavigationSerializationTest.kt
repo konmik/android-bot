@@ -48,6 +48,7 @@ class NavigationSerializationTest {
             SettingsDestination.ScreenCredential("screen-security"),
             SettingsDestination.BackupConnection("backup-endpoint"),
             SettingsDestination.AppInformation("application-details"),
+            SettingsDestination.DataPolicy("data-policy"),
             SettingsDestination.Licenses("open-source-licenses"),
             ProviderRoute.Authentication("provider-alpha", "oauth"),
         )

@@ -47,7 +47,16 @@ private val fixedDestinationTitles = mapOf(
     SettingsDestination.ScreenCredential::class to R.string.settings_screen_unlock_title,
     SettingsDestination.BackupConnection::class to R.string.settings_connection_title,
     SettingsDestination.AppInformation::class to R.string.settings_app_information_title,
+    SettingsDestination.DataPolicy::class to R.string.settings_data_policy_title,
     SettingsDestination.Licenses::class to R.string.settings_licenses_title,
+)
+
+private val ownScrollDestinations = setOf(
+    SettingsDestination.DefaultModel::class,
+    SettingsDestination.Search::class,
+    SettingsDestination.SearchCatalogue::class,
+    SettingsDestination.DataPolicy::class,
+    SettingsDestination.Licenses::class,
 )
 
 @StringRes
@@ -79,7 +88,7 @@ fun SettingsPage(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
     val bottomPadding = when (displayedPage) {
-        is SettingsDestination.SearchCatalogue, is SettingsDestination.Licenses -> 0.dp
+        is SettingsDestination.SearchCatalogue, is SettingsDestination.DataPolicy, is SettingsDestination.Licenses -> 0.dp
         is SettingsDestination.BackupConnection -> 12.dp
         else -> 24.dp
     }
@@ -149,7 +158,7 @@ fun SettingsPage(
                 content()
             } else {
                 Column(Modifier.fillMaxSize()
-                    .then(if (displayedPage == SettingsDestination.DefaultModel() || displayedPage == SettingsDestination.Search() || displayedPage == SettingsDestination.SearchCatalogue() || displayedPage == SettingsDestination.Licenses()) Modifier else Modifier.verticalScroll(scrollState))
+                    .then(if (displayedPage::class in ownScrollDestinations) Modifier else Modifier.verticalScroll(scrollState))
                     .padding(horizontal = 16.dp).padding(top = 16.dp, bottom = bottomPadding),
                     verticalArrangement = Arrangement.spacedBy(24.dp)) {
                     content()

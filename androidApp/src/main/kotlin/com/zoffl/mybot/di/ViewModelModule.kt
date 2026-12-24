@@ -8,6 +8,7 @@ import com.zoffl.mybot.ui.chat.ChatViewModel
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
+import com.zoffl.mybot.ui.settings.datapolicy.DataPolicyViewModel
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
@@ -36,6 +37,7 @@ fun viewModelModule() = module {
     viewModelOf(::DefaultModelViewModel)
     viewModelOf(::DeviceControlViewModel)
     viewModelOf(::SettingsHomeViewModel)
+    viewModelOf(::DataPolicyViewModel)
     viewModelOf(::LicensesViewModel)
     viewModelOf(::ProviderAuthViewModel)
     viewModelOf(::ProvidersViewModel)

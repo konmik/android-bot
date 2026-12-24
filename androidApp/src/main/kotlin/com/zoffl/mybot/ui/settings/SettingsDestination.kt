@@ -39,6 +39,9 @@ sealed interface SettingsDestination : SettingsRoute {
     data class AppInformation(val id: String = "app-information") : SettingsDestination
 
     @Serializable
+    data class DataPolicy(val id: String = "data-policy") : SettingsDestination
+
+    @Serializable
     data class Licenses(val id: String = "licenses") : SettingsDestination
 }
 

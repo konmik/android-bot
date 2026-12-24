@@ -1,0 +1,176 @@
+{
+  "developer": "zoffl.com",
+  "contact": "support@zoffl.com",
+  "effectiveDate": "2026-12-24",
+  "shortVersion": [
+    "We run no developer servers, collect no analytics, show no ads, and create no app accounts. We never receive your data.",
+    "Data leaves your phone only for services you configure or run, for model list updates from https://pi.dev, or through Android Backup if enabled in Android Settings.",
+    "To erase everything stored on your phone, clear the app's storage in Android Settings or uninstall the app."
+  ],
+  "sections": [
+    {
+      "id": "stays",
+      "category": "local",
+      "badge": "On device",
+      "title": "What stays on your phone",
+      "items": [
+        {
+          "label": "App storage data",
+          "text": "Chats, projects, attached images, camera photos you attach, device-control screenshots attached to chats, scheduled tasks with saved run outputs, local Linux home and workspace files, and app settings including a random device ID are stored in app storage."
+        },
+        {
+          "label": "Recent screenshot files",
+          "text": "Up to 8 recent device-control screenshot PNG files stay in app storage until newer captures replace them."
+        },
+        {
+          "label": "Shared device files",
+          "text": "If you grant All Files Access, the bot and local shell have read, write, and delete access to shared device storage."
+        },
+        {
+          "label": "Saved credentials",
+          "text": "AI provider tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials stay in private storage excluded from Android cloud backup and device transfer."
+        },
+        {
+          "label": "Credential encryption",
+          "text": "Only the optional screen unlock credential is encrypted with AES-256-GCM using Android Keystore. Other saved credentials stay in private app storage protected by Android's app sandbox and device encryption."
+        },
+        {
+          "label": "Voice dictation",
+          "text": "Voice dictation uses Android's system on-device speech recognition. Audio stays on your phone and is never sent to us. Once you submit a message, the transcribed text goes to your chosen AI provider."
+        }
+      ]
+    },
+    {
+      "id": "leaves",
+      "category": "external",
+      "badge": "Leaves phone",
+      "title": "What leaves your phone",
+      "items": [
+        {
+          "label": "AI providers you connect",
+          "text": "Prompts, chat history, attached images, camera photos, device screenshots, installed-app lookup results, and other tool outputs go over HTTPS directly to the AI provider you chose. Signing into OpenAI sends a persistent random device ID and the app name. That provider's privacy policy governs that data."
+        },
+        {
+          "label": "Model catalog refreshes at pi.dev",
+          "text": "When loading or refreshing model lists, the bundled Pi runtime calls https://pi.dev over HTTPS, sending your IP address, provider IDs, and Pi version. No prompts, files, or credentials are sent there."
+        },
+        {
+          "label": "Web search providers you select",
+          "text": "Search queries go over HTTPS directly to the search provider you chose. Unauthenticated Keenable requests also send the app name."
+        },
+        {
+          "label": "Your SFTP backup server",
+          "text": "When you tap Back up now, the app creates an unencrypted ZIP in temporary cache, uploads it over SFTP with host-key pinning after first connection, and deletes the temporary file. The ZIP contains project metadata, all session databases and attachments including chat screenshots and previously cleared or deleted project chats, project folders, and the default chat workspace. It excludes saved app credentials in app and session storage, scheduled tasks, the Linux home folder, temporary files, the 8-file screenshot cache, and runtime files. Any secrets you put inside a project or workspace folder are included."
+        },
+        {
+          "label": "Shell commands and background schedules",
+          "text": "Shell commands and scripts you run can make network requests you ask for. Scheduled tasks persist across reboots, wake the phone, and can run AI prompts, shell commands, or Android intents in the background, sending network requests while the app is closed."
+        },
+        {
+          "label": "Android cloud backup and device transfer",
+          "text": "If Android Backup is enabled on your phone, Android can back up or transfer non-excluded app files to your Google account or a new device. Those files include chats and attachments, projects, scheduled tasks with run outputs, workspace and Linux home files, temporary files, app settings including the random device ID, and recent screenshot files. Saved AI tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials are excluded."
+        }
+      ]
+    },
+    {
+      "id": "control",
+      "category": "external",
+      "badge": "Local ADB",
+      "title": "Device control and permissions",
+      "items": [
+        {
+          "label": "Local Android debugging",
+          "text": "Device control uses local Android debugging that you enable in Android Developer options. On newer Android versions, setup uses local network discovery to find this phone's own debugging port."
+        },
+        {
+          "label": "Active session actions",
+          "text": "During an active session, the app can read all installed apps and launcher activities, launch apps and Android intents on a virtual display or the main screen, unlock the physical screen using your saved PIN or password, capture downscaled PNG screenshots and live virtual-screen previews, and send taps, swipes, and system button presses."
+        },
+        {
+          "label": "Built-in keyboard service",
+          "text": "To enter text into a focused field, the app uses its built-in keyboard service and temporarily switches keyboards when needed before restoring your previous keyboard."
+        },
+        {
+          "label": "Screenshot retention",
+          "text": "Screenshots go to your chosen AI provider as tool output, remain in saved chat history, and up to 8 recent PNG files stay in app storage until replaced by newer captures."
+        },
+        {
+          "label": "Stopping device control",
+          "text": "Stop active control anytime in the chat screen while the app is open, or from the ongoing notification while the app is in the background."
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "category": "security",
+      "badge": "Security",
+      "title": "Security",
+      "items": [
+        {
+          "label": "Network transport",
+          "text": "Built-in web search engines and built-in remote AI providers use HTTPS. Browser sign-in for some AI providers uses a local loopback HTTP callback on your phone, and custom endpoints you add yourself are not restricted to HTTPS."
+        },
+        {
+          "label": "SFTP transport",
+          "text": "Backups use SFTP and pin the server host key after first connection. The ZIP file inside SFTP is not separately encrypted."
+        },
+        {
+          "label": "Local credential protection",
+          "text": "Screen unlock credentials use AES-256-GCM via Android Keystore. Other saved credentials rely on Android's private app storage and device encryption."
+        },
+        {
+          "label": "Backup exclusions",
+          "text": "Saved AI tokens, web search keys, SFTP credentials, ADB keys, and screen unlock credentials are excluded from Android cloud backup and device transfer."
+        }
+      ]
+    },
+    {
+      "id": "deletion",
+      "category": "security",
+      "badge": "Deletion",
+      "title": "Retention and deletion",
+      "items": [
+        {
+          "label": "Zero developer storage",
+          "text": "We keep no data on developer servers."
+        },
+        {
+          "label": "In-app actions",
+          "text": "In the app, you can clear a chat view, delete a project's files and schedules, cancel scheduled tasks, remove the screen unlock credential, or delete a search engine and its key."
+        },
+        {
+          "label": "What stays on disk after clearing or deleting",
+          "text": "Clearing a chat or deleting a project does not erase the underlying session database or saved attachments from disk, so those remain on your phone and in future backups until you clear app storage or uninstall."
+        },
+        {
+          "label": "Erase all local data",
+          "text": "To erase all local data completely, including old chat databases, attachments, saved AI provider credentials, SFTP credentials, and recent screenshot files, clear the app's storage in Android Settings or uninstall the app."
+        }
+      ]
+    },
+    {
+      "id": "contact",
+      "category": "contact",
+      "badge": "Developer",
+      "title": "Changes and contact",
+      "items": [
+        {
+          "label": "App and package",
+          "text": "{{APP_NAME}}, package {{PACKAGE_NAME}}."
+        },
+        {
+          "label": "Developer",
+          "text": "zoffl.com"
+        },
+        {
+          "label": "Privacy contact",
+          "text": "For privacy questions, email support@zoffl.com."
+        },
+        {
+          "label": "Effective date and updates",
+          "text": "Effective 2026-12-24. Updates to this policy appear in the app and at the public Play Store privacy policy link with an updated effective date."
+        }
+      ]
+    }
+  ]
+}

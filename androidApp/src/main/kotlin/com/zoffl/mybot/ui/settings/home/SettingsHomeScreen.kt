@@ -125,6 +125,15 @@ fun SettingsHomeScreen(
                 onNavigate(SettingsDestination.AppInformation())
             }
             SettingsRow(
+                stringResource(R.string.settings_data_policy_title),
+                stringResource(R.string.settings_home_data_policy_summary),
+                enabled,
+                ImageVector.vectorResource(R.drawable.ic_data_policy),
+                home = true,
+            ) {
+                onNavigate(SettingsDestination.DataPolicy())
+            }
+            SettingsRow(
                 stringResource(R.string.settings_licenses_title),
                 stringResource(R.string.settings_home_licenses_summary),
                 enabled,
