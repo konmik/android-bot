@@ -19,3 +19,4 @@ __pycache__/
 /.qodana/
 /diagrams/*.html
 /video/
+google-services.json

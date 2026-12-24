@@ -1,3 +1,9 @@
+import com.google.firebase.crashlytics.buildtools.gradle.CrashlyticsExtension
+import com.google.gms.googleservices.GoogleServicesPlugin
+import com.google.gms.googleservices.GoogleServicesTask
+import java.io.File
+import java.io.StringReader
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import org.jetbrains.kotlin.gradle.tasks.CompileUsingKotlinDaemon
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompilerExecutionStrategy
@@ -6,6 +12,8 @@ plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.googleServices)
+    alias(libs.plugins.firebaseCrashlytics)
 }
 
 apply(from = rootProject.file("scripts/install/runtime.gradle"))
@@ -51,6 +59,8 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.androidx.lifecycle.viewmodelCompose)
     implementation(libs.androidx.lifecycle.viewmodelNavigation3)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.crashlytics)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.leakcanary.android)
@@ -71,6 +81,30 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
 }
 
+val defaultApplicationId = "com.zoffl.android.bot"
+val resolvedApplicationId = providers.gradleProperty("verificationApplicationId").getOrElse(defaultApplicationId)
+val localGoogleServicesPath = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties"))
+    .asText
+    .map { text ->
+        Properties().apply { load(StringReader(text)) }
+            .getProperty("googleServicesFile")
+            .orEmpty()
+            .trim()
+    }
+    .filter { it.isNotEmpty() }
+val configuredGoogleServicesPath = providers.gradleProperty("googleServicesFile")
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .orElse(providers.environmentVariable("GOOGLE_SERVICES_JSON").map { it.trim() }.filter { it.isNotEmpty() })
+    .orElse(localGoogleServicesPath)
+    .orNull
+val activeGoogleServicesFile = configuredGoogleServicesPath
+    ?.takeIf { resolvedApplicationId == defaultApplicationId }
+    ?.let(::File)
+val crashlyticsCollectionOverride = providers.gradleProperty("crashlyticsCollectionEnabled")
+    .map { it.toBooleanStrict() }
+    .orNull
+
 android {
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/kotlin")
@@ -82,7 +116,8 @@ android {
     }
 
     defaultConfig {
-        applicationId = providers.gradleProperty("verificationApplicationId").getOrElse("com.zoffl.android.bot")
+        applicationId = resolvedApplicationId
+        manifestPlaceholders["crashlyticsCollectionEnabled"] = activeGoogleServicesFile != null && (crashlyticsCollectionOverride ?: false)
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)
@@ -97,8 +132,22 @@ android {
         }
     }
     buildTypes {
+        debug {
+            configure<CrashlyticsExtension> {
+                mappingFileUploadEnabled = false
+            }
+        }
+        getByName("slow") {
+            configure<CrashlyticsExtension> {
+                mappingFileUploadEnabled = false
+            }
+        }
         release {
             isMinifyEnabled = false
+            manifestPlaceholders["crashlyticsCollectionEnabled"] = activeGoogleServicesFile != null && (crashlyticsCollectionOverride ?: true)
+            configure<CrashlyticsExtension> {
+                mappingFileUploadEnabled = activeGoogleServicesFile != null
+            }
         }
     }
     compileOptions {
@@ -109,6 +158,18 @@ android {
         compose = true
         buildConfig = true
         resValues = true
+    }
+}
+
+afterEvaluate {
+    tasks.withType<GoogleServicesTask>().configureEach {
+        if (activeGoogleServicesFile != null) {
+            googleServicesJsonFiles.set(listOf(activeGoogleServicesFile))
+            missingGoogleServicesStrategy.set(GoogleServicesPlugin.MissingGoogleServicesStrategy.ERROR)
+        } else {
+            googleServicesJsonFiles.set(emptyList())
+            missingGoogleServicesStrategy.set(GoogleServicesPlugin.MissingGoogleServicesStrategy.IGNORE)
+        }
     }
 }
 
