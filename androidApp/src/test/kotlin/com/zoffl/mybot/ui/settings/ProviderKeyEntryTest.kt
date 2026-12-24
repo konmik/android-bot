@@ -9,8 +9,6 @@ import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
@@ -24,10 +22,8 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -48,7 +44,7 @@ class ProviderKeyEntryTest {
         val scenario = ProviderScenario()
         scenario.state.value = Readiness.Loading
         val model = editor(scenario, store)
-        model.connectApiKey("api_key").assertSuccess()
+        model.submitApiKey()
         runCurrent()
         assertNotNull(assertIs<ProviderEditorUiState.Unavailable>(model.state.value).error)
         coVerify(exactly = 0) { scenario.authentication.signIn(any(), any(), any(), any(), any()) }
@@ -60,10 +56,17 @@ class ProviderKeyEntryTest {
         coEvery { scenario.authentication.previewPrompt("added", "api_key") } returns Result.Failure(UiText.Resource(R.string.provider_editor_error_load_key_setup))
         val model = editor(scenario, store)
         runCurrent()
-        val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
-        assertNull(ready.error)
-        assertEquals(UiText.Resource(R.string.provider_editor_error_load_key_setup), ready.keyLoadError)
-        assertEquals(ProviderKeyPrompt.Idle, ready.keyPrompt)
+        val oauthReady = assertIs<ProviderEditorUiState.Ready>(model.state.value)
+        assertNull(oauthReady.error)
+        assertEquals(ProviderKeyPrompt.Idle, oauthReady.keyPrompt)
+
+        model.selectMethod("api_key")
+        val apiKeyReady = assertIs<ProviderEditorUiState.Ready>(model.state.value)
+        assertNull(apiKeyReady.error)
+        assertEquals(
+            ProviderKeyPrompt.PreviewFailed(UiText.Resource(R.string.provider_editor_error_load_key_setup)),
+            apiKeyReady.keyPrompt,
+        )
     }
 
     @Test
@@ -87,19 +90,17 @@ class ProviderKeyEntryTest {
         }
         val model = editor(scenario, store)
         runCurrent()
+        model.selectMethod("api_key")
         assertEquals(ProviderKeyPrompt.Prepared(preview), assertIs<ProviderEditorUiState.Ready>(model.state.value).keyPrompt)
 
-        val attempt = async(start = CoroutineStart.UNDISPATCHED) {
-            model.connectApiKey("api_key", PreparedAuthAnswer(preview, "token"))
-        }
+        model.submitApiKey("token")
         runCurrent()
         assertEquals(PreparedAuthAnswer(preview, "token"), receivedPrepared)
-        assertEquals(ProviderKeyPrompt.Active(next), assertIs<ProviderEditorUiState.Ready>(model.state.value).keyPrompt)
+        assertEquals(ProviderKeyPrompt.Active("p1", next), assertIs<ProviderEditorUiState.Ready>(model.state.value).keyPrompt)
 
-        model.choose(next.options.single().id).assertSuccess()
+        model.chooseKeyOption(next.options.single().id)
         assertEquals(listOf("account"), scenario.responses)
         release.complete(Unit)
-        attempt.await().assertSuccess()
         runCurrent()
         val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertTrue(ready.draftConnected)
@@ -119,16 +120,16 @@ class ProviderKeyEntryTest {
         }
         val model = editor(scenario, store)
         runCurrent()
-        val attempt = async(start = CoroutineStart.UNDISPATCHED) { model.connectApiKey("api_key") }
+        model.selectMethod("api_key")
+        model.submitApiKey()
         runCurrent()
         assertEquals(ProviderKeyPrompt.Waiting, assertIs<ProviderEditorUiState.Ready>(model.state.value).keyPrompt)
-        model.connectApiKey("api_key").assertSuccess()
+        model.submitApiKey()
 
-        model.discard(draftConnected = false).assertSuccess()
-        attempt.cancel()
+        model.discard()
         runCurrent()
         assertTrue(cancelled.isCompleted)
-        assertTrue(attempt.isCancelled)
+        assertIs<ProviderEditorUiState.Discarded>(model.state.value)
         coVerify(exactly = 1) { scenario.authentication.signIn("added", "api_key", "draft", any(), any()) }
         coVerify(exactly = 1) { scenario.mock.discardProvider("draft") }
     }
@@ -141,7 +142,7 @@ class ProviderKeyEntryTest {
         val model = editor(scenario, store)
         runCurrent()
 
-        assertEquals("Unable to discard draft", model.discard(draftConnected = true).assertFailure())
+        model.discard()
         runCurrent()
         val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertTrue(ready.draftConnected)

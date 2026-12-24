@@ -38,7 +38,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -48,11 +47,11 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.message
-import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
@@ -61,9 +60,6 @@ import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.ProviderRoute
 import com.zoffl.mybot.ui.settings.components.ProviderAuthPrompt
 import com.zoffl.mybot.ui.viewModelArguments
-import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.UiText
-import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,74 +74,44 @@ fun ProviderEditorScreen(
     }),
 ) {
     val state by model.state.collectAsState()
-    val scope = rememberCoroutineScope()
-    var selectedMethodId by rememberSaveable(destination.provider) { mutableStateOf<String?>(null) }
-    var selectedAsDefault by rememberSaveable(destination.provider) { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var discarding by remember { mutableStateOf(false) }
-    var showDiscardDialog by remember { mutableStateOf(false) }
-    var actionError by remember { mutableStateOf<UiText?>(null) }
+    val current = state
+    val ready = current as? ProviderEditorUiState.Ready
+    val promptKey = when (val prompt = ready?.keyPrompt) {
+        is ProviderKeyPrompt.Prepared -> "prepared:${prompt.prompt.message}"
+        is ProviderKeyPrompt.Active -> "active:${prompt.id}"
+        ProviderKeyPrompt.Idle, ProviderKeyPrompt.Waiting, is ProviderKeyPrompt.PreviewFailed, null -> null
+    }
+    var keyAnswer by remember(promptKey, ready?.selectedMethod?.id) { mutableStateOf("") }
 
-    val ready = state as? ProviderEditorUiState.Ready
-    val loading = state is ProviderEditorUiState.Loading
-    val provider = ready?.provider ?: (state as? ProviderEditorUiState.Loading)?.provider
-    val methods = provider?.methods.orEmpty()
-    val draftConnected = ready?.draftConnected == true
-    val method = methods.firstOrNull { it.id == selectedMethodId } ?: if (draftConnected) null else {
-        methods.firstOrNull { it.configured } ?: methods.firstOrNull { it.id == "oauth" } ?: methods.firstOrNull()
+    val loading = current is ProviderEditorUiState.Loading
+    val activity = when (current) {
+        is ProviderEditorUiState.Ready -> current.activity
+        is ProviderEditorUiState.Unavailable -> current.activity
+        ProviderEditorUiState.Discarding -> ProviderEditorActivity.Discarding
+        ProviderEditorUiState.Loading, ProviderEditorUiState.Saved, ProviderEditorUiState.Discarded -> ProviderEditorActivity.Idle
     }
-    val apiKeySelected = method?.id == "api_key"
-    val visiblePrompt = (ready?.keyPrompt ?: ProviderKeyPrompt.Idle).takeIf { apiKeySelected && !draftConnected } ?: ProviderKeyPrompt.Idle
-    val activeOrPreparedPrompt = when (visiblePrompt) {
-        is ProviderKeyPrompt.Prepared -> visiblePrompt.prompt
-        is ProviderKeyPrompt.Active -> visiblePrompt.prompt
-        ProviderKeyPrompt.Idle, ProviderKeyPrompt.Waiting -> null
-    }
-    val promptKey = when (visiblePrompt) {
-        is ProviderKeyPrompt.Prepared -> "prepared:${visiblePrompt.prompt.message}"
-        is ProviderKeyPrompt.Active -> "active:${visiblePrompt.prompt.message}"
-        ProviderKeyPrompt.Idle, ProviderKeyPrompt.Waiting -> null
-    }
-    var keyAnswer by remember(promptKey, method?.id) { mutableStateOf("") }
-
-    val leaving = saving || discarding
-    val busy = loading || leaving
-    val connecting = visiblePrompt == ProviderKeyPrompt.Waiting || visiblePrompt is ProviderKeyPrompt.Active
-    val firstProvider = ready?.firstProvider == true
-    val currentDefault = ready?.currentDefault == true
-    val requiredDefault = firstProvider || currentDefault
-    val useAsDefault = requiredDefault || selectedAsDefault
-    val selectable = !busy && !requiredDefault
-    val canChooseMethod = !busy && !draftConnected && !connecting
-    val hasChanges = draftConnected || keyAnswer.isNotEmpty() || (!requiredDefault && selectedAsDefault)
-    val handlesBack = leaving || hasChanges || connecting
-    val canConnect = !busy && method?.interactive == true && !draftConnected &&
-        visiblePrompt != ProviderKeyPrompt.Waiting &&
-        (activeOrPreparedPrompt == null || (activeOrPreparedPrompt is AuthPrompt.Input &&
-            (activeOrPreparedPrompt.kind != AuthInputKind.Secret || keyAnswer.isNotBlank())))
-    val canSave = !busy && method?.let {
-        (it.interactive && draftConnected) || it.configured && when (visiblePrompt) {
-            ProviderKeyPrompt.Idle -> true
-            ProviderKeyPrompt.Waiting -> false
-            is ProviderKeyPrompt.Prepared -> keyAnswer.isEmpty()
-            is ProviderKeyPrompt.Active -> false
-        }
-    } == true
+    val saving = activity == ProviderEditorActivity.Saving
+    val discarding = activity == ProviderEditorActivity.Discarding
+    val leaving = saving || discarding || current is ProviderEditorUiState.Saved || current is ProviderEditorUiState.Discarded
+    val hasChanges = ready != null && (
+        ready.draftConnected ||
+            keyAnswer.isNotEmpty() ||
+            (ready.defaultRequirement == ProviderDefaultRequirement.Optional && ready.useAsDefault)
+        )
+    var showDiscardDialog by rememberSaveable(destination.provider, hasChanges) { mutableStateOf(false) }
+    val canSave = ready != null && ready.activity == ProviderEditorActivity.Idle && (
+        (ready.selectedMethod.interactive && ready.draftConnected) ||
+            (ready.selectedMethod.configured && when (ready.keyPrompt) {
+                ProviderKeyPrompt.Idle, is ProviderKeyPrompt.PreviewFailed -> true
+                is ProviderKeyPrompt.Prepared -> keyAnswer.isEmpty()
+                ProviderKeyPrompt.Waiting, is ProviderKeyPrompt.Active -> false
+            })
+        )
 
     fun performDiscard() {
         if (leaving) return
         showDiscardDialog = false
-        discarding = true
-        actionError = null
-        scope.launch {
-            when (val result = model.discard(draftConnected)) {
-                is Result.Success -> onBack()
-                is Result.Failure -> {
-                    actionError = UiText.Literal(result.error)
-                    discarding = false
-                }
-            }
-        }
+        model.discard()
     }
 
     fun requestBack() {
@@ -153,60 +119,23 @@ fun ProviderEditorScreen(
         if (hasChanges) showDiscardDialog = true else performDiscard()
     }
 
-    fun launchConnectKey(methodId: String, prepared: PreparedAuthAnswer? = null) {
-        scope.launch {
-            val res = model.connectApiKey(methodId, prepared)
-            if (res is Result.Failure) actionError = res.error
-        }
-    }
-
-    fun submitActiveKey() {
-        val res = model.respond(keyAnswer)
-        if (res is Result.Failure) actionError = UiText.Literal(res.error)
-    }
-
-    fun chooseActiveOption(optionId: String) {
-        val res = model.choose(optionId)
-        if (res is Result.Failure) actionError = UiText.Literal(res.error)
-    }
-
-    fun chooseIfActive(optionId: String) {
-        if (visiblePrompt is ProviderKeyPrompt.Active) chooseActiveOption(optionId)
-    }
-
-    fun chooseKeyOption(methodId: String, optionId: String) {
-        selectedMethodId = methodId
-        if (visiblePrompt is ProviderKeyPrompt.Prepared) {
-            launchConnectKey(methodId, PreparedAuthAnswer(visiblePrompt.prompt, optionId))
-        } else {
-            chooseIfActive(optionId)
-        }
-    }
-
-    fun dispatchKeySubmit(methodId: String) {
-        when (visiblePrompt) {
-            is ProviderKeyPrompt.Prepared -> launchConnectKey(methodId, PreparedAuthAnswer(visiblePrompt.prompt, keyAnswer))
-            is ProviderKeyPrompt.Active -> submitActiveKey()
-            ProviderKeyPrompt.Idle -> launchConnectKey(methodId)
+    BackHandler(enabled = current !is ProviderEditorUiState.Saved && current !is ProviderEditorUiState.Discarded, onBack = ::requestBack)
+    LifecycleResumeEffect(current) {
+        when (current) {
+            ProviderEditorUiState.Saved -> onSaved()
+            ProviderEditorUiState.Discarded -> onBack()
             else -> Unit
         }
+        onPauseOrDispose { }
     }
 
-    fun submitKey() {
-        if (!canConnect) return
-        selectedMethodId = method.id
-        actionError = null
-        dispatchKeySubmit(method.id)
-    }
-
-    BackHandler(enabled = handlesBack) { requestBack() }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
             TopAppBar(
                 title = {
                     Text(
-                        stringResource(if (provider?.configured == true) R.string.provider_editor_edit_title else R.string.providers_add),
+                        stringResource(if (ready?.configured == true) R.string.provider_editor_edit_title else R.string.providers_add),
                         fontSize = 22.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -217,9 +146,7 @@ fun ProviderEditorScreen(
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
                     }
                 },
-                actions = {
-                    TopBarLoadingSlot(loading)
-                },
+                actions = { TopBarLoadingSlot(loading) },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
                     scrolledContainerColor = MaterialTheme.colorScheme.background,
@@ -241,20 +168,7 @@ fun ProviderEditorScreen(
                     contentPadding = PaddingValues(horizontal = 12.dp),
                 ) { LoadingButtonContent(discarding) { Text(stringResource(R.string.common_cancel)) } }
                 Button(
-                    onClick = {
-                        if (!canSave) return@Button
-                        saving = true
-                        actionError = null
-                        scope.launch {
-                            when (val result = model.save(draftConnected, useAsDefault)) {
-                                is Result.Success -> onSaved()
-                                is Result.Failure -> {
-                                    actionError = result.error
-                                    saving = false
-                                }
-                            }
-                        }
-                    },
+                    onClick = model::save,
                     enabled = canSave,
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(24.dp),
@@ -267,114 +181,169 @@ fun ProviderEditorScreen(
             Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-                provider?.let { Text(it.name, style = MaterialTheme.typography.headlineMedium) }
-                if (methods.size > 1) {
-                    Column(Modifier.fillMaxWidth().selectableGroup()) {
-                        methods.sortedBy { it.id != "oauth" }.forEach { option ->
-                            val selected = option.id == method?.id
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp)
-                                    .selectable(selected, enabled = canChooseMethod, role = Role.RadioButton, onClick = {
-                                        if (canChooseMethod && option.id != method?.id) {
-                                            selectedMethodId = option.id
-                                            keyAnswer = ""
-                                            actionError = null
-                                        }
-                                    }),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = selected, onClick = null, enabled = canChooseMethod)
-                                Text(
-                                    when (option.id) {
-                                        "oauth" -> stringResource(R.string.provider_editor_method_oauth)
-                                        "api_key" -> stringResource(R.string.provider_editor_method_api_key)
-                                        else -> option.name
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                    }
-                }
-                method?.let { currentMethod ->
-                    Column(Modifier.fillMaxWidth().animateContentSize()) {
-                        if (currentMethod.interactive) {
-                            if (activeOrPreparedPrompt != null) {
-                                ProviderAuthPrompt(
-                                    prompt = activeOrPreparedPrompt,
-                                    answer = keyAnswer,
-                                    onEdit = { keyAnswer = it },
-                                    onSubmit = ::submitKey,
-                                    onChoose = { optionId -> chooseKeyOption(currentMethod.id, optionId) },
-                                    label = stringResource(if (activeOrPreparedPrompt is AuthPrompt.Input && activeOrPreparedPrompt.kind == AuthInputKind.Secret) R.string.common_api_key else R.string.provider_auth_response_label),
-                                )
-                            }
-                            if (activeOrPreparedPrompt !is AuthPrompt.Select) {
-                                AppOutlinedButton(
-                                    onClick = {
-                                        if (currentMethod.id == "api_key") submitKey()
-                                        else {
-                                            selectedMethodId = currentMethod.id
-                                            actionError = null
-                                            onAuthenticate(ProviderRoute.Authentication(destination.provider, currentMethod.id, state.draftId))
-                                        }
-                                    },
-                                    enabled = canConnect,
-                                    modifier = if (activeOrPreparedPrompt != null) Modifier.padding(top = 24.dp) else Modifier,
-                                ) { LoadingButtonContent(visiblePrompt == ProviderKeyPrompt.Waiting) { Text(stringResource(R.string.provider_editor_connect)) } }
-                            }
-                        } else {
-                            Text(currentMethod.name, style = MaterialTheme.typography.bodyLarge)
-                        }
-                    }
-                    val status = if (draftConnected) stringResource(R.string.common_connected) else currentMethod.status
-                    if (status.isNotBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Surface(
-                        modifier = Modifier.toggleable(
-                            value = useAsDefault,
-                            enabled = selectable,
-                            role = Role.Switch,
-                            onValueChange = {
-                                if (selectable) {
-                                    selectedAsDefault = it
-                                    actionError = null
-                                }
-                            },
-                        ),
-                        shape = RoundedCornerShape(24.dp),
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(stringResource(R.string.provider_editor_default_toggle), Modifier.weight(1f))
-                            Switch(checked = useAsDefault, onCheckedChange = null, enabled = selectable)
-                        }
-                    }
-                    Text(
-                        stringResource(
-                            when {
-                                currentDefault -> R.string.provider_editor_default_current
-                                firstProvider -> R.string.provider_editor_default_first
-                                else -> R.string.provider_editor_default_hint
-                            },
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                val visibleError = actionError ?: (state as? ProviderEditorUiState.Unavailable)?.error
-                    ?: ready?.error ?: ready?.keyLoadError.takeIf { apiKeySelected }
-                visibleError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+            when (current) {
+                ProviderEditorUiState.Loading, ProviderEditorUiState.Discarding, ProviderEditorUiState.Saved, ProviderEditorUiState.Discarded -> Unit
+                is ProviderEditorUiState.Unavailable -> Text(current.error.asString(), color = MaterialTheme.colorScheme.error)
+                is ProviderEditorUiState.Ready -> ProviderEditorReadyContent(
+                    ready = current,
+                    keyAnswer = keyAnswer,
+                    onEditKeyAnswer = { keyAnswer = it },
+                    onSelectMethod = { methodId ->
+                        keyAnswer = ""
+                        model.selectMethod(methodId)
+                    },
+                    onSubmitApiKey = { model.submitApiKey(keyAnswer) },
+                    onChooseKeyOption = model::chooseKeyOption,
+                    onStartInteractiveAuth = { methodId ->
+                        model.clearError()
+                        onAuthenticate(ProviderRoute.Authentication(destination.provider, methodId, current.draftId))
+                    },
+                    onToggleDefault = model::setUseAsDefault,
+                )
+            }
         }
     }
-    if (showDiscardDialog) AlertDialog(
-        onDismissRequest = { showDiscardDialog = false },
+    if (showDiscardDialog && hasChanges && !leaving) {
+        ProviderEditorDiscardModal(
+            onDismiss = { showDiscardDialog = false },
+            onConfirm = ::performDiscard,
+        )
+    }
+}
+
+@Composable
+private fun ProviderEditorReadyContent(
+    ready: ProviderEditorUiState.Ready,
+    keyAnswer: String,
+    onEditKeyAnswer: (String) -> Unit,
+    onSelectMethod: (String) -> Unit,
+    onSubmitApiKey: () -> Unit,
+    onChooseKeyOption: (String) -> Unit,
+    onStartInteractiveAuth: (String) -> Unit,
+    onToggleDefault: (Boolean) -> Unit,
+) {
+    val busy = ready.activity != ProviderEditorActivity.Idle
+    val connecting = ready.keyPrompt == ProviderKeyPrompt.Waiting || ready.keyPrompt is ProviderKeyPrompt.Active
+    val canChooseMethod = !busy && !ready.draftConnected && !connecting
+    val defaultSelectable = !busy && ready.defaultRequirement == ProviderDefaultRequirement.Optional
+    val activeOrPreparedPrompt = when (val prompt = ready.keyPrompt) {
+        is ProviderKeyPrompt.Prepared -> prompt.prompt
+        is ProviderKeyPrompt.Active -> prompt.prompt
+        ProviderKeyPrompt.Idle, ProviderKeyPrompt.Waiting, is ProviderKeyPrompt.PreviewFailed -> null
+    }
+    val promptSubmitting = (ready.keyPrompt as? ProviderKeyPrompt.Active)?.submitting == true
+    val canConnect = !busy && ready.selectedMethod.interactive && !ready.draftConnected &&
+        ready.keyPrompt != ProviderKeyPrompt.Waiting && !promptSubmitting &&
+        (activeOrPreparedPrompt == null || (activeOrPreparedPrompt is AuthPrompt.Input &&
+            (activeOrPreparedPrompt.kind != AuthInputKind.Secret || keyAnswer.isNotBlank())))
+
+    Text(ready.providerName, style = MaterialTheme.typography.headlineMedium)
+    if (ready.methods.size > 1) {
+        Column(Modifier.fillMaxWidth().selectableGroup()) {
+            ready.methods.forEach { option ->
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .selectable(option.selected, enabled = canChooseMethod, role = Role.RadioButton, onClick = {
+                            if (canChooseMethod && !option.selected) onSelectMethod(option.id)
+                        }),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = option.selected, onClick = null, enabled = canChooseMethod)
+                    Text(
+                        when (option.id) {
+                            "oauth" -> stringResource(R.string.provider_editor_method_oauth)
+                            "api_key" -> stringResource(R.string.provider_editor_method_api_key)
+                            else -> option.name
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+            }
+        }
+    }
+    Column(Modifier.fillMaxWidth().animateContentSize()) {
+        if (ready.selectedMethod.interactive) {
+            if (activeOrPreparedPrompt != null) {
+                ProviderAuthPrompt(
+                    prompt = activeOrPreparedPrompt,
+                    answer = keyAnswer,
+                    onEdit = onEditKeyAnswer,
+                    onSubmit = onSubmitApiKey,
+                    onChoose = onChooseKeyOption,
+                    label = stringResource(
+                        if (activeOrPreparedPrompt is AuthPrompt.Input && activeOrPreparedPrompt.kind == AuthInputKind.Secret) {
+                            R.string.common_api_key
+                        } else {
+                            R.string.provider_auth_response_label
+                        },
+                    ),
+                    enabled = !busy && !promptSubmitting,
+                )
+            }
+            if (activeOrPreparedPrompt !is AuthPrompt.Select) {
+                AppOutlinedButton(
+                    onClick = {
+                        if (ready.selectedMethod.id == "api_key") onSubmitApiKey()
+                        else onStartInteractiveAuth(ready.selectedMethod.id)
+                    },
+                    enabled = canConnect,
+                    modifier = if (activeOrPreparedPrompt != null) Modifier.padding(top = 24.dp) else Modifier,
+                ) {
+                    LoadingButtonContent(ready.keyPrompt == ProviderKeyPrompt.Waiting || promptSubmitting) {
+                        Text(stringResource(R.string.provider_editor_connect))
+                    }
+                }
+            }
+        } else {
+            Text(ready.selectedMethod.name, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+    val status = if (ready.draftConnected) stringResource(R.string.common_connected) else ready.selectedMethod.status
+    if (!status.isNullOrBlank()) Text(status, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Surface(
+        modifier = Modifier.toggleable(
+            value = ready.useAsDefault,
+            enabled = defaultSelectable,
+            role = Role.Switch,
+            onValueChange = { if (defaultSelectable) onToggleDefault(it) },
+        ),
+        shape = RoundedCornerShape(24.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(R.string.provider_editor_default_toggle), Modifier.weight(1f))
+            Switch(checked = ready.useAsDefault, onCheckedChange = null, enabled = defaultSelectable)
+        }
+    }
+    Text(
+        stringResource(
+            when (ready.defaultRequirement) {
+                ProviderDefaultRequirement.CurrentDefault -> R.string.provider_editor_default_current
+                ProviderDefaultRequirement.FirstProvider -> R.string.provider_editor_default_first
+                ProviderDefaultRequirement.Optional -> R.string.provider_editor_default_hint
+            },
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    val visibleError = ready.error ?: (ready.keyPrompt as? ProviderKeyPrompt.PreviewFailed)?.error
+    visibleError?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun ProviderEditorDiscardModal(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
         title = { Text(stringResource(R.string.common_discard_changes_title)) },
         text = { Text(stringResource(R.string.common_discard_changes_message)) },
-        dismissButton = { AppOutlinedButton(onClick = { showDiscardDialog = false }) { Text(stringResource(R.string.common_keep_editing)) } },
-        confirmButton = { AppOutlinedButton(onClick = ::performDiscard) { Text(stringResource(R.string.common_discard)) } },
+        dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_keep_editing)) } },
+        confirmButton = { AppOutlinedButton(onClick = onConfirm) { Text(stringResource(R.string.common_discard)) } },
     )
 }

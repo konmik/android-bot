@@ -348,6 +348,7 @@ class ProviderAuthentication(
                 submitting = true,
                 submitToken = submitToken,
                 submitProgressRevision = current.progressRevision,
+                error = null,
             ),
         )
     }
@@ -368,6 +369,7 @@ class ProviderAuthentication(
                 submitting = true,
                 submitToken = submitToken,
                 submitProgressRevision = current.progressRevision,
+                error = null,
             ),
         )
     }

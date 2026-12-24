@@ -41,10 +41,12 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
+import com.zoffl.mybot.ui.settings.providereditor.ProviderDefaultRequirement
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderKeyPrompt
+import com.zoffl.mybot.ui.settings.providereditor.ProviderMethodOption
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialUiState
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
@@ -82,9 +84,20 @@ class BottomActionSpacingTest {
 
     @Test
     fun providerEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
-        val source = MutableStateFlow<ProviderEditorUiState>(ProviderEditorUiState.Ready("draft",
-            ModelProvider("test", "Test", false, emptyList(), null),
-            firstProvider = false, currentDefault = false, draftConnected = false, keyPrompt = ProviderKeyPrompt.Idle))
+        val method = ProviderMethodOption("oauth", "OAuth", null, interactive = true, configured = false, selected = true)
+        val source = MutableStateFlow<ProviderEditorUiState>(
+            ProviderEditorUiState.Ready(
+                draftId = "draft",
+                providerName = "Test",
+                configured = false,
+                methods = listOf(method),
+                selectedMethod = method,
+                draftConnected = false,
+                defaultRequirement = ProviderDefaultRequirement.Optional,
+                useAsDefault = false,
+                keyPrompt = ProviderKeyPrompt.Idle,
+            ),
+        )
         val model = mockk<ProviderEditorViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderEditorScreen(ProviderRoute.Editor("test"), {}, {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)

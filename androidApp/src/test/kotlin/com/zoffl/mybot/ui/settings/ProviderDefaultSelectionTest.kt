@@ -13,6 +13,8 @@ import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
+import com.zoffl.mybot.ui.settings.providereditor.ProviderDefaultRequirement
+import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorActivity
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.util.Result
@@ -22,10 +24,8 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.resetMain
@@ -36,7 +36,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import com.zoffl.mybot.ui.settings.providereditor.draftId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ProviderDefaultSelectionTest {
@@ -60,15 +59,14 @@ class ProviderDefaultSelectionTest {
         val first = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("first", first)
         runCurrent()
-        assertTrue(assertIs<ProviderEditorUiState.Ready>(first.state.value).firstProvider)
+        assertEquals(ProviderDefaultRequirement.FirstProvider, assertIs<ProviderEditorUiState.Ready>(first.state.value).defaultRequirement)
 
         session.state.value = providerFixtureState(catalog(true).copy(defaultModel = null))
         val later = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("later", later)
         runCurrent()
         val laterReady = assertIs<ProviderEditorUiState.Ready>(later.state.value)
-        assertFalse(laterReady.firstProvider)
-        assertFalse(laterReady.currentDefault)
+        assertEquals(ProviderDefaultRequirement.Optional, laterReady.defaultRequirement)
     }
 
     @Test fun editorTracksDraftConnectionOnlyForItsOwnDraftId() = test { store ->
@@ -76,8 +74,9 @@ class ProviderDefaultSelectionTest {
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog) }
         val model = editor(session, store)
         runCurrent()
-        assertFalse(assertIs<ProviderEditorUiState.Ready>(model.state.value).draftConnected)
-        assertEquals("draft", model.state.value.draftId)
+        val ready = assertIs<ProviderEditorUiState.Ready>(model.state.value)
+        assertFalse(ready.draftConnected)
+        assertEquals("draft", ready.draftId)
 
         session.state.value = providerFixtureState(catalog.copy(connectedDraftId = "other-draft"))
         runCurrent()
@@ -96,18 +95,20 @@ class ProviderDefaultSelectionTest {
         val model = ProviderEditorViewModel(session.mock, session.authentication, SavedStateHandle(mapOf("provider" to "added")))
         store.put("editor", model)
         runCurrent()
+        model.setUseAsDefault(true)
         coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure(UiText.Literal("Could not save"))
-        assertEquals(UiText.Literal("Could not save"), model.save(draftConnected = false, shouldSetDefault = true).assertFailure())
+        model.save()
         runCurrent()
         assertEquals(UiText.Literal("Could not save"), assertIs<ProviderEditorUiState.Ready>(model.state.value).error)
 
         val persisted = CompletableDeferred<Unit>()
         coEvery { session.mock.selectProviderDefault("added") } coAnswers { persisted.await(); Result.Success(Unit) }
-        val saving = async(start = CoroutineStart.UNDISPATCHED) { model.save(draftConnected = false, shouldSetDefault = true) }
+        model.save()
         runCurrent()
-        assertFalse(saving.isCompleted)
+        assertEquals(ProviderEditorActivity.Saving, assertIs<ProviderEditorUiState.Ready>(model.state.value).activity)
         persisted.complete(Unit)
-        saving.await().assertSuccess()
+        runCurrent()
+        assertIs<ProviderEditorUiState.Saved>(model.state.value)
         coVerify(exactly = 2) { session.mock.selectProviderDefault("added") }
     }
 
@@ -143,14 +144,17 @@ class ProviderDefaultSelectionTest {
         coEvery { session.mock.selectProviderDefault("added") } returns Result.Failure(UiText.Literal("Could not save default"))
         val model = editor(session, store)
         runCurrent()
-        assertEquals(UiText.Literal("Could not save default"), model.save(draftConnected = true, shouldSetDefault = true).assertFailure())
+        model.setUseAsDefault(true)
+        model.save()
         runCurrent()
         val afterFirstSave = assertIs<ProviderEditorUiState.Ready>(model.state.value)
         assertFalse(afterFirstSave.draftConnected)
         assertEquals(UiText.Literal("Could not save default"), afterFirstSave.error)
 
         coEvery { session.mock.selectProviderDefault("added") } returns Result.Success(Unit)
-        model.save(draftConnected = false, shouldSetDefault = true).assertSuccess()
+        model.save()
+        runCurrent()
+        assertIs<ProviderEditorUiState.Saved>(model.state.value)
         coVerify(exactly = 1) { session.mock.saveProvider("draft") }
         coVerify(exactly = 2) { session.mock.selectProviderDefault("added") }
     }
@@ -164,8 +168,9 @@ class ProviderDefaultSelectionTest {
         }
         val model = editor(session, store)
         runCurrent()
-        model.discard(draftConnected = true).assertSuccess()
+        model.discard()
         runCurrent()
+        assertIs<ProviderEditorUiState.Discarded>(model.state.value)
         coVerify(exactly = 1) { session.mock.discardProvider("draft") }
         coVerify(exactly = 0) { session.mock.saveProvider(any()) }
         coVerify(exactly = 0) { session.mock.selectProviderDefault(any()) }

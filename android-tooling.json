@@ -68,6 +68,13 @@
       "reason": "Pops the authentication route from SettingsScreen's NavBackStack once OAuth sign-in finishes and the Activity is resumed."
     },
     {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/providereditor/ProviderEditorScreen.kt",
+      "owner": "ProviderEditorScreen",
+      "effect": "LifecycleResumeEffect",
+      "count": 1,
+      "reason": "Pops the provider editor route once ProviderEditorViewModel finishes saving or discarding and the screen is resumed."
+    },
+    {
       "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/screencredential/ProtectCredentialEditor.kt",
       "owner": "ProtectCredentialEditor",
       "effect": "DisposableEffect",
