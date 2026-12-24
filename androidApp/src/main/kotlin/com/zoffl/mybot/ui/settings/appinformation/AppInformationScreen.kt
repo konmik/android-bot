@@ -1,10 +1,13 @@
 package com.zoffl.mybot.ui.settings.appinformation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.res.stringResource
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
@@ -16,9 +19,11 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     val state by model.state.collectAsState()
-    LifecycleResumeEffect(model) {
-        model.startRamPolling()
-        onPauseOrDispose { model.stopRamPolling() }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(model, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            model.observeRam(waitFirst = state.ram is RamSectionState.Loaded)
+        }
     }
     SettingsPage(SettingsDestination.AppInformation()) {
         SettingsCategory(stringResource(R.string.app_info_category_app)) {

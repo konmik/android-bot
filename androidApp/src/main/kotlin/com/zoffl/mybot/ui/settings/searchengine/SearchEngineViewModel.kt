@@ -14,33 +14,21 @@ import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.replacementSearchEngine
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 
 sealed interface DefaultEngineState {
     data object CurrentDefault : DefaultEngineState
     data object FirstEngine : DefaultEngineState
     data object Selectable : DefaultEngineState
     data object Unavailable : DefaultEngineState
-}
-
-sealed interface SearchEngineStatus {
-    data class Editing(
-        val saveError: UiText? = null,
-        val deleteError: UiText? = null,
-    ) : SearchEngineStatus
-    data object Saving : SearchEngineStatus
-    data object Deleting : SearchEngineStatus
-    data object Completed : SearchEngineStatus
-    data object Finished : SearchEngineStatus
 }
 
 sealed interface SearchEngineUiState {
@@ -51,7 +39,6 @@ sealed interface SearchEngineUiState {
         val savedKey: String,
         val defaultState: DefaultEngineState,
         val deleteDescription: UiText? = null,
-        val status: SearchEngineStatus = SearchEngineStatus.Editing(),
     ) : SearchEngineUiState
 
     data class Failed(val error: UiText) : SearchEngineUiState
@@ -130,35 +117,32 @@ private fun loadExceptionMessage(error: Exception): UiText =
 class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
     private val engineId = savedState.get<String>("engine-id")!!
     private val adding = savedState.get<Boolean>("adding")!!
-    private val actionGate = Mutex()
-    private val stateful: Stateful<SearchEngineUiState> = stateful(
-        scope = viewModelScope,
-        initial = SearchEngineUiState.Loading,
-        reduce = { source ->
-            if (this is SearchEngineUiState.Loaded) {
-                copy(
-                    defaultState = resolveDefaultState(engine.id, source),
-                    deleteDescription = resolveDeleteDescription(engine.id, adding, source),
-                )
-            } else {
-                this
-            }
-        },
-        combined = settings.state,
-    )
-    val state: StateFlow<SearchEngineUiState> = stateful.state
+    private val mutableState = MutableStateFlow<SearchEngineUiState>(SearchEngineUiState.Loading)
+    val state: StateFlow<SearchEngineUiState> = mutableState.asStateFlow()
 
     init {
         viewModelScope.launch {
-            loadInitialEngine()
+            settings.state.collect { source ->
+                mutableState.update { current ->
+                    if (current is SearchEngineUiState.Loaded) {
+                        current.copy(
+                            defaultState = resolveDefaultState(current.engine.id, source),
+                            deleteDescription = resolveDeleteDescription(current.engine.id, adding, source),
+                        )
+                    } else {
+                        current
+                    }
+                }
+            }
         }
+        viewModelScope.launch { loadInitialEngine() }
     }
 
     private suspend fun loadInitialEngine() {
         val result = loadEngineSafely()
         currentCoroutineContext().ensureActive()
         val source = settings.state.value
-        stateful.update {
+        mutableState.update {
             when (result) {
                 is Result.Success -> SearchEngineUiState.Loaded(
                     engine = result.value.engine,
@@ -179,126 +163,30 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
         Result.Failure(loadExceptionMessage(error))
     }
 
-    fun clearSaveError() {
-        stateful.update {
-            if (this is SearchEngineUiState.Loaded && status is SearchEngineStatus.Editing && status.saveError != null) {
-                copy(status = status.copy(saveError = null))
-            } else {
-                this
+    suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> {
+        val result = settings.saveEngine(engineId, apiKey, useAsDefault)
+        if (result is Result.Success) {
+            mutableState.update { current ->
+                if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
             }
         }
+        return result
     }
-
-    fun clearDeleteError() {
-        stateful.update {
-            if (this is SearchEngineUiState.Loaded && status is SearchEngineStatus.Editing && status.deleteError != null) {
-                copy(status = status.copy(deleteError = null))
-            } else {
-                this
-            }
-        }
-    }
-
-    fun acknowledgeCompleted() {
-        stateful.update {
-            if (this is SearchEngineUiState.Loaded && status is SearchEngineStatus.Completed) {
-                copy(status = SearchEngineStatus.Finished)
-            } else {
-                this
-            }
-        }
-    }
-
-    fun submitSave(apiKey: String, useAsDefault: Boolean) {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            save(apiKey, useAsDefault)
-        }
-    }
-
-    fun submitDelete() {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            delete()
-        }
-    }
-
-    suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> = runMutation(
-        inProgress = SearchEngineStatus.Saving,
-        onFailure = { SearchEngineStatus.Editing(saveError = it) },
-        operation = { settings.saveEngine(engineId, apiKey, useAsDefault) },
-    )
 
     suspend fun delete(): Result<Unit, UiText> {
         if (adding) return Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
-        return runMutation(
-            inProgress = SearchEngineStatus.Deleting,
-            onFailure = { SearchEngineStatus.Editing(deleteError = it) },
-            operation = { settings.deleteEngine(engineId) },
-        )
-    }
-
-    private suspend fun runMutation(
-        inProgress: SearchEngineStatus,
-        onFailure: (UiText) -> SearchEngineStatus.Editing,
-        operation: suspend () -> Result<Unit, UiText>,
-    ): Result<Unit, UiText> {
-        currentCoroutineContext().ensureActive()
-        if (!actionGate.tryLock()) {
-            return Result.Failure(UiText.Resource(R.string.search_settings_error_save))
+        val result = settings.deleteEngine(engineId)
+        if (result is Result.Success) {
+            mutableState.update { current ->
+                if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
+            }
         }
-        var launched = false
-        try {
-            val current = state.value
-            if (current !is SearchEngineUiState.Loaded) {
-                val error = if (current is SearchEngineUiState.Failed) current.error
-                else UiText.Resource(R.string.search_engine_error_unavailable)
-                return Result.Failure(error)
-            }
-            if (current.status !is SearchEngineStatus.Editing) {
-                return Result.Failure(UiText.Resource(R.string.search_settings_error_save))
-            }
-            var outcome: Result<Unit, UiText> = Result.Failure(UiText.Resource(R.string.search_settings_error_save))
-            val job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                launched = true
-                try {
-                    stateful.update {
-                        if (this is SearchEngineUiState.Loaded && status is SearchEngineStatus.Editing) {
-                            copy(status = inProgress)
-                        } else {
-                            this
-                        }
-                    }
-                    val result = operation()
-                    outcome = result
-                    stateful.update {
-                        if (this is SearchEngineUiState.Loaded && status == inProgress) {
-                            when (result) {
-                                is Result.Success -> copy(savedKey = "", status = SearchEngineStatus.Completed)
-                                is Result.Failure -> copy(status = onFailure(result.error))
-                            }
-                        } else {
-                            this
-                        }
-                    }
-                } finally {
-                    stateful.update {
-                        if (this is SearchEngineUiState.Loaded && status == inProgress) {
-                            copy(status = SearchEngineStatus.Editing())
-                        } else {
-                            this
-                        }
-                    }
-                    actionGate.unlock()
-                }
-            }
-            job.join()
-            if (job.isCancelled) throw CancellationException("Search engine mutation was cancelled.")
-            return outcome
-        } finally {
-            if (!launched) actionGate.unlock()
-        }
+        return result
     }
 
     override fun onCleared() {
-        stateful.update { if (this is SearchEngineUiState.Loaded) copy(savedKey = "") else this }
+        mutableState.update { current ->
+            if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
+        }
     }
 }

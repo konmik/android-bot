@@ -15,8 +15,6 @@ import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.stateful
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -52,7 +50,6 @@ class AppInformationViewModel(
     private val appVersion: AndroidAppVersion,
     private val monitor: DeviceSystemMonitor,
 ) : ViewModel() {
-    private var ramPollingJob: Job? = null
     private val stateful: Stateful<AppInformationUiState> = stateful(
         scope = viewModelScope,
         initial = AppInformationUiState(),
@@ -77,28 +74,12 @@ class AppInformationViewModel(
         }
     }
 
-    fun startRamPolling() {
-        if (ramPollingJob?.isActive == true) return
-        val waitFirst = state.value.ram is RamSectionState.Loaded
-        lateinit var job: Job
-        job = viewModelScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                monitor.observeRam(waitFirst = waitFirst).collect { result ->
-                    val snapshot = result.getOrElse { MonitorSnapshot() }
-                    currentCoroutineContext().ensureActive()
-                    stateful.update { copy(ram = formatRamSection(snapshot)) }
-                }
-            } finally {
-                if (ramPollingJob === job) ramPollingJob = null
-            }
+    suspend fun observeRam(waitFirst: Boolean) {
+        monitor.observeRam(waitFirst = waitFirst).collect { result ->
+            val snapshot = result.getOrElse { MonitorSnapshot() }
+            currentCoroutineContext().ensureActive()
+            stateful.update { copy(ram = formatRamSection(snapshot)) }
         }
-        ramPollingJob = job
-        job.start()
-    }
-
-    fun stopRamPolling() {
-        ramPollingJob?.cancel()
-        ramPollingJob = null
     }
 }
 

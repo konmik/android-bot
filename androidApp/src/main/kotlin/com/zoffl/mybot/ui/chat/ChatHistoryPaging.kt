@@ -244,41 +244,28 @@ private fun hasNewHistoryError(history: ChatHistoryState, anchor: HistoryViewpor
 private fun shouldDismissHistoryAnchor(history: ChatHistoryState, anchor: HistoryViewportAnchor): Boolean =
     hasNewHistoryError(history, anchor) || history.pageRevision != anchor.previousPageRevision
 
-private fun restoreHistoryAnchorAction(
-    anchor: HistoryViewportAnchor,
-    hasOlderMessages: Boolean,
-    chronologicalRows: List<ChatListRow>,
-): HistoryAnchorAction {
-    val index = indexOfRowKey(chronologicalRows, anchor.visibleItemKey)
-    if (index < 0) return HistoryAnchorAction.Clear
-    return HistoryAnchorAction.ScrollAndClear(listIndexWithOlderHeader(index, hasOlderMessages), -anchor.viewportOffset)
-}
-
-fun decideHistoryAnchorAction(
+suspend fun reconcileHistoryAnchor(
     anchor: HistoryViewportAnchor?,
     history: ChatHistoryState,
     firstLoadedItemKey: String?,
     chronologicalRows: List<ChatListRow>,
-): HistoryAnchorAction {
-    if (anchor == null || history.loadingHistory) return HistoryAnchorAction.Keep
-    if (shouldRestoreHistoryAnchor(anchor, firstLoadedItemKey, history.hasOlderMessages)) {
-        return restoreHistoryAnchorAction(anchor, history.hasOlderMessages, chronologicalRows)
-    }
-    return if (shouldDismissHistoryAnchor(history, anchor)) HistoryAnchorAction.Clear else HistoryAnchorAction.Keep
-}
-
-suspend fun applyHistoryAnchorAction(
-    action: HistoryAnchorAction,
     listState: LazyListState,
     expectedItemCount: Int,
     clearAnchor: () -> Unit,
 ) {
-    if (action is HistoryAnchorAction.ScrollAndClear) {
+    if (anchor == null || history.loadingHistory) return
+    if (shouldRestoreHistoryAnchor(anchor, firstLoadedItemKey, history.hasOlderMessages)) {
+        val index = indexOfRowKey(chronologicalRows, anchor.visibleItemKey)
+        if (index < 0) {
+            clearAnchor()
+            return
+        }
+        val listIndex = listIndexWithOlderHeader(index, history.hasOlderMessages)
         return runSequentially(
             { snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it == expectedItemCount } },
-            { listState.scrollToItem(action.listIndex, action.offset) },
+            { listState.scrollToItem(listIndex, -anchor.viewportOffset) },
             { clearAnchor() },
         )
     }
-    if (action is HistoryAnchorAction.Clear) clearAnchor()
+    if (shouldDismissHistoryAnchor(history, anchor)) clearAnchor()
 }

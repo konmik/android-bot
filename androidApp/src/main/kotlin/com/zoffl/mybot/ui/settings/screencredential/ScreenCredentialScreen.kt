@@ -36,7 +36,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +58,8 @@ import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 private data class ScreenLockChoice(
@@ -80,19 +86,65 @@ fun ScreenCredentialScreen(
 ) {
     val input = remember { TextFieldState() }
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var selectedKindOverride by rememberSaveable { mutableStateOf<CredentialKind?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf(false) }
+    var feedbackMessageRes by remember { mutableStateOf<Int?>(null) }
     fun clear() { input.edit { replace(0, length, "") } }
     ProtectCredentialEditor(::clear)
     SettingsPage(SettingsDestination.ScreenCredential(), loading = state is ScreenCredentialUiState.Loading) {
         when (val current = state) {
             ScreenCredentialUiState.Loading -> Unit
-            is ScreenCredentialUiState.Ready -> ScreenCredentialReadyContent(
-                state = current,
-                input = input,
-                onClearInput = ::clear,
-                onSelectKind = model::selectKind,
-                onSave = model::save,
-                onRemove = model::remove,
-            )
+            is ScreenCredentialUiState.Ready -> {
+                val selectedKind = selectedKindOverride ?: current.defaultKind
+                ScreenCredentialReadyContent(
+                    state = current,
+                    selectedKind = selectedKind,
+                    saving = saving,
+                    removing = removing,
+                    feedbackMessageRes = feedbackMessageRes,
+                    input = input,
+                    onClearInput = ::clear,
+                    onSelectKind = { nextKind -> selectedKindOverride = nextKind },
+                    onSave = { secret ->
+                        if (saving || removing) return@ScreenCredentialReadyContent
+                        saving = true
+                        feedbackMessageRes = null
+                        scope.launch {
+                            try {
+                                when (val result = model.save(selectedKind, secret)) {
+                                    is Result.Success -> {
+                                        selectedKindOverride = selectedKind
+                                        feedbackMessageRes = result.value
+                                    }
+                                    is Result.Failure -> feedbackMessageRes = result.error
+                                }
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
+                    onRemove = {
+                        if (saving || removing || !current.canRemove) return@ScreenCredentialReadyContent
+                        removing = true
+                        feedbackMessageRes = null
+                        scope.launch {
+                            try {
+                                when (val result = model.remove()) {
+                                    is Result.Success -> {
+                                        selectedKindOverride = CredentialKind.Pin
+                                        feedbackMessageRes = result.value
+                                    }
+                                    is Result.Failure -> feedbackMessageRes = result.error
+                                }
+                            } finally {
+                                removing = false
+                            }
+                        }
+                    },
+                )
+            }
         }
     }
 }
@@ -100,6 +152,10 @@ fun ScreenCredentialScreen(
 @Composable
 private fun ScreenCredentialReadyContent(
     state: ScreenCredentialUiState.Ready,
+    selectedKind: CredentialKind,
+    saving: Boolean,
+    removing: Boolean,
+    @StringRes feedbackMessageRes: Int?,
     input: TextFieldState,
     onClearInput: () -> Unit,
     onSelectKind: (CredentialKind) -> Unit,
@@ -108,9 +164,9 @@ private fun ScreenCredentialReadyContent(
 ) {
     val focus = LocalFocusManager.current
     val feedback = remember { BringIntoViewRequester() }
-    val busy = state.activeAction != null
-    LaunchedEffect(state.feedbackMessageRes) {
-        if (state.feedbackMessageRes != null) {
+    val busy = saving || removing
+    LaunchedEffect(feedbackMessageRes) {
+        if (feedbackMessageRes != null) {
             withFrameNanos { }
             feedback.bringIntoView()
         }
@@ -124,7 +180,7 @@ private fun ScreenCredentialReadyContent(
             Column {
                 ScreenLockIntroHeader()
                 ScreenLockChoiceList(
-                    kind = state.selectedKind,
+                    kind = selectedKind,
                     busy = busy,
                     onSelect = { nextKind ->
                         onSelectKind(nextKind)
@@ -136,13 +192,17 @@ private fun ScreenCredentialReadyContent(
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
                 ScreenCredentialInputSection(
-                    kind = state.selectedKind,
+                    kind = selectedKind,
                     input = input,
                     busy = busy,
                 )
             }
             ScreenCredentialFooter(
                 state = state,
+                selectedKind = selectedKind,
+                saving = saving,
+                removing = removing,
+                feedbackMessageRes = feedbackMessageRes,
                 inputLength = input.text.length,
                 feedback = feedback,
                 onRemove = {
@@ -316,12 +376,16 @@ private fun CredentialSecretField(
 @Composable
 private fun ScreenCredentialFooter(
     state: ScreenCredentialUiState.Ready,
+    selectedKind: CredentialKind,
+    saving: Boolean,
+    removing: Boolean,
+    @StringRes feedbackMessageRes: Int?,
     inputLength: Int,
     feedback: BringIntoViewRequester,
     onRemove: () -> Unit,
     onSave: () -> Unit,
 ) {
-    val busy = state.activeAction != null
+    val busy = saving || removing
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -332,8 +396,8 @@ private fun ScreenCredentialFooter(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            state.feedbackMessageRes?.let { feedbackMessageRes ->
-                Text(stringResource(feedbackMessageRes), style = MaterialTheme.typography.bodyMedium)
+            feedbackMessageRes?.let { messageRes ->
+                Text(stringResource(messageRes), style = MaterialTheme.typography.bodyMedium)
             }
         }
         Row(
@@ -343,15 +407,15 @@ private fun ScreenCredentialFooter(
         ) {
             if (state.canRemove) {
                 AppOutlinedButton(enabled = !busy, onClick = onRemove) {
-                    LoadingButtonContent(state.activeAction == ScreenCredentialAction.Removing) { Text(stringResource(R.string.common_remove)) }
+                    LoadingButtonContent(removing) { Text(stringResource(R.string.common_remove)) }
                 }
             }
             Button(
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(28.dp),
-                enabled = canSaveCredential(busy, state.selectedKind, inputLength),
+                enabled = canSaveCredential(busy, selectedKind, inputLength),
                 onClick = onSave,
-            ) { LoadingButtonContent(state.activeAction == ScreenCredentialAction.Saving) { Text(stringResource(R.string.common_save)) } }
+            ) { LoadingButtonContent(saving) { Text(stringResource(R.string.common_save)) } }
         }
     }
 }

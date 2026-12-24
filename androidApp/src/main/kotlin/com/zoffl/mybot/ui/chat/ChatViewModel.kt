@@ -15,21 +15,30 @@ import com.zoffl.mybot.stateful.projects.OPEN_CHAT_CWD
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.speech.Dictation
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.stateful
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+private data class ChatInternals(
+    val openPhase: ChatOpenPhase,
+    val sources: ChatSources,
+    val rejectedPrompt: RejectedChatPrompt? = null,
+)
 
 class ChatViewModel(
     savedStateHandle: SavedStateHandle,
@@ -41,26 +50,37 @@ class ChatViewModel(
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
     private val ownerId: String = UUID.randomUUID().toString()
-    private val stateful: Stateful<ChatUiState> = stateful(
-        scope = viewModelScope,
-        initial = buildChatUiState(
-            cwd,
-            if (isActiveSessionLoaded(cwd, projectFolder, projectChats.state.value)) ChatOpenPhase.Ready else ChatOpenPhase.Opening,
-            ChatSources(
+    private val internals = MutableStateFlow(
+        ChatInternals(
+            openPhase = if (isActiveSessionLoaded(cwd, projectFolder, projectChats.state.value)) ChatOpenPhase.Ready else ChatOpenPhase.Opening,
+            sources = ChatSources(
                 projects = projectChats.state.value,
                 dictation = dictation.state.value,
                 virtualScreenPreview = virtualScreenPreview.state.value,
             ),
-            ownerId,
         ),
-        reduce = { sources -> buildChatUiState(cwd, openPhaseOf(this), sources, ownerId) },
-        combined = combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources),
     )
-    val state: StateFlow<ChatUiState> = stateful.state
-
-    val rejectedPrompts: Flow<ChatPrompt> = projectChats.rejectedPrompts.filter { it.first == cwd }.map { it.second }
+    val state: StateFlow<ChatUiState> = internals
+        .map { buildChatUiState(cwd, it.openPhase, it.sources, ownerId, it.rejectedPrompt) }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.Eagerly,
+            buildChatUiState(cwd, internals.value.openPhase, internals.value.sources, ownerId, internals.value.rejectedPrompt),
+        )
 
     init {
+        viewModelScope.launch {
+            combine(projectChats.state, dictation.state, virtualScreenPreview.state, ::ChatSources).collect { sources ->
+                internals.update { it.copy(sources = sources) }
+            }
+        }
+        viewModelScope.launch {
+            projectChats.rejectedPrompts.filter { it.first == cwd }.collect { (_, prompt) ->
+                val rejected = RejectedChatPrompt(UUID.randomUUID().toString(), prompt)
+                internals.update { it.copy(rejectedPrompt = rejected) }
+            }
+        }
         viewModelScope.launch { openChat() }
         viewModelScope.launch {
             projectChats.state.collect { projects ->
@@ -73,12 +93,7 @@ class ChatViewModel(
 
     private fun publishOpenPhase(phase: ChatOpenPhase) {
         if (phase is ChatOpenPhase.Failed) dictation.cancel(ownerId)
-        val sources = ChatSources(
-            projects = projectChats.state.value,
-            dictation = dictation.state.value,
-            virtualScreenPreview = virtualScreenPreview.state.value,
-        )
-        stateful.update { buildChatUiState(cwd, phase, sources, ownerId) }
+        internals.update { it.copy(openPhase = phase) }
     }
 
     private suspend fun openChat() {
@@ -97,6 +112,13 @@ class ChatViewModel(
             val fallbackError = if (projectFolder == null) R.string.chat_error_open_chat else R.string.chat_error_open_project
             publishOpenPhase(ChatOpenPhase.Failed(error.message?.let(UiText::Literal) ?: UiText.Resource(fallbackError)))
         }
+    }
+
+    fun consumeRejectedPrompt(id: String): Boolean {
+        val previous = internals.getAndUpdate { current ->
+            if (current.rejectedPrompt?.id == id) current.copy(rejectedPrompt = null) else current
+        }
+        return previous.rejectedPrompt?.id == id
     }
 
     suspend fun loadOlder(): Result<Unit, String> = projectChats.loadOlder(cwd)
@@ -131,10 +153,8 @@ class ChatViewModel(
 
     suspend fun importCameraCapture(id: String): Result<ChatImage, String> = attachments.importCameraCapture(cwd, id)
 
-    fun toggleDictation() {
-        val current = state.value as? ChatUiState.Conversation ?: return
-        if (!current.composer.dictationEnabled) return
-        viewModelScope.launch { dictation.toggle(ownerId) }
+    suspend fun toggleDictation() {
+        dictation.toggle(ownerId)
     }
 
     fun consumeDictation(id: String): Boolean = dictation.consumeTranscript(id, ownerId)

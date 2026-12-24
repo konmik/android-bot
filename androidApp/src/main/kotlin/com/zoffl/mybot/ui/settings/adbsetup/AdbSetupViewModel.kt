@@ -21,10 +21,12 @@ import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.showOnScreen
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
@@ -48,19 +50,13 @@ sealed interface AdbPairingFeedback {
     ) : AdbPairingFeedback
 }
 
-sealed interface AdbPairingRequest {
-    data object Idle : AdbPairingRequest
-    data object Requesting : AdbPairingRequest
-    data class Blocked(val permission: AdbPairingPermission) : AdbPairingRequest
-}
-
 sealed interface AdbSetupConnection {
     data object Connected : AdbSetupConnection
     data object TimeoutRequired : AdbSetupConnection
     data class NotConnected(
         val waiting: Boolean,
         val timeoutDisabled: Boolean,
-        val pairingRequest: AdbPairingRequest = AdbPairingRequest.Idle,
+        val missingPermission: AdbPairingPermission? = null,
     ) : AdbSetupConnection
 }
 
@@ -101,38 +97,19 @@ private fun pairingFeedbackOf(pairing: PairingStatus): AdbPairingFeedback {
     return AdbPairingFeedback.Notice(messageRes, kind)
 }
 
-private fun nextPairingRequest(
-    current: AdbPairingRequest,
-    missingPermissions: List<AppPermission>,
-): AdbPairingRequest = when (current) {
-    AdbPairingRequest.Idle -> AdbPairingRequest.Idle
-    AdbPairingRequest.Requesting -> AdbPairingRequest.Requesting
-    is AdbPairingRequest.Blocked -> if (current.permission == missingPairingPermission(missingPermissions)) {
-        current
-    } else {
-        AdbPairingRequest.Idle
-    }
-}
-
-private fun connectionOf(
-    sources: AdbSetupSources,
-    currentRequest: AdbPairingRequest,
-): AdbSetupConnection {
+private fun connectionOf(sources: AdbSetupSources): AdbSetupConnection {
     if (isDeviceConnected(sources.device)) {
         return if (sources.timeout.disabled) AdbSetupConnection.Connected else AdbSetupConnection.TimeoutRequired
     }
     return AdbSetupConnection.NotConnected(
         waiting = sources.device is Readiness.Ready || sources.setup.enabled,
         timeoutDisabled = sources.timeout.disabled,
-        pairingRequest = nextPairingRequest(currentRequest, sources.permissions.missing),
+        missingPermission = missingPairingPermission(sources.permissions.missing),
     )
 }
 
-private fun projectAdbSetupState(
-    sources: AdbSetupSources,
-    currentRequest: AdbPairingRequest,
-): AdbSetupUiState = AdbSetupUiState(
-    connection = connectionOf(sources, currentRequest),
+private fun projectAdbSetupState(sources: AdbSetupSources): AdbSetupUiState = AdbSetupUiState(
+    connection = connectionOf(sources),
     pairingFeedback = pairingFeedbackOf(sources.pairing),
 )
 
@@ -144,7 +121,6 @@ class AdbSetupViewModel(
     private val permissions: AppPermissions,
     private val pairingLauncher: AdbPairingLauncher,
 ) : ViewModel() {
-    private var activeRequestId: Long = 0L
     private val stateful: Stateful<AdbSetupUiState> = stateful(
         scope = viewModelScope,
         initial = projectAdbSetupState(
@@ -155,12 +131,8 @@ class AdbSetupViewModel(
                 timeout = timeout.state.value,
                 permissions = permissions.state.value,
             ),
-            AdbPairingRequest.Idle,
         ),
-        reduce = { sources ->
-            val currentRequest = (connection as? AdbSetupConnection.NotConnected)?.pairingRequest ?: AdbPairingRequest.Idle
-            projectAdbSetupState(sources, currentRequest)
-        },
+        reduce = { sources -> projectAdbSetupState(sources) },
         combined = combine(device.state, setup.state, pairing.state, timeout.state, permissions.state, ::AdbSetupSources),
     )
     val state: StateFlow<AdbSetupUiState> = stateful.state
@@ -169,58 +141,30 @@ class AdbSetupViewModel(
         timeout.startObserving()
     }
 
-    fun refreshPermissions() {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            permissions.refresh()
-        }
+    fun openDeveloperOptions(): Result<Unit, String> = pairingLauncher.openDeveloperOptions()
+
+    suspend fun refreshPermissions() {
+        permissions.refresh()
     }
 
-    fun requestPairing() {
-        if (isDeviceConnected(device.state.value)) return
-        val current = state.value.connection as? AdbSetupConnection.NotConnected ?: return
-        if (current.pairingRequest == AdbPairingRequest.Requesting) return
-        val requestId = ++activeRequestId
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+    suspend fun requestPairing(): AdbPairingPermission? {
+        if (isDeviceConnected(device.state.value)) return null
+        val refreshJob = coroutineScope {
             val currentJob = currentCoroutineContext()[Job]
-            stateful.update {
-                val connection = connection as? AdbSetupConnection.NotConnected ?: return@update this
-                if (connection.pairingRequest == AdbPairingRequest.Requesting) this
-                else copy(connection = connection.copy(pairingRequest = AdbPairingRequest.Requesting))
+            val cancelOnConnect = launch(start = CoroutineStart.UNDISPATCHED) {
+                device.state.first(::isDeviceConnected)
+                currentJob?.cancel()
             }
-            var resolvedRequest: AdbPairingRequest = AdbPairingRequest.Idle
             try {
-                val cancelOnConnect = launch(start = CoroutineStart.UNDISPATCHED) {
-                    device.state.first(::isDeviceConnected)
-                    currentJob?.cancel()
-                }
-                try {
-                    permissions.refresh()
-                } finally {
-                    cancelOnConnect.cancel()
-                }
-                currentCoroutineContext().ensureActive()
-                val connected = isDeviceConnected(device.state.value)
-                val stillRequesting = (state.value.connection as? AdbSetupConnection.NotConnected)?.pairingRequest == AdbPairingRequest.Requesting
-                if (activeRequestId == requestId && !connected && stillRequesting) {
-                    val blocker = missingPairingPermission(permissions.state.value.missing)
-                    if (blocker == null) {
-                        pairingLauncher.start()
-                    } else {
-                        resolvedRequest = AdbPairingRequest.Blocked(blocker)
-                    }
-                }
+                permissions.refresh()
             } finally {
-                if (activeRequestId == requestId) {
-                    val endConnected = isDeviceConnected(device.state.value)
-                    val endMissing = permissions.state.value.missing
-                    stateful.update {
-                        val connection = connection as? AdbSetupConnection.NotConnected ?: return@update this
-                        if (connection.pairingRequest != AdbPairingRequest.Requesting) return@update this
-                        val next = if (endConnected) AdbPairingRequest.Idle else nextPairingRequest(resolvedRequest, endMissing)
-                        copy(connection = connection.copy(pairingRequest = next))
-                    }
-                }
+                cancelOnConnect.cancel()
             }
         }
+        currentCoroutineContext().ensureActive()
+        if (isDeviceConnected(device.state.value)) return null
+        val blocker = missingPairingPermission(permissions.state.value.missing)
+        if (blocker == null) pairingLauncher.start()
+        return blocker
     }
 }

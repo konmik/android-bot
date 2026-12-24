@@ -49,16 +49,9 @@
     {
       "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/appinformation/AppInformationScreen.kt",
       "owner": "AppInformationScreen",
-      "effect": "LifecycleResumeEffect",
+      "effect": "LaunchedEffect",
       "count": 1,
-      "reason": "Starts and stops AppInformationViewModel RAM polling on RESUMED lifecycle transitions and disposal."
-    },
-    {
-      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/backupconnection/BackupConnectionScreen.kt",
-      "owner": "BackupConnectionScreen",
-      "effect": "LifecycleResumeEffect",
-      "count": 1,
-      "reason": "Pops the backup connection route once BackupConnectionViewModel finishes saving and the screen is resumed."
+      "reason": "Observes AppInformationViewModel RAM readings while the screen lifecycle is RESUMED."
     },
     {
       "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/providerauth/ProviderAuthScreen.kt",
@@ -87,13 +80,6 @@
       "effect": "LaunchedEffect",
       "count": 1,
       "reason": "Scrolls completed save/remove feedback into view via BringIntoViewRequester when ScreenCredentialViewModel publishes a feedback message."
-    },
-    {
-      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/searchengine/SearchEngineScreen.kt",
-      "owner": "SearchEngineScreen",
-      "effect": "LifecycleResumeEffect",
-      "count": 1,
-      "reason": "Pops the search editor route once SearchEngineViewModel finishes saving or deleting and the screen is resumed."
     },
     {
       "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ChatSetupNavigationTest.kt",

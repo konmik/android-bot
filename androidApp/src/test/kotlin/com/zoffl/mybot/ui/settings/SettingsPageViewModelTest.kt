@@ -74,15 +74,14 @@ class SettingsPageViewModelTest {
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model)
         runCurrent()
-        assertEquals(saved, assertIs<BackupConnectionUiState.Loaded>(model.state.value).draft)
-        model.updateField(BackupConnectionField.Host, updated.host)
-        assertEquals(R.string.backup_error_save, model.save().assertFailure())
+        assertEquals(saved, assertIs<BackupConnectionUiState.Loaded>(model.state.value).connection)
+        assertEquals(R.string.backup_error_save, model.save(updated).assertFailure())
         assertNull(written)
         writeFailure = false
-        assertEquals(updated, model.save().assertSuccess())
+        assertEquals(updated, model.save(updated).assertSuccess())
         runCurrent()
         assertEquals(updated, written)
-        assertEquals(updated, assertIs<BackupConnectionUiState.Loaded>(model.state.value).draft)
+        assertEquals(updated, assertIs<BackupConnectionUiState.Loaded>(model.state.value).connection)
     }
 
     private class InteractionScenario {
@@ -129,7 +128,7 @@ class SettingsPageViewModelTest {
         }
         val model = BackupConnectionViewModel(persistence)
         store.put("backup", model); runCurrent()
-        val saving = async { model.save() }
+        val saving = async { model.save(saved) }
         runCurrent()
         assertFalse(saving.isCompleted)
         completion.complete(Unit)

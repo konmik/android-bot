@@ -12,18 +12,19 @@ import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.stateful.search.searchEngineIds
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -45,10 +46,11 @@ private sealed interface CatalogueLoad {
     data class Failed(val error: UiText) : CatalogueLoad
 }
 
-private data class SearchCatalogueProgress(
+private data class SearchCatalogueInternals(
     val catalogue: CatalogueLoad = CatalogueLoad.Loading,
     val refreshingSettings: Boolean = true,
     val settingsLoadFailed: Boolean = false,
+    val search: SearchState = Readiness.Loading,
 )
 
 @StringRes
@@ -61,15 +63,9 @@ private fun catalogueSummaryRes(engine: SearchEngine): Int = when {
 private fun availableCatalogueRows(
     providers: List<SearchEngine>,
     saved: Set<String>,
-): List<SearchCatalogueRow> {
-    val rows = ArrayList<SearchCatalogueRow>()
-    for (engine in providers) {
-        if (engine.id !in saved) {
-            rows.add(SearchCatalogueRow(engine.id, engine.displayName, catalogueSummaryRes(engine)))
-        }
-    }
-    return rows
-}
+): List<SearchCatalogueRow> = providers
+    .filter { it.id !in saved }
+    .map { SearchCatalogueRow(it.id, it.displayName, catalogueSummaryRes(it)) }
 
 private fun savedSearchEngineIds(search: SearchState): Set<String>? = when (search) {
     Readiness.Loading -> null
@@ -84,20 +80,17 @@ private fun savedSearchEngineIds(search: SearchState): Set<String>? = when (sear
 private fun isSettingsUnavailable(search: SearchState): Boolean =
     search is Readiness.Partial && search.state is SearchSetupState.Failed
 
-private fun projectCatalogueState(
-    progress: SearchCatalogueProgress,
-    search: SearchState,
-): SearchCatalogueUiState = when (val loaded = progress.catalogue) {
+private fun projectCatalogueState(internals: SearchCatalogueInternals): SearchCatalogueUiState = when (val loaded = internals.catalogue) {
     is CatalogueLoad.Failed -> SearchCatalogueUiState.Failed(loaded.error)
     CatalogueLoad.Loading -> SearchCatalogueUiState.Loading()
     is CatalogueLoad.Loaded -> {
-        val saved = savedSearchEngineIds(search)
+        val saved = savedSearchEngineIds(internals.search)
         when {
-            progress.refreshingSettings -> SearchCatalogueUiState.Loading(
+            internals.refreshingSettings -> SearchCatalogueUiState.Loading(
                 rows = if (saved != null) availableCatalogueRows(loaded.providers, saved) else emptyList(),
             )
             saved != null -> SearchCatalogueUiState.Loaded(availableCatalogueRows(loaded.providers, saved))
-            isSettingsUnavailable(search) || progress.settingsLoadFailed ->
+            isSettingsUnavailable(internals.search) || internals.settingsLoadFailed ->
                 SearchCatalogueUiState.Failed(UiText.Resource(R.string.search_catalogue_error_load))
             else -> SearchCatalogueUiState.Loading()
         }
@@ -108,16 +101,18 @@ class SearchCatalogueViewModel(
     private val settings: StoredWebSearch,
     private val catalogue: SearchEngineCatalogue,
 ) : ViewModel() {
-    private val progress = MutableStateFlow(SearchCatalogueProgress())
-    private val stateful: Stateful<SearchCatalogueUiState> = stateful(
-        scope = viewModelScope,
-        initial = projectCatalogueState(progress.value, settings.state.value),
-        reduce = { (loadProgress, search) -> projectCatalogueState(loadProgress, search) },
-        combined = combine(progress, settings.state, ::Pair),
-    )
-    val state: StateFlow<SearchCatalogueUiState> = stateful.state
+    private val internals = MutableStateFlow(SearchCatalogueInternals(search = settings.state.value))
+    val state: StateFlow<SearchCatalogueUiState> = internals
+        .map(::projectCatalogueState)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, projectCatalogueState(internals.value))
 
     init {
+        viewModelScope.launch {
+            settings.state.collect { search ->
+                internals.update { it.copy(search = search) }
+            }
+        }
         viewModelScope.launch {
             val providers = captureResult({ UiText.Resource(R.string.search_catalogue_error_load) }) {
                 catalogue.load().fold(
@@ -128,11 +123,11 @@ class SearchCatalogueViewModel(
                 .flatMap { it }
                 .getOrElse { error ->
                     currentCoroutineContext().ensureActive()
-                    progress.update { it.copy(catalogue = CatalogueLoad.Failed(error), refreshingSettings = false) }
+                    internals.update { it.copy(catalogue = CatalogueLoad.Failed(error), refreshingSettings = false) }
                     return@launch
                 }
             currentCoroutineContext().ensureActive()
-            progress.update { it.copy(catalogue = CatalogueLoad.Loaded(providers)) }
+            internals.update { it.copy(catalogue = CatalogueLoad.Loaded(providers)) }
             val result = captureResult({ UiText.Resource(R.string.search_catalogue_error_load) }) {
                 settings.load().fold(
                     onSuccess = { Result.Success(it) },
@@ -140,7 +135,7 @@ class SearchCatalogueViewModel(
                 )
             }.flatMap { it }
             currentCoroutineContext().ensureActive()
-            progress.update {
+            internals.update {
                 it.copy(
                     refreshingSettings = false,
                     settingsLoadFailed = result is Result.Failure,

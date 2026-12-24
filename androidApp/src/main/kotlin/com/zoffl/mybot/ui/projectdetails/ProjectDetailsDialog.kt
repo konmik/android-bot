@@ -26,7 +26,11 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -48,6 +52,9 @@ import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -64,12 +71,11 @@ fun ProjectDetailsDialog(
     val state by model.state.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-
     val readyState = state as? ProjectDetailsUiState.Ready
-    val deleteState = readyState?.deleteState
-    val deleting = deleteState is ProjectDeleteState.Deleting
-    val showConfirmation = deleteState is ProjectDeleteState.Confirming || deleting
-    val canDismissSheet = !showConfirmation
+    var showConfirmation by rememberSaveable(destination.projectFolder, readyState != null) { mutableStateOf(false) }
+    var deleting by remember(destination.projectFolder) { mutableStateOf(false) }
+    var deleteError by remember(destination.projectFolder) { mutableStateOf<String?>(null) }
+    val canDismissSheet = !showConfirmation && !deleting
 
     ModalBottomSheet(
         onDismissRequest = { if (canDismissSheet) onDismiss() },
@@ -82,23 +88,45 @@ fun ProjectDetailsDialog(
             is ProjectDetailsUiState.Ready -> ProjectDetailsReadyContent(
                 state = current,
                 deleting = deleting,
-                onRequestDelete = model::requestDelete,
+                onRequestDelete = {
+                    if (!deleting) {
+                        deleteError = null
+                        showConfirmation = true
+                    }
+                },
             )
             ProjectDetailsUiState.Missing -> ProjectDetailsMissingContent(onDismiss = onDismiss)
             ProjectDetailsUiState.Deleted -> ProjectDetailsDeletedContent(onDismiss = onDismiss)
         }
     }
 
-    if (readyState != null && showConfirmation) {
-        val deleteError = (deleteState as? ProjectDeleteState.Confirming)?.error
-        DeleteProjectConfirmationDialog(
+    if (readyState != null && (showConfirmation || deleting)) {
+        DeleteProjectConfirmationModal(
             projectName = readyState.name,
             deleting = deleting,
             deleteError = deleteError,
-            onDismiss = model::cancelDelete,
+            onDismiss = {
+                if (!deleting) {
+                    deleteError = null
+                    showConfirmation = false
+                }
+            },
             onConfirm = {
+                if (deleting) return@DeleteProjectConfirmationModal
+                deleting = true
+                deleteError = null
                 scope.launch {
-                    if (model.delete() is Result.Success) onDismiss()
+                    try {
+                        when (val result = model.delete()) {
+                            is Result.Success -> {
+                                showConfirmation = false
+                                onDismiss()
+                            }
+                            is Result.Failure -> deleteError = result.error
+                        }
+                    } finally {
+                        deleting = false
+                    }
                 }
             },
         )
@@ -116,7 +144,7 @@ private fun ProjectDetailsLoadingContent() {
 }
 
 @Composable
-private fun DeleteProjectConfirmationDialog(
+private fun DeleteProjectConfirmationModal(
     projectName: String,
     deleting: Boolean,
     deleteError: String?,
@@ -233,8 +261,15 @@ private fun ProjectDetailsDeletedContent(
 
 @Composable
 private fun readingSummary(reading: ProjectDetailReading): String = when (reading) {
-    is ProjectDetailReading.Loaded -> reading.text.asString()
     ProjectDetailReading.Loading -> ""
+    ProjectDetailReading.None -> stringResource(R.string.project_details_not_scheduled)
+    ProjectDetailReading.Unavailable -> stringResource(R.string.common_unavailable)
+    is ProjectDetailReading.Scheduled -> formatScheduledRunInstant(
+        reading.runAt,
+        Instant.now(),
+        ZoneId.systemDefault(),
+        Locale.getDefault(),
+    ).asString()
 }
 
 @Composable

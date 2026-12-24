@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -80,7 +81,7 @@ class AppInformationViewModelTest {
             runCurrent()
             assertEquals(0, loads)
             assertEquals(1, diskLoads)
-            model.startRamPolling()
+            val firstPoll = launch { model.observeRam(waitFirst = model.state.value.ram is RamSectionState.Loaded) }
             runCurrent()
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
             assertEquals(1, loads)
@@ -89,13 +90,13 @@ class AppInformationViewModelTest {
             runCurrent()
             assertEquals(2, loads)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("2", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
-            model.stopRamPolling()
+            firstPoll.cancel()
             advanceTimeBy(4000)
             runCurrent()
             assertEquals(2, loads)
             assertEquals(1, diskLoads)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("2", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
-            model.startRamPolling()
+            val secondPoll = launch { model.observeRam(waitFirst = model.state.value.ram is RamSectionState.Loaded) }
             runCurrent()
             assertEquals(2, loads)
             advanceTimeBy(2000)
@@ -103,7 +104,7 @@ class AppInformationViewModelTest {
             assertEquals(3, loads)
             assertEquals(1, diskLoads)
             assertEquals(listOf(false, true), monitor.waitFirstCalls)
-            model.stopRamPolling()
+            secondPoll.cancel()
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -118,7 +119,7 @@ class AppInformationViewModelTest {
             val monitor = MonitorScenario().apply { readRam = { Result.Success(MonitorSnapshot(app = RamReading.Resident(1024))) } }
             val model = fixtureInformation("1.0", monitor.mock)
             store.put("information", model)
-            model.startRamPolling()
+            val polling = launch { model.observeRam(waitFirst = false) }
             runCurrent()
             val previous = model.state.value
             runCurrent()
@@ -126,7 +127,7 @@ class AppInformationViewModelTest {
             assertEquals(UiText.Literal("1.0"), model.state.value.version)
             assertEquals(previous.ram, model.state.value.ram)
             assertEquals(previous.disk, model.state.value.disk)
-            model.stopRamPolling()
+            polling.cancel()
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -148,7 +149,7 @@ class AppInformationViewModelTest {
             monitor.readDisk = { try { Result.Success(reading.await()) } finally { diskFinished = true } }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
-            model.startRamPolling()
+            val polling = launch { model.observeRam(waitFirst = false) }
             runCurrent()
             assertFalse(diskFinished)
             assertIs<RamSectionState.Loading>(model.state.value.ram)
@@ -157,6 +158,7 @@ class AppInformationViewModelTest {
             runCurrent()
             assertTrue(diskFinished)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<DiskSectionState.Loaded>(model.state.value.disk).bots)
+            polling.cancel()
             store.clear()
             runCurrent()
             assertTrue(ramCancelled)
@@ -182,7 +184,7 @@ class AppInformationViewModelTest {
             assertNull(model.state.value.version)
             assertIs<RamSectionState.Loading>(model.state.value.ram)
             assertIs<DiskSectionState.Loading>(model.state.value.disk)
-            model.startRamPolling()
+            val polling = launch { model.observeRam(waitFirst = false) }
             runCurrent()
             assertEquals(UiText.Resource(R.string.common_unavailable), model.state.value.version)
             ramReady.complete(MonitorSnapshot(app = RamReading.Resident(1536), pi = RamReading.Stopped))
@@ -205,7 +207,7 @@ class AppInformationViewModelTest {
                 ),
                 model.state.value.disk,
             )
-            model.stopRamPolling()
+            polling.cancel()
         } finally {
             store.clear()
             Dispatchers.resetMain()

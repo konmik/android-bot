@@ -116,7 +116,7 @@ class BottomActionSpacingTest {
     fun screenCredentialActionsKeepTheStandardGapAboveNavigationControls() {
         val source = MutableStateFlow<ScreenCredentialUiState>(
             ScreenCredentialUiState.Ready(
-                selectedKind = CredentialKind.None,
+                defaultKind = CredentialKind.None,
                 statusMessageRes = R.string.screen_credential_status_none,
                 canRemove = false,
             ),
@@ -128,7 +128,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun backupActionsKeepTheStandardGapAboveNavigationControls() {
-        val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(draft = BackupConnection()))
+        val source = MutableStateFlow<BackupConnectionUiState>(BackupConnectionUiState.Loaded(connection = BackupConnection()))
         val model = mockk<BackupConnectionViewModel>(relaxed = true) { every { state } returns source }
         open(520.dp) { BackupConnectionScreen({}, model) }
         assertScrollableActionGap("Save", expected = 16f)

@@ -145,7 +145,7 @@ class ChatViewModelTest {
         )
         val store = ViewModelStore().apply { put("chat", model) }
         try {
-            assertFalse(model.conversation().opening)
+            assertTrue(model.conversation().composer.inputEnabled)
             assertTrue(model.conversation().composer.sendEnabled)
             assertEquals(ChatContentState.Empty.Bot(cwd, null), model.conversation().history.content)
         } finally { store.clear() }
@@ -232,7 +232,7 @@ class ChatViewModelTest {
         try {
             assertEquals(UiText.Literal("Project name"), model.conversation().topBar.title)
             assertFalse(model.conversation().history.isStarting)
-            assertTrue(model.conversation().opening)
+            assertFalse(model.conversation().composer.inputEnabled)
             runCurrent()
             model.send(ChatPrompt("Send once", emptyList())).assertSuccess()
             assertEquals(listOf("Send once"), sent)
@@ -342,13 +342,13 @@ class ChatViewModelTest {
             Result.Success(service.chat("/projects/first")), dictation, { Result.Failure("unused") }, openingProjects = projects)
         val second = fixtureChat(SavedStateHandle(), "/projects/second", service.sessions, mockChatActions({}, null, {}),
             Result.Success(service.chat("/projects/second")), dictation, { Result.Failure("unused") }, openingProjects = projects)
-        val firstRejected = mutableListOf<ChatPrompt>()
-        val secondRejected = mutableListOf<ChatPrompt>()
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { first.rejectedPrompts.collect { firstRejected.add(it) } }
-        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { second.rejectedPrompts.collect { secondRejected.add(it) } }
         rejectedStream.tryEmit("/projects/second" to rejected)
-        assertTrue(firstRejected.isEmpty())
-        assertEquals(listOf(rejected), secondRejected)
+        runCurrent()
+        assertNull(first.conversation().rejectedPrompt)
+        val received = second.conversation().rejectedPrompt
+        assertEquals(rejected, received?.prompt)
+        assertTrue(second.consumeRejectedPrompt(received!!.id))
+        assertNull(second.conversation().rejectedPrompt)
     }
 
     @Test

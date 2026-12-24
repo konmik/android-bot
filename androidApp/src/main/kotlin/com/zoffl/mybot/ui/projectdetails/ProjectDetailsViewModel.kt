@@ -16,24 +16,22 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.schedule.canonicalScheduleDirectory
 import com.zoffl.mybot.ui.components.formatDiskReading
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.stateful
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 private val projectDiskRowLabels = listOf(
@@ -51,13 +49,9 @@ sealed interface ProjectDiskUsageState {
 
 sealed interface ProjectDetailReading {
     data object Loading : ProjectDetailReading
-    data class Loaded(val text: UiText) : ProjectDetailReading
-}
-
-sealed interface ProjectDeleteState {
-    data object Idle : ProjectDeleteState
-    data class Confirming(val error: String? = null) : ProjectDeleteState
-    data object Deleting : ProjectDeleteState
+    data object None : ProjectDetailReading
+    data object Unavailable : ProjectDetailReading
+    data class Scheduled(val runAt: Instant) : ProjectDetailReading
 }
 
 sealed interface ProjectDetailsUiState {
@@ -68,7 +62,6 @@ sealed interface ProjectDetailsUiState {
         val name: String,
         val diskUsage: ProjectDiskUsageState,
         val nextScheduledRun: ProjectDetailReading,
-        val deleteState: ProjectDeleteState = ProjectDeleteState.Idle,
     ) : ProjectDetailsUiState
 }
 
@@ -112,6 +105,21 @@ private fun formatScheduledRunDay(days: Long, formatted: String): UiText = when 
     else -> UiText.Literal(formatted)
 }
 
+fun formatScheduledRunInstant(
+    instant: Instant,
+    now: Instant,
+    zone: ZoneId,
+    locale: Locale,
+): UiText {
+    val nowDate = now.atZone(zone).toLocalDate()
+    val target = instant.atZone(zone)
+    val targetDate = target.toLocalDate()
+    val days = ChronoUnit.DAYS.between(nowDate, targetDate)
+    val pattern = scheduledRunPattern(days, targetDate.year == nowDate.year)
+    val formatted = target.format(DateTimeFormatter.ofPattern(pattern, locale))
+    return formatScheduledRunDay(days, formatted)
+}
+
 fun nextScheduledRunSummary(
     tasks: Collection<ScheduledTask>,
     folder: String,
@@ -120,159 +128,81 @@ fun nextScheduledRunSummary(
     locale: Locale,
 ): UiText {
     val earliest = earliestScheduledRun(tasks, projectCwd(folder)) ?: return UiText.Resource(R.string.project_details_not_scheduled)
-    val nowDate = now.atZone(zone).toLocalDate()
-    val target = earliest.atZone(zone)
-    val targetDate = target.toLocalDate()
-    val days = ChronoUnit.DAYS.between(nowDate, targetDate)
-    val pattern = scheduledRunPattern(days, targetDate.year == nowDate.year)
-    val formatted = target.format(DateTimeFormatter.ofPattern(pattern, locale))
-    return formatScheduledRunDay(days, formatted)
+    return formatScheduledRunInstant(earliest, now, zone, locale)
 }
 
-private data class ProjectDetailsSnapshot(
-    val projects: ProjectChatsState,
-    val schedules: ScheduleState,
-    val diskUsage: ProjectDiskUsageState,
-    val now: Instant,
-    val zone: ZoneId,
-    val locale: Locale,
-)
-
-private fun captureProjectDetailsSnapshot(
-    projects: ProjectChatsState,
-    schedules: ScheduleState,
-    diskUsage: ProjectDiskUsageState,
-) = ProjectDetailsSnapshot(projects, schedules, diskUsage, Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
-
-private fun nextScheduledReading(snapshot: ProjectDetailsSnapshot, folder: String): ProjectDetailReading =
-    when (val schedules = snapshot.schedules) {
+private fun nextScheduledReading(schedules: ScheduleState, folder: String): ProjectDetailReading =
+    when (schedules) {
         ScheduleState.Loading -> ProjectDetailReading.Loading
-        is ScheduleState.Ready -> ProjectDetailReading.Loaded(
-            nextScheduledRunSummary(schedules.tasks.values, folder, snapshot.now, snapshot.zone, snapshot.locale),
-        )
-        is ScheduleState.Failed -> ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable))
+        is ScheduleState.Ready -> earliestScheduledRun(schedules.tasks.values, projectCwd(folder))
+            ?.let(ProjectDetailReading::Scheduled)
+            ?: ProjectDetailReading.None
+        is ScheduleState.Failed -> ProjectDetailReading.Unavailable
     }
 
 private fun reduceProjectDetailsState(
     current: ProjectDetailsUiState?,
-    snapshot: ProjectDetailsSnapshot,
+    projects: ProjectChatsState,
+    schedules: ScheduleState,
+    diskUsage: ProjectDiskUsageState,
     folder: String,
-    overrideDeleteState: ProjectDeleteState? = null,
 ): ProjectDetailsUiState {
     if (current is ProjectDetailsUiState.Deleted) return ProjectDetailsUiState.Deleted
-    val nextScheduledRun = nextScheduledReading(snapshot, folder)
-    if (overrideDeleteState == null && current is ProjectDetailsUiState.Ready && current.deleteState is ProjectDeleteState.Deleting) {
-        return current.copy(diskUsage = snapshot.diskUsage, nextScheduledRun = nextScheduledRun)
-    }
-    val project = snapshot.projects.projects.projects.firstOrNull { it.folder == folder }
+    val project = projects.projects.projects.firstOrNull { it.folder == folder }
     if (project == null) {
-        return if (!snapshot.projects.loaded) ProjectDetailsUiState.Loading else ProjectDetailsUiState.Missing
+        return if (!projects.loaded) ProjectDetailsUiState.Loading else ProjectDetailsUiState.Missing
     }
-    val deleteState = overrideDeleteState ?: (current as? ProjectDetailsUiState.Ready)?.deleteState ?: ProjectDeleteState.Idle
     return ProjectDetailsUiState.Ready(
         name = project.name,
-        diskUsage = snapshot.diskUsage,
-        nextScheduledRun = nextScheduledRun,
-        deleteState = deleteState,
+        diskUsage = diskUsage,
+        nextScheduledRun = nextScheduledReading(schedules, folder),
     )
-}
-
-private fun diskUsageFlow(monitor: DeviceSystemMonitor, folder: String): Flow<ProjectDiskUsageState> = flow {
-    emit(ProjectDiskUsageState.Loading())
-    val snapshot = monitor.projectDisk(folder).getOrElse { ProjectDiskSnapshot() }
-    currentCoroutineContext().ensureActive()
-    emit(ProjectDiskUsageState.Loaded(formatProjectDiskRows(snapshot)))
 }
 
 class ProjectDetailsViewModel(
     savedState: SavedStateHandle,
     private val projects: ProjectChats,
-    monitor: DeviceSystemMonitor,
+    private val monitor: DeviceSystemMonitor,
     private val schedules: ScheduleTasks,
 ) : ViewModel() {
     private val folder = savedState.get<String>("project-folder")!!
-
-    private val stateful: Stateful<ProjectDetailsUiState> = stateful(
-        scope = viewModelScope,
-        initial = reduceProjectDetailsState(
-            null,
-            captureProjectDetailsSnapshot(projects.state.value, schedules.state.value, ProjectDiskUsageState.Loading()),
-            folder,
+    private val mutableState = MutableStateFlow(
+        reduceProjectDetailsState(
+            current = null,
+            projects = projects.state.value,
+            schedules = schedules.state.value,
+            diskUsage = ProjectDiskUsageState.Loading(),
+            folder = folder,
         ),
-        reduce = { snapshot -> reduceProjectDetailsState(this, snapshot, folder) },
-        combined = combine(projects.state, schedules.state, diskUsageFlow(monitor, folder), ::captureProjectDetailsSnapshot),
     )
-    val state: StateFlow<ProjectDetailsUiState> = stateful.state
+    val state: StateFlow<ProjectDetailsUiState> = mutableState.asStateFlow()
 
     init {
+        viewModelScope.launch {
+            combine(projects.state, schedules.state, ::Pair).collect { (projectState, scheduleState) ->
+                mutableState.update { current ->
+                    val diskUsage = (current as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading()
+                    reduceProjectDetailsState(current, projectState, scheduleState, diskUsage, folder)
+                }
+            }
+        }
+        viewModelScope.launch {
+            val snapshot = monitor.projectDisk(folder).getOrElse { ProjectDiskSnapshot() }
+            currentCoroutineContext().ensureActive()
+            val loadedDisk = ProjectDiskUsageState.Loaded(formatProjectDiskRows(snapshot))
+            mutableState.update { current ->
+                if (current is ProjectDetailsUiState.Ready) current.copy(diskUsage = loadedDisk) else current
+            }
+        }
         viewModelScope.launch { projects.initialize().handleFailure { } }
         viewModelScope.launch { schedules.tasks().handleFailure { } }
     }
 
-    fun requestDelete() {
-        stateful.update {
-            if (this is ProjectDetailsUiState.Ready && deleteState !is ProjectDeleteState.Deleting) {
-                copy(deleteState = ProjectDeleteState.Confirming())
-            } else {
-                this
-            }
-        }
-    }
-
-    fun cancelDelete() {
-        stateful.update {
-            if (this is ProjectDetailsUiState.Ready && deleteState is ProjectDeleteState.Confirming) {
-                copy(deleteState = ProjectDeleteState.Idle)
-            } else {
-                this
-            }
-        }
-    }
-
-    private fun reconcileAfterDelete(nextDeleteState: ProjectDeleteState) {
-        val currentProjects = projects.state.value
-        val currentSchedules = schedules.state.value
-        val now = Instant.now()
-        val zone = ZoneId.systemDefault()
-        val locale = Locale.getDefault()
-        stateful.update {
-            val diskUsage = (this as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading()
-            val snapshot = ProjectDetailsSnapshot(currentProjects, currentSchedules, diskUsage, now, zone, locale)
-            reduceProjectDetailsState(this, snapshot, folder, overrideDeleteState = nextDeleteState)
-        }
-    }
-
     suspend fun delete(): Result<Unit, String> {
-        var outcome: Result<Unit, String> = Result.Failure("Project is no longer available.")
-        val job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val current = state.value
-            if (current !is ProjectDetailsUiState.Ready || current.deleteState is ProjectDeleteState.Deleting) {
-                return@launch
-            }
-            stateful.update {
-                if (this is ProjectDetailsUiState.Ready && deleteState !is ProjectDeleteState.Deleting) {
-                    copy(deleteState = ProjectDeleteState.Deleting)
-                } else {
-                    this
-                }
-            }
-            if ((state.value as? ProjectDetailsUiState.Ready)?.deleteState !is ProjectDeleteState.Deleting) {
-                return@launch
-            }
-            var settled = false
-            try {
-                val result = projects.delete(folder)
-                outcome = result
-                settled = true
-                when (result) {
-                    is Result.Success -> stateful.update { ProjectDetailsUiState.Deleted }
-                    is Result.Failure -> reconcileAfterDelete(ProjectDeleteState.Confirming(result.error))
-                }
-            } finally {
-                if (!settled) reconcileAfterDelete(ProjectDeleteState.Confirming())
-            }
+        val result = projects.delete(folder)
+        if (result is Result.Success) {
+            mutableState.update { ProjectDetailsUiState.Deleted }
         }
-        job.join()
-        return outcome
+        return result
     }
 }

@@ -29,8 +29,6 @@ import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
-import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingRequest
-import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import kotlin.test.assertIs
 import kotlinx.coroutines.CoroutineDispatcher
@@ -103,12 +101,8 @@ class MainActivityPermissionsTest {
             runCurrent()
             shadowOf(activity.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
             val model = activity.getViewModel<AdbSetupViewModel>()
-            model.requestPairing()
-            runCurrent()
-            assertEquals(
-                AdbPairingRequest.Blocked(AdbPairingPermission.Notifications),
-                assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
-            )
+            val blocker = model.requestPairing()
+            assertEquals(AdbPairingPermission.Notifications, blocker)
             assertNull(shadowOf(activity).lastRequestedPermission)
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
@@ -123,12 +117,8 @@ class MainActivityPermissionsTest {
             controller.start().resume()
             runCurrent()
             val model = activity.getViewModel<AdbSetupViewModel>()
-            model.requestPairing()
-            runCurrent()
-            assertEquals(
-                AdbPairingRequest.Blocked(AdbPairingPermission.LocalNetwork),
-                assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
-            )
+            val blocker = model.requestPairing()
+            assertEquals(AdbPairingPermission.LocalNetwork, blocker)
             assertNull(shadowOf(activity).lastRequestedPermission)
             assertTrue(generateSequence { shadowOf(activity).nextStartedService }
                 .none { it.component?.className == AdbPairingService::class.java.name })
@@ -140,12 +130,8 @@ class MainActivityPermissionsTest {
         activity(notificationsGranted = true) { controller ->
             val activity = controller.get()
             val model = activity.getViewModel<AdbSetupViewModel>()
-            model.requestPairing()
-            runCurrent()
-            assertEquals(
-                AdbPairingRequest.Idle,
-                assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
-            )
+            val blocker = model.requestPairing()
+            assertNull(blocker)
             val service = shadowOf(activity).nextStartedService
             assertEquals(AdbPairingService.START, service.action)
             assertEquals(AdbPairingService::class.java.name, service.component?.className)

@@ -196,7 +196,10 @@ fun ChatConversationLayout(
     fun applyInitialTransition(transition: InitialLayoutTransition?) {
         if (transition == null) return
         extraTopPaddingPx = transition.extraTopPaddingPx
-        activeHistoryListState = transition.listState
+        activeHistoryListState = LazyListState(
+            firstVisibleItemIndex = transition.firstVisibleItemIndex,
+            firstVisibleItemScrollOffset = transition.firstVisibleItemScrollOffset,
+        )
         positioningInitialHistory = false
     }
     fun applySideEffectState(
@@ -331,8 +334,15 @@ fun ChatConversationLayout(
             }
             LaunchedEffect(historyListState, firstLoadedItemKey, chronologicalRows.size, history.hasOlderMessages,
                 history.loadingHistory, history.pageRevision, history.historyError, historyAnchor, metrics.showReservedSpacer) {
-                val action = decideHistoryAnchorAction(historyAnchor, history, firstLoadedItemKey, chronologicalRows)
-                applyHistoryAnchorAction(action, historyListState, metrics.expectedItemCount) { historyAnchor = null }
+                reconcileHistoryAnchor(
+                    anchor = historyAnchor,
+                    history = history,
+                    firstLoadedItemKey = firstLoadedItemKey,
+                    chronologicalRows = chronologicalRows,
+                    listState = historyListState,
+                    expectedItemCount = metrics.expectedItemCount,
+                    clearAnchor = { historyAnchor = null },
+                )
             }
             LaunchedEffect(historyListState, pendingReply, metrics.topClearance, metrics.measuredBottomClearance, metrics.expectedItemCount, history.loadingHistory) {
                 val reply = activeReplyToReveal(pendingReply, history.loadingHistory) ?: return@LaunchedEffect

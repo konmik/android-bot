@@ -21,6 +21,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -28,7 +29,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
@@ -37,7 +37,9 @@ import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.viewModelArguments
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 private enum class SearchEngineDialog { None, Discard, Delete }
@@ -57,20 +59,20 @@ fun SearchEngineScreen(
     ),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
     var editedApiKey by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf<String?>(null) }
     var editedDefault by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf<Boolean?>(null) }
     var keyVisible by remember(destination.engineId, destination.adding) { mutableStateOf(false) }
     var dialog by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf(SearchEngineDialog.None) }
+    var saving by remember(destination.engineId, destination.adding) { mutableStateOf(false) }
+    var deleting by remember(destination.engineId, destination.adding) { mutableStateOf(false) }
+    var saveError by remember(destination.engineId, destination.adding) { mutableStateOf<UiText?>(null) }
+    var deleteError by remember(destination.engineId, destination.adding) { mutableStateOf<UiText?>(null) }
+
     val loaded = state as? SearchEngineUiState.Loaded
     val loading = state is SearchEngineUiState.Loading
-    val status = loaded?.status
-    val mutating = status is SearchEngineStatus.Saving ||
-        status is SearchEngineStatus.Deleting ||
-        status is SearchEngineStatus.Completed ||
-        status is SearchEngineStatus.Finished
+    val mutating = saving || deleting
     val busy = loading || mutating
-    val completed = status is SearchEngineStatus.Completed
-    val editingStatus = status as? SearchEngineStatus.Editing
     val hasChanges = loaded != null && hasSearchEngineChanges(loaded, editedApiKey ?: loaded.savedKey, editedDefault)
 
     fun resetEditor() {
@@ -78,15 +80,8 @@ fun SearchEngineScreen(
         editedDefault = null
         keyVisible = false
         dialog = SearchEngineDialog.None
-    }
-
-    LifecycleResumeEffect(completed) {
-        if (completed) {
-            resetEditor()
-            model.acknowledgeCompleted()
-            onSaved()
-        }
-        onPauseOrDispose { }
+        saveError = null
+        deleteError = null
     }
 
     fun requestBack() {
@@ -134,10 +129,10 @@ fun SearchEngineScreen(
                 loaded = loaded,
                 busy = busy,
                 mutating = mutating,
-                saving = status is SearchEngineStatus.Saving,
+                saving = saving,
                 onRequestDelete = {
                     if (!busy) {
-                        model.clearDeleteError()
+                        deleteError = null
                         dialog = SearchEngineDialog.Delete
                     }
                 },
@@ -147,7 +142,21 @@ fun SearchEngineScreen(
                     if (busy) return@SearchEngineBottomBar
                     val apiKey = editedApiKey ?: current.savedKey
                     val useAsDefault = resolveUseAsDefault(current.defaultState, editedDefault)
-                    model.submitSave(apiKey, useAsDefault)
+                    saving = true
+                    saveError = null
+                    scope.launch {
+                        try {
+                            when (val result = model.save(apiKey, useAsDefault)) {
+                                is Result.Success -> {
+                                    resetEditor()
+                                    onSaved()
+                                }
+                                is Result.Failure -> saveError = result.error
+                            }
+                        } finally {
+                            saving = false
+                        }
+                    }
                 },
             )
         },
@@ -157,19 +166,19 @@ fun SearchEngineScreen(
             state = state,
             editedApiKey = editedApiKey,
             editedDefault = editedDefault,
-            saveError = editingStatus?.saveError,
+            saveError = saveError,
             busy = busy,
             keyVisible = keyVisible,
             onApiKeyChange = { value ->
                 if (!busy) {
                     editedApiKey = value
-                    model.clearSaveError()
+                    saveError = null
                 }
             },
             onToggleKeyVisibility = { if (!mutating) keyVisible = !keyVisible },
             onToggleDefault = { value ->
                 editedDefault = value
-                model.clearSaveError()
+                saveError = null
             },
         )
     }
@@ -177,17 +186,17 @@ fun SearchEngineScreen(
         dialog = dialog,
         engineName = loaded?.engine?.displayName,
         deleteDescription = loaded?.deleteDescription,
-        deleteError = editingStatus?.deleteError,
+        deleteError = deleteError,
         busy = busy,
-        deleting = status is SearchEngineStatus.Deleting,
+        deleting = deleting,
         onDismiss = {
             if (!mutating) {
-                model.clearDeleteError()
+                deleteError = null
                 dialog = SearchEngineDialog.None
             }
         },
         onCancelDialog = {
-            model.clearDeleteError()
+            deleteError = null
             dialog = SearchEngineDialog.None
         },
         onConfirmDiscard = {
@@ -195,7 +204,22 @@ fun SearchEngineScreen(
             onBack()
         },
         onConfirmDelete = {
-            if (!busy && !destination.adding) model.submitDelete()
+            if (busy || destination.adding) return@SearchEngineDialogHost
+            deleting = true
+            deleteError = null
+            scope.launch {
+                try {
+                    when (val result = model.delete()) {
+                        is Result.Success -> {
+                            resetEditor()
+                            onSaved()
+                        }
+                        is Result.Failure -> deleteError = result.error
+                    }
+                } finally {
+                    deleting = false
+                }
+            }
         },
     )
 }

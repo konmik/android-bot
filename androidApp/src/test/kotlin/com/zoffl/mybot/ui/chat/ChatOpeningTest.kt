@@ -78,13 +78,13 @@ class ChatOpeningTest {
         val saved = SavedStateHandle()
         val model = createOpeningModel("first", projects.mock, saved)
         assertEquals("/projects/first", model.conversation().cwd)
-        assertTrue(model.conversation().opening)
+        assertTrue(!model.conversation().composer.inputEnabled)
         saved["project-folder"] = "second"
         saved["cwd"] = "/projects/second"
         projects.pending!!.complete(Unit)
         runCurrent()
         assertEquals("/projects/first", model.conversation().cwd)
-        assertFalse(model.conversation().opening)
+        assertTrue(model.conversation().composer.inputEnabled)
         assertEquals(listOf("first"), projects.selections)
     }
 
@@ -92,7 +92,7 @@ class ChatOpeningTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createOpeningModel(null, projects.mock)
         assertEquals("/workspace", model.conversation().cwd)
-        assertTrue(model.conversation().opening)
+        assertFalse(model.conversation().composer.inputEnabled)
         projects.pending!!.complete(Unit)
         runCurrent()
         assertEquals("/workspace", model.conversation().cwd)
@@ -104,11 +104,11 @@ class ChatOpeningTest {
         val projects = ProjectsScenario().also { it.pending = pending }
         val model = createOpeningModel("project", projects.mock)
         assertEquals("/projects/project", model.conversation().cwd)
-        assertTrue(model.conversation().opening)
+        assertFalse(model.conversation().composer.inputEnabled)
         pending.complete(Unit)
         runCurrent()
         assertEquals("/projects/project", model.conversation().cwd)
-        assertFalse(model.conversation().opening)
+        assertTrue(model.conversation().composer.inputEnabled)
     }
 
     @Test fun eachEntryLoadsTheProjectFromItsLaunchArgumentOnce() = runTest {
@@ -124,7 +124,7 @@ class ChatOpeningTest {
         val projects = ProjectsScenario().also { it.pending = CompletableDeferred() }
         val model = createOpeningModel("project", projects.mock)
         val observer = backgroundScope.launch { model.state.collect() }
-        assertTrue(model.conversation().opening)
+        assertFalse(model.conversation().composer.inputEnabled)
         observer.cancel()
         projects.pending!!.complete(Unit)
         runCurrent()
@@ -141,7 +141,7 @@ class ChatOpeningTest {
         backgroundScope.launch { model.state.collect() }
         runCurrent()
         assertEquals("/projects/project", model.conversation().cwd)
-        assertFalse(model.conversation().opening)
+        assertTrue(model.conversation().composer.inputEnabled)
         assertEquals(listOf("project"), projects.selections)
     }
 
@@ -161,7 +161,7 @@ class ChatOpeningTest {
         store.clear()
         released.complete(Unit)
         runCurrent()
-        assertTrue(model.conversation().opening)
+        assertFalse(model.conversation().composer.inputEnabled)
         assertEquals("/projects/project", model.conversation().cwd)
     }
 
@@ -177,7 +177,7 @@ class ChatOpeningTest {
         store.clear()
         released.complete(Unit)
         runCurrent()
-        assertTrue(model.conversation().opening)
+        assertFalse(model.conversation().composer.inputEnabled)
         assertEquals("/projects/project", model.conversation().cwd)
     }
 
@@ -200,7 +200,7 @@ class ChatOpeningTest {
         projects.selectionFailure = null
         val opened = createOpeningModel("project", projects.mock)
         assertEquals("/projects/project", opened.conversation().cwd)
-        assertFalse(opened.conversation().opening)
+        assertTrue(opened.conversation().composer.inputEnabled)
     }
 
 }

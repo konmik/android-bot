@@ -23,6 +23,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -52,11 +53,11 @@ class AppInformationCancellationTest {
             }
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            model.startRamPolling()
+            val polling = launch { model.observeRam(waitFirst = false) }
             runCurrent()
             assertEquals(1, reads)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
-            model.stopRamPolling()
+            polling.cancel()
         } finally {
             store.clear()
             Dispatchers.resetMain()
@@ -77,9 +78,9 @@ class AppInformationCancellationTest {
         try {
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            model.startRamPolling()
+            val polling = launch { model.observeRam(waitFirst = false) }
             runCurrent()
-            model.stopRamPolling()
+            polling.cancel()
             store.clear()
             pending.await().resume(Result.Success(MonitorSnapshot(app = RamReading.Resident(2048))))
             runCurrent()

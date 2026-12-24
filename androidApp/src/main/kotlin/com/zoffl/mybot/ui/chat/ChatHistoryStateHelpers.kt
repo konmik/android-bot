@@ -30,18 +30,16 @@ data class ChatScrollState(
     val previousViewportHeight: Int = 0,
 )
 
-data class InitialLayoutTransition(val extraTopPaddingPx: Int, val listState: LazyListState)
+data class InitialLayoutTransition(
+    val extraTopPaddingPx: Int,
+    val firstVisibleItemIndex: Int,
+    val firstVisibleItemScrollOffset: Int,
+)
 
 data class RevealSyncResult(
     val replyToReveal: CompletedReply?,
     val clearRowKeyAwaitingScroll: Boolean,
 )
-
-sealed interface HistoryAnchorAction {
-    data object Keep : HistoryAnchorAction
-    data object Clear : HistoryAnchorAction
-    data class ScrollAndClear(val listIndex: Int, val offset: Int) : HistoryAnchorAction
-}
 
 suspend fun runSequentially(vararg steps: suspend () -> Unit) = coroutineScope {
     for (step in steps) step()
@@ -109,7 +107,8 @@ fun computeInitialLayoutTransition(
     val offset = topItem.offset + topItem.size - layout.viewportEndOffset + layout.afterContentPadding
     return InitialLayoutTransition(
         extraTopPaddingPx = (-offset).coerceAtLeast(0),
-        listState = LazyListState(layout.totalItemsCount - 1 - topItem.index, offset.coerceAtLeast(0)),
+        firstVisibleItemIndex = layout.totalItemsCount - 1 - topItem.index,
+        firstVisibleItemScrollOffset = offset.coerceAtLeast(0),
     )
 }
 

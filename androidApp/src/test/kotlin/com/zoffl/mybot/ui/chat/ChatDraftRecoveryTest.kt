@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -17,7 +19,6 @@ import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -49,13 +50,14 @@ class ChatDraftRecoveryTest {
 
     @Test
     fun restoresRejectedSubmittedDraftAfterStateRestoration() {
-        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 4)
-        val model = mockChatModel(rejected)
+        val conversationState = MutableStateFlow(readyConversation())
+        val model = mockChatModel(conversationState)
         val restoration = StateRestorationTester(composeRule)
 
         restoration.setContent {
+            val state by conversationState.collectAsState()
             MaterialTheme {
-                ChatContent(state = readyConversation(), chatModel = model)
+                ChatContent(state = state, chatModel = model)
             }
         }
 
@@ -67,20 +69,23 @@ class ChatDraftRecoveryTest {
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
 
-        rejected.tryEmit(ChatPrompt("Retry after rotate", emptyList()))
+        conversationState.value = conversationState.value.copy(
+            rejectedPrompt = RejectedChatPrompt("r1", ChatPrompt("Retry after rotate", emptyList())),
+        )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Retry after rotate").assertIsDisplayed()
     }
 
     @Test
     fun ignoresLateRejectionAfterEditAndStateRestoration() {
-        val rejected = MutableSharedFlow<ChatPrompt>(extraBufferCapacity = 4)
-        val model = mockChatModel(rejected)
+        val conversationState = MutableStateFlow(readyConversation())
+        val model = mockChatModel(conversationState)
         val restoration = StateRestorationTester(composeRule)
 
         restoration.setContent {
+            val state by conversationState.collectAsState()
             MaterialTheme {
-                ChatContent(state = readyConversation(), chatModel = model)
+                ChatContent(state = state, chatModel = model)
             }
         }
 
@@ -94,22 +99,32 @@ class ChatDraftRecoveryTest {
         restoration.emulateSavedInstanceStateRestore()
         composeRule.waitForIdle()
 
-        rejected.tryEmit(ChatPrompt("Original draft", emptyList()))
+        conversationState.value = conversationState.value.copy(
+            rejectedPrompt = RejectedChatPrompt("r1", ChatPrompt("Original draft", emptyList())),
+        )
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Original draft").assertDoesNotExist()
     }
 
     private fun readyConversation() = ChatUiState.Conversation(
         cwd = "/workspace",
-        opening = false,
         topBar = ChatTopBarState(title = UiText.Literal("Chat")),
         history = ChatHistoryState(isStarting = false),
         composer = ChatComposerState(inputEnabled = true, sendEnabled = true),
     )
 
-    private fun mockChatModel(rejected: MutableSharedFlow<ChatPrompt>): ChatViewModel = mockk(relaxed = true) {
-        every { state } returns MutableStateFlow(readyConversation())
-        every { rejectedPrompts } returns rejected
+    private fun mockChatModel(conversationState: MutableStateFlow<ChatUiState.Conversation>): ChatViewModel = mockk(relaxed = true) {
+        every { state } returns conversationState
+        every { consumeRejectedPrompt(any()) } answers {
+            val id = firstArg<String>()
+            val current = conversationState.value
+            if (current.rejectedPrompt?.id == id) {
+                conversationState.value = current.copy(rejectedPrompt = null)
+                true
+            } else {
+                false
+            }
+        }
         coEvery { send(any()) } returns Result.Success(Unit)
     }
 }

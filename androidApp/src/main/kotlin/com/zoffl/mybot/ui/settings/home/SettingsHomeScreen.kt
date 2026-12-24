@@ -10,6 +10,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -19,6 +20,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -27,8 +29,10 @@ fun SettingsHomeScreen(
     model: SettingsHomeViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
     val backingUp = state.backingUp
     val enabled = !backingUp
+    val loadedBackup = state.backup as? BackupSectionState.Loaded
 
     SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp, loadingLabel = stringResource(R.string.settings_home_backing_up)) {
         BackHandler(enabled = backingUp) { }
@@ -70,10 +74,10 @@ fun SettingsHomeScreen(
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
-        SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = state.backup.loading) {
+        SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = loadedBackup == null) {
             SettingsRow(
                 stringResource(R.string.settings_connection_title),
-                state.backup.hostSummary?.asString().orEmpty(),
+                loadedBackup?.hostSummary?.asString().orEmpty(),
                 enabled,
                 Icons.Outlined.Settings,
                 home = true,
@@ -82,12 +86,12 @@ fun SettingsHomeScreen(
             }
             SettingsRow(
                 stringResource(R.string.settings_home_back_up_now),
-                state.backup.backupSummary.asString(),
-                enabled && !state.backup.loading,
+                loadedBackup?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default),
+                enabled && loadedBackup != null,
                 Icons.Outlined.Refresh,
                 home = true,
             ) {
-                model.runBackup()
+                scope.launch { model.runBackup() }
             }
         }
         SettingsCategory(stringResource(R.string.settings_home_category_system), home = true) {

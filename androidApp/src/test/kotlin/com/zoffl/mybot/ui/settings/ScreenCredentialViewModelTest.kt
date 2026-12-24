@@ -2,12 +2,13 @@ package com.zoffl.mybot.ui.settings
 
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.CredentialKind
+import com.zoffl.mybot.result.assertFailure
+import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.settings.CredentialAttention
 import com.zoffl.mybot.stateful.settings.CredentialStatus
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialAction
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialUiState
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.util.Result
@@ -17,6 +18,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -25,6 +27,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Test
 
@@ -56,7 +59,7 @@ class ScreenCredentialViewModelTest {
         runCurrent()
         assertEquals(
             ScreenCredentialUiState.Ready(
-                selectedKind = CredentialKind.None,
+                defaultKind = CredentialKind.None,
                 statusMessageRes = R.string.screen_credential_status_none_saved,
                 canRemove = true,
             ),
@@ -66,7 +69,7 @@ class ScreenCredentialViewModelTest {
         runCurrent()
         assertEquals(
             ScreenCredentialUiState.Ready(
-                selectedKind = CredentialKind.None,
+                defaultKind = CredentialKind.Password,
                 statusMessageRes = R.string.screen_credential_status_unconfirmed,
                 canRemove = true,
             ),
@@ -75,47 +78,34 @@ class ScreenCredentialViewModelTest {
     }
 
     @Test
-    fun saveTracksProgressAndPublishesSuccessAfterStorageCompletes() = runTest(dispatcher) {
+    fun saveCompletesOnlyAfterStorageCompletes() = runTest(dispatcher) {
         val credentials = CredentialScenario()
         val model = ScreenCredentialViewModel(credentials.mock)
         val completion = CompletableDeferred<Unit>()
         credentials.saveAction = { _, _ -> completion.await(); Result.Success(Unit) }
-        model.save("1234")
-        val saving = model.state.value as ScreenCredentialUiState.Ready
-        assertEquals(ScreenCredentialAction.Saving, saving.activeAction)
-        assertEquals(null, saving.feedbackMessageRes)
-        completion.complete(Unit)
+        val saving = async { model.save(CredentialKind.Pin, "1234") }
         runCurrent()
-        val finished = model.state.value as ScreenCredentialUiState.Ready
-        assertEquals(null, finished.activeAction)
-        assertEquals(R.string.screen_credential_saved, finished.feedbackMessageRes)
+        assertFalse(saving.isCompleted)
+        completion.complete(Unit)
+        assertEquals(R.string.screen_credential_saved, saving.await().assertSuccess())
     }
 
     @Test
-    fun failedSavesPublishFailureAndAllowAnotherAttempt() = runTest(dispatcher) {
+    fun failedSavesReturnFailureAndAllowAnotherAttempt() = runTest(dispatcher) {
         for (throws in listOf(false, true)) {
             val credentials = CredentialScenario().apply {
                 saveAction = { _, _ -> if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
             val model = ScreenCredentialViewModel(credentials.mock)
-            model.selectKind(CredentialKind.Password)
-            model.save("secret")
-            runCurrent()
-            val failed = model.state.value as ScreenCredentialUiState.Ready
-            assertEquals(R.string.screen_credential_error_save, failed.feedbackMessageRes)
-            assertEquals(null, failed.activeAction)
+            assertEquals(R.string.screen_credential_error_save, model.save(CredentialKind.Password, "secret").assertFailure())
 
             credentials.saveAction = { _, _ -> Result.Success(Unit) }
-            model.selectKind(CredentialKind.None)
-            model.save("")
-            runCurrent()
-            val succeeded = model.state.value as ScreenCredentialUiState.Ready
-            assertEquals(R.string.screen_credential_saved, succeeded.feedbackMessageRes)
+            assertEquals(R.string.screen_credential_saved, model.save(CredentialKind.None, "").assertSuccess())
         }
     }
 
     @Test
-    fun failedRemovalsPublishFailureAndAllowRetry() = runTest(dispatcher) {
+    fun failedRemovalsReturnFailureAndAllowRetry() = runTest(dispatcher) {
         for (throws in listOf(false, true)) {
             var removals = 0
             val credentials = CredentialScenario().apply {
@@ -123,17 +113,10 @@ class ScreenCredentialViewModelTest {
                 removeAction = { removals++; if (throws) throw IllegalStateException("Storage unavailable") else Result.Failure("Storage unavailable") }
             }
             val model = ScreenCredentialViewModel(credentials.mock)
-            model.remove()
-            runCurrent()
-            val failed = model.state.value as ScreenCredentialUiState.Ready
-            assertEquals(R.string.screen_credential_error_remove, failed.feedbackMessageRes)
+            assertEquals(R.string.screen_credential_error_remove, model.remove().assertFailure())
 
             credentials.removeAction = { removals++; Result.Success(Unit) }
-            model.remove()
-            runCurrent()
-            val succeeded = model.state.value as ScreenCredentialUiState.Ready
-            assertEquals(R.string.screen_credential_removed, succeeded.feedbackMessageRes)
-            assertEquals(CredentialKind.Pin, succeeded.selectedKind)
+            assertEquals(R.string.screen_credential_removed, model.remove().assertSuccess())
             assertEquals(2, removals)
         }
     }

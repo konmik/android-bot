@@ -1,6 +1,7 @@
 package com.zoffl.mybot.ui.chat
 
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.runtime.ChatPrompt
 import com.zoffl.mybot.gateway.runtime.CompletedAssistantMessage
 import com.zoffl.mybot.gateway.runtime.PiActivity
 import com.zoffl.mybot.gateway.runtime.ThinkingLevel
@@ -64,14 +65,16 @@ data class ChatComposerState(
     val chatError: UiText? = null,
 )
 
+data class RejectedChatPrompt(val id: String, val prompt: ChatPrompt)
+
 sealed interface ChatUiState {
     data class Failed(val cwd: String, val error: UiText) : ChatUiState
     data class Conversation(
         val cwd: String,
-        val opening: Boolean,
         val topBar: ChatTopBarState,
         val history: ChatHistoryState,
         val composer: ChatComposerState,
+        val rejectedPrompt: RejectedChatPrompt? = null,
     ) : ChatUiState
 }
 
@@ -99,11 +102,6 @@ private data class ChatActionAvailability(
     val canDictate: Boolean,
     val visibleDictation: DictationState,
 )
-
-fun openPhaseOf(state: ChatUiState): ChatOpenPhase = when (state) {
-    is ChatUiState.Failed -> ChatOpenPhase.Failed(state.error)
-    is ChatUiState.Conversation -> if (state.opening) ChatOpenPhase.Opening else ChatOpenPhase.Ready
-}
 
 fun isActiveSessionLoaded(cwd: String, projectFolder: String?, projects: ProjectChatsState): Boolean {
     if (projects.projects.selectedFolder != projectFolder) return false
@@ -323,7 +321,13 @@ private fun buildComposerState(
     chatError = data.error,
 )
 
-private fun buildConversationState(cwd: String, opening: Boolean, sources: ChatSources, ownerId: String): ChatUiState.Conversation {
+private fun buildConversationState(
+    cwd: String,
+    opening: Boolean,
+    sources: ChatSources,
+    rejectedPrompt: RejectedChatPrompt?,
+    ownerId: String,
+): ChatUiState.Conversation {
     val projects = sources.projects
     val session = projects.sessions[cwd]
     val project = findProject(projects, cwd)
@@ -332,14 +336,20 @@ private fun buildConversationState(cwd: String, opening: Boolean, sources: ChatS
     val availability = chatAvailability(opening, session, projects.chat.data.cwd, cwd, chat, sources.dictation, ownerId)
     return ChatUiState.Conversation(
         cwd = cwd,
-        opening = opening,
         topBar = buildTopBarState(project, data, availability, session, sources.virtualScreenPreview),
         history = buildHistoryState(cwd, opening, project, session, data, availability),
         composer = buildComposerState(opening, data, availability),
+        rejectedPrompt = rejectedPrompt,
     )
 }
 
-fun buildChatUiState(cwd: String, phase: ChatOpenPhase, sources: ChatSources, ownerId: String): ChatUiState {
+fun buildChatUiState(
+    cwd: String,
+    phase: ChatOpenPhase,
+    sources: ChatSources,
+    ownerId: String,
+    rejectedPrompt: RejectedChatPrompt? = null,
+): ChatUiState {
     if (phase is ChatOpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
-    return buildConversationState(cwd, phase is ChatOpenPhase.Opening, sources, ownerId)
+    return buildConversationState(cwd, phase is ChatOpenPhase.Opening, sources, rejectedPrompt, ownerId)
 }

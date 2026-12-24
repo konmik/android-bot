@@ -12,6 +12,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -22,6 +26,8 @@ import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
 import com.zoffl.mybot.ui.settings.components.SettingsSwitchRow
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -30,6 +36,11 @@ fun DeviceControlScreen(
     model: DeviceControlViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    val loadedAlwaysOn = (state.virtualScreen as? VirtualScreenSectionState.Loaded)?.alwaysOn
+    var saving by remember { mutableStateOf(false) }
+    var toggleError by remember(loadedAlwaysOn) { mutableStateOf<String?>(null) }
+
     SettingsPage(
         SettingsDestination.DeviceControl(),
         loading = state.virtualScreen is VirtualScreenSectionState.Loading,
@@ -43,7 +54,21 @@ fun DeviceControlScreen(
         }
         VirtualScreenCategory(
             section = state.virtualScreen,
-            onToggleAlwaysOn = model::setVirtualScreenAlwaysOn,
+            saving = saving,
+            error = toggleError,
+            onToggleAlwaysOn = { enabled ->
+                if (saving) return@VirtualScreenCategory
+                saving = true
+                toggleError = null
+                scope.launch {
+                    try {
+                        val result = model.setVirtualScreenAlwaysOn(enabled)
+                        if (result is Result.Failure) toggleError = result.error
+                    } finally {
+                        saving = false
+                    }
+                }
+            },
         )
         Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Icon(
@@ -64,10 +89,12 @@ fun DeviceControlScreen(
 @Composable
 private fun VirtualScreenCategory(
     section: VirtualScreenSectionState,
+    saving: Boolean,
+    error: String?,
     onToggleAlwaysOn: (Boolean) -> Unit,
 ) {
     val checked = section is VirtualScreenSectionState.Loaded && section.alwaysOn
-    val enabled = section is VirtualScreenSectionState.Loaded && !section.saving
+    val enabled = section is VirtualScreenSectionState.Loaded && !section.saving && !saving
     SettingsCategory(stringResource(R.string.device_control_category_virtual_screen)) {
         SettingsSwitchRow(
             title = stringResource(R.string.device_control_virtual_screen_always_on_title),
@@ -77,14 +104,12 @@ private fun VirtualScreenCategory(
             onCheckedChange = onToggleAlwaysOn,
         )
     }
-    if (section is VirtualScreenSectionState.Loaded) {
-        section.error?.let { error ->
-            Text(
-                error,
-                modifier = Modifier.padding(horizontal = 16.dp),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+    if (section is VirtualScreenSectionState.Loaded && error != null) {
+        Text(
+            error,
+            modifier = Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.error,
+        )
     }
 }

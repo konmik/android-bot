@@ -1,7 +1,7 @@
 package com.zoffl.mybot.ui.settings.backupconnection
 
-import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,6 +16,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,7 +29,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.ui.components.AppOutlinedButton
@@ -36,6 +37,8 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.util.Result
+import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @StringRes
@@ -78,16 +81,17 @@ fun BackupConnectionScreen(
     model: BackupConnectionViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
+    val scope = rememberCoroutineScope()
+    var editedHost by rememberSaveable { mutableStateOf<String?>(null) }
+    var editedPort by rememberSaveable { mutableStateOf<String?>(null) }
+    var editedUsername by rememberSaveable { mutableStateOf<String?>(null) }
+    var editedPassword by rememberSaveable { mutableStateOf<String?>(null) }
+    var editedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<BackupFieldEdit?>(null) }
-    val status = (state as? BackupConnectionUiState.Loaded)?.status
-    val loading = state is BackupConnectionUiState.Loading || status == BackupConnectionStatus.Refreshing
-    val saved = status == BackupConnectionStatus.Saved
-    val saving = status == BackupConnectionStatus.Saving || saved
+    var saving by remember { mutableStateOf(false) }
+    var saveErrorRes by remember { mutableStateOf<Int?>(null) }
 
-    LifecycleResumeEffect(saved) {
-        if (saved) onBack()
-        onPauseOrDispose { }
-    }
+    val loading = state is BackupConnectionUiState.Loading
 
     SettingsPage(SettingsDestination.BackupConnection(), backEnabled = !saving, loading = loading) {
         BackHandler(enabled = saving) { }
@@ -97,16 +101,36 @@ fun BackupConnectionScreen(
                 Text(stringResource(current.errorRes), color = MaterialTheme.colorScheme.error)
             }
             is BackupConnectionUiState.Loaded -> {
-                val enabled = current.status is BackupConnectionStatus.Editing
-                val errorRes = (current.status as? BackupConnectionStatus.Editing)?.errorRes
+                val draft = BackupConnection(
+                    host = editedHost ?: current.connection.host,
+                    port = editedPort ?: current.connection.port,
+                    username = editedUsername ?: current.connection.username,
+                    password = editedPassword ?: current.connection.password,
+                    folder = editedFolder ?: current.connection.folder,
+                )
+                val enabled = !saving
                 BackupConnectionFields(
-                    draft = current.draft,
+                    draft = draft,
                     enabled = enabled,
                     saving = saving,
-                    errorRes = errorRes,
+                    errorRes = saveErrorRes ?: current.loadErrorRes,
                     onEditField = { field, value -> editing = BackupFieldEdit(field, value) },
                     onBack = onBack,
-                    onSave = model::submitSave,
+                    onSave = {
+                        if (saving) return@BackupConnectionFields
+                        saving = true
+                        saveErrorRes = null
+                        scope.launch {
+                            try {
+                                when (val result = model.save(draft)) {
+                                    is Result.Success -> onBack()
+                                    is Result.Failure -> saveErrorRes = result.error
+                                }
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    },
                 )
                 editing?.let { edit ->
                     BackupFieldEditor(
@@ -114,7 +138,14 @@ fun BackupConnectionScreen(
                         enabled = enabled,
                         onValueChange = { editing = edit.copy(value = it) },
                         onConfirm = {
-                            model.updateField(edit.field, edit.value)
+                            when (edit.field) {
+                                BackupConnectionField.Host -> editedHost = edit.value
+                                BackupConnectionField.Port -> editedPort = edit.value
+                                BackupConnectionField.Username -> editedUsername = edit.value
+                                BackupConnectionField.Password -> editedPassword = edit.value
+                                BackupConnectionField.Folder -> editedFolder = edit.value
+                            }
+                            saveErrorRes = null
                             editing = null
                         },
                         onDismiss = { editing = null },

@@ -18,26 +18,28 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.stateful.settings.catalog
+import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-data class BackupSectionState(
-    val loading: Boolean = true,
-    val hostSummary: UiText? = null,
-    val backupSummary: UiText = UiText.Resource(R.string.settings_home_backup_summary_default),
-)
+sealed interface BackupSectionState {
+    data object Loading : BackupSectionState
+    data class Loaded(
+        val hostSummary: UiText?,
+        val backupSummary: UiText,
+    ) : BackupSectionState
+}
 
 data class SettingsHomeUiState(
     val defaultModelSummary: UiText? = null,
     val deviceConnected: Boolean = false,
     val backingUp: Boolean = false,
-    val backup: BackupSectionState = BackupSectionState(),
+    val backup: BackupSectionState = BackupSectionState.Loading,
 )
 
 private fun findDisplayModelName(catalog: ProviderCatalog, ref: ModelRef): String {
@@ -100,10 +102,9 @@ private fun backupSectionOf(
     settings: BackupSettingsState,
     backup: ProjectBackupState,
 ): BackupSectionState {
-    if (settings is BackupSettingsState.Unloaded) return BackupSectionState(loading = true)
+    if (settings is BackupSettingsState.Unloaded) return BackupSectionState.Loading
     val connection = backupConnectionOf(settings)
-    return BackupSectionState(
-        loading = false,
+    return BackupSectionState.Loaded(
         hostSummary = backupHostSummaryOf(connection),
         backupSummary = backupSummaryOf(settings, backup, connection),
     )
@@ -141,9 +142,5 @@ class SettingsHomeViewModel(
         }
     }
 
-    fun runBackup() {
-        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            backup.run().handleFailure { }
-        }
-    }
+    suspend fun runBackup(): Result<String, String> = backup.run()
 }

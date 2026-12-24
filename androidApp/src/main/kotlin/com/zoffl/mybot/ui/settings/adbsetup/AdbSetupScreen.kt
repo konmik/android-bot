@@ -2,14 +2,9 @@ package com.zoffl.mybot.ui.settings.adbsetup
 
 import android.content.Intent
 import android.provider.Settings as AndroidSettings
-import androidx.annotation.StringRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import com.zoffl.mybot.ui.components.AppIconButton
-import com.zoffl.mybot.ui.components.AppOutlinedButton
-import com.zoffl.mybot.ui.components.TopBarLoadingSlot
-
-import org.koin.compose.viewmodel.koinViewModel
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +37,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,9 +54,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.ui.components.AppIconButton
+import com.zoffl.mybot.ui.components.AppOutlinedButton
+import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsGroup
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import kotlinx.coroutines.launch
+import org.koin.compose.viewmodel.koinViewModel
 
 private fun isTimeoutDisabled(connection: AdbSetupConnection): Boolean = when (connection) {
     AdbSetupConnection.Connected -> true
@@ -112,8 +116,12 @@ fun AdbSetupScreen(
 ) {
     val state by model.state.collectAsState()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val notConnected = state.connection as? AdbSetupConnection.NotConnected
+    var requesting by remember { mutableStateOf(false) }
+    var blockedPermission by remember(notConnected?.missingPermission) { mutableStateOf<AdbPairingPermission?>(null) }
     val notificationSettings = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        model.refreshPermissions()
+        scope.launch { model.refreshPermissions() }
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -134,19 +142,27 @@ fun AdbSetupScreen(
         bottomBar = {
             AdbSetupBottomBar(
                 connection = state.connection,
-                onOpenDeveloperOptions = {
-                    context.startActivity(
-                        Intent(AndroidSettings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                    )
-                },
+                requesting = requesting,
+                blockedPermission = blockedPermission,
+                onOpenDeveloperOptions = { model.openDeveloperOptions() },
                 onOpenNotificationSettings = {
                     notificationSettings.launch(
                         Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
+                            .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName),
                     )
                 },
-                onStartPairing = model::requestPairing,
+                onStartPairing = {
+                    if (requesting) return@AdbSetupBottomBar
+                    requesting = true
+                    blockedPermission = null
+                    scope.launch {
+                        try {
+                            blockedPermission = model.requestPairing()
+                        } finally {
+                            requesting = false
+                        }
+                    }
+                },
             )
         },
     ) { insets ->
@@ -177,6 +193,8 @@ fun AdbSetupScreen(
 @Composable
 private fun AdbSetupBottomBar(
     connection: AdbSetupConnection,
+    requesting: Boolean,
+    blockedPermission: AdbPairingPermission?,
     onOpenDeveloperOptions: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onStartPairing: () -> Unit,
@@ -185,9 +203,10 @@ private fun AdbSetupBottomBar(
         AdbSetupConnection.Connected -> Unit
         AdbSetupConnection.TimeoutRequired -> TimeoutRequiredBottomBar(onOpenDeveloperOptions)
         is AdbSetupConnection.NotConnected -> PairingBottomBar(
-            connection.pairingRequest,
-            onOpenNotificationSettings,
-            onStartPairing,
+            requesting = requesting,
+            blockedPermission = blockedPermission,
+            onOpenNotificationSettings = onOpenNotificationSettings,
+            onStartPairing = onStartPairing,
         )
     }
 }
@@ -204,7 +223,8 @@ private fun TimeoutRequiredBottomBar(onOpenDeveloperOptions: () -> Unit) {
 
 @Composable
 private fun PairingBottomBar(
-    pairingRequest: AdbPairingRequest,
+    requesting: Boolean,
+    blockedPermission: AdbPairingPermission?,
     onOpenNotificationSettings: () -> Unit,
     onStartPairing: () -> Unit,
 ) {
@@ -212,19 +232,19 @@ private fun PairingBottomBar(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.End,
     ) {
-        if (pairingRequest is AdbPairingRequest.Blocked) {
+        if (blockedPermission != null) {
             Text(
-                stringResource(pairingRequest.permission.messageRes),
+                stringResource(blockedPermission.messageRes),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
                     .semantics { liveRegion = LiveRegionMode.Polite },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
-            if (pairingRequest.permission == AdbPairingPermission.Notifications) {
+            if (blockedPermission == AdbPairingPermission.Notifications) {
                 AppOutlinedButton(onClick = onOpenNotificationSettings) { Text(stringResource(R.string.adb_setup_open_notification_settings)) }
             }
         }
-        Button(onClick = onStartPairing, enabled = pairingRequest !is AdbPairingRequest.Requesting) {
+        Button(onClick = onStartPairing, enabled = !requesting) {
             Text(stringResource(R.string.adb_setup_start_pairing))
         }
     }

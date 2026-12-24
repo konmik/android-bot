@@ -4,22 +4,27 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureAdb
 import com.zoffl.mybot.fixtures.mockPermissions
 import com.zoffl.mybot.gateway.device.AdbPairingLauncher
-import com.zoffl.mybot.stateful.device.AdbSetupState
-import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
+import com.zoffl.mybot.stateful.device.AdbAuthorizationTimeoutState
+import com.zoffl.mybot.stateful.device.AdbSetupState
+import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.stateful.device.DeviceControlState
 import com.zoffl.mybot.stateful.device.DeviceState
+import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingFeedback
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
-import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingRequest
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupNoticeKind
+import io.mockk.coEvery
+import io.mockk.mockk
+import io.mockk.verify
 import kotlin.test.assertIs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -29,15 +34,10 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import io.mockk.coEvery
-import io.mockk.coVerify
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.Before
 import org.junit.Test
-import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
-import com.zoffl.mybot.stateful.device.PairingStatus
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AdbSetupViewModelTest {
@@ -75,33 +75,22 @@ class AdbSetupViewModelTest {
         val model = fixtureAdb(service, enabled, pairing, permissions = permissions, pairingLauncher = launcher)
         val initial = assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection)
         assertTrue(initial.waiting)
-        assertEquals(AdbPairingRequest.Idle, initial.pairingRequest)
+        assertEquals(AdbPairingPermission.LocalNetwork, initial.missingPermission)
         assertEquals(AdbPairingFeedback.InProgress, model.state.value.pairingFeedback)
-        model.requestPairing()
-        runCurrent()
-        val blocked = assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection)
-        assertTrue(blocked.waiting)
-        assertEquals(AdbPairingRequest.Blocked(AdbPairingPermission.LocalNetwork), blocked.pairingRequest)
-        assertEquals(AdbPairingFeedback.InProgress, model.state.value.pairingFeedback)
+        assertEquals(AdbPairingPermission.LocalNetwork, model.requestPairing())
         service.value = Readiness.Ready(DeviceControlState(connected = true))
         runCurrent()
         assertIs<AdbSetupConnection.Connected>(model.state.value.connection)
+        assertNull(model.requestPairing())
         service.value = Readiness.NotSetUp
         runCurrent()
-        assertEquals(AdbPairingRequest.Idle, assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest)
-        model.requestPairing()
-        runCurrent()
-        assertEquals(
-            AdbPairingRequest.Blocked(AdbPairingPermission.LocalNetwork),
-            assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
-        )
+        assertEquals(AdbPairingPermission.LocalNetwork, model.requestPairing())
         permissionsState.value = AppPermissionState(emptyList())
         runCurrent()
         val ready = assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection)
-        assertEquals(AdbPairingRequest.Idle, ready.pairingRequest)
+        assertNull(ready.missingPermission)
         assertEquals(AdbPairingFeedback.InProgress, model.state.value.pairingFeedback)
-        model.requestPairing()
-        runCurrent()
+        assertNull(model.requestPairing())
         verify(exactly = 1) { launcher.start() }
     }
 
@@ -134,42 +123,36 @@ class AdbSetupViewModelTest {
             permissions = mockPermissions(permissionsState),
             pairingLauncher = launcher,
         )
-        model.requestPairing()
-        runCurrent()
+        assertEquals(AdbPairingPermission.LocalNetwork, model.requestPairing())
         val blocked = assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection)
         assertFalse(blocked.waiting)
-        assertEquals(AdbPairingRequest.Blocked(AdbPairingPermission.LocalNetwork), blocked.pairingRequest)
         verify(exactly = 0) { launcher.start() }
         permissionsState.value = AppPermissionState(emptyList())
-        model.requestPairing()
         runCurrent()
-        assertEquals(AdbPairingRequest.Idle, assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest)
+        assertNull(model.requestPairing())
         verify(exactly = 1) { launcher.start() }
     }
 
     @Test
-    fun concurrentPairingRequestsAreIgnoredWhileRefreshingPermissions() = runTest(dispatcher) {
+    fun connectingDuringPermissionRefreshCancelsPairingLaunch() = runTest(dispatcher) {
         val gate = CompletableDeferred<Unit>()
+        val service = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val permissionsState = MutableStateFlow(AppPermissionState(emptyList()))
         val permissions = mockPermissions(permissionsState)
         coEvery { permissions.refresh() } coAnswers { gate.await() }
         val launcher = mockk<AdbPairingLauncher>(relaxed = true)
         val model = fixtureAdb(
-            MutableStateFlow<DeviceState>(Readiness.NotSetUp),
+            service,
             MutableStateFlow(AdbSetupState()),
             MutableStateFlow<PairingStatus>(PairingStatus.Ready()),
             permissions = permissions,
             pairingLauncher = launcher,
         )
-        model.requestPairing()
+        val request = async { model.requestPairing() }
         runCurrent()
-        assertEquals(AdbPairingRequest.Requesting, assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest)
-        model.requestPairing()
+        service.value = Readiness.Ready(DeviceControlState(connected = true))
         runCurrent()
-        coVerify(exactly = 1) { permissions.refresh() }
-        gate.complete(Unit)
-        runCurrent()
-        assertEquals(AdbPairingRequest.Idle, assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest)
-        verify(exactly = 1) { launcher.start() }
+        assertTrue(request.isCancelled)
+        verify(exactly = 0) { launcher.start() }
     }
 }

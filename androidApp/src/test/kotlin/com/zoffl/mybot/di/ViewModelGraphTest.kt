@@ -94,8 +94,7 @@ class ViewModelGraphTest {
             koin.get<BackupSettings>().save(connection).assertSuccess()
             runCurrent()
             assertEquals(
-                BackupSectionState(
-                    loading = false,
+                BackupSectionState.Loaded(
                     hostSummary = UiText.Literal("backup.example"),
                     backupSummary = UiText.Resource(R.string.settings_home_backup_summary_default),
                 ),

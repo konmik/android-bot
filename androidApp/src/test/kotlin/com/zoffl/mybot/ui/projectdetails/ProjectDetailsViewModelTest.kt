@@ -167,7 +167,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDiskUsageState.Loading(),
-                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
+                nextScheduledRun = ProjectDetailReading.None,
             ),
             model.state.value,
         )
@@ -193,7 +193,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
+                nextScheduledRun = ProjectDetailReading.None,
             ),
             model.state.value,
         )
@@ -202,12 +202,11 @@ class ProjectDetailsViewModelTest {
         val scheduled = task("t1", "/projects/alpha", future.toString())
         scheduleFlow.value = ScheduleState.Ready(mapOf(scheduled.id to scheduled))
         runCurrent()
-        val expected = nextScheduledRunSummary(listOf(scheduled), "alpha", Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.Loaded(expected),
+                nextScheduledRun = ProjectDetailReading.Scheduled(future),
             ),
             model.state.value,
         )
@@ -218,7 +217,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = expectedRows,
-                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.common_unavailable)),
+                nextScheduledRun = ProjectDetailReading.Unavailable,
             ),
             model.state.value,
         )
@@ -273,7 +272,7 @@ class ProjectDetailsViewModelTest {
                         ProjectDiskUsageRow(R.string.project_details_disk_images, UiText.Resource(R.string.common_unavailable)),
                     ),
                 ),
-                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
+                nextScheduledRun = ProjectDetailReading.None,
             ),
             failingModel.state.value,
         )
@@ -323,7 +322,7 @@ class ProjectDetailsViewModelTest {
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
                 diskUsage = ProjectDiskUsageState.Loading(),
-                nextScheduledRun = ProjectDetailReading.Loaded(UiText.Resource(R.string.project_details_not_scheduled)),
+                nextScheduledRun = ProjectDetailReading.None,
             ),
             model.state.value,
         )

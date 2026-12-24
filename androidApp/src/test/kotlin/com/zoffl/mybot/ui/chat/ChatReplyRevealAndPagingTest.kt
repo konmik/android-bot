@@ -7,8 +7,10 @@ import androidx.compose.ui.node.Ref
 import com.zoffl.mybot.gateway.chat.ChatImage
 import com.zoffl.mybot.gateway.runtime.ChatRole
 import com.zoffl.mybot.util.UiText
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -184,49 +186,58 @@ class ChatReplyRevealAndPagingTest {
     }
 
     @Test
-    fun decidesHistoryAnchorActionsAcrossPagingStates() {
+    fun reconcilesHistoryAnchorAcrossPagingStates() = runTest {
         val row0 = ChatTimelineItem("message:u1:text:0", ChatTimelineRow.Message(ChatRole.User, "old"))
         val row1 = ChatTimelineItem("message:u2:text:0", ChatTimelineRow.Message(ChatRole.User, "new"))
         val rows = buildChronologicalRows(listOf(ChatTurn(row0.key, listOf(row0)), ChatTurn(row1.key, listOf(row1))))
         val anchor = HistoryViewportAnchor(row1.key, 12, row1.key, previousPageRevision = 2, previousHistoryError = null)
 
-        assertEquals(HistoryAnchorAction.Keep, decideHistoryAnchorAction(null, ChatHistoryState(), row1.key, rows))
-        assertEquals(
-            HistoryAnchorAction.Keep,
-            decideHistoryAnchorAction(anchor, ChatHistoryState(loadingHistory = true), row0.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.ScrollAndClear(2, -12),
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 3), row0.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.ScrollAndClear(1, -12),
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = false, pageRevision = 2), row1.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.Clear,
-            decideHistoryAnchorAction(anchor.copy(visibleItemKey = "missing"), ChatHistoryState(hasOlderMessages = false), row1.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.Clear,
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")), row1.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.Clear,
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 3, historyError = null), row1.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.Keep,
-            decideHistoryAnchorAction(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = null), row1.key, rows),
-        )
-        assertEquals(
-            HistoryAnchorAction.Keep,
-            decideHistoryAnchorAction(
-                anchor.copy(previousHistoryError = UiText.Literal("failed")),
-                ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")),
-                row1.key,
-                rows,
-            ),
-        )
+        var cleared = false
+        val keepList = listStateWith(emptyList(), totalItemsCount = 3)
+        reconcileHistoryAnchor(null, ChatHistoryState(), row1.key, rows, keepList, 3) { cleared = true }
+        assertEquals(false, cleared)
+
+        reconcileHistoryAnchor(anchor, ChatHistoryState(loadingHistory = true), row0.key, rows, keepList, 3) { cleared = true }
+        assertEquals(false, cleared)
+
+        reconcileHistoryAnchor(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = null), row1.key, rows, keepList, 3) { cleared = true }
+        assertEquals(false, cleared)
+
+        reconcileHistoryAnchor(
+            anchor.copy(previousHistoryError = UiText.Literal("failed")),
+            ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")),
+            row1.key,
+            rows,
+            keepList,
+            3,
+        ) { cleared = true }
+        assertEquals(false, cleared)
+
+        reconcileHistoryAnchor(anchor.copy(visibleItemKey = "missing"), ChatHistoryState(hasOlderMessages = false), row1.key, rows, keepList, 2) { cleared = true }
+        assertEquals(true, cleared)
+
+        cleared = false
+        reconcileHistoryAnchor(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 2, historyError = UiText.Literal("failed")), row1.key, rows, keepList, 3) { cleared = true }
+        assertEquals(true, cleared)
+
+        cleared = false
+        reconcileHistoryAnchor(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 3, historyError = null), row1.key, rows, keepList, 3) { cleared = true }
+        assertEquals(true, cleared)
+
+        cleared = false
+        val scrollList = mockk<LazyListState>(relaxed = true) {
+            every { layoutInfo } returns listStateWith(emptyList(), totalItemsCount = 3).layoutInfo
+        }
+        reconcileHistoryAnchor(anchor, ChatHistoryState(hasOlderMessages = true, pageRevision = 3), row0.key, rows, scrollList, 3) { cleared = true }
+        assertEquals(true, cleared)
+        coVerify(exactly = 1) { scrollList.scrollToItem(2, -12) }
+
+        cleared = false
+        val scrollNoHeader = mockk<LazyListState>(relaxed = true) {
+            every { layoutInfo } returns listStateWith(emptyList(), totalItemsCount = 2).layoutInfo
+        }
+        reconcileHistoryAnchor(anchor, ChatHistoryState(hasOlderMessages = false, pageRevision = 2), row1.key, rows, scrollNoHeader, 2) { cleared = true }
+        assertEquals(true, cleared)
+        coVerify(exactly = 1) { scrollNoHeader.scrollToItem(1, -12) }
     }
 }

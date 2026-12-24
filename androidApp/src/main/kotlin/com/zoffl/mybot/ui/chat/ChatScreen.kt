@@ -190,8 +190,10 @@ fun ChatContent(
     val actionScope = rememberCoroutineScope()
     val attachFallback = stringResource(R.string.chat_error_attach_image)
 
-    LaunchedEffect(chatModel, cwd) {
-        chatModel.rejectedPrompts.collect { rejected ->
+    val rejectedPrompt = state.rejectedPrompt
+    LaunchedEffect(rejectedPrompt?.id) {
+        if (rejectedPrompt != null && chatModel.consumeRejectedPrompt(rejectedPrompt.id)) {
+            val rejected = rejectedPrompt.prompt
             awaitingSubmittedTurn = false
             if (shouldRestoreRejectedPrompt(rejected, submittedText, submittedAttachments, editedAfterSubmit, draftText, savedAttachments)) {
                 draftText = rejected.text
@@ -398,7 +400,11 @@ fun ChatContent(
                 },
                 onSend = { submitDraft(isSteer = false) },
                 onSteer = { submitDraft(isSteer = true) },
-                onToggleDictation = chatModel::toggleDictation,
+                onToggleDictation = {
+                    if (flags.dictationEnabled) {
+                        actionScope.launch { chatModel.toggleDictation() }
+                    }
+                },
                 onCancelDictation = chatModel::cancelDictation,
             ) {
                 ImageAttachmentMenu(

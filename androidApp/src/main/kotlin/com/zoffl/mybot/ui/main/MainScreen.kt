@@ -122,13 +122,16 @@ fun MainScreen(
         }
         scope.launch {
             var launched = false
+            var shouldRelease = true
             try {
-                val decision = step(rationalePermissions(currentActivity)) ?: return@launch
+                val decision = step(rationalePermissions(currentActivity))
+                if (decision == null) {
+                    shouldRelease = false
+                    return@launch
+                }
                 launched = executePermissionDecision(currentActivity, decision, runtimeLauncher, settingsLauncher)
-                if (!launched) model.cancelPermissionGrant()
-            } catch (cancelled: CancellationException) {
-                if (!launched) model.cancelPermissionGrant()
-                throw cancelled
+            } finally {
+                if (!launched && shouldRelease) model.cancelPermissionGrant()
             }
         }
     }

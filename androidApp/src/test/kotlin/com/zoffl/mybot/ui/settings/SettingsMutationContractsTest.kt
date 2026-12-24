@@ -27,7 +27,6 @@ import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.StoredWebSearch
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingFeedback
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
-import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingRequest
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelChoice
@@ -156,27 +155,27 @@ class SettingsMutationContractsTest {
         val launcher = mockk<AdbPairingLauncher> { every { start() } answers { starts++ } }
         val model = fixtureAdb(device, setup, pairing, permissions = permissions, pairingLauncher = launcher)
         store.put("adb", model)
-        assertEquals(AdbSetupUiState(AdbSetupConnection.NotConnected(waiting = false, timeoutDisabled = true)), model.state.value)
-        model.requestPairing()
-        runCurrent()
-        assertEquals(0, starts)
         assertEquals(
-            AdbPairingRequest.Blocked(AdbPairingPermission.Notifications),
-            assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
+            AdbSetupUiState(
+                AdbSetupConnection.NotConnected(
+                    waiting = false,
+                    timeoutDisabled = true,
+                    missingPermission = AdbPairingPermission.Notifications,
+                ),
+            ),
+            model.state.value,
         )
+        assertEquals(AdbPairingPermission.Notifications, model.requestPairing())
+        assertEquals(0, starts)
         pairing.value = PairingStatus.Ready(R.string.adb_pairing_status_enter_code, kind = AdbSetupStatusKind.Progress)
         runCurrent()
-        assertEquals(
-            AdbPairingRequest.Blocked(AdbPairingPermission.Notifications),
-            assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection).pairingRequest,
-        )
         assertEquals(AdbPairingFeedback.InProgress, model.state.value.pairingFeedback)
         permissionsState.value = AppPermissionState(emptyList())
-        model.requestPairing()
         runCurrent()
+        assertNull(model.requestPairing())
         assertEquals(1, starts)
         val ready = assertIs<AdbSetupConnection.NotConnected>(model.state.value.connection)
-        assertEquals(AdbPairingRequest.Idle, ready.pairingRequest)
+        assertNull(ready.missingPermission)
         assertEquals(AdbPairingFeedback.InProgress, model.state.value.pairingFeedback)
     }
 }
