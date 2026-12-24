@@ -107,7 +107,8 @@ private fun isFirstProvider(catalog: ProviderCatalog, defaultProvider: String?, 
     defaultProvider == null && !hasOtherConfiguredProvider(catalog, providerId)
 
 private fun activeConnectingPrompt(activeAuth: ProviderAuthState.Active?): ProviderKeyPrompt {
-    val prompt = if (activeAuth != null && !activeAuth.submitting) activeAuth.prompt else null
+    val activePrompt = activeAuth?.activePrompt
+    val prompt = if (activePrompt != null && !activePrompt.submitting) activePrompt.prompt else null
     return if (prompt != null) ProviderKeyPrompt.Active(prompt) else ProviderKeyPrompt.Waiting
 }
 
@@ -126,7 +127,7 @@ private fun resolveEditorError(
     local: ProviderEditorLocal,
     activeAuth: ProviderAuthState.Active?,
 ): UiText? {
-    val authError = if (local.connectingKey) activeAuth?.error?.let(UiText::Literal) else null
+    val authError = if (local.connectingKey) activeAuth?.activePrompt?.error?.let(UiText::Literal) else null
     return authError ?: local.error
 }
 

@@ -12,7 +12,7 @@ import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorViewModel
 import com.zoffl.mybot.util.Result
@@ -113,7 +113,7 @@ class ProviderDefaultSelectionTest {
 
     @Test fun stagedAuthenticationCompletesWithoutChangingDefault() = test { store ->
         val session = ProviderScenario().apply { state.value = providerFixtureState(catalog(true)) }
-        coEvery { session.authentication.signIn("added", "oauth", "draft", any()) } coAnswers {
+        coEvery { session.authentication.signIn("added", "oauth", "draft", any(), any()) } coAnswers {
             session.state.value = providerFixtureState(catalog(true).copy(connectedDraftId = "draft"))
             Result.Success(Unit)
         }
@@ -122,8 +122,8 @@ class ProviderDefaultSelectionTest {
         store.put("auth", model)
 
         runCurrent()
-        assertIs<ProviderAuthUiState.Finished>(model.state.value)
-        coVerify(exactly = 0) { session.authentication.signIn(any(), any(), isNull(), any()) }
+        assertIs<ProviderAuthStage.Finished>(model.state.value.stage)
+        coVerify(exactly = 0) { session.authentication.signIn(any(), any(), isNull(), any(), any()) }
         coVerify(exactly = 0) { session.mock.saveProvider(any()) }
         coVerify(exactly = 0) { session.mock.selectProviderDefault(any()) }
     }

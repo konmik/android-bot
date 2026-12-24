@@ -139,8 +139,14 @@ fun SettingsScreen(
                     while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
                 })
             }
-            entry<ProviderRoute.Authentication>(clazzContentKey = { "provider-auth:${it.provider}:${it.method}" }) { route ->
-                ProviderAuthScreen(route, pop, { finishProviderAuth(route) })
+            entry<ProviderRoute.Authentication>(
+                clazzContentKey = { "provider-auth:${it.provider}:${it.method}:${it.draftId.orEmpty()}" },
+            ) { route ->
+                ProviderAuthScreen(
+                    destination = route,
+                    onBack = { if (backStack.lastOrNull() == route) pop() },
+                    onComplete = { finishProviderAuth(route) },
+                )
             }
         },
     )

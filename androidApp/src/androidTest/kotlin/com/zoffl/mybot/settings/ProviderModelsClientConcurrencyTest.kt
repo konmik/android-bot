@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
@@ -95,7 +96,7 @@ class ProviderModelsClientConcurrencyTest {
                 login.cancelAndJoin()
                 withTimeout(5_000) { login.join() }
                 assertTrue(login.isCancelled)
-                transport.prompt("late", AuthPrompt("secret", "Late prompt"))
+                transport.prompt("late", AuthPrompt.Input(AuthInputKind.Secret, "Late prompt"))
                 val catalog = ProviderCatalog(models = listOf(AvailableModel("native", "model", "Native model")))
                 transport.event(buildJsonObject { put("type", "catalog"); put("data", catalogJson(catalog)) })
                 withTimeout(5_000) { client.state.first { hasCatalog(it, catalog) } }
@@ -246,10 +247,10 @@ class ProviderModelsClientConcurrencyTest {
     @Test
     fun consecutiveNativeAuthenticationPromptsKeepTheirOwnIds(): Unit = runBlocking {
         val prompts = listOf(
-            "choice" to AuthPrompt("select", "Choose a method", options = listOf(AuthOption("browser", "Browser"))),
-            "profile" to AuthPrompt("text", "Enter a profile"),
-            "credential" to AuthPrompt("secret", "Enter a credential"),
-            "callback" to AuthPrompt("manual_code", "Enter the callback"),
+            "choice" to AuthPrompt.Select("Choose a method", options = listOf(AuthOption("browser", "Browser"))),
+            "profile" to AuthPrompt.Input(AuthInputKind.Text, "Enter a profile"),
+            "credential" to AuthPrompt.Input(AuthInputKind.Secret, "Enter a credential"),
+            "callback" to AuthPrompt.Input(AuthInputKind.ManualCode, "Enter the callback"),
         )
         ProviderTransport().use { transport ->
             val client = ProviderTestClient(context = mockk<suspend () -> Result<ProviderContext, String>> { coEvery { this@mockk.invoke() } coAnswers { Result.Success(ProviderContext()) } },
@@ -271,22 +272,22 @@ class ProviderModelsClientConcurrencyTest {
                 val login = async(Dispatchers.IO) { client.signIn("native", "oauth").assertSuccess() }
                 val command = transport.command()
                 transport.prompt(prompts.first().first, prompts.first().second)
-                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.prompt == prompts.first().second } }
+                withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.activePrompt?.prompt == prompts.first().second } }
                 for (index in 0 until prompts.lastIndex) {
                     val (previousId, _) = prompts[index]
                     val (_, next) = prompts[index + 1]
-                    client.respond("native-answer-$index").assertSuccess()
+                    if (index == 0) client.authentication.choose("browser").assertSuccess() else client.respond("native-answer-$index").assertSuccess()
                     val answer = transport.command()
                     assertEquals("auth_response", answer.getValue("type").jsonPrimitive.content)
                     assertEquals(previousId, answer.getValue("promptId").jsonPrimitive.content)
-                    withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.prompt == next } }
+                    withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.activePrompt?.prompt == next } }
                     transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", previousId) })
                     transport.event(buildJsonObject {
                         put("type", "auth_event")
                         put("event", buildJsonObject { put("type", "progress"); put("message", "Native step $index") })
                     })
                     val state = withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Native step $index") } } as ProviderAuthState.Active
-                    assertEquals(next, state.prompt)
+                    assertEquals(next, state.activePrompt?.prompt)
                     assertTrue(transport.commands.isEmpty())
                 }
                 transport.event(buildJsonObject { put("type", "auth_prompt_closed"); put("promptId", prompts.last().first) })
@@ -295,7 +296,7 @@ class ProviderModelsClientConcurrencyTest {
                     put("event", buildJsonObject { put("type", "progress"); put("message", "Native callback completed") })
                 })
                 withTimeout(5_000) { client.authentication.state.first { (it as? ProviderAuthState.Active)?.message == UiText.Literal("Native callback completed") } }
-                assertNull((client.authentication.state.value as ProviderAuthState.Active).prompt)
+                assertNull((client.authentication.state.value as ProviderAuthState.Active).activePrompt)
                 client.respond("late-callback").assertSuccess()
                 assertTrue(transport.commands.isEmpty())
                 transport.respond(command, ProviderCatalog())

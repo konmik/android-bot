@@ -6,7 +6,9 @@ import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
 import com.zoffl.mybot.gateway.runtime.toJsonObject
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
@@ -135,12 +137,12 @@ class ProviderAuthenticationEventsTest {
             harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
             harness.notify("""{"type":"device_code","userCode":"NEW-CODE"}""")
             runCurrent()
-            assertEquals("device_code", harness.active().eventType)
+            assertEquals(ProviderAuthLinkMode.DeviceCode, harness.active().linkMode)
             assertEquals("NEW-CODE", harness.active().userCode)
             harness.notify("""{"type":"auth_url"}""")
             runCurrent()
             val browser = harness.active()
-            assertEquals("auth_url", browser.eventType)
+            assertEquals(ProviderAuthLinkMode.BrowserUrl, browser.linkMode)
             assertEquals("NEW-CODE", browser.userCode)
             harness.notify("""{"type":"future_progress"}""")
             runCurrent()
@@ -159,28 +161,28 @@ class ProviderAuthenticationEventsTest {
         val running = backgroundScope.async { harness.client.signIn("test", "api_key").assertSuccess() }
         try {
             harness.loginId = harness.commands.receive().getValue("id").jsonPrimitive.content
-            val prompt = AuthPrompt("secret", "API key")
+            val prompt = AuthPrompt.Input(AuthInputKind.Secret, "API key")
             harness.emit(buildJsonObject {
                 put("type", "auth_prompt")
                 put("requestId", harness.loginId)
                 put("prompt", prompt.toWireJson("current"))
             })
             runCurrent()
-            assertEquals(prompt, harness.active().prompt)
+            assertEquals(prompt, harness.active().activePrompt?.prompt)
             harness.emit(buildJsonObject {
                 put("type", "auth_prompt_closed")
                 put("requestId", harness.loginId)
                 put("promptId", "previous")
             })
             runCurrent()
-            assertEquals(prompt, harness.active().prompt)
+            assertEquals(prompt, harness.active().activePrompt?.prompt)
             harness.emit(buildJsonObject {
                 put("type", "auth_prompt_closed")
                 put("requestId", harness.loginId)
                 put("promptId", "current")
             })
             runCurrent()
-            assertNull(harness.active().prompt)
+            assertNull(harness.active().activePrompt)
             harness.finish()
             running.await()
         } finally { harness.client.close(); runCurrent() }

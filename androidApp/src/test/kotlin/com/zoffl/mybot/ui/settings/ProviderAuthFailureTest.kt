@@ -5,9 +5,9 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
-import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
+import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthCopyFeedback
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
@@ -54,7 +54,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Literal("Catalogue unavailable"), assertIs<ProviderAuthStage.Failed>(model.state.value.stage).error)
         assertEquals(0, signIns)
     }
 
@@ -66,8 +66,9 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        val failed = assertIs<ProviderAuthUiState.Failed>(model.state.value)
-        assertEquals("provider", failed.providerName)
+        val state = model.state.value
+        val failed = assertIs<ProviderAuthStage.Failed>(state.stage)
+        assertEquals("provider", state.providerName)
         assertEquals(UiText.Literal("Credentials rejected"), failed.error)
     }
 
@@ -79,7 +80,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals(UiText.Literal("Provider process stopped"), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Literal("Provider process stopped"), assertIs<ProviderAuthStage.Failed>(model.state.value.stage).error)
     }
 
     @Test
@@ -90,7 +91,7 @@ class ProviderAuthFailureTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "key")
         store.put("auth", model)
         runCurrent()
-        assertEquals(UiText.Resource(R.string.provider_auth_failed), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Resource(R.string.provider_auth_failed), assertIs<ProviderAuthStage.Failed>(model.state.value.stage).error)
     }
 
     @Test
@@ -99,11 +100,18 @@ class ProviderAuthFailureTest {
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
+        runCurrent()
+        scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
+        runCurrent()
         interaction.browser = { Result.Failure("No browser installed") }
-        assertEquals(UiText.Literal("No browser installed"), model.openBrowser("https://example.test/sign-in").assertFailure())
+        model.openBrowser()
+        runCurrent()
+        assertEquals(UiText.Literal("No browser installed"), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
         interaction.browser = { throw IllegalStateException("Activity unavailable") }
-        assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), model.openBrowser("https://example.test/sign-in").assertFailure())
-        assertFalse(model.state.value is ProviderAuthUiState.Finished)
+        model.openBrowser()
+        runCurrent()
+        assertEquals(UiText.Resource(R.string.provider_auth_open_browser_error), assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.browserError)
+        assertFalse(model.state.value.stage is ProviderAuthStage.Finished)
     }
 
     @Test
@@ -113,7 +121,15 @@ class ProviderAuthFailureTest {
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
-        assertEquals("Clipboard unavailable", model.copy("ABCD").assertFailure())
+        runCurrent()
+        scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
+        runCurrent()
+        model.copyUrl()
+        runCurrent()
+        assertEquals(
+            ProviderAuthCopyFeedback.Failed(UiText.Literal("Clipboard unavailable")),
+            assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.copyFeedback,
+        )
     }
 
     @Test
@@ -124,7 +140,15 @@ class ProviderAuthFailureTest {
         val scenario = ProviderScenario()
         val model = fixtureProviderAuth(scenario.mock, scenario.authentication, interaction.browserMock, interaction.clipboardMock, "provider", "oauth")
         store.put("auth", model)
-        model.copy("https://example.test/sign-in").assertSuccess()
+        runCurrent()
+        scenario.auth.value = ProviderAuthState.Active(url = "https://example.test/sign-in", sessionToken = scenario.activeSessionToken!!)
+        runCurrent()
+        model.copyUrl()
+        runCurrent()
         assertEquals("https://example.test/sign-in", copied)
+        assertEquals(
+            ProviderAuthCopyFeedback.Copied(UiText.Resource(R.string.provider_auth_url_copied)),
+            assertIs<ProviderAuthStage.Active>(model.state.value.stage).urlAction?.copyFeedback,
+        )
     }
 }

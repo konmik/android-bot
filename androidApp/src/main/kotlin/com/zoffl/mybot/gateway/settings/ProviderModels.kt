@@ -39,10 +39,43 @@ fun modelRefOf(model: AvailableModel): ModelRef = ModelRef(model.provider, model
 
 data class AuthOption(val id: String, val label: String)
 
-data class AuthPrompt(val type: String, val message: String, val placeholder: String? = null, val options: List<AuthOption> = emptyList())
+enum class AuthInputKind {
+    Text,
+    Secret,
+    ManualCode,
+}
+
+sealed interface AuthPrompt {
+    data class Input(
+        val kind: AuthInputKind,
+        val message: String,
+        val placeholder: String? = null,
+    ) : AuthPrompt
+
+    data class Select(
+        val message: String,
+        val options: List<AuthOption>,
+    ) : AuthPrompt
+}
+
+val AuthPrompt.message: String
+    get() = when (this) {
+        is AuthPrompt.Input -> message
+        is AuthPrompt.Select -> message
+    }
+
+enum class ProviderAuthLinkMode {
+    BrowserUrl,
+    DeviceCode,
+}
 
 sealed interface ProviderAuthUpdate {
-    data class Prompt(val value: AuthPrompt) : ProviderAuthUpdate
-    data object PromptClosed : ProviderAuthUpdate
-    data class Progress(val message: String?, val url: String?, val type: String?, val userCode: String?) : ProviderAuthUpdate
+    data class Prompt(val promptId: String, val value: AuthPrompt) : ProviderAuthUpdate
+    data class PromptClosed(val promptId: String) : ProviderAuthUpdate
+    data class Progress(
+        val message: String?,
+        val url: String?,
+        val linkMode: ProviderAuthLinkMode?,
+        val userCode: String?,
+    ) : ProviderAuthUpdate
 }

@@ -49,6 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.settings.AuthInputKind
+import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.message
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
@@ -118,8 +121,8 @@ fun ProviderEditorScreen(
     val handlesBack = leaving || hasChanges || connecting
     val canConnect = !busy && method?.interactive == true && !draftConnected &&
         visiblePrompt != ProviderKeyPrompt.Waiting &&
-        (activeOrPreparedPrompt == null || (activeOrPreparedPrompt.type != "select" &&
-            (activeOrPreparedPrompt.type != "secret" || keyAnswer.isNotBlank())))
+        (activeOrPreparedPrompt == null || (activeOrPreparedPrompt is AuthPrompt.Input &&
+            (activeOrPreparedPrompt.kind != AuthInputKind.Secret || keyAnswer.isNotBlank())))
     val canSave = !busy && method?.let {
         (it.interactive && draftConnected) || it.configured && when (visiblePrompt) {
             ProviderKeyPrompt.Idle -> true
@@ -304,10 +307,10 @@ fun ProviderEditorScreen(
                                     onEdit = { keyAnswer = it },
                                     onSubmit = ::submitKey,
                                     onChoose = { optionId -> chooseKeyOption(currentMethod.id, optionId) },
-                                    label = stringResource(if (activeOrPreparedPrompt.type == "secret") R.string.common_api_key else R.string.provider_auth_response_label),
+                                    label = stringResource(if (activeOrPreparedPrompt is AuthPrompt.Input && activeOrPreparedPrompt.kind == AuthInputKind.Secret) R.string.common_api_key else R.string.provider_auth_response_label),
                                 )
                             }
-                            if (activeOrPreparedPrompt?.type != "select") {
+                            if (activeOrPreparedPrompt !is AuthPrompt.Select) {
                                 AppOutlinedButton(
                                     onClick = {
                                         if (currentMethod.id == "api_key") submitKey()

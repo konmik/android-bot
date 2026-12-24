@@ -27,7 +27,10 @@ import androidx.test.espresso.Espresso.closeSoftKeyboard
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.TestApp as App
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -96,13 +99,13 @@ class SettingsProviderAuthTest {
                 },
                 loginProvider = { provider, method ->
                     logins.add(provider to method)
-                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter your API key")))
                     Result.Success(authenticated.await())
                 },
                 respondToAuth = { answer ->
                     answers.add(answer)
                     if (answers.size == 1) {
-                        auth.value = ProviderAuthState.Active(prompt = AuthPrompt("input", "Enter an endpoint"))
+                        auth.value = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p2", AuthPrompt.Input(AuthInputKind.Text, "Enter an endpoint")))
                     } else {
                         auth.value = ProviderAuthState.Idle
                         authenticated.complete(catalog)
@@ -186,7 +189,8 @@ class SettingsProviderAuthTest {
                     Result.Success(run {
                         requested = id to method
                         auth.value = ProviderAuthState.Active(
-                            prompt = AuthPrompt("secret", "Enter DeepSeek API key"))
+                            sessionToken = "test",
+                            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter DeepSeek API key")))
                         result.await()
                     })
                 },
@@ -231,7 +235,8 @@ class SettingsProviderAuthTest {
                     Result.Success(run {
                         requested = id to method
                         auth.value = ProviderAuthState.Active(
-                            prompt = AuthPrompt("secret", "Enter OpenAI API key"))
+                            sessionToken = "test",
+                            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter OpenAI API key")))
                         result.await()
                     })
                 },
@@ -277,7 +282,7 @@ class SettingsProviderAuthTest {
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
-                        auth.value = ProviderAuthState.Active()
+                        auth.value = ProviderAuthState.Active(sessionToken = "test")
                         result.await()
                     })
                 },
@@ -301,7 +306,8 @@ class SettingsProviderAuthTest {
         val url = "https://example.com/device"
         compose.runOnIdle {
             auth.value = ProviderAuthState.Active(
-                eventType = "device_code", userCode = "ABCD-1234", url = url,
+                sessionToken = "test",
+                linkMode = ProviderAuthLinkMode.DeviceCode, userCode = "ABCD-1234", url = url,
                 message = UiText.Literal("Approve the code on the provider website."))
         }
         compose.onNodeWithTag("loading-layer").assertDoesNotExist()
@@ -338,8 +344,9 @@ class SettingsProviderAuthTest {
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
                         auth.value = ProviderAuthState.Active(
-                            prompt = AuthPrompt("text",
-                                "GitHub Enterprise URL/domain (blank for github.com)"))
+                            sessionToken = "test",
+                            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Text,
+                                "GitHub Enterprise URL/domain (blank for github.com)")))
                         result.await()
                     })
                 },

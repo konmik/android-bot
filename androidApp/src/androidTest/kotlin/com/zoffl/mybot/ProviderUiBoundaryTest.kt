@@ -25,6 +25,8 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
@@ -116,7 +118,7 @@ class ProviderUiBoundaryTest {
                     providerAuth = auth.value,
                     loadProviders = { Result.Success(ProviderCatalog(providers = listOf(provider))) },
                     loginProvider = { _, _ ->
-                        auth.value = ProviderAuthState.Active(eventType = "device_code", userCode = "ABCD-1234",
+                        auth.value = ProviderAuthState.Active(sessionToken = "test", linkMode = ProviderAuthLinkMode.DeviceCode, userCode = "ABCD-1234",
                             url = url, message = UiText.Literal("Approve the displayed code."))
                         Result.Success(pending.await())
                     },
@@ -197,8 +199,8 @@ class ProviderUiBoundaryTest {
             TestApp(components = rememberComponents(TestComponentState(chat = ChatState.Ready())), onSend = {}, providerAuth = auth.value,
                 loadProviders = { Result.Success(catalog) },
                 loginProvider = { _, _ ->
-                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("select", "Choose an account",
-                        options = listOf(AuthOption("personal", "Personal account"), AuthOption("organization", "Organization account"))))
+                    auth.value = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Select("Choose an account",
+                        options = listOf(AuthOption("personal", "Personal account"), AuthOption("organization", "Organization account")))))
                     Result.Success(pending.await())
                 },
                 respondToAuth = { value -> response = value; Result.Success(Unit) },

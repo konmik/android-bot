@@ -23,7 +23,9 @@ import androidx.test.espresso.Espresso.pressBack
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.TestApp as App
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -62,8 +64,8 @@ class SettingsProviderAuthCancellationTest {
                     Result.Success(run {
                         assertEquals("openai", provider)
                         assertEquals("api_key", method)
-                        auth.value = ProviderAuthState.Active(
-                            prompt = AuthPrompt("secret", "Enter your API key"))
+                        auth.value = ProviderAuthState.Active(sessionToken = "test",
+                            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter your API key")))
                         result.await()
                     })
                 },
@@ -115,10 +117,10 @@ class SettingsProviderAuthCancellationTest {
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     Result.Success(run {
-                        auth.value = ProviderAuthState.Active(
+                        auth.value = ProviderAuthState.Active(sessionToken = "test",
                             message = UiText.Literal("Complete authentication in your browser. ".repeat(30)),
                             url = "https://example.com/authenticate?token=" + "a".repeat(250),
-                            prompt = AuthPrompt("input", "Enter the code from your browser"))
+                            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Text, "Enter the code from your browser")))
                         result.await()
                     })
                 },
@@ -207,7 +209,7 @@ class SettingsProviderAuthCancellationTest {
                 providerAuth = auth.value,
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
-                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter your API key")))
                     answered.await()
                     Result.Success(result.await().also { catalog = it })
                 },
@@ -265,7 +267,7 @@ class SettingsProviderAuthCancellationTest {
                 loadProviders = loadProviders@{ Result.Success(catalog) },
                 loginProvider = loginProvider@{ _, _ ->
                     attempts++
-                    auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key"))
+                    auth.value = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter your API key")))
                     answered.await()
                     Result.Success(withContext(NonCancellable) { result.await() })
                 },

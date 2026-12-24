@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings
 
+import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
@@ -54,38 +55,48 @@ class ProviderScenario {
     }
     val queries = mutableListOf<ProviderQuery>()
     val responses = mutableListOf<String>()
+    var activeSessionToken: String? = null
 
     val authentication = mockk<ProviderAuthentication> {
         every { this@mockk.state } returns auth
-        coEvery { signIn(any(), any(), any(), any()) } coAnswers {
+        coEvery { signIn(any(), any(), any(), any(), any()) } coAnswers {
             val provider = firstArg<String>()
             val method = secondArg<String>()
-            if (auth.value is ProviderAuthState.Idle) auth.value = ProviderAuthState.Active()
+            val token = arg<String>(4)
+            activeSessionToken = token
+            if (auth.value is ProviderAuthState.Idle) auth.value = ProviderAuthState.Active(sessionToken = token)
             try {
                 loginAction(provider, method).map { this@ProviderScenario.state.value = providerFixtureState(it) }
             } finally {
+                if (activeSessionToken == token) activeSessionToken = null
                 auth.value = ProviderAuthState.Idle
             }
         }
         coEvery { previewPrompt(any(), any()) } returns Result.Success(null)
-        every { respond(any()) } answers {
+        every { respond(any(), any()) } answers {
             val answer = firstArg<String>()
+            val token = secondArg<String?>()
             val current = auth.value as? ProviderAuthState.Active
-            if (current != null && current.prompt != null && !current.submitting) {
+            val activePrompt = current?.activePrompt
+            if (current != null && (token == null || current.sessionToken == token) &&
+                activePrompt != null && activePrompt.prompt is AuthPrompt.Input && !activePrompt.submitting
+            ) {
                 responses.add(answer)
-                auth.value = current.copy(submitting = true)
+                auth.value = current.copy(activePrompt = activePrompt.copy(submitting = true))
             }
             Result.Success(Unit)
         }
-        every { choose(any()) } answers {
+        every { choose(any(), any()) } answers {
             val optionId = firstArg<String>()
+            val token = secondArg<String?>()
             val current = auth.value as? ProviderAuthState.Active
-            val prompt = current?.prompt
-            if (current != null && prompt != null && prompt.type == "select" &&
-                prompt.options.any { it.id == optionId } && !current.submitting
+            val activePrompt = current?.activePrompt
+            val prompt = activePrompt?.prompt as? AuthPrompt.Select
+            if (current != null && (token == null || current.sessionToken == token) &&
+                prompt != null && prompt.options.any { it.id == optionId } && !activePrompt.submitting
             ) {
                 responses.add(optionId)
-                auth.value = current.copy(submitting = true)
+                auth.value = current.copy(activePrompt = activePrompt.copy(submitting = true))
             }
             Result.Success(Unit)
         }

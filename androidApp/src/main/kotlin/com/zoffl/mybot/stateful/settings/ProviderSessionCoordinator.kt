@@ -3,7 +3,6 @@ package com.zoffl.mybot.stateful.settings
 import android.util.Log
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.settings.ModelRef
-import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderContext
 import com.zoffl.mybot.gateway.settings.ProviderHostEvent
@@ -136,8 +135,8 @@ class ProviderSessionCoordinator(
     private val cleanupJobs = mutableSetOf<Job>()
     private val internals = MutableStateFlow(CoordinatorInternals())
     val state: StateFlow<ProviderCoordinatorState> = DerivedCoordinatorStateFlow(internals)
-    private val mutableAuthEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    val authEvents: Flow<ProviderAuthUpdate> = mutableAuthEvents.asSharedFlow()
+    private val mutableAuthEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    val authEvents: Flow<ProviderAuthEvent> = mutableAuthEvents.asSharedFlow()
     private val eventsJob: Job
     private val idleJob: Job
 
@@ -146,7 +145,7 @@ class ProviderSessionCoordinator(
             host.events.collect { event ->
                 when (event) {
                     is ProviderHostEvent.Catalog -> applyCatalogEvent(event.value)
-                    is ProviderHostEvent.Auth -> mutableAuthEvents.tryEmit(event.update)
+                    is ProviderHostEvent.Auth -> mutableAuthEvents.tryEmit(ProviderAuthEvent(event.requestId, event.update))
                     is ProviderHostEvent.Disconnected -> handleDisconnected(event.message)
                 }
             }
@@ -237,8 +236,8 @@ class ProviderSessionCoordinator(
     }
     suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setDefault(ctx, model) }
     suspend fun setEffort(model: ModelRef, level: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setEffort(ctx, model, level) }
-    suspend fun login(provider: String, method: String, draftId: String?): Result<ProviderCatalog, String> =
-        runCatalogOperation { ctx -> host.login(ctx, provider, method, draftId) }
+    suspend fun login(provider: String, method: String, draftId: String?, sessionToken: String = UUID.randomUUID().toString()): Result<ProviderCatalog, String> =
+        runCatalogOperation { ctx -> host.login(ctx, provider, method, draftId, sessionToken) }
     suspend fun saveProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.saveProvider(ctx, draftId) }
     suspend fun discardProvider(draftId: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.discardProvider(ctx, draftId) }
 
@@ -285,7 +284,8 @@ class ProviderSessionCoordinator(
     private fun isConnectionActive(snapshot: CoordinatorInternals, epoch: Long): Boolean =
         snapshot.available && snapshot.activeOwner != null && snapshot.connectionEpoch == epoch
 
-    fun answerAuthentication(answer: String): Result<Unit, String> = host.answerAuthentication(answer)
+    fun answerAuthentication(answer: String, sessionToken: String? = null, promptId: String? = null): Result<Unit, String> =
+        host.answerAuthentication(answer, sessionToken, promptId)
 
     fun close() {
         val previous = internals.getAndUpdate { it.copy(available = false, queries = emptyList()) }

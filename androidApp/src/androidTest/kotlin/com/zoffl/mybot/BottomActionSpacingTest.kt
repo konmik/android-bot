@@ -38,6 +38,7 @@ import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionScreen
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionUiState
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthScreen
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorScreen
@@ -73,7 +74,7 @@ class BottomActionSpacingTest {
 
     @Test
     fun authenticationActionsStayAboveNavigationControlsAndKeyboard() {
-        val source = MutableStateFlow<ProviderAuthUiState>(ProviderAuthUiState.Active(providerName = "Test provider"))
+        val source = MutableStateFlow(ProviderAuthUiState(providerName = "Test provider", stage = ProviderAuthStage.Active()))
         val model = mockk<ProviderAuthViewModel>(relaxed = true) { every { state } returns source }
         open { ProviderAuthScreen(ProviderRoute.Authentication("test", "oauth"), {}, {}, model) }
         assertNavigationSpacing("Continue", keyboard = true)

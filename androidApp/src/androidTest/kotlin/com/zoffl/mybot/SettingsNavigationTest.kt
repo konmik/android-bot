@@ -13,7 +13,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
 import com.zoffl.mybot.stateful.chat.ChatState
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
@@ -64,7 +66,7 @@ class SettingsNavigationTest {
         restoration.setContent {
             App(
                 components = rememberComponents(TestComponentState(chat = ChatState.Ready())),
-                providerAuth = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Enter your API key")),
+                providerAuth = ProviderAuthState.Active(sessionToken = "test", activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Enter your API key"))),
                 onSend = {}, loadProviders = { Result.Success(bothMethods) },
                 loginProvider = { _, _ -> awaitCancellation() }, loadBackup = { Result.Success(BackupConnection()) },
             )

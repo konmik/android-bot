@@ -2,12 +2,15 @@ package com.zoffl.mybot.stateful.settings
 
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
+import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.modelRefOf
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.UiText
 
 typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
+
+data class ProviderAuthEvent(val sessionToken: String, val update: ProviderAuthUpdate)
 
 sealed interface ProviderCoordinatorCatalog {
     data class Unloaded(val error: String? = null) : ProviderCoordinatorCatalog

@@ -36,7 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 sealed interface ProviderHostEvent {
     data class Catalog(val value: ProviderCatalog) : ProviderHostEvent
-    data class Auth(val update: ProviderAuthUpdate) : ProviderHostEvent
+    data class Auth(val requestId: String, val update: ProviderAuthUpdate) : ProviderHostEvent
     data class Disconnected(val message: String) : ProviderHostEvent
 }
 
@@ -59,6 +59,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     private val eventStream = MutableSharedFlow<ProviderHostEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val events: Flow<ProviderHostEvent> = eventStream.asSharedFlow()
 
+    private var closed: Boolean = false
     private var active: ActiveSession? = null
     private var activeRequestId: String? = null
     private var activeLoginId: String? = null
@@ -68,7 +69,10 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     fun isConnected(): Boolean = synchronized(lock) { active != null }
 
     suspend fun connect(cwd: String, owner: String, displayPolicy: DisplayPolicy): Result<Unit, String> {
-        if (isConnected()) return Result.Success(Unit)
+        synchronized(lock) {
+            if (closed) return Result.Failure("Provider settings are closed.")
+            if (active != null) return Result.Success(Unit)
+        }
         return openAndInstallSession(cwd, owner, displayPolicy)
     }
 
@@ -105,31 +109,31 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
 
     private suspend fun createAndRegisterSession(key: HostSessionKey): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        val session = startSessionReader(key)
-        return registerActiveSession(session)
-    }
-
-    private fun startSessionReader(key: HostSessionKey): ActiveSession {
-        var created: ActiveSession? = null
-        val reader = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runSessionReader(key) { created }
+        lateinit var session: ActiveSession
+        val reader = scope.launch(start = CoroutineStart.LAZY) {
+            runSessionReader(session)
         }
-        val session = ActiveSession(key, reader)
-        created = session
-        return session
+        session = ActiveSession(key, reader)
+        val registered = registerActiveSession(session)
+        if (registered is Result.Failure) {
+            reader.cancel()
+            return registered
+        }
+        reader.start()
+        return registered
     }
 
-    private suspend fun runSessionReader(key: HostSessionKey, currentSession: () -> ActiveSession?) {
+    private suspend fun runSessionReader(session: ActiveSession) {
         try {
-            host.events(key).collect { frame ->
-                currentSession()?.let { handleIncomingFrame(it, frame) }
+            host.events(session.key).collect { frame ->
+                handleIncomingFrame(session, frame)
             }
-            disconnectIfCreated(currentSession(), "Provider settings stopped.")
+            handleDisconnect(session, "Provider settings stopped.")
         } catch (cancelled: CancellationException) {
-            disconnectIfCreated(currentSession(), "Provider settings stopped.")
+            handleDisconnect(session, "Provider settings stopped.")
             throw cancelled
         } catch (error: Exception) {
-            disconnectIfCreated(currentSession(), providerStoppedMessage(error))
+            handleDisconnect(session, providerStoppedMessage(error))
         }
     }
 
@@ -146,14 +150,11 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         if (event != null) handleEvent(session, event)
     }
 
-    private fun disconnectIfCreated(session: ActiveSession?, message: String) {
-        if (session != null) handleDisconnect(session, message)
-    }
-
     private fun providerStoppedMessage(error: Exception): String =
         error.message ?: "Provider settings stopped."
 
     private fun registerActiveSession(session: ActiveSession): Result<Unit, String> = synchronized(lock) {
+        if (closed) return Result.Failure("Provider settings are closed.")
         if (active != null) return Result.Failure("Provider settings already connected.")
         active = session
         Result.Success(Unit)
@@ -167,7 +168,17 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     suspend fun close(): Result<Unit, String> {
-        val result = disconnect()
+        val current = synchronized(lock) {
+            closed = true
+            detachLocked("Provider settings are closed.", emitEvent = false)
+        }
+        val result = if (current == null) {
+            Result.Success(Unit)
+        } else {
+            current.reader.cancel()
+            host.closeSession(current.key)
+            host.awaitClosed(current.key)
+        }
         scope.cancel()
         return result
     }
@@ -192,7 +203,13 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         encodeSetEffortCommand(id, context, model, level)
     }
 
-    suspend fun login(context: ProviderContext, provider: String, method: String, draftId: String?) = sendRequest(login = true) { id ->
+    suspend fun login(
+        context: ProviderContext,
+        provider: String,
+        method: String,
+        draftId: String?,
+        requestId: String = Uuid.random().toString(),
+    ) = sendRequest(login = true, requestId = requestId) { id ->
         encodeLoginCommand(id, context, provider, method, draftId)
     }
 
@@ -204,25 +221,31 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         encodeDraftCommand(id, "discard_provider", context, draftId)
     }
 
-    fun answerAuthentication(answer: String): Result<Unit, String> {
-        val (session, promptId) = synchronized(lock) { active to activePromptId }
+    fun answerAuthentication(answer: String, requestId: String? = null, promptId: String? = null): Result<Unit, String> {
+        val (session, targetPromptId) = synchronized(lock) {
+            val matchesLogin = requestId == null || activeLoginId == requestId
+            val matchesPrompt = promptId == null || activePromptId == promptId
+            if (matchesLogin && matchesPrompt) active to activePromptId else active to null
+        }
         if (session == null) return Result.Failure("Provider settings stopped.")
-        val target = promptId ?: return Result.Failure("No active authentication prompt.")
+        val target = targetPromptId ?: return Result.Failure("No active authentication prompt.")
         return host.send(session.key, encodeAuthResponseCommand(target, answer))
     }
 
     private suspend fun sendRequest(
         login: Boolean,
+        requestId: String = Uuid.random().toString(),
         buildPayload: (String) -> HostCommand<*>,
     ): Result<ProviderCatalog, String> = requests.withLock {
-        executeRequestLocked(login, buildPayload)
+        executeRequestLocked(login, requestId, buildPayload)
     }
 
     private suspend fun executeRequestLocked(
         login: Boolean,
+        requestId: String,
         buildPayload: (String) -> HostCommand<*>,
     ): Result<ProviderCatalog, String> {
-        val attempt = beginRequest(login) ?: return Result.Failure("Provider settings stopped.")
+        val attempt = beginRequest(login, requestId) ?: return Result.Failure("Provider settings stopped.")
         return try {
             runRequestAttempt(attempt, buildPayload)
         } finally {
@@ -230,8 +253,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         }
     }
 
-    private fun beginRequest(login: Boolean): RequestAttempt? {
-        val requestId = Uuid.random().toString()
+    private fun beginRequest(login: Boolean, requestId: String): RequestAttempt? {
         val reply = Channel<Result<ProviderCatalog, String>>(1)
         val session = synchronized(lock) { registerRequestLocked(requestId, login, reply) } ?: return null
         return RequestAttempt(requestId, session, reply, login)
@@ -282,10 +304,10 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     private fun finishRequest(attempt: RequestAttempt) {
+        clearRequestState(attempt.requestId)
         if (attempt.sentLogin && !attempt.succeeded) {
             host.send(attempt.session.key, encodeCancelAuthCommand(attempt.requestId)).handleFailure { }
         }
-        clearRequestState(attempt.requestId)
     }
 
     private fun clearRequestState(requestId: String) {
@@ -332,17 +354,17 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     private fun handlePromptEventLocked(event: DecodedProviderHostEvent.Prompt) {
         if (event.requestId != activeLoginId) return
         activePromptId = event.promptId
-        eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.Prompt(event.value)))
+        eventStream.tryEmit(ProviderHostEvent.Auth(event.requestId, ProviderAuthUpdate.Prompt(event.promptId, event.value)))
     }
 
     private fun handlePromptClosedEventLocked(event: DecodedProviderHostEvent.PromptClosed) {
         if (event.requestId != activeLoginId || activePromptId != event.promptId) return
         activePromptId = null
-        eventStream.tryEmit(ProviderHostEvent.Auth(ProviderAuthUpdate.PromptClosed))
+        eventStream.tryEmit(ProviderHostEvent.Auth(event.requestId, ProviderAuthUpdate.PromptClosed(event.promptId)))
     }
 
     private fun handleProgressEventLocked(event: DecodedProviderHostEvent.Progress) {
-        if (event.requestId == activeLoginId) eventStream.tryEmit(ProviderHostEvent.Auth(event.update))
+        if (event.requestId == activeLoginId) eventStream.tryEmit(ProviderHostEvent.Auth(event.requestId, event.update))
     }
 
     private fun handleDisconnect(session: ActiveSession, message: String) {

@@ -233,8 +233,13 @@ private fun buildAuthPrompt(request: String, prompt: WireAuthPromptPayload): Dec
     val id = prompt.id ?: return null
     val kind = prompt.type ?: return null
     val message = prompt.message ?: return null
-    val options = parseAuthOptions(prompt.options)
-    return DecodedProviderHostEvent.Prompt(request, id, AuthPrompt(kind, message, prompt.placeholder, options))
+    val parsed = when (kind) {
+        "select" -> AuthPrompt.Select(message, parseAuthOptions(prompt.options))
+        "secret" -> AuthPrompt.Input(AuthInputKind.Secret, message, prompt.placeholder)
+        "manual_code" -> AuthPrompt.Input(AuthInputKind.ManualCode, message)
+        else -> AuthPrompt.Input(AuthInputKind.Text, message, prompt.placeholder)
+    }
+    return DecodedProviderHostEvent.Prompt(request, id, parsed)
 }
 
 private fun parseAuthOptions(rawOptions: List<WireAuthOption>): List<AuthOption> {
@@ -264,10 +269,16 @@ private fun buildAuthProgress(request: String, frame: String): Result<DecodedPro
     val update = ProviderAuthUpdate.Progress(
         event.message ?: event.instructions,
         resolveProgressUrl(event),
-        event.type,
+        parseAuthLinkMode(event.type),
         event.userCode,
     )
     return Result.Success(DecodedProviderHostEvent.Progress(request, update))
+}
+
+private fun parseAuthLinkMode(type: String?): ProviderAuthLinkMode? = when (type) {
+    "auth_url" -> ProviderAuthLinkMode.BrowserUrl
+    "device_code" -> ProviderAuthLinkMode.DeviceCode
+    else -> null
 }
 
 private fun resolveProgressUrl(event: WireAuthProgressEvent): String? =

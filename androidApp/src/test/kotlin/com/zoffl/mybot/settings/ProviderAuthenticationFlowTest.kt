@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.fixtures.mockDispatchers
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
@@ -8,6 +9,7 @@ import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
+import com.zoffl.mybot.stateful.settings.ProviderAuthEvent
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderCoordinatorState
@@ -39,14 +41,14 @@ class ProviderAuthenticationFlowTest {
     fun previewPromptCapturesFirstPromptAndDiscardsItsPreviewDraft() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
-        val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
-        val prompt = AuthPrompt("secret", "API key")
+        val authEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 32)
+        val prompt = AuthPrompt.Input(AuthInputKind.Secret, "API key")
         var discardedDraft: String? = null
         val coordinator = mockk<ProviderSessionCoordinator> {
             every { state } returns coordState
             every { this@mockk.authEvents } returns authEvents
-            coEvery { login(any(), any(), any()) } coAnswers {
-                authEvents.emit(ProviderAuthUpdate.Prompt(prompt))
+            coEvery { login(any(), any(), any(), any()) } coAnswers {
+                authEvents.emit(ProviderAuthEvent(arg(3), ProviderAuthUpdate.Prompt("p1", prompt)))
                 awaitCancellation()
             }
             coEvery { discardProvider(any()) } coAnswers {
@@ -69,21 +71,22 @@ class ProviderAuthenticationFlowTest {
     fun preparedAnswerAutoSubmitsMatchingPromptAndLeavesNextPromptForTheCaller() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
-        val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
-        val preview = AuthPrompt("secret", "Access token")
-        val next = AuthPrompt("select", "Choose account", options = listOf(AuthOption("acct", "Account")))
+        val authEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 32)
+        val preview = AuthPrompt.Input(AuthInputKind.Secret, "Access token")
+        val next = AuthPrompt.Select("Choose account", options = listOf(AuthOption("acct", "Account")))
         val answers = Channel<String>(Channel.UNLIMITED)
         val coordinator = mockk<ProviderSessionCoordinator> {
             every { state } returns coordState
             every { this@mockk.authEvents } returns authEvents
-            every { answerAuthentication(any()) } answers {
+            every { answerAuthentication(any(), any(), any()) } answers {
                 answers.trySend(firstArg())
                 Result.Success(Unit)
             }
-            coEvery { login(any(), any(), any()) } coAnswers {
-                authEvents.emit(ProviderAuthUpdate.Prompt(preview))
+            coEvery { login(any(), any(), any(), any()) } coAnswers {
+                val token = arg<String>(3)
+                authEvents.emit(ProviderAuthEvent(token, ProviderAuthUpdate.Prompt("p1", preview)))
                 assertEquals("secret-value", answers.receive())
-                authEvents.emit(ProviderAuthUpdate.Prompt(next))
+                authEvents.emit(ProviderAuthEvent(token, ProviderAuthUpdate.Prompt("p2", next)))
                 assertEquals("acct", answers.receive())
                 Result.Success(ProviderCatalog(connectedDraftId = "draft"))
             }
@@ -94,7 +97,7 @@ class ProviderAuthenticationFlowTest {
                 authentication.signIn("added", "api_key", "draft", PreparedAuthAnswer(preview, "secret-value"))
             }
             runCurrent()
-            assertEquals(next, (authentication.state.value as ProviderAuthState.Active).prompt)
+            assertEquals(next, (authentication.state.value as ProviderAuthState.Active).activePrompt?.prompt)
             authentication.choose("missing").assertSuccess()
             assertFalse(signingIn.isCompleted)
             authentication.choose("acct").assertSuccess()
@@ -110,19 +113,19 @@ class ProviderAuthenticationFlowTest {
     fun mismatchedLivePromptDoesNotConsumePreparedAnswer() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
-        val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 32)
-        val preview = AuthPrompt("secret", "Access token")
-        val changed = AuthPrompt("secret", "Different prompt")
+        val authEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 32)
+        val preview = AuthPrompt.Input(AuthInputKind.Secret, "Access token")
+        val changed = AuthPrompt.Input(AuthInputKind.Secret, "Different prompt")
         val answered = CompletableDeferred<String>()
         val coordinator = mockk<ProviderSessionCoordinator> {
             every { state } returns coordState
             every { this@mockk.authEvents } returns authEvents
-            every { answerAuthentication(any()) } answers {
+            every { answerAuthentication(any(), any(), any()) } answers {
                 answered.complete(firstArg())
                 Result.Success(Unit)
             }
-            coEvery { login(any(), any(), any()) } coAnswers {
-                authEvents.emit(ProviderAuthUpdate.Prompt(changed))
+            coEvery { login(any(), any(), any(), any()) } coAnswers {
+                authEvents.emit(ProviderAuthEvent(arg(3), ProviderAuthUpdate.Prompt("p1", changed)))
                 answered.await()
                 Result.Failure("Rejected")
             }
@@ -134,7 +137,7 @@ class ProviderAuthenticationFlowTest {
             }
             runCurrent()
             assertFalse(answered.isCompleted)
-            assertEquals(changed, (authentication.state.value as ProviderAuthState.Active).prompt)
+            assertEquals(changed, (authentication.state.value as ProviderAuthState.Active).activePrompt?.prompt)
             authentication.respond("fresh-value").assertSuccess()
             assertEquals("fresh-value", answered.await())
             assertEquals("Rejected", signingIn.await().assertFailure())

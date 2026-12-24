@@ -3,6 +3,7 @@ package com.zoffl.mybot.ui.settings
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
@@ -11,6 +12,7 @@ import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.providereditor.ProviderEditorUiState
@@ -49,7 +51,7 @@ class ProviderKeyEntryTest {
         model.connectApiKey("api_key").assertSuccess()
         runCurrent()
         assertNotNull(assertIs<ProviderEditorUiState.Unavailable>(model.state.value).error)
-        coVerify(exactly = 0) { scenario.authentication.signIn(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { scenario.authentication.signIn(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -67,15 +69,15 @@ class ProviderKeyEntryTest {
     @Test
     fun preparedKeyPromptIsPassedToAuthenticationAndLivePromptsAppearInState() = test { store ->
         val scenario = scenario()
-        val preview = AuthPrompt("secret", "Access token")
-        val next = AuthPrompt("select", "Choose an account", options = listOf(AuthOption("account", "Account")))
+        val preview = AuthPrompt.Input(AuthInputKind.Secret, "Access token")
+        val next = AuthPrompt.Select("Choose an account", options = listOf(AuthOption("account", "Account")))
         val release = CompletableDeferred<Unit>()
         var receivedPrepared: PreparedAuthAnswer? = null
         coEvery { scenario.authentication.previewPrompt("added", "api_key") } returns Result.Success(preview)
-        coEvery { scenario.authentication.signIn("added", "api_key", "draft", any()) } coAnswers {
+        coEvery { scenario.authentication.signIn("added", "api_key", "draft", any(), any()) } coAnswers {
             receivedPrepared = arg(3)
             try {
-                scenario.auth.value = ProviderAuthState.Active(prompt = next)
+                scenario.auth.value = ProviderAuthState.Active(sessionToken = arg(4), activePrompt = ActiveAuthPrompt("p1", next))
                 release.await()
                 scenario.state.value = providerFixtureState(catalog().copy(connectedDraftId = "draft"))
                 Result.Success(Unit)
@@ -108,7 +110,7 @@ class ProviderKeyEntryTest {
     fun cancellingWhileWaitingForTheProviderCancelsSignInAndDiscardsTheDraft() = test { store ->
         val scenario = scenario(configured = true)
         val cancelled = CompletableDeferred<Unit>()
-        coEvery { scenario.authentication.signIn("added", "api_key", "draft", any()) } coAnswers {
+        coEvery { scenario.authentication.signIn("added", "api_key", "draft", any(), any()) } coAnswers {
             try {
                 awaitCancellation()
             } finally {
@@ -127,7 +129,7 @@ class ProviderKeyEntryTest {
         runCurrent()
         assertTrue(cancelled.isCompleted)
         assertTrue(attempt.isCancelled)
-        coVerify(exactly = 1) { scenario.authentication.signIn("added", "api_key", "draft", any()) }
+        coVerify(exactly = 1) { scenario.authentication.signIn("added", "api_key", "draft", any(), any()) }
         coVerify(exactly = 1) { scenario.mock.discardProvider("draft") }
     }
 

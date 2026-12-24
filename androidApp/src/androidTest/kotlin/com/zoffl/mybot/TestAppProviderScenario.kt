@@ -66,26 +66,42 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
     private val authState = MutableStateFlow<ProviderAuthState>(ProviderAuthState.Idle)
     val authMock = mockk<ProviderAuthentication> {
         every { state } returns authState
-        coEvery { signIn(any(), any(), any(), any()) } coAnswers {
-            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg(), arg(3))
+        coEvery { signIn(any(), any(), any(), any(), any()) } coAnswers {
+            this@ProviderScenario.signIn(firstArg(), secondArg(), thirdArg(), arg(3), arg(4))
         }
         coEvery { previewPrompt(any(), any()) } coAnswers {
             this@ProviderScenario.previewPrompt(firstArg(), secondArg())
         }
-        every { respond(any()) } answers {
+        every { respond(any(), any()) } answers {
+            val token = secondArg<String?>()
+            val active = authState.value as? ProviderAuthState.Active
+            val activePrompt = active?.activePrompt
+            if (active == null || activePrompt == null || activePrompt.prompt !is AuthPrompt.Input ||
+                (token != null && active.sessionToken != token)
+            ) return@answers Result.Success(Unit)
             val result = dependencies.actions.respond(firstArg())
             if (result is Result.Failure) {
-                (authState.value as? ProviderAuthState.Active)?.let { authState.value = it.copy(error = result.error) }
+                (authState.value as? ProviderAuthState.Active)?.let { current ->
+                    current.activePrompt?.let { prompt ->
+                        authState.value = current.copy(activePrompt = prompt.copy(error = result.error))
+                    }
+                }
             }
             result
         }
-        every { choose(any()) } answers {
+        every { choose(any(), any()) } answers {
             val optionId = firstArg<String>()
+            val token = secondArg<String?>()
             val active = authState.value as? ProviderAuthState.Active
-            val prompt = active?.prompt
-            if (prompt != null && prompt.type == "select" && prompt.options.any { it.id == optionId }) {
+            val activePrompt = active?.activePrompt
+            val prompt = activePrompt?.prompt as? AuthPrompt.Select
+            if (active != null && (token == null || active.sessionToken == token) &&
+                prompt != null && prompt.options.any { it.id == optionId }
+            ) {
                 val result = dependencies.actions.respond(optionId)
-                if (result is Result.Failure) authState.value = active.copy(error = result.error)
+                if (result is Result.Failure) {
+                    authState.value = active.copy(activePrompt = activePrompt.copy(error = result.error))
+                }
                 result
             } else Result.Success(Unit)
         }
@@ -176,7 +192,7 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
     private suspend fun previewPrompt(provider: String, method: String): Result<AuthPrompt?, UiText> = coroutineScope {
         val previewId = UUID.randomUUID().toString()
         val prompt = async(start = CoroutineStart.UNDISPATCHED) {
-            authState.mapNotNull { auth -> (auth as? ProviderAuthState.Active)?.prompt }.first()
+            authState.mapNotNull { auth -> (auth as? ProviderAuthState.Active)?.activePrompt?.prompt }.first()
         }
         val attempt = async { signIn(provider, method, previewId, null) }
         val prepared: Result<AuthPrompt?, UiText> = try {
@@ -199,18 +215,29 @@ class ProviderScenario(private val dependencies: TestAppDependencies, private va
         prepared
     }
 
-    private suspend fun signIn(provider: String, method: String, draftId: String? = null, prepared: PreparedAuthAnswer? = null): Result<Unit, String> = coroutineScope {
+    private suspend fun signIn(
+        provider: String,
+        method: String,
+        draftId: String? = null,
+        prepared: PreparedAuthAnswer? = null,
+        sessionToken: String = UUID.randomUUID().toString(),
+    ): Result<Unit, String> = coroutineScope {
         var pendingPrepared = prepared
         val observation = launch(start = CoroutineStart.UNDISPATCHED) {
             dependencies.authentication.collectLatest { current ->
-                val active = current as? ProviderAuthState.Active ?: ProviderAuthState.Active()
-                val incoming = active.prompt
+                val active = (current as? ProviderAuthState.Active)?.copy(sessionToken = sessionToken)
+                    ?: ProviderAuthState.Active(sessionToken = sessionToken)
+                val activePrompt = active.activePrompt
+                val incoming = activePrompt?.prompt
                 val expected = pendingPrepared
                 if (incoming != null && expected != null) {
                     pendingPrepared = null
                     if (expected.prompt == incoming) {
                         val result = dependencies.actions.respond(expected.answer)
-                        authState.value = active.copy(prompt = null, error = (result as? Result.Failure)?.error)
+                        authState.value = when (result) {
+                            is Result.Success -> active.copy(activePrompt = null)
+                            is Result.Failure -> active.copy(activePrompt = activePrompt.copy(error = result.error))
+                        }
                         return@collectLatest
                     }
                 }

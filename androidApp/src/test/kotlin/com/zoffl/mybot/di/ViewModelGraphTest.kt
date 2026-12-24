@@ -32,7 +32,7 @@ import com.zoffl.mybot.ui.settings.home.BackupSectionState
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionContent
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
@@ -127,7 +127,7 @@ class ViewModelGraphTest {
             assertTrue(selection.state.value.content is ProviderSelectionContent.Loading)
             val authentication = model<ProviderAuthViewModel>(owner, scope,
                 bundleOf("provider" to "openai", "method" to "oauth", "finished" to true))
-            assertTrue(authentication.state.value is ProviderAuthUiState.Finished)
+            assertTrue(authentication.state.value.stage is ProviderAuthStage.Finished)
             val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "braveapi", "adding" to true))
             runCurrent()
             val loadedEngine = engine.state.value as SearchEngineUiState.Loaded

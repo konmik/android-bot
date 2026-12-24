@@ -1,5 +1,6 @@
 package com.zoffl.mybot.ui.settings.providerauth
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -8,83 +9,98 @@ import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
+import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.stateful
+import java.util.UUID
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-data class ProviderAuthProgress(
-    val active: Boolean = false,
-    val loaded: Boolean = false,
-    val finished: Boolean = false,
-    val error: UiText? = null,
-    val linkError: UiText? = null,
-)
-
-sealed interface ProviderAuthUiState {
-    data class Starting(
-        val providerName: String,
-        val progress: ProviderAuthProgress = ProviderAuthProgress(),
-    ) : ProviderAuthUiState
-
-    data class Active(
-        val providerName: String,
-        val message: UiText? = null,
-        val url: String? = null,
-        val userCode: String? = null,
-        val prompt: AuthPrompt? = null,
-        val error: UiText? = null,
-        val linkError: UiText? = null,
-        val progress: ProviderAuthProgress = ProviderAuthProgress(),
-    ) : ProviderAuthUiState
-
-    data class Failed(
-        val providerName: String,
-        val error: UiText,
-        val progress: ProviderAuthProgress = ProviderAuthProgress(),
-    ) : ProviderAuthUiState
-
-    data class Finished(
-        val providerName: String,
-        val progress: ProviderAuthProgress = ProviderAuthProgress(),
-    ) : ProviderAuthUiState
+sealed interface ProviderAuthCopyFeedback {
+    data class Copied(val message: UiText) : ProviderAuthCopyFeedback
+    data class Failed(val error: UiText) : ProviderAuthCopyFeedback
 }
 
-val ProviderAuthUiState.providerName: String
-    get() = when (this) {
-        is ProviderAuthUiState.Starting -> providerName
-        is ProviderAuthUiState.Active -> providerName
-        is ProviderAuthUiState.Failed -> providerName
-        is ProviderAuthUiState.Finished -> providerName
-    }
+data class ProviderAuthUrlState(
+    val url: String,
+    val copyFeedback: ProviderAuthCopyFeedback? = null,
+    val browserError: UiText? = null,
+)
 
-val ProviderAuthUiState.progress: ProviderAuthProgress
-    get() = when (this) {
-        is ProviderAuthUiState.Starting -> progress
-        is ProviderAuthUiState.Active -> progress
-        is ProviderAuthUiState.Failed -> progress
-        is ProviderAuthUiState.Finished -> progress
-    }
+data class ProviderAuthPromptState(
+    val id: String,
+    val prompt: AuthPrompt,
+    val submitting: Boolean = false,
+    val error: UiText? = null,
+)
+
+sealed interface ProviderAuthStage {
+    data object Starting : ProviderAuthStage
+
+    data class Active(
+        val message: UiText? = null,
+        val userCode: String? = null,
+        val urlAction: ProviderAuthUrlState? = null,
+        val prompt: ProviderAuthPromptState? = null,
+    ) : ProviderAuthStage
+
+    data class Failed(val error: UiText) : ProviderAuthStage
+    data object Cancelling : ProviderAuthStage
+    data object Cancelled : ProviderAuthStage
+    data object Finished : ProviderAuthStage
+}
+
+data class ProviderAuthUiState(
+    val providerName: String?,
+    val stage: ProviderAuthStage,
+)
+
+private data class CopyKey(val url: String, val userCode: String?)
+
+private data class ScopedBrowserError(val url: String, val error: UiText)
+
+private data class ScopedCopyFeedback(val key: CopyKey, val feedback: ProviderAuthCopyFeedback)
+
+private sealed interface AuthLifecyclePhase {
+    data class Running(
+        val token: String,
+        val signInStarted: Boolean = false,
+        val browserError: ScopedBrowserError? = null,
+        val copyFeedback: ScopedCopyFeedback? = null,
+    ) : AuthLifecyclePhase
+    data class Failed(val error: UiText, val needsDiscard: Boolean) : AuthLifecyclePhase
+    data object Cancelling : AuthLifecyclePhase
+    data object Cancelled : AuthLifecyclePhase
+    data object Finished : AuthLifecyclePhase
+}
 
 private fun findProviderName(providers: List<ModelProvider>?, providerId: String): String? {
     if (providers == null) return null
@@ -94,62 +110,99 @@ private fun findProviderName(providers: List<ModelProvider>?, providerId: String
     return null
 }
 
-private fun resolveProviderName(
-    providerId: String,
-    source: ProviderState,
-    loaded: Boolean,
-): String = findProviderName(source.catalog()?.providers, providerId)
-    ?: if (loaded) providerId else ""
+private fun resolveProviderName(providerId: String, source: ProviderState): String? {
+    val catalog = source.catalog()
+    return findProviderName(catalog?.providers, providerId) ?: if (catalog != null) providerId else null
+}
 
-private fun activeAuthFor(flow: ProviderAuthProgress, auth: ProviderAuthState): ProviderAuthState.Active? =
-    if (flow.active && auth is ProviderAuthState.Active) auth else null
+private fun ownedActiveAuth(token: String, auth: ProviderAuthState): ProviderAuthState.Active? =
+    if (auth is ProviderAuthState.Active && auth.sessionToken == token) auth else null
 
 private fun hasAuthContent(auth: ProviderAuthState.Active): Boolean =
-    auth.url != null || auth.userCode != null || auth.prompt != null
+    auth.message != null || auth.url != null || auth.userCode != null || auth.activePrompt != null
 
-private fun resolveAuthError(activeAuth: ProviderAuthState.Active?, flow: ProviderAuthProgress): UiText? =
-    activeAuth?.error?.let(UiText::Literal) ?: flow.error
-
-private fun nonActiveAuthState(
-    name: String,
-    error: UiText?,
-    flow: ProviderAuthProgress,
-): ProviderAuthUiState = if (error != null) {
-    ProviderAuthUiState.Failed(name, error, flow)
-} else {
-    ProviderAuthUiState.Starting(name, flow)
+private fun projectUrlState(
+    auth: ProviderAuthState.Active,
+    running: AuthLifecyclePhase.Running,
+): ProviderAuthUrlState? {
+    val url = auth.url ?: return null
+    val copyKey = CopyKey(url, auth.userCode)
+    return ProviderAuthUrlState(
+        url = url,
+        copyFeedback = running.copyFeedback?.takeIf { it.key == copyKey }?.feedback,
+        browserError = running.browserError?.takeIf { it.url == url }?.error,
+    )
 }
 
-private fun activeOrFallbackState(
-    name: String,
-    activeAuth: ProviderAuthState.Active?,
-    flow: ProviderAuthProgress,
-): ProviderAuthUiState {
-    val error = resolveAuthError(activeAuth, flow)
-    if (activeAuth != null && hasAuthContent(activeAuth)) {
-        return ProviderAuthUiState.Active(
-            name,
-            activeAuth.message,
-            activeAuth.url,
-            activeAuth.userCode,
-            activeAuth.prompt,
-            error,
-            flow.linkError,
-            flow,
-        )
+private fun projectPromptState(activePrompt: ActiveAuthPrompt): ProviderAuthPromptState = ProviderAuthPromptState(
+    id = activePrompt.id,
+    prompt = activePrompt.prompt,
+    submitting = activePrompt.submitting,
+    error = activePrompt.error?.let(UiText::Literal),
+)
+
+private fun projectAuthStage(
+    auth: ProviderAuthState,
+    phase: AuthLifecyclePhase,
+): ProviderAuthStage = when (phase) {
+    AuthLifecyclePhase.Cancelled -> ProviderAuthStage.Cancelled
+    AuthLifecyclePhase.Cancelling -> ProviderAuthStage.Cancelling
+    AuthLifecyclePhase.Finished -> ProviderAuthStage.Finished
+    is AuthLifecyclePhase.Failed -> ProviderAuthStage.Failed(phase.error)
+    is AuthLifecyclePhase.Running -> {
+        val activeAuth = ownedActiveAuth(phase.token, auth)
+        if (activeAuth != null && hasAuthContent(activeAuth)) {
+            ProviderAuthStage.Active(
+                message = activeAuth.message,
+                userCode = activeAuth.userCode,
+                urlAction = projectUrlState(activeAuth, phase),
+                prompt = activeAuth.activePrompt?.let(::projectPromptState),
+            )
+        } else {
+            ProviderAuthStage.Starting
+        }
     }
-    return nonActiveAuthState(name, error, flow)
 }
 
-private fun providerAuthUiState(
+private fun projectProviderAuthUiState(
     providerId: String,
     source: ProviderState,
     auth: ProviderAuthState,
-    flow: ProviderAuthProgress,
-): ProviderAuthUiState {
-    val name = resolveProviderName(providerId, source, flow.loaded)
-    if (flow.finished) return ProviderAuthUiState.Finished(name, flow)
-    return activeOrFallbackState(name, activeAuthFor(flow, auth), flow)
+    phase: AuthLifecyclePhase,
+): ProviderAuthUiState = ProviderAuthUiState(
+    providerName = resolveProviderName(providerId, source),
+    stage = projectAuthStage(auth, phase),
+)
+
+@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+private class DerivedProviderAuthUiStateFlow(
+    private val providerId: String,
+    private val providerState: StateFlow<ProviderState>,
+    private val authState: StateFlow<ProviderAuthState>,
+    private val phaseState: StateFlow<AuthLifecyclePhase>,
+) : StateFlow<ProviderAuthUiState> {
+    override val value: ProviderAuthUiState
+        get() = projectProviderAuthUiState(providerId, providerState.value, authState.value, phaseState.value)
+
+    override val replayCache: List<ProviderAuthUiState>
+        get() = listOf(value)
+
+    override suspend fun collect(collector: FlowCollector<ProviderAuthUiState>): Nothing {
+        combine(providerState, authState, phaseState) { source, auth, phase ->
+            projectProviderAuthUiState(providerId, source, auth, phase)
+        }.distinctUntilChanged().collect(collector)
+        awaitCancellation()
+    }
+}
+
+private fun initialAuthPhase(savedState: SavedStateHandle, initialToken: String?): AuthLifecyclePhase = when {
+    savedState.get<Boolean>("cancelled") == true -> AuthLifecyclePhase.Cancelled
+    savedState.get<Boolean>("finished") == true -> AuthLifecyclePhase.Finished
+    savedState.get<Boolean>("started") == true -> AuthLifecyclePhase.Failed(
+        error = UiText.Resource(R.string.provider_auth_interrupted),
+        needsDiscard = false,
+    )
+    else -> AuthLifecyclePhase.Running(token = initialToken!!)
 }
 
 class ProviderAuthViewModel(
@@ -162,60 +215,92 @@ class ProviderAuthViewModel(
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
     private val draftId = savedState.get<String>("draft-id")
+    private val browserGate = Mutex()
+    private val copyGate = Mutex()
+    private val linkJobLock = Any()
+    private var browserJob: Job? = null
+    private var copyJob: Job? = null
     private var signInJob: Job? = null
 
-    private val stateful: Stateful<ProviderAuthUiState> = stateful(
-        scope = viewModelScope,
-        initial = providerAuthUiState(
-            providerId = providerId,
-            source = session.state.value,
-            auth = authentication.state.value,
-            flow = ProviderAuthProgress(
-                finished = savedState.get<Boolean>("finished") == true,
-                error = if (savedState.get<Boolean>("started") == true && savedState.get<Boolean>("finished") != true) {
-                    UiText.Resource(R.string.provider_auth_interrupted)
-                } else null,
-            ),
-        ),
-        reduce = { (source, auth) -> providerAuthUiState(providerId, source, auth, progress) },
-        combined = combine(session.state, authentication.state, ::Pair),
+    private val initialToken: String? =
+        if (savedState.get<Boolean>("cancelled") != true &&
+            savedState.get<Boolean>("finished") != true &&
+            savedState.get<Boolean>("started") != true
+        ) {
+            UUID.randomUUID().toString()
+        } else {
+            null
+        }
+    private val phase = MutableStateFlow(initialAuthPhase(savedState, initialToken))
+    val state: StateFlow<ProviderAuthUiState> = DerivedProviderAuthUiStateFlow(
+        providerId,
+        session.state,
+        authentication.state,
+        phase,
     )
-    val state: StateFlow<ProviderAuthUiState> = stateful.state
 
     init {
-        if (savedState.get<Boolean>("finished") != true && savedState.get<Boolean>("started") != true) {
+        initialToken?.let { token ->
             savedState["started"] = true
-            signInJob = viewModelScope.launch { runSignIn() }
+            signInJob = viewModelScope.launch { runSignIn(token) }
         }
     }
 
-    private fun updateProgress(transform: (ProviderAuthProgress) -> ProviderAuthProgress) {
-        val source = session.state.value
-        val auth = authentication.state.value
-        stateful.update { providerAuthUiState(providerId, source, auth, transform(progress)) }
+    private fun hasConnectedDraft(): Boolean =
+        draftId != null && session.state.value.catalog()?.connectedDraftId == draftId
+
+    private fun runningToken(): String? = (phase.value as? AuthLifecyclePhase.Running)?.token
+
+    private fun cancelLinkJobs() {
+        val (browserTask, copyTask) = synchronized(linkJobLock) {
+            val existingBrowser = browserJob
+            val existingCopy = copyJob
+            browserJob = null
+            copyJob = null
+            existingBrowser to existingCopy
+        }
+        browserTask?.cancel()
+        copyTask?.cancel()
     }
 
-    private suspend fun runSignIn() {
+    private suspend fun runSignIn(token: String) {
         try {
             session.load().handleFailure { error ->
                 val uiError = error.takeIf(String::isNotBlank)?.let(UiText::Literal)
                     ?: UiText.Resource(R.string.provider_selection_error_load)
-                updateProgress { it.copy(error = uiError) }
+                phase.update { current ->
+                    if (current is AuthLifecyclePhase.Running && current.token == token) {
+                        AuthLifecyclePhase.Failed(uiError, needsDiscard = false)
+                    } else {
+                        current
+                    }
+                }
                 return
             }
-            updateProgress { it.copy(loaded = true, active = true, error = null) }
+            currentCoroutineContext().ensureActive()
+            val started = phase.updateAndGet { current ->
+                if (current is AuthLifecyclePhase.Running && current.token == token) {
+                    current.copy(signInStarted = true)
+                } else {
+                    current
+                }
+            }
+            if ((started as? AuthLifecyclePhase.Running)?.token != token) return
             val result = coroutineScope {
                 val urlOpener = launch(start = CoroutineStart.UNDISPATCHED) {
                     authentication.state
-                        .map { auth -> (auth as? ProviderAuthState.Active)?.takeIf { it.eventType == "auth_url" }?.url }
+                        .map { auth ->
+                            val active = ownedActiveAuth(token, auth)
+                            active?.takeIf { it.linkMode == ProviderAuthLinkMode.BrowserUrl }?.url
+                        }
                         .distinctUntilChanged()
                         .collect { url ->
-                            if (url != null) openAuthUrl(url)
+                            if (url != null) performOpenBrowser(url, token)
                         }
                 }
                 try {
                     captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.provider_auth_failed) }) {
-                        authentication.signIn(providerId, method, draftId).fold(
+                        authentication.signIn(providerId, method, draftId, sessionToken = token).fold(
                             onSuccess = { Result.Success(it) },
                             onFailure = { Result.Failure(UiText.Literal(it)) },
                         )
@@ -227,43 +312,178 @@ class ProviderAuthViewModel(
             currentCoroutineContext().ensureActive()
             when (result) {
                 is Result.Success -> {
-                    savedState["finished"] = true
-                    updateProgress { it.copy(finished = true, active = false) }
+                    val updated = phase.updateAndGet { current ->
+                        if (current is AuthLifecyclePhase.Running && current.token == token) AuthLifecyclePhase.Finished else current
+                    }
+                    if (updated == AuthLifecyclePhase.Finished) savedState["finished"] = true
                 }
-                is Result.Failure -> updateProgress { it.copy(error = result.error, active = false) }
+                is Result.Failure -> {
+                    val needsDiscard = hasConnectedDraft()
+                    phase.update { current ->
+                        if (current is AuthLifecyclePhase.Running && current.token == token) {
+                            AuthLifecyclePhase.Failed(result.error, needsDiscard = needsDiscard)
+                        } else {
+                            current
+                        }
+                    }
+                }
             }
         } finally {
-            updateProgress { it.copy(active = false) }
+            cancelLinkJobs()
         }
     }
 
-    private suspend fun openAuthUrl(url: String) {
-        recordLinkError(openBrowser(url))
+    fun cancel() {
+        val connectedDraft = hasConnectedDraft()
+        val previous = phase.getAndUpdate { current ->
+            when (current) {
+                is AuthLifecyclePhase.Running, is AuthLifecyclePhase.Failed -> AuthLifecyclePhase.Cancelling
+                AuthLifecyclePhase.Cancelling, AuthLifecyclePhase.Cancelled, AuthLifecyclePhase.Finished -> current
+            }
+        }
+        val initialNeedsDiscard = when (previous) {
+            is AuthLifecyclePhase.Running -> draftId != null && (previous.signInStarted || connectedDraft)
+            is AuthLifecyclePhase.Failed -> draftId != null && (previous.needsDiscard || connectedDraft)
+            AuthLifecyclePhase.Cancelling, AuthLifecyclePhase.Cancelled, AuthLifecyclePhase.Finished -> return
+        }
+        cancelLinkJobs()
+        var launched = false
+        try {
+            viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                launched = true
+                var settled = false
+                var shouldDiscard = initialNeedsDiscard
+                try {
+                    signInJob?.cancelAndJoin()
+                    shouldDiscard = draftId != null && (initialNeedsDiscard || hasConnectedDraft())
+                    val discardTarget = draftId?.takeIf { shouldDiscard }
+                    val discarded = if (discardTarget == null) {
+                        Result.Success(Unit)
+                    } else {
+                        captureResult({ it.message.orEmpty() }) { session.discardProvider(discardTarget) }.flatMap { it }
+                    }
+                    currentCoroutineContext().ensureActive()
+                    settled = true
+                    when (discarded) {
+                        is Result.Success -> {
+                            savedState["cancelled"] = true
+                            phase.value = AuthLifecyclePhase.Cancelled
+                        }
+                        is Result.Failure -> phase.value = AuthLifecyclePhase.Failed(
+                            error = discarded.error.takeIf(String::isNotBlank)?.let(UiText::Literal)
+                                ?: UiText.Resource(R.string.provider_auth_failed),
+                            needsDiscard = true,
+                        )
+                    }
+                } finally {
+                    if (!settled) failCancelling(shouldDiscard)
+                }
+            }
+        } finally {
+            if (!launched) failCancelling(initialNeedsDiscard)
+        }
     }
 
-    private fun recordLinkError(opened: Result<Unit, UiText>) {
-        if (opened is Result.Failure) updateProgress { it.copy(linkError = opened.error) }
+    private fun failCancelling(needsDiscard: Boolean) {
+        phase.update { current ->
+            if (current == AuthLifecyclePhase.Cancelling) {
+                AuthLifecyclePhase.Failed(UiText.Resource(R.string.provider_auth_failed), needsDiscard)
+            } else {
+                current
+            }
+        }
     }
 
-    suspend fun cancel(): Result<Unit, String> {
-        val job = signInJob
-        savedState["finished"] = false
-        updateProgress { it.copy(finished = false, error = null) }
-        job?.cancelAndJoin()
-        return if (draftId == null) Result.Success(Unit) else session.discardProvider(draftId)
+    fun respond(answer: String): Result<Unit, String> {
+        val token = runningToken() ?: return Result.Success(Unit)
+        return authentication.respond(answer, token)
     }
 
-    fun respond(answer: String): Result<Unit, String> = authentication.respond(answer)
+    fun choose(optionId: String): Result<Unit, String> {
+        val token = runningToken() ?: return Result.Success(Unit)
+        return authentication.choose(optionId, token)
+    }
 
-    fun choose(optionId: String): Result<Unit, String> = authentication.choose(optionId)
+    fun openBrowser() {
+        val token = runningToken() ?: return
+        val active = ownedActiveAuth(token, authentication.state.value) ?: return
+        val url = active.url ?: return
+        val copyKey = CopyKey(url, active.userCode)
+        val userCode = active.userCode
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            if (userCode != null) performCopy(userCode, R.string.provider_auth_code_copied, copyKey, token)
+            performOpenBrowser(url, token)
+        }
+        val accepted = synchronized(linkJobLock) {
+            if (browserJob?.isActive == true || runningToken() != token) false
+            else {
+                browserJob = job
+                true
+            }
+        }
+        if (accepted) job.start() else job.cancel()
+    }
 
-    suspend fun openBrowser(url: String): Result<Unit, UiText> =
-        captureResult({ UiText.Resource(R.string.provider_auth_open_browser_error) }) {
-            browser.openBrowser(url).fold(
-                onSuccess = { Result.Success(it) },
-                onFailure = { Result.Failure(UiText.Literal(it)) },
-            )
-        }.flatMap { it }
+    fun copyUrl() {
+        val token = runningToken() ?: return
+        val active = ownedActiveAuth(token, authentication.state.value) ?: return
+        val url = active.url ?: return
+        val copyKey = CopyKey(url, active.userCode)
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            performCopy(url, R.string.provider_auth_url_copied, copyKey, token)
+        }
+        val accepted = synchronized(linkJobLock) {
+            if (copyJob?.isActive == true || runningToken() != token) false
+            else {
+                copyJob = job
+                true
+            }
+        }
+        if (accepted) job.start() else job.cancel()
+    }
 
-    suspend fun copy(value: String): Result<Unit, String> = clipboard.copy(value)
+    private suspend fun performOpenBrowser(url: String, token: String) {
+        browserGate.withLock {
+            if (runningToken() != token) return
+            phase.update { current ->
+                if (current is AuthLifecyclePhase.Running && current.token == token) current.copy(browserError = null) else current
+            }
+            val result = captureResult({ UiText.Resource(R.string.provider_auth_open_browser_error) }) {
+                browser.openBrowser(url).fold(
+                    onSuccess = { Result.Success(it) },
+                    onFailure = { Result.Failure(UiText.Literal(it)) },
+                )
+            }.flatMap { it }
+            currentCoroutineContext().ensureActive()
+            phase.update { current ->
+                if (current !is AuthLifecyclePhase.Running || current.token != token) current
+                else when (result) {
+                    is Result.Success -> current.copy(browserError = null)
+                    is Result.Failure -> current.copy(browserError = ScopedBrowserError(url, result.error))
+                }
+            }
+        }
+    }
+
+    private suspend fun performCopy(value: String, @StringRes successRes: Int, key: CopyKey, token: String) {
+        copyGate.withLock {
+            if (runningToken() != token) return
+            val result = captureResult({ it.message.orEmpty() }) { clipboard.copy(value) }.flatMap { it }
+            currentCoroutineContext().ensureActive()
+            val feedback = when (result) {
+                is Result.Success -> ProviderAuthCopyFeedback.Copied(UiText.Resource(successRes))
+                is Result.Failure -> ProviderAuthCopyFeedback.Failed(
+                    result.error.takeIf(String::isNotBlank)?.let(UiText::Literal)
+                        ?: UiText.Resource(R.string.provider_auth_failed),
+                )
+            }
+            phase.update { current ->
+                if (current is AuthLifecyclePhase.Running && current.token == token) {
+                    current.copy(copyFeedback = ScopedCopyFeedback(key, feedback))
+                } else {
+                    current
+                }
+            }
+        }
+    }
 }

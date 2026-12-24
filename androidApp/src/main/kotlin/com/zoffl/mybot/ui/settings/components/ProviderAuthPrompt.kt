@@ -16,7 +16,9 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
+import com.zoffl.mybot.gateway.settings.message
 
 @Composable
 fun ProviderAuthPrompt(
@@ -26,28 +28,31 @@ fun ProviderAuthPrompt(
     onSubmit: () -> Unit,
     onChoose: (String) -> Unit,
     label: String = stringResource(R.string.provider_auth_response_label),
+    enabled: Boolean = true,
 ) {
     Text(prompt.message, style = MaterialTheme.typography.bodyMedium)
-    if (prompt.type == "select") {
-        prompt.options.forEach { option ->
-            ProviderChoice(option.label) { onChoose(option.id) }
+    when (prompt) {
+        is AuthPrompt.Select -> prompt.options.forEach { option ->
+            ProviderChoice(option.label, enabled = enabled) { onChoose(option.id) }
         }
-    } else {
-        val secret = prompt.type == "secret"
-        OutlinedTextField(
-            value = answer,
-            onValueChange = onEdit,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(4.dp),
-            label = { Text(label) },
-            placeholder = { if (prompt.type != "manual_code") prompt.placeholder?.let { Text(it) } },
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
-                imeAction = ImeAction.Done,
-            ),
-            keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-            singleLine = true,
-        )
+        is AuthPrompt.Input -> {
+            val secret = prompt.kind == AuthInputKind.Secret
+            OutlinedTextField(
+                value = answer,
+                onValueChange = onEdit,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = enabled,
+                shape = RoundedCornerShape(4.dp),
+                label = { Text(label) },
+                placeholder = { if (prompt.kind != AuthInputKind.ManualCode) prompt.placeholder?.let { Text(it) } },
+                visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (secret) KeyboardType.Password else KeyboardType.Text,
+                    imeAction = ImeAction.Done,
+                ),
+                keyboardActions = KeyboardActions(onDone = { if (enabled) onSubmit() }),
+                singleLine = true,
+            )
+        }
     }
 }

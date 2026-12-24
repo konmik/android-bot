@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.fixtures.mockDispatchers
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -99,10 +100,26 @@ fun ProviderCatalog.toWireJson(): JsonObject = buildJsonObject {
 
 fun AuthPrompt.toWireJson(id: String): JsonObject = buildJsonObject {
     put("id", id)
-    put("type", type)
-    put("message", message)
-    placeholder?.let { put("placeholder", it) }
-    putJsonArray("options") {
-        options.forEach { add(buildJsonObject { put("id", it.id); put("label", it.label) }) }
+    when (this@toWireJson) {
+        is AuthPrompt.Select -> {
+            put("type", "select")
+            put("message", message)
+            putJsonArray("options") {
+                options.forEach { add(buildJsonObject { put("id", it.id); put("label", it.label) }) }
+            }
+        }
+        is AuthPrompt.Input -> {
+            put(
+                "type",
+                when (kind) {
+                    AuthInputKind.Secret -> "secret"
+                    AuthInputKind.ManualCode -> "manual_code"
+                    AuthInputKind.Text -> "text"
+                },
+            )
+            put("message", message)
+            placeholder?.let { put("placeholder", it) }
+            putJsonArray("options") {}
+        }
     }
 }

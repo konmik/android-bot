@@ -325,8 +325,10 @@ class ProtocolAndStorageBranchCoverageTest {
             assertEquals(
                 listOf(
                     ProviderHostEvent.Auth(
+                        loginId,
                         ProviderAuthUpdate.Prompt(
-                            AuthPrompt("select", "Choose", "Pick", listOf(AuthOption("opt1", "First"))),
+                            "p1",
+                            AuthPrompt.Select("Choose", listOf(AuthOption("opt1", "First"))),
                         ),
                     ),
                 ),

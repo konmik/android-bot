@@ -5,6 +5,7 @@ import com.zoffl.mybot.gateway.runtime.HostCommand
 import com.zoffl.mybot.gateway.runtime.HostSessionKey
 import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
 import com.zoffl.mybot.gateway.runtime.toJsonObject
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ModelRef
@@ -81,10 +82,26 @@ fun catalogJson(catalog: ProviderCatalog): JsonObject = buildJsonObject {
 
 fun promptJson(id: String, prompt: AuthPrompt): JsonObject = buildJsonObject {
     put("id", id)
-    put("type", prompt.type)
-    put("message", prompt.message)
-    prompt.placeholder?.let { put("placeholder", it) }
-    put("options", JsonArray(prompt.options.map { buildJsonObject { put("id", it.id); put("label", it.label) } }))
+    when (prompt) {
+        is AuthPrompt.Select -> {
+            put("type", "select")
+            put("message", prompt.message)
+            put("options", JsonArray(prompt.options.map { buildJsonObject { put("id", it.id); put("label", it.label) } }))
+        }
+        is AuthPrompt.Input -> {
+            put(
+                "type",
+                when (prompt.kind) {
+                    AuthInputKind.Secret -> "secret"
+                    AuthInputKind.ManualCode -> "manual_code"
+                    AuthInputKind.Text -> "text"
+                },
+            )
+            put("message", prompt.message)
+            prompt.placeholder?.let { put("placeholder", it) }
+            put("options", JsonArray(emptyList()))
+        }
+    }
 }
 
 class ProviderTransport : Closeable {

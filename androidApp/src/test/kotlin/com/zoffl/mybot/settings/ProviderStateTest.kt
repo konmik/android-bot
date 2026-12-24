@@ -1,6 +1,7 @@
 package com.zoffl.mybot.settings
 
 import com.zoffl.mybot.fixtures.mockDispatchers
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.AvailableModel
 import com.zoffl.mybot.gateway.settings.ProviderAuthUpdate
@@ -14,6 +15,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
+import com.zoffl.mybot.stateful.settings.ProviderAuthEvent
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
 import com.zoffl.mybot.stateful.settings.ProviderCoordinatorState
@@ -223,22 +225,24 @@ class ProviderStateTest {
     fun closedAuthenticationIgnoresLatePrompts() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val coordState = MutableStateFlow<ProviderCoordinatorState>(ProviderCoordinatorState.Active(connected = true))
-        val authEvents = MutableSharedFlow<ProviderAuthUpdate>(extraBufferCapacity = 16)
+        val authEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 16)
         val coordinator = mockk<ProviderSessionCoordinator> {
             every { state } returns coordState
             every { this@mockk.authEvents } returns authEvents
-            coEvery { login(any(), any(), any()) } coAnswers { awaitCancellation() }
+            coEvery { login(any(), any(), any(), any()) } coAnswers { awaitCancellation() }
         }
         val authentication = ProviderAuthentication(coordinator, mockDispatchers(dispatcher))
-        val prompt = AuthPrompt("secret", "Key")
-        val signingIn = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) { authentication.signIn("provider", "api_key") }
-        authEvents.tryEmit(ProviderAuthUpdate.Prompt(prompt))
+        val prompt = AuthPrompt.Input(AuthInputKind.Secret, "Key")
+        val signingIn = backgroundScope.async(start = CoroutineStart.UNDISPATCHED) {
+            authentication.signIn("provider", "api_key", sessionToken = "session-1")
+        }
+        authEvents.tryEmit(ProviderAuthEvent("session-1", ProviderAuthUpdate.Prompt("p1", prompt)))
         runCurrent()
-        assertEquals(prompt, (authentication.state.value as ProviderAuthState.Active).prompt)
+        assertEquals(prompt, (authentication.state.value as ProviderAuthState.Active).activePrompt?.prompt)
         signingIn.cancel()
         coordState.value = ProviderCoordinatorState.Closed
         runCurrent()
-        authEvents.tryEmit(ProviderAuthUpdate.Prompt(prompt))
+        authEvents.tryEmit(ProviderAuthEvent("session-1", ProviderAuthUpdate.Prompt("p1", prompt)))
         runCurrent()
         assertEquals(ProviderAuthState.Closed, authentication.state.value)
     }

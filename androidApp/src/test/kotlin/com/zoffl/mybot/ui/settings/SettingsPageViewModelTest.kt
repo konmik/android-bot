@@ -6,6 +6,7 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.fixtures.fixtureProviderAuth
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthOption
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.BackupConnection
@@ -14,11 +15,12 @@ import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
+import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionField
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionUiState
 import com.zoffl.mybot.ui.settings.backupconnection.BackupConnectionViewModel
-import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthUiState
+import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthStage
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
@@ -158,11 +160,17 @@ class SettingsPageViewModelTest {
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "test", "oauth")
         store.put("auth", model); runCurrent()
         val option = AuthOption("choice", "Choice")
-        val prompt = AuthPrompt("select", "Choose", options = listOf(option))
-        session.auth.value = ProviderAuthState.Active(prompt = prompt); runCurrent()
+        val prompt = AuthPrompt.Select("Choose", options = listOf(option))
+        session.auth.value = ProviderAuthState.Active(
+            activePrompt = ActiveAuthPrompt("p1", prompt),
+            sessionToken = session.activeSessionToken!!,
+        ); runCurrent()
         model.choose("choice"); runCurrent()
         model.choose("choice")
-        session.auth.value = ProviderAuthState.Active(prompt = prompt.copy(message = "Second"))
+        session.auth.value = ProviderAuthState.Active(
+            activePrompt = ActiveAuthPrompt("p2", prompt.copy(message = "Second")),
+            sessionToken = session.activeSessionToken!!,
+        )
         model.choose("missing")
         assertEquals(listOf("choice"), session.responses)
     }
@@ -173,10 +181,16 @@ class SettingsPageViewModelTest {
         val interaction = InteractionScenario()
         val model = fixtureProviderAuth(session.mock, session.authentication, interaction.browser, interaction.clipboard, "test", "oauth")
         store.put("auth", model); runCurrent()
-        session.auth.value = ProviderAuthState.Active(prompt = AuthPrompt("secret", "Key"), submitting = true); runCurrent()
+        session.auth.value = ProviderAuthState.Active(
+            activePrompt = ActiveAuthPrompt("p1", AuthPrompt.Input(AuthInputKind.Secret, "Key"), submitting = true),
+            sessionToken = session.activeSessionToken!!,
+        ); runCurrent()
         model.respond("private-response")
         assertTrue(session.responses.isEmpty())
-        session.auth.value = ProviderAuthState.Active(prompt = AuthPrompt("input", "Code")); runCurrent()
+        session.auth.value = ProviderAuthState.Active(
+            activePrompt = ActiveAuthPrompt("p2", AuthPrompt.Input(AuthInputKind.Text, "Code")),
+            sessionToken = session.activeSessionToken!!,
+        ); runCurrent()
         model.respond("code-value"); runCurrent()
         assertEquals(listOf("code-value"), session.responses)
     }
@@ -196,7 +210,7 @@ class SettingsPageViewModelTest {
         assertFalse(cancelled)
         store.clear(); runCurrent()
         assertTrue(cancelled)
-        assertFalse(model.state.value is ProviderAuthUiState.Finished)
+        assertFalse(model.state.value.stage is ProviderAuthStage.Finished)
     }
 
     @Test
@@ -215,6 +229,6 @@ class SettingsPageViewModelTest {
         )
         store.put("auth", model); runCurrent()
         assertEquals(0, logins)
-        assertEquals(UiText.Resource(R.string.provider_auth_interrupted), assertIs<ProviderAuthUiState.Failed>(model.state.value).error)
+        assertEquals(UiText.Resource(R.string.provider_auth_interrupted), assertIs<ProviderAuthStage.Failed>(model.state.value.stage).error)
     }
 }
