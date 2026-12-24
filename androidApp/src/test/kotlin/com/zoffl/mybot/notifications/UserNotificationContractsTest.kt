@@ -111,8 +111,13 @@ class UserNotificationContractsTest {
 
     @Test
     fun anApplicationWithoutALauncherStillPostsTheMessageWithoutAClickTarget() = runTest {
-        val launcher = checkNotNull(app.packageManager.getLaunchIntentForPackage(app.packageName)?.component)
-        app.packageManager.setComponentEnabledSetting(launcher, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+        var disabled = 0
+        while (true) {
+            val launcher = app.packageManager.getLaunchIntentForPackage(app.packageName)?.component ?: break
+            app.packageManager.setComponentEnabledSetting(launcher, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            disabled++
+        }
+        assertTrue(disabled > 0)
         assertNull(app.packageManager.getLaunchIntentForPackage(app.packageName))
         notifications(StandardTestDispatcher(testScheduler)).post("notice", "Task finished", "First line\nSecond line").assertSuccess()
         val posted = manager.activeNotifications.single()

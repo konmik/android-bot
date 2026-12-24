@@ -31,6 +31,7 @@ jsch = "2.28.9"
 libadb = "3.1.1"
 sun-security = "1.1"
 androidx-test-runner = "1.7.0"
+leakcanary = "2.14"
 
 [libraries]
 mockk-jvm = { module = "io.mockk:mockk-jvm", version.ref = "mockk" }
@@ -71,6 +72,7 @@ compose-ui = { module = "androidx.compose.ui:ui", version.ref = "compose" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 markdown-renderer = { module = "com.mikepenz:multiplatform-markdown-renderer", version.ref = "markdown" }
 markdown-renderer-m3 = { module = "com.mikepenz:multiplatform-markdown-renderer-m3", version.ref = "markdown" }
+leakcanary-android = { module = "com.squareup.leakcanary:leakcanary-android", version.ref = "leakcanary" }
 
 [plugins]
 koin-compiler = { id = "io.insert-koin.compiler.plugin", version.ref = "koin-plugin" }
