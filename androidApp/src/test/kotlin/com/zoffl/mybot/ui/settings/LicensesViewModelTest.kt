@@ -11,9 +11,10 @@ import com.zoffl.mybot.gateway.settings.LicenseFamily
 import com.zoffl.mybot.gateway.settings.LicensedComponent
 import com.zoffl.mybot.ui.settings.licenses.LicensesUiState
 import com.zoffl.mybot.ui.settings.licenses.LicensesViewModel
-import com.zoffl.mybot.ui.settings.licenses.filterAndGroupLicenses
+import com.zoffl.mybot.ui.settings.licenses.filterLicenseGroups
 import com.zoffl.mybot.ui.settings.licenses.formatComponentNotice
 import com.zoffl.mybot.ui.settings.licenses.layerDisplayName
+import com.zoffl.mybot.ui.settings.licenses.projectLicenseCatalog
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -115,7 +116,7 @@ class LicensesViewModelTest {
         pending.complete(Result.Success(sampleCatalog))
         runCurrent()
         val loaded = assertIs<LicensesUiState.Loaded>(model.state.value)
-        assertEquals(sampleCatalog, loaded.catalog)
+        assertEquals(projectLicenseCatalog(sampleCatalog), loaded)
         coVerify(exactly = 1) { catalogue.load() }
     }
 
@@ -159,7 +160,8 @@ class LicensesViewModelTest {
 
     @Test
     fun groupsByLayerInLayerOrder() {
-        val groups = filterAndGroupLicenses(sampleCatalog, "", resources)
+        val projected = projectLicenseCatalog(sampleCatalog)
+        val groups = filterLicenseGroups(projected.groups, "", resources)
         assertEquals(listOf("Android app", "Agent runtime", "Linux environment"), groups.map { it.title })
         assertEquals(listOf("Koin"), groups[0].items.map { it.name })
         assertEquals(listOf("Node.js"), groups[1].items.map { it.name })
@@ -168,30 +170,31 @@ class LicensesViewModelTest {
 
     @Test
     fun filtersByNameSpdxLayerCopyrightAndHandlesNoMatches() {
+        val projected = projectLicenseCatalog(sampleCatalog)
         assertEquals(
             listOf("Koin"),
-            filterAndGroupLicenses(sampleCatalog, "koin", resources).flatMap { it.items }.map { it.name },
+            filterLicenseGroups(projected.groups, "koin", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("libtalloc"),
-            filterAndGroupLicenses(sampleCatalog, "LGPL-3.0", resources).flatMap { it.items }.map { it.name },
+            filterLicenseGroups(projected.groups, "LGPL-3.0", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("Node.js"),
-            filterAndGroupLicenses(sampleCatalog, "agent runtime", resources).flatMap { it.items }.map { it.name },
+            filterLicenseGroups(projected.groups, "agent runtime", resources).flatMap { it.items }.map { it.name },
         )
         assertEquals(
             listOf("Koin"),
-            filterAndGroupLicenses(sampleCatalog, "Kotzilla", resources).flatMap { it.items }.map { it.name },
+            filterLicenseGroups(projected.groups, "Kotzilla", resources).flatMap { it.items }.map { it.name },
         )
-        assertTrue(filterAndGroupLicenses(sampleCatalog, "nonexistent-package", resources).isEmpty())
+        assertTrue(filterLicenseGroups(projected.groups, "nonexistent-package", resources).isEmpty())
     }
 
     @Test
     fun formatsComponentNoticeWithOptionalNoticeAndFamilyText() {
-        val proot = sampleCatalog.components.first()
-        val gpl = sampleCatalog.families.first()
-        val formatted = formatComponentNotice(proot, gpl, resources)
+        val projected = projectLicenseCatalog(sampleCatalog)
+        val proot = projected.groups.flatMap { it.items }.first { it.id == "proot" }
+        val formatted = formatComponentNotice(proot, resources)
         assertTrue(formatted.contains("PRoot 5.1.107.105"))
         assertTrue(formatted.contains("License: GPL-2.0"))
         assertTrue(formatted.contains("Layer: Linux environment"))
@@ -200,9 +203,9 @@ class LicensesViewModelTest {
         assertTrue(formatted.contains("Bundled with proot-COPYING."))
         assertTrue(formatted.contains("GPL v2 text"))
 
-        val koin = sampleCatalog.components.first { it.id == "koin" }
+        val koin = projected.groups.flatMap { it.items }.first { it.id == "koin" }
         assertNull(koin.notice)
-        val formattedWithoutFamily = formatComponentNotice(koin, null, resources)
+        val formattedWithoutFamily = formatComponentNotice(koin.copy(family = null), resources)
         assertTrue(formattedWithoutFamily.contains("Koin 4.2.2"))
         assertEquals("Android app", layerDisplayName(ComponentLayer.AndroidApp, resources))
         assertEquals("Agent runtime", layerDisplayName(ComponentLayer.AgentRuntime, resources))

@@ -15,27 +15,31 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.gateway.settings.LicenseFamily
-import com.zoffl.mybot.gateway.settings.LicensedComponent
 import com.zoffl.mybot.ui.components.AppOutlinedButton
+import kotlinx.coroutines.launch
 
 @Composable
 fun LicenseAccordionCard(
     group: LicenseAccordionGroup,
     expanded: Boolean,
     expandedComponentId: String?,
-    familiesById: Map<String, LicenseFamily>,
-    copyFeedback: Pair<String, String>?,
     onToggleGroup: () -> Unit,
-    onOpenFamily: (LicenseFamily) -> Unit,
+    onOpenFamily: (LicenseFamilyUi) -> Unit,
     onToggleComponent: (String) -> Unit,
-    onCopyComponent: (LicensedComponent, LicenseFamily?) -> Unit,
+    onCopyComponent: suspend (LicensedComponentUi) -> LicenseCopyFeedback,
 ) {
     val countLabel = pluralStringResource(R.plurals.licenses_component_count, group.items.size, group.items.size)
     Surface(
@@ -75,18 +79,15 @@ fun LicenseAccordionCard(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     for (component in group.items) {
-                        val componentFamily = familiesById[component.licenseId]
-                        val isExpanded = expandedComponentId == component.id
-                        val status = if (copyFeedback?.first == component.id) copyFeedback.second else null
-                        LicenseComponentCard(
-                            component = component,
-                            family = componentFamily,
-                            expanded = isExpanded,
-                            copyStatus = status,
-                            onToggle = { onToggleComponent(component.id) },
-                            onOpenFamily = { componentFamily?.let(onOpenFamily) },
-                            onCopy = { onCopyComponent(component, componentFamily) },
-                        )
+                        key(component.id) {
+                            LicenseComponentCard(
+                                component = component,
+                                expanded = expandedComponentId == component.id,
+                                onToggle = { onToggleComponent(component.id) },
+                                onOpenFamily = { component.family?.let(onOpenFamily) },
+                                onCopy = { onCopyComponent(component) },
+                            )
+                        }
                     }
                 }
             }
@@ -96,13 +97,11 @@ fun LicenseAccordionCard(
 
 @Composable
 private fun LicenseComponentCard(
-    component: LicensedComponent,
-    family: LicenseFamily?,
+    component: LicensedComponentUi,
     expanded: Boolean,
-    copyStatus: String?,
     onToggle: () -> Unit,
     onOpenFamily: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: suspend () -> LicenseCopyFeedback,
 ) {
     Surface(
         onClick = onToggle,
@@ -118,8 +117,6 @@ private fun LicenseComponentCard(
             if (expanded) {
                 LicenseComponentDetails(
                     component = component,
-                    family = family,
-                    copyStatus = copyStatus,
                     onOpenFamily = onOpenFamily,
                     onCopy = onCopy,
                 )
@@ -129,7 +126,7 @@ private fun LicenseComponentCard(
 }
 
 @Composable
-private fun LicenseComponentHeader(component: LicensedComponent, expanded: Boolean) {
+private fun LicenseComponentHeader(component: LicensedComponentUi, expanded: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -163,35 +160,36 @@ private fun expandIconDescription(componentName: String, expanded: Boolean): Str
 
 @Composable
 private fun LicenseComponentDetails(
-    component: LicensedComponent,
-    family: LicenseFamily?,
-    copyStatus: String?,
+    component: LicensedComponentUi,
     onOpenFamily: () -> Unit,
-    onCopy: () -> Unit,
+    onCopy: suspend () -> LicenseCopyFeedback,
 ) {
+    val scope = rememberCoroutineScope()
+    val copyVersion = remember { mutableIntStateOf(0) }
+    var feedback by remember { mutableStateOf<LicenseCopyFeedback?>(null) }
+
     Text(component.copyright, style = MaterialTheme.typography.bodySmall)
     Text(
         stringResource(R.string.licenses_source_line, component.sourceUrl),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    LicenseComponentNotice(trimmedNotice(component.notice))
+    LicenseComponentNotice(component.notice)
     LicenseComponentActions(
         licenseId = component.licenseId,
-        family = family,
+        hasFamily = component.family != null,
         onOpenFamily = onOpenFamily,
-        onCopy = onCopy,
+        onCopy = {
+            val version = copyVersion.intValue + 1
+            copyVersion.intValue = version
+            scope.launch {
+                val result = onCopy()
+                if (copyVersion.intValue == version) feedback = result
+            }
+        },
     )
-    LicenseComponentCopyStatus(copyStatus)
+    LicenseComponentCopyStatus(feedback)
 }
-
-private fun trimmedNotice(notice: String?): String? {
-    if (notice == null) return null
-    return nonEmptyTrimmedNotice(notice.trim())
-}
-
-private fun nonEmptyTrimmedNotice(trimmed: String): String? =
-    if (trimmed.isEmpty()) null else trimmed
 
 @Composable
 private fun LicenseComponentNotice(notice: String?) {
@@ -212,7 +210,7 @@ private fun LicenseComponentNotice(notice: String?) {
 @Composable
 private fun LicenseComponentActions(
     licenseId: String,
-    family: LicenseFamily?,
+    hasFamily: Boolean,
     onOpenFamily: () -> Unit,
     onCopy: () -> Unit,
 ) {
@@ -220,7 +218,7 @@ private fun LicenseComponentActions(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (family != null) {
+        if (hasFamily) {
             AppOutlinedButton(onClick = onOpenFamily) {
                 Text(stringResource(R.string.licenses_full_text_button, licenseId))
             }
@@ -232,11 +230,11 @@ private fun LicenseComponentActions(
 }
 
 @Composable
-private fun LicenseComponentCopyStatus(copyStatus: String?) {
-    if (copyStatus == null) return
+private fun LicenseComponentCopyStatus(feedback: LicenseCopyFeedback?) {
+    if (feedback == null) return
     Text(
-        copyStatus,
+        feedback.message,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.primary,
+        color = if (feedback.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
     )
 }
