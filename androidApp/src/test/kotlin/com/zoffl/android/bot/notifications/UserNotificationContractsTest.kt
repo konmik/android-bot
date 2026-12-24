@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.notifications
 
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import android.app.Notification
@@ -78,6 +79,7 @@ class UserNotificationContractsTest {
             mockk(),
             device,
             mockk(),
+            mockAnalyticsTracker(),
         )
     }
 

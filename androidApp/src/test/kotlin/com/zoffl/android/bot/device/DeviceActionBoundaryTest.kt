@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.device
 
 import android.app.Application
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.gateway.device.ActionDisplay
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceResult
@@ -109,7 +110,7 @@ class DeviceActionBoundaryTest {
     @Test
     fun intentLaunchDefaultsToHiddenAndAllowsMainScreenOptInOnlyWhenPhysicalAllowed() {
         val control = mockk<AndroidDeviceControl>()
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk())
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk(), mockAnalyticsTracker())
 
         every { control.displayPolicy("owner") } returns Result.Success(DisplayPolicy.PhysicalAllowed)
         coEvery { control.executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
@@ -159,7 +160,7 @@ class DeviceActionBoundaryTest {
             every { displayPolicy("owner") } returns Result.Success(policy)
             coEvery { executeStep("owner", any(), any(), any()) } returns Result.Success(DeviceResult.Completed)
         }
-        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk())
+        val router = DeviceCommandRouter(mockk(), mockk(), mockk(), mockk(), mockk(), mockk(), control, mockk(), mockAnalyticsTracker())
         return when (val outcome = runBlocking { router.execute(request) }) {
             is Result.Failure -> outcome
             is Result.Success -> Result.Success(controlStepCommand((request.operation as IncomingDeviceOperation.Control).step))

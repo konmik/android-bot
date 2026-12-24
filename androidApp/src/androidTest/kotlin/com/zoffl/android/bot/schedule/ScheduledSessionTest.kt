@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.schedule
 
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import com.zoffl.android.bot.fixtures.mockScheduledConversations
 import com.zoffl.android.bot.gateway.projects.ProjectStore
@@ -106,7 +107,7 @@ class ScheduledSessionTest {
             setup: AndroidAdbSetup = defaultSetup(),
             virtualScreenSettings: VirtualScreenSettings = defaultVirtualScreen(),
             socketServer: DeviceSocketServer = defaultSocketServer(),
-        ) = ScheduleService(schedules, setup, virtualScreenSettings, socketServer, projects, mockk(), device, lock, mockk(), dispatchers)
+        ) = ScheduleService(schedules, setup, virtualScreenSettings, socketServer, projects, mockk(), device, lock, mockk(), mockAnalyticsTracker(), dispatchers)
 
         override fun close() { root.deleteRecursively() }
     }

@@ -1,5 +1,6 @@
 package com.zoffl.android.bot
 
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.stateful.speech.Dictation
 import com.zoffl.android.bot.stateful.speech.DictationState
 
@@ -111,7 +112,7 @@ class LoadingLayerTest {
         val projects = mockk<ProjectChats> { coEvery { create(any(), any()) } coAnswers { awaitCancellation() } }
         compose.setContent {
             val model = viewModel {
-                NewProjectViewModel(service.readiness, projects)
+                NewProjectViewModel(service.readiness, projects, mockAnalyticsTracker())
             }
             MaterialTheme(colorScheme = colorScheme) {
                 NewProjectDialog({}, model = model)

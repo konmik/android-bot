@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.projects
 
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import com.zoffl.android.bot.DeviceTestOwners
@@ -303,7 +304,7 @@ class ProjectCommandsBehaviorTest {
 
         init {
             owner = device.register(DisplayPolicy.VirtualOnly)
-            router = DeviceCommandRouter(mockk(), mockk(), projects, schedules, mockk(), registry, device, mockk())
+            router = DeviceCommandRouter(mockk(), mockk(), projects, schedules, mockk(), registry, device, mockk(), mockAnalyticsTracker())
         }
 
         suspend fun projectCommand(arguments: JsonObject): Result<JsonElement, DeviceError> {

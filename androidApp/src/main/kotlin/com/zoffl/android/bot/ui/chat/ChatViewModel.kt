@@ -9,6 +9,7 @@ import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.chat.ChatImage
 import com.zoffl.android.bot.gateway.chat.PreparedCameraCapture
 import com.zoffl.android.bot.gateway.runtime.ChatPrompt
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.chat.ChatAttachmentStore
 import com.zoffl.android.bot.stateful.device.VirtualScreenPreview
 import com.zoffl.android.bot.stateful.projects.OPEN_CHAT_CWD
@@ -46,6 +47,7 @@ class ChatViewModel(
     private val dictation: Dictation,
     private val attachments: ChatAttachmentStore,
     private val virtualScreenPreview: VirtualScreenPreview,
+    private val analytics: AnalyticsTracker,
 ) : ViewModel() {
     private val projectFolder = savedStateHandle.get<String>("project-folder")
     private val cwd: String = projectFolder?.let { "/projects/$it" } ?: OPEN_CHAT_CWD
@@ -123,7 +125,13 @@ class ChatViewModel(
 
     suspend fun loadOlder(): Result<Unit, String> = projectChats.loadOlder(cwd)
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::send)
+    suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> {
+        val result = submitPrompt(prompt, projectChats::send)
+        if (result is Result.Success) {
+            analytics.trackChatMessageSent(projectFolder == null, prompt.images.isNotEmpty())
+        }
+        return result
+    }
 
     suspend fun steer(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::steer)
 
@@ -156,7 +164,11 @@ class ChatViewModel(
         dictation.toggle(ownerId)
     }
 
-    fun consumeDictation(id: String): Boolean = dictation.consumeTranscript(id, ownerId)
+    fun consumeDictation(id: String): Boolean {
+        val consumed = dictation.consumeTranscript(id, ownerId)
+        if (consumed) analytics.trackVoiceDictationCompleted()
+        return consumed
+    }
 
     fun cancelDictation() {
         dictation.cancel(ownerId)

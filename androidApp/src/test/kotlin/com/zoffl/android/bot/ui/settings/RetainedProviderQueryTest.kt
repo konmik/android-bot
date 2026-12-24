@@ -3,6 +3,7 @@ package com.zoffl.android.bot.ui.settings
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.fixtures.fixtureProviderSelection
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelProvider
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
@@ -59,7 +60,7 @@ class RetainedProviderQueryTest {
                 refreshAction = { Result.Success(catalog) }
                 queryAction = { failure?.let { throw it }; Result.Success(catalog) }
             }
-            val models = DefaultModelViewModel(session.mock)
+            val models = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             val providers = fixtureProviderSelection(session.mock)
             store.put("models", models)
             store.put("providers", providers)
@@ -112,7 +113,7 @@ class RetainedProviderQueryTest {
                     } else Result.Success(currentRows)
                 } else Result.Success(initial)
             }
-            val model = DefaultModelViewModel(session.mock)
+            val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("models", model)
             runCurrent()
             model.setSearch("match")
@@ -134,8 +135,8 @@ class RetainedProviderQueryTest {
                 state.value = providerFixtureState(ProviderCatalog(hasScopes = true))
                 queryAction = { query -> Result.Success(if (query.modelSearch == "second") pending.await() else ProviderCatalog(hasScopes = true)) }
             }
-            val first = DefaultModelViewModel(session.mock)
-            val second = DefaultModelViewModel(session.mock)
+            val first = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
+            val second = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("first", first); store.put("second", second)
             runCurrent()
             session.queries.clear()
@@ -212,7 +213,7 @@ class RetainedProviderQueryTest {
                     else Result.Success(next.await())
                 }
             }
-            val model = DefaultModelViewModel(session.mock)
+            val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("models", model)
             try {
                 runCurrent()
@@ -253,7 +254,7 @@ class RetainedProviderQueryTest {
                     }
                 }
             }
-            val model = DefaultModelViewModel(session.mock)
+            val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("models", model)
             runCurrent()
             session.queries.clear()
@@ -372,7 +373,7 @@ class RetainedProviderQueryTest {
                     else Result.Success(catalog.copy(defaultModel = selected))
                 }
             }
-            val model = DefaultModelViewModel(session.mock)
+            val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("models", model)
             runCurrent()
             model.select(modelRefOf(second))

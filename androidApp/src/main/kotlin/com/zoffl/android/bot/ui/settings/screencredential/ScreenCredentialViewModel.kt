@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.CredentialKind
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.CredentialStatus
 import com.zoffl.android.bot.stateful.settings.ScreenCredentials
@@ -54,7 +55,10 @@ private fun projectCredentialUiState(status: CredentialStatus): ScreenCredential
     )
 }
 
-class ScreenCredentialViewModel(private val credentials: ScreenCredentials) : ViewModel() {
+class ScreenCredentialViewModel(
+    private val credentials: ScreenCredentials,
+    private val analytics: AnalyticsTracker,
+) : ViewModel() {
     private val stateful: Stateful<ScreenCredentialUiState> = stateful(
         scope = viewModelScope,
         initial = projectCredentialUiState(credentials.state.value),
@@ -67,13 +71,16 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentials) : Vi
         viewModelScope.launch { credentials.initialize() }
     }
 
-    suspend fun save(kind: CredentialKind, secret: String): Result<Int, Int> =
-        captureResult({ R.string.screen_credential_error_save }) {
+    suspend fun save(kind: CredentialKind, secret: String): Result<Int, Int> {
+        val result = captureResult({ R.string.screen_credential_error_save }) {
             when (credentials.save(kind, secret)) {
                 is Result.Success -> Result.Success(R.string.screen_credential_saved)
                 is Result.Failure -> Result.Failure(R.string.screen_credential_error_save)
             }
         }.flatMap { it }
+        if (result is Result.Success) analytics.trackScreenCredentialSaved(kind)
+        return result
+    }
 
     suspend fun remove(): Result<Int, Int> =
         captureResult({ R.string.screen_credential_error_remove }) {

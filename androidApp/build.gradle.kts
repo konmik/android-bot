@@ -61,6 +61,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodelNavigation3)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.crashlytics)
+    implementation(libs.firebase.analytics)
 
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.leakcanary.android)
@@ -104,6 +105,9 @@ val activeGoogleServicesFile = configuredGoogleServicesPath
 val crashlyticsCollectionOverride = providers.gradleProperty("crashlyticsCollectionEnabled")
     .map { it.toBooleanStrict() }
     .orNull
+val analyticsCollectionOverride = providers.gradleProperty("analyticsCollectionEnabled")
+    .map { it.toBooleanStrict() }
+    .orNull
 
 android {
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/kotlin")
@@ -118,6 +122,7 @@ android {
     defaultConfig {
         applicationId = resolvedApplicationId
         manifestPlaceholders["crashlyticsCollectionEnabled"] = activeGoogleServicesFile != null && (crashlyticsCollectionOverride ?: false)
+        manifestPlaceholders["analyticsCollectionEnabled"] = activeGoogleServicesFile != null && (analyticsCollectionOverride ?: false)
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         resValue("string", "app_name", rootProject.name)
@@ -145,6 +150,7 @@ android {
         release {
             isMinifyEnabled = false
             manifestPlaceholders["crashlyticsCollectionEnabled"] = activeGoogleServicesFile != null && (crashlyticsCollectionOverride ?: true)
+            manifestPlaceholders["analyticsCollectionEnabled"] = activeGoogleServicesFile != null && (analyticsCollectionOverride ?: true)
             configure<CrashlyticsExtension> {
                 mappingFileUploadEnabled = activeGoogleServicesFile != null
             }

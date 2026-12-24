@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.ViewModelStore
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.gateway.settings.AvailableModel
 import com.zoffl.android.bot.gateway.settings.ModelEffort
 import com.zoffl.android.bot.gateway.settings.ModelProvider
@@ -43,7 +44,7 @@ class DefaultModelViewModelTest {
                 state.value = providerFixtureState(catalog)
                 queryAction = { query -> Result.Success(if (query.modelSearch.isEmpty()) catalog else found.await()) }
             }
-            val model = DefaultModelViewModel(session.mock)
+            val model = DefaultModelViewModel(session.mock, mockAnalyticsTracker())
             store.put("models", model)
             runCurrent()
 

@@ -16,6 +16,7 @@ import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.gateway.settings.BackupSettingsStore
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
+import com.zoffl.android.bot.stateful.backup.BackupRunError
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.backup.ProjectBackupState
 import com.zoffl.android.bot.stateful.projects.ProjectLock
@@ -93,7 +94,7 @@ class ProjectBackupBehaviorTest {
     fun unreadableConnectionSettingsPreventUploadAndDoNotPreventALaterBackup() = runTest {
         val fixture = Fixture(testScheduler).prepare()
         File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
-        assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
+        assertEquals(BackupRunError.Failed("Could not load the backup settings."), fixture.backup.run().assertFailure())
         assertEquals(ProjectBackupState.Failed, fixture.backup.state.value)
         verify(exactly = 0) { anyConstructed<JSch>().getSession(any(), any(), any()) }
         assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
@@ -110,7 +111,7 @@ class ProjectBackupBehaviorTest {
         fixture.settings.save(connection).assertSuccess()
         every { fixture.channel.rename(any(), any()) } throws IOException("rename failed")
         every { fixture.channel.rm(any()) } throws IOException("remove failed")
-        assertEquals("rename failed", fixture.backup.run().assertFailure())
+        assertEquals(BackupRunError.Failed("rename failed"), fixture.backup.run().assertFailure())
         assertEquals(ProjectBackupState.Failed, fixture.backup.state.value)
         verify(exactly = 1) { fixture.channel.rm(match { it.endsWith(".part") }) }
         assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
@@ -146,7 +147,7 @@ class ProjectBackupBehaviorTest {
                 coEvery { remove(archive) } returns Result.Failure("Could not remove the backup file.")
             }
             val backup = fixture.backupUsing(archives)
-            assertEquals("Could not remove the backup file.", backup.run().assertFailure())
+            assertEquals(BackupRunError.Failed("Could not remove the backup file."), backup.run().assertFailure())
             assertEquals(ProjectBackupState.Failed, backup.state.value)
             verify(exactly = 1) { fixture.channel.rename(".${archive.name}.part", archive.name) }
         } finally {
@@ -177,7 +178,7 @@ class ProjectBackupBehaviorTest {
         val original = "[backup.example.test]:2222 ssh-ed25519 ${fixture.key.key}\n"
         known.writeText(original)
         every { fixture.session.hostKey } returns serverKey(2)
-        assertEquals("The backup server key changed.", fixture.backup.run().assertFailure())
+        assertEquals(BackupRunError.Failed("The backup server key changed."), fixture.backup.run().assertFailure())
         verify { fixture.session.setConfig("StrictHostKeyChecking", "yes") }
         verify(exactly = 0) { fixture.session.openChannel("sftp") }
         assertEquals(original, known.readText())

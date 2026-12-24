@@ -13,6 +13,7 @@ import com.zoffl.android.bot.gateway.runtime.HostSessionKey
 import com.zoffl.android.bot.gateway.settings.BackupConnection
 import com.zoffl.android.bot.result.assertFailure
 import com.zoffl.android.bot.result.assertSuccess
+import com.zoffl.android.bot.stateful.backup.BackupRunError
 import com.zoffl.android.bot.stateful.backup.ProjectBackup
 import com.zoffl.android.bot.stateful.chat.ConversationOrigin
 import com.zoffl.android.bot.stateful.projects.ProjectLock
@@ -104,7 +105,7 @@ class ProjectSessionRegistryTest {
             coEvery { create() } returns Result.Success(BackupArtifact("backup.zip"))
             coEvery { remove(any()) } returns Result.Success(Unit)
         }
-        assertEquals("Bot work is running.", ProjectBackup(settings, lock, registry, busyArchive, sftp, mockDispatchers()).run().assertFailure())
+        assertEquals(BackupRunError.Failed("Bot work is running."), ProjectBackup(settings, lock, registry, busyArchive, sftp, mockDispatchers()).run().assertFailure())
     }
 
     @Test

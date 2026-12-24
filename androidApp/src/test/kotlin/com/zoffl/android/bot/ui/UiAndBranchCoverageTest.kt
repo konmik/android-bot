@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.ui
 
 import android.app.Activity
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import android.content.Intent
 import androidx.activity.compose.ManagedActivityResultLauncher
 import androidx.activity.result.ActivityResult
@@ -156,7 +157,7 @@ class UiAndBranchCoverageTest {
                 refreshAction = { Result.Failure("skip") }
                 queryAction = { queryGate.await() }
             }
-            val vm = DefaultModelViewModel(refreshScenario.mock).also { store.put("dm-refresh", it) }
+            val vm = DefaultModelViewModel(refreshScenario.mock, mockAnalyticsTracker()).also { store.put("dm-refresh", it) }
             runCurrent()
             assertEquals(DefaultModelUiState.Loading, vm.state.value)
             queryGate.cancel()
@@ -169,7 +170,7 @@ class UiAndBranchCoverageTest {
                 refreshAction = { Result.Failure("skip") }
                 queryAction = { setupGate.await() }
             }
-            val setupVm = DefaultModelViewModel(setupScenario.mock).also { store.put("dm-setup", it) }
+            val setupVm = DefaultModelViewModel(setupScenario.mock, mockAnalyticsTracker()).also { store.put("dm-setup", it) }
             runCurrent()
             setupGate.cancel()
             runCurrent()
@@ -181,7 +182,7 @@ class UiAndBranchCoverageTest {
                 refreshAction = { Result.Failure("skip") }
                 queryAction = { notSetUpGate.await() }
             }
-            val notSetUpVm = DefaultModelViewModel(notSetUpScenario.mock).also { store.put("dm-notsetup", it) }
+            val notSetUpVm = DefaultModelViewModel(notSetUpScenario.mock, mockAnalyticsTracker()).also { store.put("dm-notsetup", it) }
             runCurrent()
             notSetUpGate.cancel()
             runCurrent()
@@ -290,6 +291,7 @@ class UiAndBranchCoverageTest {
                 scenario.mock,
                 scenario.authentication,
                 SavedStateHandle(mapOf("provider" to "p1", "draft-id" to "d1")),
+                mockAnalyticsTracker(),
             ).also { store.put("ed-extra", it) }
             runCurrent()
             editor.chooseKeyOption("none")
@@ -316,6 +318,7 @@ class UiAndBranchCoverageTest {
                 browser,
                 clipboard,
                 SavedStateHandle(mapOf("provider" to "p1", "method" to "oauth")),
+                mockAnalyticsTracker(),
             ).also { store.put("auth-blank", it) }
             runCurrent()
             assertEquals(UiText.Resource(R.string.provider_selection_error_load), assertIs<ProviderAuthStage.Failed>(blankAuth.state.value.stage).error)
@@ -334,6 +337,7 @@ class UiAndBranchCoverageTest {
                 browser,
                 clipboard,
                 SavedStateHandle(mapOf("provider" to "p1", "method" to "oauth")),
+                mockAnalyticsTracker(),
             ).also { store.put("auth-ok", it) }
             runCurrent()
             assertEquals(ProviderAuthStage.Finished, okAuth.state.value.stage)

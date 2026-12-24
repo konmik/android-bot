@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.ui.settings
 
 import androidx.lifecycle.SavedStateHandle
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import androidx.lifecycle.ViewModelStore
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthInputKind
@@ -87,7 +88,7 @@ class ProviderEditorBranchCoverageTest {
         key: String = "editor",
         savedState: SavedStateHandle = SavedStateHandle(mapOf("provider" to "added", "draft-id" to "draft")),
     ): ProviderEditorViewModel =
-        ProviderEditorViewModel(scenario.mock, scenario.authentication, savedState).also { store.put(key, it) }
+        ProviderEditorViewModel(scenario.mock, scenario.authentication, savedState, mockAnalyticsTracker()).also { store.put(key, it) }
 
     @Test
     fun savedStateRestoresSavedAndDiscardedPhasesWithoutLoading() = test { store ->

@@ -1,5 +1,8 @@
 package com.zoffl.android.bot.di
 
+import com.zoffl.android.bot.gateway.analytics.AppAnalytics
+import com.zoffl.android.bot.gateway.analytics.SetupAnalyticsStore
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.gateway.backup.BackupArchive
 import com.zoffl.android.bot.gateway.backup.BackupSftp
 import com.zoffl.android.bot.gateway.notifications.UserNotifications
@@ -42,6 +45,9 @@ import org.koin.dsl.module
 fun sharedModule() = module {
     includes(coroutineModule())
     singleOf(::AppVisibility)
+    singleOf(::AppAnalytics)
+    singleOf(::SetupAnalyticsStore)
+    singleOf(::AnalyticsTracker)
     singleOf(::AgentStorage)
     singleOf(::AgentInstaller)
     singleOf(::AndroidProcessGroups)

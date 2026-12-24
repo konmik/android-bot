@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.ui.chat
 
 import android.view.Surface
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.util.AppDispatchers
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModelStore
@@ -142,6 +143,7 @@ class ChatViewModelTest {
             mockk<Dictation>(relaxed = true) { every { this@mockk.state } returns MutableStateFlow(DictationState.Idle()) },
             mockk(relaxed = true),
             mockVirtualScreenPreview(),
+            mockAnalyticsTracker(),
         )
         val store = ViewModelStore().apply { put("chat", model) }
         try {

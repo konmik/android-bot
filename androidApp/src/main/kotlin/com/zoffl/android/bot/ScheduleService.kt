@@ -16,6 +16,7 @@ import com.zoffl.android.bot.gateway.schedule.ScheduleWakeLock
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
 import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.WakeLockTicket
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.service.device.DeviceSocketServer
 import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
@@ -58,6 +59,7 @@ class ScheduleService(
     private val deviceControl: AndroidDeviceControl,
     private val projectLock: ProjectLock,
     private val wakeLock: ScheduleWakeLock,
+    private val analytics: AnalyticsTracker,
     private val dispatchers: AppDispatchers,
 ) : Service() {
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
@@ -188,23 +190,54 @@ class ScheduleService(
         }
     }
 
-    private suspend fun recordTaskResult(task: ScheduledTask, result: Result<Pair<String, String?>, String>) {
-        when (result) {
-            is Result.Success -> schedules.finish(task, result.value.first, result.value.second)
-            is Result.Failure -> schedules.finish(task, "failed", error = result.error)
-        }.handleFailure { Log.w("ScheduleService", it) }
+    private suspend fun recordTaskResult(task: ScheduledTask, result: Result<Pair<String, String?>, String>) = when (result) {
+        is Result.Success -> finishAndTrackTask(task, result.value.first, output = result.value.second)
+        is Result.Failure -> finishAndTrackTask(task, "failed", error = result.error)
     }
 
     private suspend fun recordInterruptedTask(task: ScheduledTask) {
-        withContext(NonCancellable) {
-            recordTaskFailure(task, "Could not mark interrupted task.", "interrupted", "The task was stopped.")
+        val finished = withContext(NonCancellable) {
+            captureResult("Could not mark interrupted task.") {
+                finishTask(task, "interrupted", error = "The task was stopped.")
+            }
         }
+        trackIfFinished(task, "interrupted", finished)
     }
 
     private suspend fun recordTaskFailure(task: ScheduledTask, logMessage: String, status: String, error: String) {
-        captureResult(logMessage) {
-            schedules.finish(task, status, error = error).handleFailure { Log.w("ScheduleService", it) }
-        }.handleFailure { Log.w("ScheduleService", it) }
+        val finished = captureResult(logMessage) { finishTask(task, status, error = error) }
+        trackIfFinished(task, status, finished)
+    }
+
+    private suspend fun finishAndTrackTask(
+        task: ScheduledTask,
+        status: String,
+        output: String? = null,
+        error: String? = null,
+    ) {
+        if (finishTask(task, status, output, error)) {
+            analytics.trackScheduledTaskFinished(task.action, status)
+        }
+    }
+
+    private suspend fun finishTask(
+        task: ScheduledTask,
+        status: String,
+        output: String? = null,
+        error: String? = null,
+    ): Boolean = when (val finished = schedules.finish(task, status, output, error)) {
+        is Result.Success -> finished.value
+        is Result.Failure -> {
+            Log.w("ScheduleService", finished.error)
+            false
+        }
+    }
+
+    private fun trackIfFinished(task: ScheduledTask, status: String, outcome: Result<Boolean, String>) {
+        when (outcome) {
+            is Result.Success -> if (outcome.value) analytics.trackScheduledTaskFinished(task.action, status)
+            is Result.Failure -> Log.w("ScheduleService", outcome.error)
+        }
     }
 
     private fun releaseWakeLock(ticket: WakeLockTicket) {

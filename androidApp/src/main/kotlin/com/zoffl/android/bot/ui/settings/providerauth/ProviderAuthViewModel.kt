@@ -9,6 +9,7 @@ import com.zoffl.android.bot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.android.bot.gateway.settings.AndroidClipboard
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.gateway.settings.ProviderAuthLinkMode
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.android.bot.stateful.settings.ProviderAuthState
 import com.zoffl.android.bot.stateful.settings.ProviderAuthentication
@@ -193,6 +194,7 @@ class ProviderAuthViewModel(
     private val browser: AndroidBrowserLauncher,
     private val clipboard: AndroidClipboard,
     private val savedState: SavedStateHandle,
+    private val analytics: AnalyticsTracker,
 ) : ViewModel() {
     private val providerId = savedState.get<String>("provider")!!
     private val method = savedState.get<String>("method")!!
@@ -290,10 +292,18 @@ class ProviderAuthViewModel(
 
     private fun applySignInOutcome(token: String, result: Result<Unit, UiText>) {
         when (result) {
-            is Result.Success -> updatePhase { current ->
-                if (isRunningToken(current, token)) AuthLifecyclePhase.Finished else current
-            }
+            is Result.Success -> finishSignInIfActive(token)
             is Result.Failure -> failRunning(token, result.error, needsDiscard = hasConnectedDraft())
+        }
+    }
+
+    private fun finishSignInIfActive(token: String) {
+        val previous = internals.getAndUpdate { current ->
+            val phase = if (isRunningToken(current.phase, token)) AuthLifecyclePhase.Finished else current.phase
+            current.copy(phase = phase)
+        }.phase
+        if (isRunningToken(previous, token)) {
+            analytics.trackProviderAuthCompleted(method)
         }
     }
 

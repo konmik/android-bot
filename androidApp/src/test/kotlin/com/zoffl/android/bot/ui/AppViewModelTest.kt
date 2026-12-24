@@ -1,5 +1,6 @@
 package com.zoffl.android.bot.ui
 
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import android.app.Application
 import androidx.lifecycle.ViewModelStore
@@ -56,7 +57,7 @@ class AppViewModelTest {
     private fun createModel(components: TestComponents, readiness: SetupReadiness = components.readiness, search: StoredWebSearch = mockSearch(components.search)): AppViewModel {
         every { components.permissions.initialize() } just Runs
         val projects = mockProjects(components.sessions).apply { coEvery { initialize() } returns Result.Success(Unit) }
-        return AppViewModel(readiness, search, components.permissions, projects)
+        return AppViewModel(readiness, search, components.permissions, projects, mockAnalyticsTracker())
     }
 
     @Test fun initialStateReflectsReadinessBeforeCollectionStarts() = runTest(dispatcher) {

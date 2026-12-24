@@ -31,6 +31,10 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <meta-data android:name="firebase_crashlytics_collection_enabled" android:value="${crashlyticsCollectionEnabled}" />
+        <meta-data android:name="firebase_analytics_collection_enabled" android:value="${analyticsCollectionEnabled}" />
+        <meta-data android:name="google_analytics_adid_collection_enabled" android:value="false" />
+        <meta-data android:name="google_analytics_default_allow_ad_personalization_signals" android:value="false" />
+        <meta-data android:name="google_analytics_default_allow_ad_user_data" android:value="false" />
         <service android:name="com.zoffl.android.bot.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name" tools:ignore="Instantiatable">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/adb_input_method" />

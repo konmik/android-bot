@@ -7,6 +7,7 @@ import com.zoffl.android.bot.gateway.settings.ModelRef
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
 import com.zoffl.android.bot.gateway.settings.ProviderQuery
 import com.zoffl.android.bot.gateway.settings.modelRefOf
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.readiness.Readiness
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
 import com.zoffl.android.bot.stateful.settings.ProviderState
@@ -168,7 +169,10 @@ private fun clearQuerying(current: DefaultModelInternals, requestGeneration: Lon
 private fun stopQuerying(current: DefaultModelInternals): DefaultModelInternals =
     if (current.querying) current.copy(querying = false) else current
 
-class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
+class DefaultModelViewModel(
+    private val session: ProviderModelsClient,
+    private val analytics: AnalyticsTracker,
+) : ViewModel() {
     private val internals = MutableStateFlow(DefaultModelInternals(providerState = session.state.value))
     val state: StateFlow<DefaultModelUiState> = internals
         .map(::projectDefaultModelState)
@@ -268,6 +272,7 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
     private fun applySelectResult(startGeneration: Long, result: Result<Unit, String>): Result<Unit, UiText> = when (result) {
         is Result.Success -> {
             internals.update { current -> current.copy(saveError = null) }
+            analytics.trackDefaultModelSelected()
             Result.Success(Unit)
         }
         is Result.Failure -> {

@@ -6,7 +6,6 @@ import com.zoffl.android.bot.gateway.device.DeviceActions
 import com.zoffl.android.bot.gateway.device.DeviceError
 import com.zoffl.android.bot.gateway.device.DeviceProjectItem
 import com.zoffl.android.bot.gateway.device.DeviceResult
-import com.zoffl.android.bot.gateway.device.DeviceTaskItem
 import com.zoffl.android.bot.gateway.device.DisplayPolicy
 import com.zoffl.android.bot.gateway.device.HiddenApps
 import com.zoffl.android.bot.gateway.device.IncomingDeviceOperation
@@ -16,32 +15,29 @@ import com.zoffl.android.bot.gateway.notifications.NotificationFailure
 import com.zoffl.android.bot.gateway.notifications.UserNotifications
 import com.zoffl.android.bot.gateway.schedule.AndroidScheduleAlarms
 import com.zoffl.android.bot.gateway.schedule.ScheduledTask
-import com.zoffl.android.bot.gateway.schedule.TaskAction
 import com.zoffl.android.bot.gateway.schedule.TaskSchedule
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
 import com.zoffl.android.bot.stateful.projects.Project
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.android.bot.stateful.projects.projectCwd
-import com.zoffl.android.bot.stateful.schedule.CronExpression
 import com.zoffl.android.bot.stateful.schedule.ScheduleTasks
 import com.zoffl.android.bot.stateful.schedule.TaskReference
 import com.zoffl.android.bot.stateful.schedule.canonicalScheduleDirectory
 import com.zoffl.android.bot.stateful.search.DefaultSearchEngineFailure
 import com.zoffl.android.bot.stateful.search.StoredWebSearch
 import com.zoffl.android.bot.util.Result
-import com.zoffl.android.bot.util.captureResult
 import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.getOrElse
 import com.zoffl.android.bot.util.handleFailure
 import com.zoffl.android.bot.util.map
 import java.time.Instant
-import java.time.OffsetDateTime
-import java.time.ZoneId
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
-private val ALLOWED_SCHEDULE_ROOTS = setOf("/workspace", "/projects", "/root", "/tmp")
+fun invalidDeviceArguments(message: String): Result.Failure<DeviceError> =
+    Result.Failure(DeviceError("invalid_arguments", message))
 
 class DeviceCommandRouter(
     private val search: StoredWebSearch,
@@ -52,6 +48,7 @@ class DeviceCommandRouter(
     private val conversations: ProjectSessionRegistry,
     private val deviceControl: AndroidDeviceControl,
     private val hiddenApps: HiddenApps,
+    private val analytics: AnalyticsTracker,
 ) {
     suspend fun execute(request: IncomingDeviceRequest): Result<DeviceResult, DeviceError> {
         currentCoroutineContext().ensureActive()
@@ -179,27 +176,30 @@ class DeviceCommandRouter(
         policy: DisplayPolicy,
         op: IncomingDeviceOperation.Apps,
     ): Result<DeviceResult, DeviceError> = hiddenApps.lookup(owner, policy, op.query.orEmpty()).map { apps ->
-        DeviceResult.Apps(limitItems(apps, op.limit))
+        DeviceResult.Apps(if (op.limit != null) apps.take(op.limit) else apps)
     }
 
-    private fun <T> limitItems(items: List<T>, limit: Int?): List<T> =
-        if (limit != null) items.take(limit) else items
-
     private suspend fun listProjects(): Result<DeviceResult, DeviceError> = when (val result = projects.listProjects()) {
-        is Result.Failure -> invalid(result.error)
+        is Result.Failure -> invalidDeviceArguments(result.error)
         is Result.Success -> Result.Success(DeviceResult.Projects(result.value.map(::toProjectItem)))
     }
 
     private suspend fun createProject(op: IncomingDeviceOperation.CreateProject): Result<DeviceResult, DeviceError> =
         when (val result = projects.create(op.name, op.folder)) {
-            is Result.Failure -> invalid(result.error)
-            is Result.Success -> Result.Success(DeviceResult.ProjectCreated(toProjectItem(result.value)))
+            is Result.Failure -> invalidDeviceArguments(result.error)
+            is Result.Success -> {
+                analytics.trackBotCreated()
+                Result.Success(DeviceResult.ProjectCreated(toProjectItem(result.value)))
+            }
         }
 
     private suspend fun deleteProject(op: IncomingDeviceOperation.DeleteProject): Result<DeviceResult, DeviceError> =
         when (val result = projects.delete(op.folder)) {
-            is Result.Failure -> invalid(result.error)
-            is Result.Success -> Result.Success(DeviceResult.ProjectDeleted(op.folder))
+            is Result.Failure -> invalidDeviceArguments(result.error)
+            is Result.Success -> {
+                analytics.trackBotDeleted()
+                Result.Success(DeviceResult.ProjectDeleted(op.folder))
+            }
         }
 
     private suspend fun scheduleStatus(): Result<DeviceResult, DeviceError> = when (val result = alarms.access()) {
@@ -215,14 +215,19 @@ class DeviceCommandRouter(
     private suspend fun listSchedules(): Result<DeviceResult, DeviceError> {
         val tasks = schedules.tasks().getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
         val allowed = alarms.canSchedule().getOrElse { return Result.Failure(DeviceError("schedule_failed", it)) }
-        return Result.Success(DeviceResult.ScheduleListResult(tasks.map(::toTaskItem), allowed))
+        return Result.Success(DeviceResult.ScheduleListResult(tasks.map(::toDeviceTaskItem), allowed))
     }
 
     private suspend fun removeSchedule(reference: String, delete: Boolean): Result<DeviceResult, DeviceError> {
-        val id = TaskReference.decode(reference) ?: return invalid("id must be a canonical task reference.")
+        val id = TaskReference.decode(reference) ?: return invalidDeviceArguments("id must be a canonical task reference.")
         val outcome = if (delete) schedules.delete(id) else schedules.cancel(id)
-        outcome.getOrElse { return invalid(it) }
+        val removed = outcome.getOrElse { return invalidDeviceArguments(it) }
+        if (removed) trackScheduleRemoved(delete)
         return Result.Success(DeviceResult.ScheduleRemoved(reference, delete))
+    }
+
+    private fun trackScheduleRemoved(delete: Boolean) {
+        if (delete) analytics.trackScheduledTaskDeleted() else analytics.trackScheduledTaskCancelled()
     }
 
     private suspend fun addSchedule(requestId: String, op: IncomingDeviceOperation.ScheduleAdd): Result<DeviceResult, DeviceError> =
@@ -232,15 +237,8 @@ class DeviceCommandRouter(
         }
 
     private suspend fun findExistingSchedule(requestId: String): Result<ScheduledTask?, DeviceError> {
-        val tasks = schedules.tasks().getOrElse { return invalid(it) }
+        val tasks = schedules.tasks().getOrElse { return invalidDeviceArguments(it) }
         return Result.Success(findTaskByRequestId(tasks, requestId))
-    }
-
-    private fun findTaskByRequestId(tasks: List<ScheduledTask>, requestId: String): ScheduledTask? {
-        for (task in tasks) {
-            if (task.requestId == requestId) return task
-        }
-        return null
     }
 
     private suspend fun addOrReturnExisting(
@@ -248,7 +246,7 @@ class DeviceCommandRouter(
         existing: ScheduledTask?,
         op: IncomingDeviceOperation.ScheduleAdd,
     ): Result<DeviceResult, DeviceError> {
-        if (existing != null) return Result.Success(DeviceResult.ScheduleAdded(toTaskItem(existing)))
+        if (existing != null) return Result.Success(DeviceResult.ScheduleAdded(toDeviceTaskItem(existing)))
         return when (val parsed = op.parsed) {
             is Result.Failure -> parsed
             is Result.Success -> createValidatedSchedule(requestId, parsed.value)
@@ -268,133 +266,22 @@ class DeviceCommandRouter(
         args: IncomingDeviceOperation.ScheduleAddArgs,
         cwd: String,
     ): Result<DeviceResult, DeviceError> {
-        val resolved = resolveTaskSchedule(args).getOrElse { return Result.Failure(it) }
+        val resolved = resolveTaskSchedule(args, alarms.currentTime()).getOrElse { return Result.Failure(it) }
         validateScheduleActionAndLimits(args).handleFailure { return Result.Failure(it) }
         return persistSchedule(requestId, args, cwd, resolved.first, resolved.second)
     }
 
     private fun validateScheduleDirectory(rawCwd: String): Result<String, DeviceError> {
-        if (!isValidRawDirectory(rawCwd)) {
-            return invalid("cwd must be an absolute Linux path without dot segments.")
+        if (!isValidRawScheduleDirectory(rawCwd)) {
+            return invalidDeviceArguments("cwd must be an absolute Linux path without dot segments.")
         }
         val cwd = canonicalScheduleDirectory(rawCwd)
-        if (!conversations.acceptsDirectory(cwd)) return invalid("The project is unavailable.")
+        if (!conversations.acceptsDirectory(cwd)) return invalidDeviceArguments("The project is unavailable.")
         if (!isAllowedScheduleRoot(cwd)) {
-            return invalid("cwd must be inside /workspace, /projects, /root or /tmp.")
+            return invalidDeviceArguments("cwd must be inside /workspace, /projects, /root or /tmp.")
         }
         return Result.Success(cwd)
     }
-
-    private fun isValidRawDirectory(rawCwd: String): Boolean =
-        rawCwd.length <= 4096 && rawCwd.startsWith('/') && isCleanLinuxPath(rawCwd)
-
-    private fun isCleanLinuxPath(rawCwd: String): Boolean =
-        '\\' !in rawCwd && !hasDotSegment(rawCwd)
-
-    private fun hasDotSegment(path: String): Boolean {
-        for (segment in path.split('/')) {
-            if (segment == ".." || segment == ".") return true
-        }
-        return false
-    }
-
-    private fun isAllowedScheduleRoot(cwd: String): Boolean {
-        if (!cwd.startsWith('/')) return false
-        return topScheduleRoot(cwd) in ALLOWED_SCHEDULE_ROOTS
-    }
-
-    private fun topScheduleRoot(cwd: String): String =
-        "/" + cwd.substring(1).substringBefore('/')
-
-    private fun resolveTaskSchedule(
-        args: IncomingDeviceOperation.ScheduleAddArgs,
-    ): Result<Pair<TaskSchedule, Instant>, DeviceError> {
-        val at = args.at
-        val cron = args.cron
-        if (!hasSingleScheduleTrigger(at, cron)) return invalid("Choose exactly one of at or cron.")
-        val now = alarms.currentTime()
-        return if (at != null) resolveAtSchedule(at, now) else resolveCronSchedule(cron!!, args.timezone, now)
-    }
-
-    private fun hasSingleScheduleTrigger(at: String?, cron: String?): Boolean = (at == null) != (cron == null)
-
-    private fun resolveAtSchedule(at: String, now: Instant): Result<Pair<TaskSchedule, Instant>, DeviceError> {
-        val time = parseScheduleTimestamp(at).getOrElse { return Result.Failure(it) }
-        if (time <= now) return invalid("at must be a future timestamp with an offset.")
-        return Result.Success(TaskSchedule.At(time.toString()) to time)
-    }
-
-    private fun parseScheduleTimestamp(at: String): Result<Instant, DeviceError> =
-        captureResult({ DeviceError("invalid_arguments", it.message ?: "Invalid timestamp.") }) {
-            OffsetDateTime.parse(at).toInstant()
-        }
-
-    private fun resolveCronSchedule(
-        expr: String,
-        timezone: String?,
-        now: Instant,
-    ): Result<Pair<TaskSchedule, Instant>, DeviceError> {
-        val zone = parseScheduleTimezone(timezone).getOrElse { return Result.Failure(it) }
-        return computeCronSchedule(expr, zone, now)
-    }
-
-    private fun parseScheduleTimezone(timezone: String?): Result<ZoneId, DeviceError> =
-        captureResult(::invalidTimezoneError) {
-            ZoneId.of(resolveTimezoneId(timezone))
-        }
-
-    private fun invalidTimezoneError(error: Exception): DeviceError =
-        DeviceError("invalid_arguments", error.message ?: "Invalid timezone.")
-
-    private fun resolveTimezoneId(timezone: String?): String =
-        timezone ?: ZoneId.systemDefault().id
-
-    private fun computeCronSchedule(
-        expr: String,
-        zone: ZoneId,
-        now: Instant,
-    ): Result<Pair<TaskSchedule, Instant>, DeviceError> {
-        if (expr.length > 256) return invalid("Cron is too long.")
-        val cron = CronExpression.create(expr).getOrElse { return invalid(it) }
-        return nextCronOccurrence(expr, cron, zone, now)
-    }
-
-    private fun nextCronOccurrence(
-        expr: String,
-        cron: CronExpression,
-        zone: ZoneId,
-        now: Instant,
-    ): Result<Pair<TaskSchedule, Instant>, DeviceError> {
-        val next = cron.next(now, zone).getOrElse { return invalid(it) }
-        return Result.Success(TaskSchedule.Cron(expr, zone.id) to next)
-    }
-
-    private fun validateScheduleActionAndLimits(args: IncomingDeviceOperation.ScheduleAddArgs): Result<Unit, DeviceError> {
-        validateScheduleAction(args.action).handleFailure { return Result.Failure(it) }
-        return validateScheduleLimits(args.timeoutSeconds, args.name)
-    }
-
-    private fun validateScheduleAction(action: TaskAction): Result<Unit, DeviceError> = when (action) {
-        is TaskAction.Pi -> validateScheduleText(action.prompt, "Invalid ${BuildConfig.APP_NAME} prompt.")
-        is TaskAction.Shell -> validateScheduleText(action.command, "Invalid shell command.")
-        is TaskAction.AndroidIntent -> DeviceActions.validateIntent(action.intent)
-    }
-
-    private fun validateScheduleText(text: String, errorMessage: String): Result<Unit, DeviceError> =
-        if (text.isBlank() || text.length > 32768) invalid(errorMessage) else Result.Success(Unit)
-
-    private fun validateScheduleLimits(timeoutSeconds: Long, name: String?): Result<Unit, DeviceError> {
-        if (timeoutSeconds !in 1L..3600L) return invalid("timeoutSeconds must be between 1 and 3600.")
-        if (isNameTooLong(name)) return invalid("Task name is too long.")
-        return Result.Success(Unit)
-    }
-
-    private fun isNameTooLong(name: String?): Boolean {
-        val text = name ?: return false
-        return exceedsMaxNameLength(text)
-    }
-
-    private fun exceedsMaxNameLength(name: String): Boolean = name.length > 256
 
     private suspend fun persistSchedule(
         requestId: String,
@@ -404,12 +291,15 @@ class DeviceCommandRouter(
         next: Instant,
     ): Result<DeviceResult, DeviceError> =
         when (val result = schedules.add(requestId, args.name, schedule, args.action, cwd, args.timeoutSeconds, next)) {
-            is Result.Success -> Result.Success(DeviceResult.ScheduleAdded(toTaskItem(result.value)))
+            is Result.Success -> {
+                if (result.value.created) analytics.trackScheduledTaskCreated(schedule, args.action)
+                Result.Success(DeviceResult.ScheduleAdded(toDeviceTaskItem(result.value.task)))
+            }
             is Result.Failure -> scheduleAddFailure(result.error)
         }
 
     private suspend fun scheduleAddFailure(error: String): Result<DeviceResult, DeviceError> {
-        if (error != ScheduleTasks.EXACT_ALARM_REQUIRED) return invalid(error)
+        if (error != ScheduleTasks.EXACT_ALARM_REQUIRED) return invalidDeviceArguments(error)
         val access = alarms.access().getOrElse { null }
         return Result.Failure(
             DeviceError(
@@ -431,14 +321,6 @@ class DeviceCommandRouter(
         val policy = deviceControl.displayPolicy(owner).getOrElse { return Result.Failure(it) }
         for (item in op.steps) validateControlPolicy(policy, item.step, item.hidden).handleFailure { return Result.Failure(it) }
         return deviceControl.executeBatch(owner, op.steps, timeoutMs).map(DeviceResult::BatchResults)
-    }
-
-    private fun validateControlPolicy(policy: DisplayPolicy, step: ControlStep, hidden: Boolean?): Result<Unit, DeviceError> {
-        if (policy == DisplayPolicy.VirtualOnly && hidden == false) {
-            return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
-        }
-        if (step is ControlStep.Press) return DeviceActions.validatePress(policy, step.action)
-        return Result.Success(Unit)
     }
 
     private suspend fun readSearchSettings(): Result<DeviceResult, DeviceError> {
@@ -468,14 +350,22 @@ class DeviceCommandRouter(
         return verifyNotificationFolder(target, explicitBot = bot != null)
     }
 
-    private fun projectFolderFromCwd(cwd: String?): String? {
-        if (cwd == null || !cwd.startsWith("/projects/")) return null
-        return cwd.removePrefix("/projects/").substringBefore('/')
-    }
-
     private suspend fun verifyNotificationFolder(target: String, explicitBot: Boolean): Result<String?, DeviceError> {
         val exists = projects.hasProject(target).getOrElse { return Result.Failure(DeviceError("notification_failed", it)) }
         return selectNotificationFolder(target, exists, explicitBot)
+    }
+
+    private fun validateControlPolicy(policy: DisplayPolicy, step: ControlStep, hidden: Boolean?): Result<Unit, DeviceError> {
+        if (policy == DisplayPolicy.VirtualOnly && hidden == false) {
+            return Result.Failure(DeviceError("policy_denied", "This conversation can only control an app on a virtual display."))
+        }
+        if (step is ControlStep.Press) return DeviceActions.validatePress(policy, step.action)
+        return Result.Success(Unit)
+    }
+
+    private fun projectFolderFromCwd(cwd: String?): String? {
+        if (cwd == null || !cwd.startsWith("/projects/")) return null
+        return cwd.removePrefix("/projects/").substringBefore('/')
     }
 
     private fun selectNotificationFolder(target: String, exists: Boolean, explicitBot: Boolean): Result<String?, DeviceError> {
@@ -488,12 +378,6 @@ class DeviceCommandRouter(
         is NotificationFailure.Failed -> DeviceError("notification_failed", failure.message)
     }
 
-    private fun toProjectItem(project: Project) = DeviceProjectItem(project.folder, project.name, project.folder, projectCwd(project))
-
-    private fun toTaskItem(task: ScheduledTask) = DeviceTaskItem(
-        TaskReference.encode(task.id), task.name, task.schedule, task.action, task.cwd,
-        task.timeoutSeconds, task.status, task.nextRunAt, task.lastRun, task.priorRuns,
-    )
-
-    private fun invalid(message: String) = Result.Failure(DeviceError("invalid_arguments", message))
+    private fun toProjectItem(project: Project): DeviceProjectItem =
+        DeviceProjectItem(project.folder, project.name, project.folder, projectCwd(project))
 }

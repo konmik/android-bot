@@ -3,6 +3,7 @@ package com.zoffl.android.bot.ui.projects
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.projects.ProjectChats
 import com.zoffl.android.bot.stateful.readiness.SetupReadiness
 import com.zoffl.android.bot.stateful.readiness.SetupStatus
@@ -29,6 +30,7 @@ private fun newProjectState(setup: SetupStatus): NewProjectUiState =
 class NewProjectViewModel(
     private val readiness: SetupReadiness,
     private val projects: ProjectChats,
+    private val analytics: AnalyticsTracker,
 ) : ViewModel() {
     private val stateful: Stateful<NewProjectUiState> = stateful(
         scope = viewModelScope,
@@ -49,8 +51,8 @@ class NewProjectViewModel(
     private fun canCreateProject(name: String, folder: String): Boolean =
         name.isNotBlank() && folder.isNotBlank() && !readiness.state.value.hasIncompleteSetup()
 
-    private suspend fun createProjectRecord(name: String, folder: String): Result<String, UiText?> =
-        captureResult<Result<String, UiText?>, UiText?>({
+    private suspend fun createProjectRecord(name: String, folder: String): Result<String, UiText?> {
+        val result = captureResult<Result<String, UiText?>, UiText?>({
             it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.new_project_error_create)
         }) {
             projects.create(name, folder).fold(
@@ -58,4 +60,7 @@ class NewProjectViewModel(
                 onFailure = { Result.Failure(UiText.Literal(it)) },
             )
         }.flatMap { it }
+        if (result is Result.Success) analytics.trackBotCreated()
+        return result
+    }
 }

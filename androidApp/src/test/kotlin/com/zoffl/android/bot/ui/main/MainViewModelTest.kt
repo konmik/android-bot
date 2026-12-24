@@ -1,6 +1,7 @@
 package com.zoffl.android.bot.ui.main
 
 import com.zoffl.android.bot.R
+import com.zoffl.android.bot.fixtures.mockAnalyticsTracker
 import com.zoffl.android.bot.fixtures.mockDispatchers
 import io.mockk.Runs
 import io.mockk.coEvery
@@ -83,7 +84,7 @@ class MainViewModelTest {
         val projects = mockProjects(MutableStateFlow(ProjectChatsState())).apply { coEvery { initialize() } returns Result.Success(Unit) }
         val readiness = fixtureReadiness(MutableStateFlow(readyProvider()), MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState())),
             MutableStateFlow<CredentialStatus>(Readiness.Ready(ScreenCredentialState(CredentialKind.None))), settings.state, dispatcher, permissions)
-        store.put("app", AppViewModel(readiness, settings, permissions, projects))
+        store.put("app", AppViewModel(readiness, settings, permissions, projects, mockAnalyticsTracker()))
         return fixtureMain(MutableStateFlow(ProjectsState()), readiness, permissions).also { store.put("main", it) }
     }
 

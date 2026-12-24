@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.android.bot.R
 import com.zoffl.android.bot.gateway.settings.AuthPrompt
 import com.zoffl.android.bot.gateway.settings.ProviderCatalog
+import com.zoffl.android.bot.service.analytics.AnalyticsTracker
 import com.zoffl.android.bot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.android.bot.stateful.settings.ProviderAuthentication
 import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
@@ -17,6 +18,7 @@ import com.zoffl.android.bot.util.flatMap
 import com.zoffl.android.bot.util.fold
 import com.zoffl.android.bot.util.handleFailure
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -38,6 +40,7 @@ class ProviderEditorViewModel(
     private val session: ProviderModelsClient,
     private val authentication: ProviderAuthentication,
     private val savedState: SavedStateHandle,
+    private val analytics: AnalyticsTracker,
 ) : ViewModel() {
     private val providerId = savedState.get<String>("provider")!!
     private val draftId = savedState.get<String>("draft-id") ?: UUID.randomUUID().toString().also { savedState["draft-id"] = it }
@@ -301,14 +304,20 @@ class ProviderEditorViewModel(
 
     private fun applyConnectResult(token: String, result: Result<Unit, UiText>) {
         val error = if (result is Result.Failure) result.error else null
-        updatePhase { current ->
-            if (current is EditorPhase.Loaded && current.connectingToken == token) {
-                current.copy(connectingToken = null, error = error)
-            } else {
-                current
-            }
+        val previous = internals.getAndUpdate { current ->
+            current.copy(phase = settleConnectPhase(current.phase, token, error))
+        }.phase
+        if (result is Result.Success && connectingTokenOf(previous) == token) {
+            analytics.trackProviderAuthCompleted("api_key")
         }
     }
+
+    private fun settleConnectPhase(phase: EditorPhase, token: String, error: UiText?): EditorPhase =
+        if (phase is EditorPhase.Loaded && phase.connectingToken == token) {
+            phase.copy(connectingToken = null, error = error)
+        } else {
+            phase
+        }
 
     private fun registerConnectJob(token: String, job: Job): Boolean = synchronized(jobLock) {
         val current = internals.value.phase
@@ -360,24 +369,29 @@ class ProviderEditorViewModel(
     }
 
     private suspend fun runSaveTask(saveDraft: Boolean, setDefault: Boolean) {
-        var settled = false
-        try {
-            val result = performSave(saveDraft, setDefault)
-            currentCoroutineContext().ensureActive()
-            settled = true
-            applySaveResult(result)
-        } finally {
-            if (!settled) clearSaving()
+        val result = try {
+            performSave(saveDraft, setDefault)
+        } catch (cancelled: CancellationException) {
+            clearSaving()
+            throw cancelled
+        }
+        applySaveResult(result, setDefault)
+    }
+
+    private fun applySaveResult(result: Result<Unit, UiText>, setDefault: Boolean) {
+        val previous = internals.getAndUpdate { current ->
+            current.copy(phase = settleSavePhase(current.phase, result))
+        }.phase
+        if (setDefault && result is Result.Success && isSavingPhase(previous)) {
+            analytics.trackDefaultModelSelected()
         }
     }
 
-    private fun applySaveResult(result: Result<Unit, UiText>) {
-        updatePhase { current ->
-            if (!isSavingPhase(current)) current
-            else when (result) {
-                is Result.Success -> EditorPhase.Saved
-                is Result.Failure -> (current as EditorPhase.Loaded).copy(activity = ProviderEditorActivity.Idle, error = result.error)
-            }
+    private fun settleSavePhase(phase: EditorPhase, result: Result<Unit, UiText>): EditorPhase {
+        if (!isSavingPhase(phase)) return phase
+        return when (result) {
+            is Result.Success -> EditorPhase.Saved
+            is Result.Failure -> (phase as EditorPhase.Loaded).copy(activity = ProviderEditorActivity.Idle, error = result.error)
         }
     }
 
@@ -386,11 +400,12 @@ class ProviderEditorViewModel(
             val saved = captureResult({ it.message.orEmpty() }) { session.saveProvider(draftId) }.flatMap { it }
             saved.handleFailure { return Result.Failure(authErrorText(it)) }
         }
-        if (setDefault) {
-            return captureResult({ authErrorText(it.message) }) { session.selectProviderDefault(providerId) }.flatMap { it }
-        }
+        if (setDefault) return selectDefaultProvider()
         return Result.Success(Unit)
     }
+
+    private suspend fun selectDefaultProvider(): Result<Unit, UiText> =
+        captureResult({ authErrorText(it.message) }) { session.selectProviderDefault(providerId) }.flatMap { it }
 
     private fun clearSaving() {
         updatePhase { current ->
