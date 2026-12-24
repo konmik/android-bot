@@ -81,6 +81,11 @@ sealed interface SearchSetupState {
     data class Failed(val error: String) : SearchSetupState
 }
 
+data class LoadedSearchEngine(
+    val engine: SearchEngine,
+    val apiKey: String,
+)
+
 data class DefaultSearchEngine(val id: String, val apiKey: String?)
 
 enum class DefaultSearchEngineFailure { SettingsUnreadable, DefaultUnavailable }

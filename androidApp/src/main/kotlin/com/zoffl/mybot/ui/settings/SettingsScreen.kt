@@ -89,11 +89,15 @@ fun SettingsScreen(
                 )
             }
             entry<SettingsDestination.SearchEditor>(clazzContentKey = { "search-engine:${it.engineId}:${it.adding}" }) { route ->
-                SearchEngineScreen(route, pop, {
-                    val index = backStack.indexOfLast { it is SettingsDestination.Search }
-                    if (index < 0) return@SearchEngineScreen
-                    while (backStack.lastIndex > index) backStack.removeLastOrNull()
-                })
+                SearchEngineScreen(
+                    destination = route,
+                    onBack = { if (backStack.lastOrNull() == route) pop() },
+                    onSaved = {
+                        if (backStack.lastOrNull() != route) return@SearchEngineScreen
+                        val index = backStack.indexOfLast { it is SettingsDestination.Search }
+                        if (index < 0) pop() else while (backStack.lastIndex > index) backStack.removeLastOrNull()
+                    },
+                )
             }
             entry<SettingsDestination.ScreenCredential> { ScreenCredentialScreen() }
             entry<SettingsDestination.BackupConnection> { route ->

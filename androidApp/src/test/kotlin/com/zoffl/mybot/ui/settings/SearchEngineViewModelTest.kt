@@ -18,6 +18,7 @@ import com.zoffl.mybot.ui.settings.search.SearchScreenState
 import com.zoffl.mybot.ui.settings.search.SearchViewModel
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueUiState
 import com.zoffl.mybot.ui.settings.searchcatalogue.SearchCatalogueViewModel
+import com.zoffl.mybot.ui.settings.searchengine.DefaultEngineState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
@@ -70,22 +71,23 @@ class SearchEngineViewModelTest {
             search.saveEngine("free", "", true).assertSuccess()
             val model = fixtureSearchEngine(search, "keyed", true)
             store.put("editor", model)
-            model.state.first { it is SearchEngineUiState.Loaded }
+            val initial = assertIs<SearchEngineUiState.Loaded>(model.state.first { it is SearchEngineUiState.Loaded })
+            assertEquals(DefaultEngineState.Selectable, initial.defaultState)
+            assertEquals("", initial.savedKey)
+
+            search.deleteEngine("free").assertSuccess()
+
+            val firstEngine = assertIs<SearchEngineUiState.Loaded>(
+                model.state.first { it is SearchEngineUiState.Loaded && it.defaultState == DefaultEngineState.FirstEngine }
+            )
+            assertEquals("", firstEngine.savedKey)
 
             search.saveEngine("optional", "stored elsewhere", true).assertSuccess()
 
-            val updated = assertIs<SearchEngineUiState.Loaded>(
-                model.state.first { it is SearchEngineUiState.Loaded && it.defaultEngine == "optional" }
+            val selectable = assertIs<SearchEngineUiState.Loaded>(
+                model.state.first { it is SearchEngineUiState.Loaded && it.defaultState == DefaultEngineState.Selectable }
             )
-            assertEquals(setOf("free", "optional"), updated.engineIds)
-            assertEquals("", updated.savedKey)
-            assertFalse(updated.savedDefault)
-
-            search.deleteEngine("optional").assertSuccess()
-
-            assertIs<SearchEngineUiState.Loaded>(
-                model.state.first { it is SearchEngineUiState.Loaded && it.defaultEngine == "free" && it.engineIds == setOf("free") }
-            )
+            assertEquals("", selectable.savedKey)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
@@ -181,7 +183,7 @@ class SearchEngineViewModelTest {
             val ready = assertIs<SearchEngineUiState.Loaded>(reopened.state.first { it !is SearchEngineUiState.Loading })
             assertEquals("free", ready.engine.id)
             assertEquals("", ready.savedKey)
-            assertTrue(ready.savedDefault)
+            assertEquals(DefaultEngineState.CurrentDefault, ready.defaultState)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
@@ -191,12 +193,12 @@ class SearchEngineViewModelTest {
         val loading = MutableStateFlow<SearchState>(Readiness.Loading)
         val source = mockk<StoredWebSearch> {
             every { state } returns loading
-            coEvery { load() } coAnswers { awaitCancellation() }
+            coEvery { loadEngine(any(), any()) } coAnswers { awaitCancellation() }
         }
         try {
             val model = fixtureSearchEngine(source, "keyed", false)
             store.put("editor", model)
-            assertEquals(SearchEngineUiState.Loading(adding = false), model.state.value)
+            assertEquals(SearchEngineUiState.Loading, model.state.value)
         } finally {
             store.clear()
             runCurrent()

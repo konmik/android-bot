@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.settings.searchengine
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +21,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.zoffl.mybot.R
 import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.AppOutlinedButton
@@ -38,20 +37,10 @@ import com.zoffl.mybot.ui.components.TopBarLoadingSlot
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.viewModelArguments
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.UiText
-import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
-private sealed interface SearchEngineDialog {
-    data object None : SearchEngineDialog
-    data object Discard : SearchEngineDialog
-    data class Delete(val engineName: String) : SearchEngineDialog
-}
-
-private enum class SearchEngineAction { Saving, Deleting }
-
-private fun toggleKeyVisibility(visible: Boolean): Boolean = !visible
+private enum class SearchEngineDialog { None, Discard, Delete }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -68,16 +57,21 @@ fun SearchEngineScreen(
     ),
 ) {
     val state by model.state.collectAsState()
-    var editedApiKey by rememberSaveable { mutableStateOf<String?>(null) }
-    var editedDefault by rememberSaveable { mutableStateOf<Boolean?>(null) }
-    var keyVisible by remember { mutableStateOf(false) }
-    var activeAction by remember { mutableStateOf<SearchEngineAction?>(null) }
-    var actionError by remember { mutableStateOf<UiText?>(null) }
-    var dialog by remember { mutableStateOf<SearchEngineDialog>(SearchEngineDialog.None) }
-    val mutating = activeAction != null
-    val scope = rememberCoroutineScope()
-    val form = resolveSearchEngineForm(state, editedApiKey, editedDefault, mutating, actionError)
-    val dispatcher = LocalOnBackPressedDispatcherOwner.current!!.onBackPressedDispatcher
+    var editedApiKey by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf<String?>(null) }
+    var editedDefault by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf<Boolean?>(null) }
+    var keyVisible by remember(destination.engineId, destination.adding) { mutableStateOf(false) }
+    var dialog by rememberSaveable(destination.engineId, destination.adding) { mutableStateOf(SearchEngineDialog.None) }
+    val loaded = state as? SearchEngineUiState.Loaded
+    val loading = state is SearchEngineUiState.Loading
+    val status = loaded?.status
+    val mutating = status is SearchEngineStatus.Saving ||
+        status is SearchEngineStatus.Deleting ||
+        status is SearchEngineStatus.Completed ||
+        status is SearchEngineStatus.Finished
+    val busy = loading || mutating
+    val completed = status is SearchEngineStatus.Completed
+    val editingStatus = status as? SearchEngineStatus.Editing
+    val hasChanges = loaded != null && hasSearchEngineChanges(loaded, editedApiKey ?: loaded.savedKey, editedDefault)
 
     fun resetEditor() {
         editedApiKey = null
@@ -86,13 +80,18 @@ fun SearchEngineScreen(
         dialog = SearchEngineDialog.None
     }
 
-    fun applyFailure(error: UiText) {
-        if (error != UiText.Literal("")) actionError = error
+    LifecycleResumeEffect(completed) {
+        if (completed) {
+            resetEditor()
+            model.acknowledgeCompleted()
+            onSaved()
+        }
+        onPauseOrDispose { }
     }
 
-    fun handleBack() {
+    fun requestBack() {
         if (mutating) return
-        if (form.hasChanges) {
+        if (hasChanges) {
             dialog = SearchEngineDialog.Discard
         } else {
             resetEditor()
@@ -100,35 +99,9 @@ fun SearchEngineScreen(
         }
     }
 
-    fun runMutation(action: SearchEngineAction, operation: suspend () -> Result<Unit, UiText>) {
-        activeAction = action
-        actionError = null
-        scope.launch {
-            try {
-                when (val result = operation()) {
-                    is Result.Success -> {
-                        resetEditor()
-                        onSaved()
-                    }
-                    is Result.Failure -> applyFailure(result.error)
-                }
-            } finally {
-                activeAction = null
-            }
-        }
+    BackHandler(enabled = mutating || hasChanges) {
+        if (!mutating) dialog = SearchEngineDialog.Discard
     }
-
-    fun runSave() {
-        if (form.busy || form.loaded == null) return
-        runMutation(SearchEngineAction.Saving) { model.save(form.apiKey, form.useAsDefault) }
-    }
-
-    fun runDelete() {
-        if (form.busy || state.adding) return
-        runMutation(SearchEngineAction.Deleting) { model.delete() }
-    }
-
-    BackHandler(enabled = mutating || form.hasChanges) { handleBack() }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
@@ -139,78 +112,100 @@ fun SearchEngineScreen(
                 ),
                 title = {
                     Text(
-                        stringResource(if (state.adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title),
+                        stringResource(if (destination.adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title),
                         fontSize = 22.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 },
                 navigationIcon = {
-                    AppIconButton(onClick = { dispatcher.onBackPressed() }, enabled = !mutating) {
+                    AppIconButton(onClick = ::requestBack, enabled = !mutating) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
                     }
                 },
                 actions = {
-                    TopBarLoadingSlot(form.loading)
+                    TopBarLoadingSlot(loading)
                 },
             )
         },
         bottomBar = {
             SearchEngineBottomBar(
-                adding = state.adding,
-                loaded = form.loaded,
-                busy = form.busy,
+                adding = destination.adding,
+                loaded = loaded,
+                busy = busy,
                 mutating = mutating,
-                saving = activeAction == SearchEngineAction.Saving,
-                onRequestDelete = { engineName ->
-                    if (!form.busy) {
-                        actionError = null
-                        dialog = SearchEngineDialog.Delete(engineName)
+                saving = status is SearchEngineStatus.Saving,
+                onRequestDelete = {
+                    if (!busy) {
+                        model.clearDeleteError()
+                        dialog = SearchEngineDialog.Delete
                     }
                 },
-                onCancel = { dispatcher.onBackPressed() },
-                onSave = ::runSave,
+                onCancel = ::requestBack,
+                onSave = {
+                    val current = loaded ?: return@SearchEngineBottomBar
+                    if (busy) return@SearchEngineBottomBar
+                    val apiKey = editedApiKey ?: current.savedKey
+                    val useAsDefault = resolveUseAsDefault(current.defaultState, editedDefault)
+                    model.submitSave(apiKey, useAsDefault)
+                },
             )
         },
     ) { insets ->
         SearchEngineScreenBody(
             insets = insets,
-            form = form,
+            state = state,
+            editedApiKey = editedApiKey,
+            editedDefault = editedDefault,
+            saveError = editingStatus?.saveError,
+            busy = busy,
             keyVisible = keyVisible,
             onApiKeyChange = { value ->
-                if (!form.busy) {
+                if (!busy) {
                     editedApiKey = value
-                    actionError = null
+                    model.clearSaveError()
                 }
             },
-            onToggleKeyVisibility = { if (!mutating) keyVisible = toggleKeyVisibility(keyVisible) },
+            onToggleKeyVisibility = { if (!mutating) keyVisible = !keyVisible },
             onToggleDefault = { value ->
                 editedDefault = value
-                actionError = null
+                model.clearSaveError()
             },
         )
     }
     SearchEngineDialogHost(
         dialog = dialog,
-        deleteDescription = form.deleteDescription,
-        message = form.message,
-        busy = form.busy,
-        deleting = activeAction == SearchEngineAction.Deleting,
-        onDismiss = { if (!mutating) dialog = SearchEngineDialog.None },
-        onCancelDialog = { dialog = SearchEngineDialog.None },
+        engineName = loaded?.engine?.displayName,
+        deleteDescription = loaded?.deleteDescription,
+        deleteError = editingStatus?.deleteError,
+        busy = busy,
+        deleting = status is SearchEngineStatus.Deleting,
+        onDismiss = {
+            if (!mutating) {
+                model.clearDeleteError()
+                dialog = SearchEngineDialog.None
+            }
+        },
+        onCancelDialog = {
+            model.clearDeleteError()
+            dialog = SearchEngineDialog.None
+        },
         onConfirmDiscard = {
             resetEditor()
             onBack()
         },
-        onConfirmDelete = ::runDelete,
+        onConfirmDelete = {
+            if (!busy && !destination.adding) model.submitDelete()
+        },
     )
 }
 
 @Composable
 private fun SearchEngineDialogHost(
     dialog: SearchEngineDialog,
+    engineName: String?,
     deleteDescription: UiText?,
-    message: UiText?,
+    deleteError: UiText?,
     busy: Boolean,
     deleting: Boolean,
     onDismiss: () -> Unit,
@@ -227,13 +222,15 @@ private fun SearchEngineDialogHost(
             dismissButton = { AppOutlinedButton(onClick = onCancelDialog) { Text(stringResource(R.string.common_keep_editing)) } },
             confirmButton = { AppOutlinedButton(onClick = onConfirmDiscard) { Text(stringResource(R.string.common_discard)) } },
         )
-        is SearchEngineDialog.Delete -> AlertDialog(
+        SearchEngineDialog.Delete -> if (engineName != null) AlertDialog(
             onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.search_engine_delete_title, dialog.engineName)) },
+            title = { Text(stringResource(R.string.search_engine_delete_title, engineName)) },
             text = {
                 Column(Modifier.fillMaxWidth()) {
                     Text(deleteDescription?.asString().orEmpty())
-                    message?.let { Text(it.asString(), modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error) }
+                    deleteError?.let { error ->
+                        Text(error.asString(), modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error)
+                    }
                 }
             },
             dismissButton = {

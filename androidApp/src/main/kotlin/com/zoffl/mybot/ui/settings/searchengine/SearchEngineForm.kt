@@ -41,72 +41,36 @@ import com.zoffl.mybot.ui.components.LoadingButtonContent
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.util.UiText
 
-data class SearchEngineFormState(
-    val loaded: SearchEngineUiState.Loaded?,
-    val loading: Boolean,
-    val busy: Boolean,
-    val apiKey: String,
-    val useAsDefault: Boolean,
-    val hasChanges: Boolean,
-    val message: UiText?,
-    val deleteDescription: UiText?,
-)
-
-private fun failedSearchError(state: SearchEngineUiState): UiText? =
-    if (state is SearchEngineUiState.Failed) state.error else null
-
-private fun deleteDescriptionOf(loaded: SearchEngineUiState.Loaded?): UiText? =
-    loaded?.deleteDescription
-
-private fun resolveApiKey(loaded: SearchEngineUiState.Loaded?, editedApiKey: String?): String =
-    editedApiKey ?: loaded?.savedKey.orEmpty()
-
-private fun resolveUseAsDefault(loaded: SearchEngineUiState.Loaded?, editedDefault: Boolean?): Boolean =
-    editedDefault ?: (loaded != null && loaded.savedDefault)
-
-private fun hasFormChanges(
-    loaded: SearchEngineUiState.Loaded?,
-    apiKey: String,
-    useAsDefault: Boolean,
-): Boolean = loaded != null && (apiKey != loaded.savedKey || useAsDefault != loaded.savedDefault)
-
-fun resolveSearchEngineForm(
-    state: SearchEngineUiState,
-    editedApiKey: String?,
-    editedDefault: Boolean?,
-    saving: Boolean,
-    actionError: UiText?,
-): SearchEngineFormState {
-    val loaded = state as? SearchEngineUiState.Loaded
-    val loading = state is SearchEngineUiState.Loading
-    val apiKey = resolveApiKey(loaded, editedApiKey)
-    val useAsDefault = resolveUseAsDefault(loaded, editedDefault)
-    return SearchEngineFormState(
-        loaded = loaded,
-        loading = loading,
-        busy = loading || saving,
-        apiKey = apiKey,
-        useAsDefault = useAsDefault,
-        hasChanges = hasFormChanges(loaded, apiKey, useAsDefault),
-        message = actionError ?: failedSearchError(state),
-        deleteDescription = deleteDescriptionOf(loaded),
-    )
+fun resolveUseAsDefault(defaultState: DefaultEngineState, editedDefault: Boolean?): Boolean = when (defaultState) {
+    DefaultEngineState.CurrentDefault, DefaultEngineState.FirstEngine -> true
+    DefaultEngineState.Selectable -> editedDefault ?: false
+    DefaultEngineState.Unavailable -> false
 }
 
-private fun isDefaultEngineSelectable(loaded: SearchEngineUiState.Loaded, busy: Boolean): Boolean =
-    !busy && loaded.defaultEngine != loaded.engineId && loaded.engineIds.isNotEmpty()
+fun hasSearchEngineChanges(
+    loaded: SearchEngineUiState.Loaded,
+    apiKey: String,
+    editedDefault: Boolean?,
+): Boolean {
+    val defaultChanged = loaded.defaultState is DefaultEngineState.Selectable && (editedDefault ?: false)
+    return apiKey != loaded.savedKey || defaultChanged
+}
 
 @StringRes
-private fun defaultEngineDescriptionRes(loaded: SearchEngineUiState.Loaded): Int = when {
-    loaded.defaultEngine == loaded.engineId -> R.string.search_engine_default_current
-    loaded.engineIds.isEmpty() -> R.string.search_engine_default_first
-    else -> R.string.search_engine_default_hint
+private fun defaultEngineDescriptionRes(defaultState: DefaultEngineState): Int = when (defaultState) {
+    DefaultEngineState.CurrentDefault -> R.string.search_engine_default_current
+    DefaultEngineState.FirstEngine -> R.string.search_engine_default_first
+    DefaultEngineState.Selectable, DefaultEngineState.Unavailable -> R.string.search_engine_default_hint
 }
 
 @Composable
 fun SearchEngineScreenBody(
     insets: PaddingValues,
-    form: SearchEngineFormState,
+    state: SearchEngineUiState,
+    editedApiKey: String?,
+    editedDefault: Boolean?,
+    saveError: UiText?,
+    busy: Boolean,
     keyVisible: Boolean,
     onApiKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
@@ -116,41 +80,35 @@ fun SearchEngineScreenBody(
         Modifier.fillMaxSize().padding(insets).verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
     ) {
-        SearchEngineLoadedContent(form.loaded, form, keyVisible, onApiKeyChange, onToggleKeyVisibility, onToggleDefault)
-        SearchEngineMessageText(form.message)
+        when (state) {
+            SearchEngineUiState.Loading -> Unit
+            is SearchEngineUiState.Failed -> {
+                Text(state.error.asString(), color = MaterialTheme.colorScheme.error)
+            }
+            is SearchEngineUiState.Loaded -> {
+                val apiKey = editedApiKey ?: state.savedKey
+                val useAsDefault = resolveUseAsDefault(state.defaultState, editedDefault)
+                Text(state.engine.displayName, style = MaterialTheme.typography.headlineMedium)
+                SearchEngineApiKeySection(
+                    engine = state.engine,
+                    apiKey = apiKey,
+                    keyVisible = keyVisible,
+                    busy = busy,
+                    onApiKeyChange = onApiKeyChange,
+                    onToggleKeyVisibility = onToggleKeyVisibility,
+                )
+                SearchEngineDefaultToggle(
+                    defaultState = state.defaultState,
+                    useAsDefault = useAsDefault,
+                    busy = busy,
+                    onToggle = onToggleDefault,
+                )
+                saveError?.let { error ->
+                    Text(error.asString(), color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
-}
-
-@Composable
-private fun SearchEngineLoadedContent(
-    loaded: SearchEngineUiState.Loaded?,
-    form: SearchEngineFormState,
-    keyVisible: Boolean,
-    onApiKeyChange: (String) -> Unit,
-    onToggleKeyVisibility: () -> Unit,
-    onToggleDefault: (Boolean) -> Unit,
-) {
-    if (loaded == null) return
-    Text(loaded.engine.displayName, style = MaterialTheme.typography.headlineMedium)
-    SearchEngineApiKeySection(
-        engine = loaded.engine,
-        apiKey = form.apiKey,
-        keyVisible = keyVisible,
-        busy = form.busy,
-        onApiKeyChange = onApiKeyChange,
-        onToggleKeyVisibility = onToggleKeyVisibility,
-    )
-    SearchEngineDefaultToggle(
-        loaded = loaded,
-        useAsDefault = form.useAsDefault,
-        busy = form.busy,
-        onToggle = onToggleDefault,
-    )
-}
-
-@Composable
-private fun SearchEngineMessageText(message: UiText?) {
-    if (message != null) Text(message.asString(), color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
@@ -160,7 +118,7 @@ fun SearchEngineBottomBar(
     busy: Boolean,
     mutating: Boolean,
     saving: Boolean,
-    onRequestDelete: (String) -> Unit,
+    onRequestDelete: () -> Unit,
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -169,9 +127,9 @@ fun SearchEngineBottomBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!adding && loaded != null) {
+        if (!adding && loaded != null && loaded.deleteDescription != null) {
             AppOutlinedButton(
-                onClick = { onRequestDelete(loaded.engine.displayName) },
+                onClick = onRequestDelete,
                 enabled = !busy,
                 modifier = Modifier.heightIn(min = 48.dp),
                 shape = RoundedCornerShape(24.dp),
@@ -255,12 +213,12 @@ private fun SearchEngineApiKeyField(
 
 @Composable
 private fun SearchEngineDefaultToggle(
-    loaded: SearchEngineUiState.Loaded,
+    defaultState: DefaultEngineState,
     useAsDefault: Boolean,
     busy: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
-    val selectable = isDefaultEngineSelectable(loaded, busy)
+    val selectable = !busy && defaultState is DefaultEngineState.Selectable
     Surface(
         modifier = Modifier.toggleable(
             value = useAsDefault,
@@ -280,7 +238,7 @@ private fun SearchEngineDefaultToggle(
         }
     }
     Text(
-        stringResource(defaultEngineDescriptionRes(loaded)),
+        stringResource(defaultEngineDescriptionRes(defaultState)),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

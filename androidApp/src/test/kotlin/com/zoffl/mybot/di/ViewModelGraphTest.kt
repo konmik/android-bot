@@ -130,8 +130,8 @@ class ViewModelGraphTest {
             val engine = model<SearchEngineViewModel>(owner, scope, bundleOf("engine-id" to "braveapi", "adding" to true))
             runCurrent()
             val loadedEngine = engine.state.value as SearchEngineUiState.Loaded
-            assertEquals("braveapi", loadedEngine.engineId)
-            assertEquals(true, loadedEngine.adding)
+            assertEquals("braveapi", loadedEngine.engine.id)
+            assertEquals(null, loadedEngine.deleteDescription)
 
             val cwd = koin.get<ProjectChats>().select(id).assertSuccess()
             assertEquals("/projects/graph-project", cwd)

@@ -82,6 +82,13 @@
       "reason": "Scrolls completed save/remove feedback into view via BringIntoViewRequester when ScreenCredentialViewModel publishes a feedback message."
     },
     {
+      "path": "androidApp/src/main/kotlin/com/zoffl/mybot/ui/settings/searchengine/SearchEngineScreen.kt",
+      "owner": "SearchEngineScreen",
+      "effect": "LifecycleResumeEffect",
+      "count": 1,
+      "reason": "Pops the search editor route once SearchEngineViewModel finishes saving or deleting and the screen is resumed."
+    },
+    {
       "path": "androidApp/src/androidTest/kotlin/com/zoffl/mybot/ChatSetupNavigationTest.kt",
       "owner": "restoringChatWithIncompleteSetupDoesNotRecreateChat",
       "effect": "DisposableEffect",

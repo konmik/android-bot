@@ -51,6 +51,13 @@ class StoredWebSearch(
         readAndPublishLocked().map {}
     }
 
+    suspend fun loadEngine(id: String, includeApiKey: Boolean): Result<LoadedSearchEngine, UiText> = operations.withLock {
+        val loaded = readAndPublishLocked().getOrElse { return@withLock Result.Failure(UiText.Literal(it)) }
+        val engine = findEngine(id) ?: return@withLock Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
+        val apiKey = if (includeApiKey && engine.hasApiKey) loaded.configuration.apiKeys[id].orEmpty() else ""
+        Result.Success(LoadedSearchEngine(engine, apiKey))
+    }
+
     suspend fun readApiKey(id: String): Result<String, String> = operations.withLock {
         readAndPublishLocked().map { it.configuration.apiKeys[id].orEmpty() }
     }

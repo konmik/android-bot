@@ -13,6 +13,7 @@ import com.zoffl.mybot.result.assertSuccess
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.stateful.search.SearchState
 import com.zoffl.mybot.stateful.search.StoredWebSearch
+import com.zoffl.mybot.ui.settings.searchengine.DefaultEngineState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.util.UiText
 import io.mockk.coEvery
@@ -57,7 +58,7 @@ class SearchEngineRecoveryTest {
         val loading = MutableStateFlow<SearchState>(Readiness.Loading)
         val search = mockk<StoredWebSearch> {
             every { state } returns loading
-            coEvery { load() } coAnswers {
+            coEvery { loadEngine(any(), any()) } coAnswers {
                 entered.complete(Unit)
                 try { awaitCancellation() } finally { cancelled.complete(Unit) }
             }
@@ -133,7 +134,7 @@ class SearchEngineRecoveryTest {
             File(directory.root, "search.json").writeText("invalid JSON")
             search.readDefaultEngine().assertFailure()
             val unavailable = assertIs<SearchEngineUiState.Loaded>(
-                model.state.first { it is SearchEngineUiState.Loaded && it.engineIds.isEmpty() && it.defaultEngine == null }
+                model.state.first { it is SearchEngineUiState.Loaded && it.defaultState == DefaultEngineState.Unavailable }
             )
 
             assertEquals("Keyed", unavailable.engine.displayName)

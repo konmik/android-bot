@@ -47,6 +47,7 @@ import com.zoffl.mybot.ui.settings.providereditor.ProviderKeyPrompt
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialScreen
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialUiState
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
+import com.zoffl.mybot.ui.settings.searchengine.DefaultEngineState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineScreen
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
@@ -91,7 +92,7 @@ class BottomActionSpacingTest {
     @Test
     fun searchEditorActionsConsumeNavigationAndKeyboardInsetsOnce() {
         val source = MutableStateFlow<SearchEngineUiState>(SearchEngineUiState.Loaded(
-            SearchEngine("test", "Test", true, false), emptySet(), null, "", false, "test", false, UiText.Literal("")))
+            SearchEngine("test", "Test", true, false), "", DefaultEngineState.FirstEngine, UiText.Literal("")))
         val model = mockk<SearchEngineViewModel>(relaxed = true) { every { state } returns source }
         open { SearchEngineScreen(SettingsDestination.SearchEditor("test", false), {}, {}, model) }
         assertNavigationSpacing("Save", keyboard = true)
