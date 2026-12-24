@@ -128,17 +128,12 @@ class SearchCatalogueViewModel(
                 }
             currentCoroutineContext().ensureActive()
             internals.update { it.copy(catalogue = CatalogueLoad.Loaded(providers)) }
-            val result = captureResult({ UiText.Resource(R.string.search_catalogue_error_load) }) {
-                settings.load().fold(
-                    onSuccess = { Result.Success(it) },
-                    onFailure = { Result.Failure(UiText.Literal(it)) },
-                )
-            }.flatMap { it }
+            val settingsLoadFailed = captureResult({ true }) { settings.load() is Result.Failure }.getOrElse { true }
             currentCoroutineContext().ensureActive()
             internals.update {
                 it.copy(
                     refreshingSettings = false,
-                    settingsLoadFailed = result is Result.Failure,
+                    settingsLoadFailed = settingsLoadFailed,
                 )
             }
         }

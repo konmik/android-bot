@@ -138,9 +138,7 @@ fun SettingsScreen(
                     onBack = { if (backStack.lastOrNull() == route) pop() },
                     onAuthenticate = { authentication -> if (backStack.lastOrNull() == route) navigate(authentication) },
                     onSaved = {
-                        if (backStack.lastOrNull() == route) {
-                            while (backStack.lastOrNull() is ProviderRoute) backStack.removeLastOrNull()
-                        }
+                        if (backStack.lastOrNull() == route) popProviderRoutes()
                     },
                 )
             }

@@ -28,6 +28,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.settings.LicenseFamily
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import kotlinx.coroutines.launch
 
@@ -37,7 +38,7 @@ fun LicenseAccordionCard(
     expanded: Boolean,
     expandedComponentId: String?,
     onToggleGroup: () -> Unit,
-    onOpenFamily: (LicenseFamilyUi) -> Unit,
+    onOpenFamily: (LicenseFamily) -> Unit,
     onToggleComponent: (String) -> Unit,
     onCopyComponent: suspend (LicensedComponentUi) -> LicenseCopyFeedback,
 ) {
@@ -188,7 +189,7 @@ private fun LicenseComponentDetails(
             }
         },
     )
-    LicenseComponentCopyStatus(feedback)
+    LicenseCopyStatus(feedback)
 }
 
 @Composable
@@ -230,7 +231,7 @@ private fun LicenseComponentActions(
 }
 
 @Composable
-private fun LicenseComponentCopyStatus(feedback: LicenseCopyFeedback?) {
+fun LicenseCopyStatus(feedback: LicenseCopyFeedback?) {
     if (feedback == null) return
     Text(
         feedback.message,

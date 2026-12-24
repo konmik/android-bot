@@ -37,7 +37,7 @@ import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.projects.Project
 import com.zoffl.mybot.stateful.projects.ProjectsState
-import com.zoffl.mybot.ui.projectdetails.nextScheduledRunSummary
+import com.zoffl.mybot.ui.projectdetails.formatScheduledRunInstant
 import com.zoffl.mybot.TestApp as App
 import java.time.Instant
 import java.time.ZoneId
@@ -279,7 +279,7 @@ class MainScreenTest {
             requestId = "req-1",
             nextRunAt = nextRun.toString(),
         )
-        val expectedSchedule = nextScheduledRunSummary(listOf(task), "first", Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
+        val expectedSchedule = formatScheduledRunInstant(nextRun, Instant.now(), ZoneId.systemDefault(), Locale.getDefault())
             .resolve(InstrumentationRegistry.getInstrumentation().targetContext)
         compose.setContent {
             App(

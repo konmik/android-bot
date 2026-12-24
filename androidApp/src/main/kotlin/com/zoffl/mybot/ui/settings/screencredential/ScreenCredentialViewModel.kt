@@ -67,23 +67,19 @@ class ScreenCredentialViewModel(private val credentials: ScreenCredentials) : Vi
         viewModelScope.launch { credentials.initialize() }
     }
 
-    suspend fun save(kind: CredentialKind, secret: String): Result<Int, Int> {
-        val saved = captureResult("Could not save the screen credential.") {
-            credentials.save(kind, secret)
+    suspend fun save(kind: CredentialKind, secret: String): Result<Int, Int> =
+        captureResult({ R.string.screen_credential_error_save }) {
+            when (credentials.save(kind, secret)) {
+                is Result.Success -> Result.Success(R.string.screen_credential_saved)
+                is Result.Failure -> Result.Failure(R.string.screen_credential_error_save)
+            }
         }.flatMap { it }
-        return when (saved) {
-            is Result.Success -> Result.Success(R.string.screen_credential_saved)
-            is Result.Failure -> Result.Failure(R.string.screen_credential_error_save)
-        }
-    }
 
-    suspend fun remove(): Result<Int, Int> {
-        val removed = captureResult("Could not remove the screen credential.") {
-            credentials.remove()
+    suspend fun remove(): Result<Int, Int> =
+        captureResult({ R.string.screen_credential_error_remove }) {
+            when (credentials.remove()) {
+                is Result.Success -> Result.Success(R.string.screen_credential_removed)
+                is Result.Failure -> Result.Failure(R.string.screen_credential_error_remove)
+            }
         }.flatMap { it }
-        return when (removed) {
-            is Result.Success -> Result.Success(R.string.screen_credential_removed)
-            is Result.Failure -> Result.Failure(R.string.screen_credential_error_remove)
-        }
-    }
 }

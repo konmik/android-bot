@@ -26,6 +26,7 @@ import io.mockk.mockk
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.test.assertIs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -80,9 +81,7 @@ class ProjectDetailsViewModelTest {
     )
 
     @Test
-    fun nextScheduledRunSummaryFiltersMatchesAndPicksEarliest() {
-        val zone = ZoneId.of("UTC")
-        val now = Instant.parse("2026-06-10T09:00:00Z")
+    fun nextScheduledRunFiltersMatchesAndPicksEarliest() = runTest(dispatcher) {
         val tasks = listOf(
             task("other", "/projects/alpha-other", "2026-06-10T09:15:00Z"),
             task("cancelled", "/projects/alpha", "2026-06-10T09:30:00Z", status = "cancelled"),
@@ -91,38 +90,65 @@ class ProjectDetailsViewModelTest {
             task("later", "/projects/alpha/", "2026-06-10T18:00:00Z"),
             task("nested-earlier", "/projects/alpha/sub", "2026-06-10T14:30:00Z"),
         )
+        val projects = mockk<ProjectChats> {
+            every { state } returns MutableStateFlow(projectsState(Project("Alpha", "alpha"), Project("Beta", "beta")))
+            coEvery { initialize() } returns Result.Success(Unit)
+        }
+        val monitor = mockk<DeviceSystemMonitor> {
+            coEvery { projectDisk(any()) } returns Result.Success(ProjectDiskSnapshot())
+        }
+        val schedules = mockk<ScheduleTasks> {
+            every { state } returns MutableStateFlow<ScheduleState>(ScheduleState.Ready(tasks.associateBy { it.id }))
+            coEvery { tasks() } returns Result.Success(tasks)
+        }
+        val alpha = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "alpha")), projects, monitor, schedules)
+        val beta = ProjectDetailsViewModel(SavedStateHandle(mapOf("project-folder" to "beta")), projects, monitor, schedules)
+        store.put("alpha", alpha)
+        store.put("beta", beta)
 
-        assertEquals(UiText.Resource(R.string.project_details_today, listOf("14:30")), nextScheduledRunSummary(tasks, "alpha", now, zone, Locale.US))
-        assertEquals(UiText.Resource(R.string.project_details_not_scheduled), nextScheduledRunSummary(tasks, "beta", now, zone, Locale.US))
+        assertEquals(
+            ProjectDetailReading.Scheduled(Instant.parse("2026-06-10T14:30:00Z")),
+            assertIs<ProjectDetailsUiState.Ready>(alpha.state.value).nextScheduledRun,
+        )
+        assertEquals(
+            ProjectDetailReading.None,
+            assertIs<ProjectDetailsUiState.Ready>(beta.state.value).nextScheduledRun,
+        )
     }
 
     @Test
-    fun nextScheduledRunSummaryFormatsDateRangesWithExplicitLocale() {
+    fun formatScheduledRunInstantFormatsDateRangesWithExplicitLocale() {
         val zone = ZoneId.of("UTC")
         val now = Instant.parse("2026-06-10T09:00:00Z")
+
+        val today = Instant.parse("2026-06-10T14:30:00Z")
+        assertEquals(
+            UiText.Resource(R.string.project_details_today, listOf("14:30")),
+            formatScheduledRunInstant(today, now, zone, Locale.US),
+        )
 
         val tomorrow = Instant.parse("2026-06-11T08:05:00Z")
         assertEquals(
             UiText.Resource(R.string.project_details_tomorrow, listOf("08:05")),
-            nextScheduledRunSummary(listOf(task("1", "/projects/alpha", tomorrow.toString())), "alpha", now, zone, Locale.US),
+            formatScheduledRunInstant(tomorrow, now, zone, Locale.US),
         )
 
         val withinWeek = Instant.parse("2026-06-14T16:45:00Z")
         assertEquals(
             UiText.Literal("Sun, 16:45"),
-            nextScheduledRunSummary(listOf(task("2", "/projects/alpha", withinWeek.toString())), "alpha", now, zone, Locale.US),
+            formatScheduledRunInstant(withinWeek, now, zone, Locale.US),
         )
 
         val sameYear = Instant.parse("2026-08-20T07:15:00Z")
         assertEquals(
             UiText.Literal("Aug 20, 07:15"),
-            nextScheduledRunSummary(listOf(task("3", "/projects/alpha", sameYear.toString())), "alpha", now, zone, Locale.US),
+            formatScheduledRunInstant(sameYear, now, zone, Locale.US),
         )
 
         val nextYear = Instant.parse("2027-01-05T21:00:00Z")
         assertEquals(
             UiText.Literal("Jan 5, 2027, 21:00"),
-            nextScheduledRunSummary(listOf(task("4", "/projects/alpha", nextYear.toString())), "alpha", now, zone, Locale.US),
+            formatScheduledRunInstant(nextYear, now, zone, Locale.US),
         )
     }
 
@@ -156,7 +182,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading(),
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.Loading,
             ),
             model.state.value,
@@ -166,7 +192,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading(),
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.None,
             ),
             model.state.value,
@@ -321,7 +347,7 @@ class ProjectDetailsViewModelTest {
         assertEquals(
             ProjectDetailsUiState.Ready(
                 name = "Alpha",
-                diskUsage = ProjectDiskUsageState.Loading(),
+                diskUsage = ProjectDiskUsageState.Loading,
                 nextScheduledRun = ProjectDetailReading.None,
             ),
             model.state.value,

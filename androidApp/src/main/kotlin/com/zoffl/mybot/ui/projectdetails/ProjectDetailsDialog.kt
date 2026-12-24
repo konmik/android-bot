@@ -187,7 +187,7 @@ private fun ProjectDetailsReadyContent(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProjectHeaderText(state.name, Modifier.weight(1f))
+            Text(state.name, modifier = Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             OutlinedIconButton(
                 onClick = onRequestDelete,
                 enabled = !deleting,
@@ -203,10 +203,10 @@ private fun ProjectDetailsReadyContent(
             loading = state.diskUsage is ProjectDiskUsageState.Loading,
         ) {
             when (val disk = state.diskUsage) {
-                is ProjectDiskUsageState.Loading -> {
-                    for (labelRes in disk.labelResIds) {
-                        SettingsRow(title = stringResource(labelRes), summary = "")
-                    }
+                ProjectDiskUsageState.Loading -> {
+                    SettingsRow(title = stringResource(R.string.project_details_disk_folder), summary = "")
+                    SettingsRow(title = stringResource(R.string.project_details_disk_session), summary = "")
+                    SettingsRow(title = stringResource(R.string.project_details_disk_images), summary = "")
                 }
                 is ProjectDiskUsageState.Loaded -> {
                     for (row in disk.rows) {
@@ -270,9 +270,4 @@ private fun readingSummary(reading: ProjectDetailReading): String = when (readin
         ZoneId.systemDefault(),
         Locale.getDefault(),
     ).asString()
-}
-
-@Composable
-private fun ProjectHeaderText(name: String, modifier: Modifier = Modifier) {
-    Text(name, modifier = modifier, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }

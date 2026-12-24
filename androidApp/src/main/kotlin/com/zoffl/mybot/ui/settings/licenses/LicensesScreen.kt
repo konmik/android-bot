@@ -1,7 +1,6 @@
 package com.zoffl.mybot.ui.settings.licenses
 
 import android.content.res.Resources
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.ComponentLayer
+import com.zoffl.mybot.gateway.settings.LicenseFamily
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
@@ -55,15 +55,13 @@ data class LicenseAccordionGroup(
     val items: List<LicensedComponentUi>,
 )
 
-@StringRes
-fun layerDisplayNameRes(layer: ComponentLayer): Int = when (layer) {
-    ComponentLayer.AndroidApp -> R.string.licenses_layer_android_app
-    ComponentLayer.AgentRuntime -> R.string.licenses_layer_agent_runtime
-    ComponentLayer.LinuxEnvironment -> R.string.licenses_layer_linux_environment
-}
-
-fun layerDisplayName(layer: ComponentLayer, resources: Resources): String =
-    resources.getString(layerDisplayNameRes(layer))
+fun layerDisplayName(layer: ComponentLayer, resources: Resources): String = resources.getString(
+    when (layer) {
+        ComponentLayer.AndroidApp -> R.string.licenses_layer_android_app
+        ComponentLayer.AgentRuntime -> R.string.licenses_layer_agent_runtime
+        ComponentLayer.LinuxEnvironment -> R.string.licenses_layer_linux_environment
+    },
+)
 
 private fun anyContains(values: List<String?>, trimmed: String): Boolean {
     for (value in values) {
@@ -262,7 +260,7 @@ private fun LicensesLoadedContent(
 
 @Composable
 private fun LicenseTextModal(
-    family: LicenseFamilyUi,
+    family: LicenseFamily,
     onCopy: suspend () -> LicenseCopyFeedback,
     onDismiss: () -> Unit,
 ) {
@@ -275,13 +273,7 @@ private fun LicenseTextModal(
         title = { Text(stringResource(R.string.common_pair_dash, family.id, family.name)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                feedback?.let { current ->
-                    Text(
-                        current.message,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (current.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    )
-                }
+                LicenseCopyStatus(feedback)
                 Box(
                     modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
                 ) {

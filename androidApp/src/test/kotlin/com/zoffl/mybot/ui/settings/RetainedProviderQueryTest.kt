@@ -16,7 +16,6 @@ import com.zoffl.mybot.stateful.settings.ProviderSessionState
 import com.zoffl.mybot.stateful.settings.ProviderSetupState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelChoice
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScope
-import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelScopeSelector
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.ui.settings.providers.ProvidersUiState
@@ -147,7 +146,7 @@ class RetainedProviderQueryTest {
             assertTrue(assertIs<DefaultModelUiState.Loaded>(second.state.value).reloading)
             pending.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
             runCurrent()
-            assertEquals(DefaultModelScopeSelector(DefaultModelScope.Scoped), assertIs<DefaultModelUiState.Loaded>(second.state.value).scopeSelector)
+            assertEquals(DefaultModelScope.Scoped, assertIs<DefaultModelUiState.Loaded>(second.state.value).scope)
             assertEquals(
                 listOf(ProviderQuery(modelSearch = "second", scope = "scoped"), ProviderQuery(modelSearch = "first")),
                 session.queries,
@@ -224,11 +223,11 @@ class RetainedProviderQueryTest {
                 assertFalse(old.isCompleted)
                 next.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
                 runCurrent()
-                assertEquals(DefaultModelScopeSelector(DefaultModelScope.Scoped), assertIs<DefaultModelUiState.Loaded>(model.state.value).scopeSelector)
+                assertEquals(DefaultModelScope.Scoped, assertIs<DefaultModelUiState.Loaded>(model.state.value).scope)
                 old.complete(Result.Failure("obsolete"))
                 runCurrent()
                 val loaded = assertIs<DefaultModelUiState.Loaded>(model.state.value)
-                assertEquals(DefaultModelScopeSelector(DefaultModelScope.Scoped), loaded.scopeSelector)
+                assertEquals(DefaultModelScope.Scoped, loaded.scope)
                 assertNull(loaded.error)
             } finally {
                 old.complete(Result.Failure("obsolete"))
@@ -266,12 +265,12 @@ class RetainedProviderQueryTest {
             old.complete(ProviderCatalog(scope = "stale", hasScopes = true))
             runCurrent()
             val pendingNew = assertIs<DefaultModelUiState.Loaded>(model.state.value)
-            assertEquals(DefaultModelScopeSelector(DefaultModelScope.All), pendingNew.scopeSelector)
+            assertEquals(DefaultModelScope.All, pendingNew.scope)
             assertTrue(pendingNew.reloading)
             next.complete(ProviderCatalog(scope = "scoped", hasScopes = true))
             runCurrent()
             val settled = assertIs<DefaultModelUiState.Loaded>(model.state.value)
-            assertEquals(DefaultModelScopeSelector(DefaultModelScope.Scoped), settled.scopeSelector)
+            assertEquals(DefaultModelScope.Scoped, settled.scope)
             assertFalse(settled.reloading)
         } finally { store.clear(); Dispatchers.resetMain() }
     }

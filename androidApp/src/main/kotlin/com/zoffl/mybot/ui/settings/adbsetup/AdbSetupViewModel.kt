@@ -149,7 +149,7 @@ class AdbSetupViewModel(
 
     suspend fun requestPairing(): AdbPairingPermission? {
         if (isDeviceConnected(device.state.value)) return null
-        val refreshJob = coroutineScope {
+        coroutineScope {
             val currentJob = currentCoroutineContext()[Job]
             val cancelOnConnect = launch(start = CoroutineStart.UNDISPATCHED) {
                 device.state.first(::isDeviceConnected)

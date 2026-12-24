@@ -86,7 +86,7 @@ class AdbPairingService(
     }
 
     private suspend fun runStartPairing(previous: Job?, token: String) {
-        cancelPrevious(previous)
+        previous?.cancelAndJoin()
         if (pairing.start(token)) startActivity(developerOptionsIntent())
     }
 
@@ -109,12 +109,8 @@ class AdbPairingService(
     }
 
     private suspend fun runPairingReply(previous: Job?, replyToken: String, code: String?) {
-        cancelPrevious(previous)
+        previous?.cancelAndJoin()
         pairing.pairAndConnect(replyToken, code)
-    }
-
-    private suspend fun cancelPrevious(previous: Job?) {
-        if (previous != null) previous.cancelAndJoin()
     }
 
     private fun replyToken(intent: Intent): String? = intent.data?.lastPathSegment

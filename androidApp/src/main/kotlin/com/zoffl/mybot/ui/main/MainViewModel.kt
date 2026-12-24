@@ -14,9 +14,9 @@ import com.zoffl.mybot.stateful.readiness.SetupReadiness
 import com.zoffl.mybot.stateful.readiness.SetupStatus
 import com.zoffl.mybot.stateful.readiness.hasIncompleteSetup
 import com.zoffl.mybot.stateful.readiness.isIncompleteReadiness
-import com.zoffl.mybot.stateful.readiness.providerSetupErrorOf
 import com.zoffl.mybot.stateful.readiness.searchErrorOf
 import com.zoffl.mybot.stateful.readiness.shouldShowModelSetup
+import com.zoffl.mybot.stateful.settings.setupError
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.stateful
@@ -48,7 +48,7 @@ sealed interface MainUiState {
 }
 
 private fun setupErrors(partial: SetupPartial): List<UiText> = buildList {
-    providerSetupErrorOf(partial)?.let(::add)
+    partial.provider.setupError()?.let(::add)
     searchErrorOf(partial)?.let(UiText::Literal)?.let(::add)
 }
 

@@ -56,17 +56,6 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         var succeeded: Boolean = false,
     )
 
-    private sealed interface ProviderCommand {
-        data class GetCatalog(val context: ProviderContext) : ProviderCommand
-        data class QueryCatalog(val context: ProviderContext, val query: ProviderQuery) : ProviderCommand
-        data class RefreshCatalog(val context: ProviderContext) : ProviderCommand
-        data class SetDefault(val context: ProviderContext, val model: ModelRef) : ProviderCommand
-        data class SetEffort(val context: ProviderContext, val model: ModelRef, val level: String) : ProviderCommand
-        data class Login(val context: ProviderContext, val provider: String, val method: String, val draftId: String?) : ProviderCommand
-        data class SaveProvider(val context: ProviderContext, val draftId: String) : ProviderCommand
-        data class DiscardProvider(val context: ProviderContext, val draftId: String) : ProviderCommand
-    }
-
     private val exceptionHandler = CoroutineExceptionHandler { _, error ->
         Log.e("ProviderHostGateway", "Unexpected provider gateway failure.", error)
     }
@@ -109,12 +98,8 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
             result = createAndRegisterSession(key)
             result
         } finally {
-            closeSessionIfNotInstalled(result, key)
+            if (result !is Result.Success) closeSessionNonCancellable(key)
         }
-    }
-
-    private suspend fun closeSessionIfNotInstalled(result: Result<Unit, String>?, key: HostSessionKey) {
-        if (result !is Result.Success) closeSessionNonCancellable(key)
     }
 
     private suspend fun closeSessionNonCancellable(key: HostSessionKey) {
@@ -151,7 +136,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
             handleDisconnect(session, "Provider settings stopped.")
             throw cancelled
         } catch (error: Exception) {
-            handleDisconnect(session, providerStoppedMessage(error))
+            handleDisconnect(session, error.message ?: "Provider settings stopped.")
         }
     }
 
@@ -161,15 +146,8 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
             handleDisconnect(session, decoded.error)
             return
         }
-        handleDecodedEvent(session, (decoded as Result.Success).value)
+        (decoded as Result.Success).value?.let { handleEvent(session, it) }
     }
-
-    private fun handleDecodedEvent(session: ActiveSession, event: DecodedProviderHostEvent?) {
-        if (event != null) handleEvent(session, event)
-    }
-
-    private fun providerStoppedMessage(error: Exception): String =
-        error.message ?: "Provider settings stopped."
 
     private fun registerActiveSession(session: ActiveSession): Result<Unit, String> = synchronized(lock) {
         if (closed) return Result.Failure("Provider settings are closed.")
@@ -203,18 +181,30 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         }
     }
 
-    suspend fun getCatalog(context: ProviderContext) = sendRequest(ProviderCommand.GetCatalog(context), login = false)
+    suspend fun getCatalog(context: ProviderContext): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeProviderCommand(id, "get_catalog", context), login = false)
+    }
 
-    suspend fun queryCatalog(context: ProviderContext, query: ProviderQuery) =
-        sendRequest(ProviderCommand.QueryCatalog(context, query), login = false)
+    suspend fun queryCatalog(context: ProviderContext, query: ProviderQuery): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeQueryCatalogCommand(id, context, query), login = false)
+    }
 
-    suspend fun refreshCatalog(context: ProviderContext) = sendRequest(ProviderCommand.RefreshCatalog(context), login = false)
+    suspend fun refreshCatalog(context: ProviderContext): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeProviderCommand(id, "refresh_catalog", context), login = false)
+    }
 
-    suspend fun setDefault(context: ProviderContext, model: ModelRef) =
-        sendRequest(ProviderCommand.SetDefault(context, model), login = false)
+    suspend fun setDefault(context: ProviderContext, model: ModelRef): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeSetDefaultCommand(id, context, model), login = false)
+    }
 
-    suspend fun setEffort(context: ProviderContext, model: ModelRef, level: String) =
-        sendRequest(ProviderCommand.SetEffort(context, model, level), login = false)
+    suspend fun setEffort(context: ProviderContext, model: ModelRef, level: String): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeSetEffortCommand(id, context, model, level), login = false)
+    }
 
     suspend fun login(
         context: ProviderContext,
@@ -222,23 +212,17 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         method: String,
         draftId: String?,
         requestId: String = Uuid.random().toString(),
-    ) = sendRequest(ProviderCommand.Login(context, provider, method, draftId), login = true, requestId = requestId)
+    ): Result<ProviderCatalog, String> =
+        sendRequest(requestId, encodeLoginCommand(requestId, context, provider, method, draftId), login = true)
 
-    suspend fun saveProvider(context: ProviderContext, draftId: String) =
-        sendRequest(ProviderCommand.SaveProvider(context, draftId), login = false)
+    suspend fun saveProvider(context: ProviderContext, draftId: String): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeDraftCommand(id, "save_provider", context, draftId), login = false)
+    }
 
-    suspend fun discardProvider(context: ProviderContext, draftId: String) =
-        sendRequest(ProviderCommand.DiscardProvider(context, draftId), login = false)
-
-    private fun encodeCommand(id: String, command: ProviderCommand): HostCommand<*> = when (command) {
-        is ProviderCommand.GetCatalog -> encodeProviderCommand(id, "get_catalog", command.context)
-        is ProviderCommand.QueryCatalog -> encodeQueryCatalogCommand(id, command.context, command.query)
-        is ProviderCommand.RefreshCatalog -> encodeProviderCommand(id, "refresh_catalog", command.context)
-        is ProviderCommand.SetDefault -> encodeSetDefaultCommand(id, command.context, command.model)
-        is ProviderCommand.SetEffort -> encodeSetEffortCommand(id, command.context, command.model, command.level)
-        is ProviderCommand.Login -> encodeLoginCommand(id, command.context, command.provider, command.method, command.draftId)
-        is ProviderCommand.SaveProvider -> encodeDraftCommand(id, "save_provider", command.context, command.draftId)
-        is ProviderCommand.DiscardProvider -> encodeDraftCommand(id, "discard_provider", command.context, command.draftId)
+    suspend fun discardProvider(context: ProviderContext, draftId: String): Result<ProviderCatalog, String> {
+        val id = Uuid.random().toString()
+        return sendRequest(id, encodeDraftCommand(id, "discard_provider", context, draftId), login = false)
     }
 
     fun answerAuthentication(answer: String, requestId: String? = null, promptId: String? = null): Result<Unit, String> {
@@ -253,17 +237,17 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     private suspend fun sendRequest(
-        command: ProviderCommand,
+        requestId: String,
+        command: HostCommand<*>,
         login: Boolean,
-        requestId: String = Uuid.random().toString(),
     ): Result<ProviderCatalog, String> = requests.withLock {
-        executeRequestLocked(command, login, requestId)
+        executeRequestLocked(requestId, command, login)
     }
 
     private suspend fun executeRequestLocked(
-        command: ProviderCommand,
-        login: Boolean,
         requestId: String,
+        command: HostCommand<*>,
+        login: Boolean,
     ): Result<ProviderCatalog, String> {
         val attempt = beginRequest(login, requestId) ?: return Result.Failure("Provider settings stopped.")
         return try {
@@ -294,10 +278,10 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
 
     private suspend fun runRequestAttempt(
         attempt: RequestAttempt,
-        command: ProviderCommand,
+        command: HostCommand<*>,
     ): Result<ProviderCatalog, String> {
         currentCoroutineContext().ensureActive()
-        val sent = host.send(attempt.session.key, encodeCommand(attempt.requestId, command))
+        val sent = host.send(attempt.session.key, command)
         if (sent is Result.Failure) return sent
         attempt.sentLogin = attempt.login
         val response = awaitRequestReply(attempt)
@@ -305,13 +289,12 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     private suspend fun awaitRequestReply(attempt: RequestAttempt): Result<ProviderCatalog, String> = try {
-        withTimeout(requestTimeoutMs(attempt.login).milliseconds) { attempt.reply.receive() }
+        val timeoutMs = if (attempt.login) 600_000L else 60_000L
+        withTimeout(timeoutMs.milliseconds) { attempt.reply.receive() }
     } catch (_: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
         Result.Failure("Provider operation timed out.")
     }
-
-    private fun requestTimeoutMs(login: Boolean): Long = if (login) 600_000L else 60_000L
 
     private fun finalizeRequestResponse(
         attempt: RequestAttempt,
@@ -349,26 +332,17 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     private fun dispatchDecodedEventLocked(event: DecodedProviderHostEvent) {
-        if (event is DecodedProviderHostEvent.Catalog) {
-            eventStream.tryEmit(ProviderHostEvent.Catalog(event.value))
-        } else if (event is DecodedProviderHostEvent.Reply) {
-            handleReplyEventLocked(event)
-        } else {
-            dispatchAuthEventLocked(event)
+        when (event) {
+            is DecodedProviderHostEvent.Catalog -> eventStream.tryEmit(ProviderHostEvent.Catalog(event.value))
+            is DecodedProviderHostEvent.Reply -> handleReplyEventLocked(event)
+            is DecodedProviderHostEvent.Prompt -> handlePromptEventLocked(event)
+            is DecodedProviderHostEvent.PromptClosed -> handlePromptClosedEventLocked(event)
+            is DecodedProviderHostEvent.Progress -> handleProgressEventLocked(event)
         }
     }
 
     private fun handleReplyEventLocked(event: DecodedProviderHostEvent.Reply) {
         if (event.id == activeRequestId) replyChannel?.trySend(event.result)
-    }
-
-    private fun dispatchAuthEventLocked(event: DecodedProviderHostEvent) {
-        when (event) {
-            is DecodedProviderHostEvent.Prompt -> handlePromptEventLocked(event)
-            is DecodedProviderHostEvent.PromptClosed -> handlePromptClosedEventLocked(event)
-            is DecodedProviderHostEvent.Progress -> handleProgressEventLocked(event)
-            else -> Unit
-        }
     }
 
     private fun handlePromptEventLocked(event: DecodedProviderHostEvent.Prompt) {

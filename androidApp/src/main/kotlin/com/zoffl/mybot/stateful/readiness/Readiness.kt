@@ -18,9 +18,9 @@ import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.ScreenCredentialState
 import com.zoffl.mybot.stateful.settings.ScreenCredentials
 import com.zoffl.mybot.stateful.settings.configuredDefaultModel
+import com.zoffl.mybot.stateful.settings.setupError
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
-import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -55,13 +55,10 @@ data class SetupPartial(
 fun isIncompleteReadiness(readiness: Readiness<*, *>): Boolean =
     readiness is Readiness.Partial || readiness == Readiness.NotSetUp
 
-fun providerSetupOf(partial: SetupPartial): ProviderSetupState? =
+private fun providerSetupOf(partial: SetupPartial): ProviderSetupState? =
     (partial.provider as? Readiness.Partial)?.state
 
-fun providerSetupErrorOf(partial: SetupPartial): UiText? =
-    (providerSetupOf(partial) as? ProviderSetupState.Failed)?.error
-
-fun isCheckingConfiguredModel(partial: SetupPartial): Boolean {
+private fun isCheckingConfiguredModel(partial: SetupPartial): Boolean {
     val catalog = (providerSetupOf(partial) as? ProviderSetupState.NeedsDefault)?.catalog ?: return false
     return catalog.refreshing && catalog.configuredDefaultModel() != null
 }
@@ -73,7 +70,7 @@ fun searchErrorOf(partial: SetupPartial): String? =
     ((partial.search as? Readiness.Partial)?.state as? SearchSetupState.Failed)?.error
 
 private fun hasSetupError(partial: SetupPartial): Boolean =
-    providerSetupErrorOf(partial) != null || searchErrorOf(partial) != null
+    partial.provider.setupError() != null || searchErrorOf(partial) != null
 
 private fun hasIncompleteDependency(partial: SetupPartial): Boolean =
     shouldShowModelSetup(partial) ||

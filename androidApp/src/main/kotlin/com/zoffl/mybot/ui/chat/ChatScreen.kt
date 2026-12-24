@@ -137,9 +137,6 @@ private fun shouldRestoreRejectedPrompt(
 ): Boolean = isDraftEmpty(draftText, savedAttachments) &&
     matchesSubmittedPrompt(rejected, submittedText, submittedAttachments, editedAfterSubmit)
 
-private fun importFailureMessage(failure: Exception, fallback: String): String =
-    failure.message ?: fallback
-
 private suspend fun runAttachmentImport(
     fallbackError: String,
     import: suspend () -> Result<ChatImage, String>,
@@ -149,7 +146,7 @@ private suspend fun runAttachmentImport(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        Result.Failure(importFailureMessage(failure, fallbackError))
+        Result.Failure(chatFailureMessage(failure, fallbackError))
     }
 }
 

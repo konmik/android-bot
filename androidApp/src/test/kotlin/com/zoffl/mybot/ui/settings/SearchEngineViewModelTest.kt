@@ -104,12 +104,12 @@ class SearchEngineViewModelTest {
 
             File(directory.root, "search.json.tmp").mkdir()
             assertEquals(UiText.Literal("Could not save search engine settings."), model.save("discarded", false).assertFailure())
-            assertEquals("original", search.readApiKey("keyed").assertSuccess())
+            assertEquals("original", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
             File(directory.root, "search.json.tmp").delete()
 
             model.save("new-key", true).assertSuccess()
             assertEquals("keyed", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
-            assertEquals("new-key", search.readApiKey("keyed").assertSuccess())
+            assertEquals("new-key", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
             assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.first { it is SearchEngineUiState.Loaded && it.savedKey == "" }).savedKey)
 
             val edit = fixtureSearchEngine(search, "keyed", false)
@@ -117,7 +117,7 @@ class SearchEngineViewModelTest {
             edit.state.first { it is SearchEngineUiState.Loaded }
             edit.delete().assertSuccess()
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
-            assertEquals("", search.readApiKey("keyed").assertSuccess())
+            assertEquals("", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 

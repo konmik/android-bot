@@ -262,8 +262,8 @@ class AdbPairingConnectionAndRetryTest {
             runCurrent()
             val old = launch { pairing.pairAndConnect((pairing.state.value as PairingStatus.Waiting).replyToken, "123456") }
             entered.await()
-            pairing.prepareAttempt()
-            pairing.start()
+            val token = pairing.prepareAttempt()
+            pairing.start(token)
             runCurrent()
             val restarted = pairing.state.value
             released.complete(Unit)

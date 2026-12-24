@@ -33,7 +33,7 @@ sealed interface PermissionLaunchDecision {
 private sealed interface WorkflowInternals {
     data object Idle : WorkflowInternals
     data class Launching(val token: String) : WorkflowInternals
-    data class AwaitingResult(val token: String, val remaining: List<AppPermission>) : WorkflowInternals
+    data class AwaitingResult(val remaining: List<AppPermission>) : WorkflowInternals
 }
 
 private fun projectWorkflowState(internals: WorkflowInternals): PermissionGrantWorkflowState =
@@ -80,10 +80,10 @@ class PermissionGrantWorkflow(
         Log.e("PermissionGrantWorkflow", "Unexpected permission workflow observer failure.", error)
     }
     private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
-    private val internals = MutableStateFlow(reduceWorkflowInternals(WorkflowInternals.Idle, permissions.state.value))
+    private val internals = MutableStateFlow<WorkflowInternals>(WorkflowInternals.Idle)
     val state: StateFlow<PermissionGrantWorkflowState> = internals
         .map(::projectWorkflowState)
-        .stateIn(scope, SharingStarted.Eagerly, projectWorkflowState(internals.value))
+        .stateIn(scope, SharingStarted.Eagerly, PermissionGrantWorkflowState.Idle)
 
     init {
         scope.launch {
@@ -133,11 +133,11 @@ class PermissionGrantWorkflow(
             val next = pool.firstOrNull { it in currentState.missing } ?: return null
             val decision = decidePermissionLaunch(next, currentState, next in rationalePermissions)
             val remaining = remainingAfter(pool, next)
-            val awaiting = WorkflowInternals.AwaitingResult(token, remaining)
-            val updated = internals.updateAndGet { current ->
+            val awaiting = WorkflowInternals.AwaitingResult(remaining)
+            val previous = internals.getAndUpdate { current ->
                 if (current == WorkflowInternals.Launching(token)) awaiting else current
             }
-            if (updated != awaiting) return null
+            if (previous != WorkflowInternals.Launching(token)) return null
             permissions.requested(next)
             return decision
         } finally {

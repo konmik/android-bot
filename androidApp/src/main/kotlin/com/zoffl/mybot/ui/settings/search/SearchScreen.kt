@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.settings.search
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyColumn
@@ -42,7 +41,13 @@ fun SearchScreen(
                 is SearchScreenState.Loaded -> {
                     item { SearchEnginesCard(current.engines, engineIcon, onAdd, onEdit) }
                     current.footerNoteRes?.let { noteRes ->
-                        item { SearchDefaultEngineNote(noteRes) }
+                        item {
+                            Text(
+                                stringResource(noteRes),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
                     }
                 }
             }
@@ -69,13 +74,4 @@ private fun SearchEnginesCard(
         }
         SettingsRow(stringResource(R.string.settings_add_search_engine_title), icon = Icons.Outlined.Add, onClick = onAdd)
     }
-}
-
-@Composable
-private fun SearchDefaultEngineNote(@StringRes noteRes: Int) {
-    Text(
-        stringResource(noteRes),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.bodyMedium,
-    )
 }

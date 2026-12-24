@@ -240,13 +240,8 @@ private fun buildAuthPrompt(request: String, prompt: WireAuthPromptPayload): Dec
     return DecodedProviderHostEvent.Prompt(request, id, parsed)
 }
 
-private fun parseAuthOptions(rawOptions: List<WireAuthOption>): List<AuthOption> {
-    val options = mutableListOf<AuthOption>()
-    for (option in rawOptions) {
-        toAuthOption(option)?.let(options::add)
-    }
-    return options
-}
+private fun parseAuthOptions(rawOptions: List<WireAuthOption>): List<AuthOption> =
+    rawOptions.mapNotNull(::toAuthOption)
 
 private fun toAuthOption(option: WireAuthOption): AuthOption? {
     val optionId = option.id ?: return null
@@ -256,12 +251,6 @@ private fun toAuthOption(option: WireAuthOption): AuthOption? {
 
 private fun decodeAuthProgress(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String> {
     val request = wire.requestId ?: return Result.Success(null)
-    return captureResult("Invalid provider settings event.") {
-        buildAuthProgress(request, frame)
-    }.flatMap { it }
-}
-
-private fun buildAuthProgress(request: String, frame: String): Result<DecodedProviderHostEvent?, String> {
     val event = appJson.decodeFromString<WireHostEventEnvelope<WireAuthProgressFrame>>(frame).event.event
         ?: return Result.Failure("Invalid provider settings event.")
     val update = ProviderAuthUpdate.Progress(
@@ -280,7 +269,4 @@ private fun parseAuthLinkMode(type: String?): ProviderAuthLinkMode? = when (type
 }
 
 private fun resolveProgressUrl(event: WireAuthProgressEvent): String? =
-    event.url ?: event.verificationUri ?: firstLinkUrl(event.links)
-
-private fun firstLinkUrl(links: List<WireAuthLink>): String? =
-    if (links.isEmpty()) null else links[0].url
+    event.url ?: event.verificationUri ?: event.links.firstOrNull()?.url

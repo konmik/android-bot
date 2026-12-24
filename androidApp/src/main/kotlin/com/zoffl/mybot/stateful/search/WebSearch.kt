@@ -53,21 +53,15 @@ class StoredWebSearch(
     private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
     val state: StateFlow<SearchState> = mutableState.asStateFlow()
 
-    fun findEngine(id: String): SearchEngine? = catalogue.find(id)
-
     suspend fun load(): Result<Unit, String> = operations.withLock {
         readAndPublishLocked().map {}
     }
 
     suspend fun loadEngine(id: String, includeApiKey: Boolean): Result<LoadedSearchEngine, UiText> = operations.withLock {
         val loaded = readAndPublishLocked().getOrElse { return@withLock Result.Failure(UiText.Literal(it)) }
-        val engine = findEngine(id) ?: return@withLock Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
+        val engine = catalogue.find(id) ?: return@withLock Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
         val apiKey = if (includeApiKey && engine.hasApiKey) loaded.configuration.apiKeys[id].orEmpty() else ""
         Result.Success(LoadedSearchEngine(engine, apiKey))
-    }
-
-    suspend fun readApiKey(id: String): Result<String, String> = operations.withLock {
-        readAndPublishLocked().map { it.configuration.apiKeys[id].orEmpty() }
     }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> =
@@ -86,7 +80,7 @@ class StoredWebSearch(
         apiKey: String,
         useAsDefault: Boolean,
     ): Result<SearchConfiguration, UiText> {
-        val engine = findEngine(id) ?: return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
+        val engine = catalogue.find(id) ?: return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
         val current = loaded.configuration
         return Result.Success(
             current.copy(
@@ -98,7 +92,7 @@ class StoredWebSearch(
     }
 
     private fun buildDeletedConfiguration(loaded: LoadedSearch, id: String): Result<SearchConfiguration, UiText> {
-        if (findEngine(id) == null) {
+        if (catalogue.find(id) == null) {
             return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
         }
         val current = loaded.configuration
@@ -180,11 +174,11 @@ class StoredWebSearch(
     private suspend fun writeSettings(configuration: SearchConfiguration): Result<LoadedSearch, UiText> {
         val updated = projectSettings(configuration)
         val ids = searchEngineIds(updated.settings)
-        val keys = configuration.apiKeys.filterKeys { findEngine(it) != null }
+        val keys = configuration.apiKeys.filterKeys { catalogue.find(it) != null }
         configuration.copy(
             engines = ids,
             apiKeys = keys,
-            defaultEngine = configuration.defaultEngine?.takeIf { findEngine(it) != null },
+            defaultEngine = configuration.defaultEngine?.takeIf { catalogue.find(it) != null },
         ).validate((ids + keys.keys).mapNotNull(catalogue::find)).getOrElse { return Result.Failure(it) }
         return store.write(configuration).fold(
             onSuccess = { Result.Success(updated) },
@@ -203,12 +197,9 @@ class StoredWebSearch(
         providers.mapNotNull { engine -> engine.id.takeIf(apiKeys::containsKey) }.toSet()
 
     private fun selectDefaultEngine(providers: List<SearchEngine>, configuration: SearchConfiguration): String? {
-        val candidate = findConfiguredProvider(providers, configuration.defaultEngine) ?: return null
+        val candidate = providers.firstOrNull { it.id == configuration.defaultEngine } ?: return null
         return if (isEngineUsable(candidate, configuration.apiKeys)) candidate.id else null
     }
-
-    private fun findConfiguredProvider(providers: List<SearchEngine>, defaultEngine: String?): SearchEngine? =
-        providers.firstOrNull { it.id == defaultEngine }
 
     private fun isEngineUsable(engine: SearchEngine, apiKeys: Map<String, String>): Boolean {
         if (!engine.requiresKey) return true

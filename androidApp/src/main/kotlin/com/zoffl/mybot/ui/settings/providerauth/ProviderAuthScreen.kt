@@ -117,7 +117,7 @@ fun ProviderAuthScreen(
                 }
                 Button(
                     onClick = { model.respond(response) },
-                    enabled = !cancelling && active?.prompt?.let { !it.submitting && it.prompt is AuthPrompt.Input } == true,
+                    enabled = active?.prompt?.let { !it.submitting && it.prompt is AuthPrompt.Input } == true,
                 ) { Text(stringResource(R.string.provider_auth_continue)) }
             }
         },
@@ -209,13 +209,13 @@ private fun ActiveProviderAuthContent(
         )
     }
     active.prompt?.let { promptState ->
-        ProviderAuthPromptSection(
+        ProviderAuthPrompt(
             prompt = promptState.prompt,
-            response = response,
+            answer = response,
+            onEdit = onEditResponse,
+            onSubmit = onSubmitResponse,
+            onChoose = onChooseOption,
             enabled = enabled && !promptState.submitting,
-            onEditResponse = onEditResponse,
-            onSubmitResponse = onSubmitResponse,
-            onChooseOption = onChooseOption,
         )
     }
 }
@@ -251,23 +251,4 @@ private fun ProviderAuthUrlContent(
     urlAction.browserError?.let {
         Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
-}
-
-@Composable
-private fun ProviderAuthPromptSection(
-    prompt: AuthPrompt,
-    response: String,
-    enabled: Boolean,
-    onEditResponse: (String) -> Unit,
-    onSubmitResponse: () -> Unit,
-    onChooseOption: (String) -> Unit,
-) {
-    ProviderAuthPrompt(
-        prompt = prompt,
-        answer = response,
-        onEdit = onEditResponse,
-        onSubmit = onSubmitResponse,
-        onChoose = onChooseOption,
-        enabled = enabled,
-    )
 }

@@ -43,15 +43,11 @@ enum class DefaultModelScope {
     Scoped,
 }
 
-data class DefaultModelScopeSelector(
-    val selected: DefaultModelScope,
-)
-
 sealed interface DefaultModelUiState {
     data object Loading : DefaultModelUiState
 
     data class Loaded(
-        val scopeSelector: DefaultModelScopeSelector? = null,
+        val scope: DefaultModelScope? = null,
         val models: List<DefaultModelChoice> = emptyList(),
         val diagnostics: List<String> = emptyList(),
         val refreshError: UiText? = null,
@@ -70,7 +66,6 @@ private data class DefaultModelQueryKey(
 
 private data class DefaultModelInternals(
     val providerState: ProviderState,
-    val canonicalCatalog: ProviderCatalog? = null,
     val search: String = "",
     val scope: DefaultModelScope? = null,
     val generation: Long = 1L,
@@ -107,7 +102,7 @@ private fun projectLoadedState(
     }
     val selectedScope = effectiveModelScope(internals) ?: parseModelScope(queryCatalog.scope)
     return DefaultModelUiState.Loaded(
-        scopeSelector = if (queryCatalog.hasScopes) DefaultModelScopeSelector(selectedScope) else null,
+        scope = if (queryCatalog.hasScopes) selectedScope else null,
         models = choices,
         diagnostics = queryCatalog.diagnostics,
         refreshError = refreshError?.let(UiText::Literal),
@@ -153,12 +148,7 @@ private fun clearQuerying(current: DefaultModelInternals, requestGeneration: Lon
     if (current.generation == requestGeneration && current.querying) current.copy(querying = false) else current
 
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
-    private val internals = MutableStateFlow(
-        DefaultModelInternals(
-            providerState = session.state.value,
-            canonicalCatalog = session.state.value.canonicalCatalog(),
-        ),
-    )
+    private val internals = MutableStateFlow(DefaultModelInternals(providerState = session.state.value))
     val state: StateFlow<DefaultModelUiState> = internals
         .map(::projectDefaultModelState)
         .distinctUntilChanged()
@@ -169,10 +159,9 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
             session.state.collect { providerState ->
                 val nextCanonical = providerState.canonicalCatalog()
                 internals.update { current ->
-                    if (current.canonicalCatalog != nextCanonical) {
+                    if (current.providerState.canonicalCatalog() != nextCanonical) {
                         current.copy(
                             providerState = providerState,
-                            canonicalCatalog = nextCanonical,
                             scope = if (nextCanonical?.hasScopes == false) null else current.scope,
                             generation = current.generation + 1L,
                             querying = true,

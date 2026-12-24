@@ -8,7 +8,6 @@ import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AndroidBrowserLauncher
 import com.zoffl.mybot.gateway.settings.AndroidClipboard
 import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
 import com.zoffl.mybot.stateful.settings.ActiveAuthPrompt
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
@@ -106,12 +105,9 @@ private data class ProviderAuthInternals(
     val phase: AuthLifecyclePhase,
 )
 
-private fun findProviderName(providers: List<ModelProvider>?, providerId: String): String? =
-    providers?.firstOrNull { it.id == providerId }?.name
-
 private fun resolveProviderName(providerId: String, source: ProviderState): String? {
-    val catalog = source.catalog()
-    return findProviderName(catalog?.providers, providerId) ?: if (catalog != null) providerId else null
+    val catalog = source.catalog() ?: return null
+    return catalog.providers.firstOrNull { it.id == providerId }?.name ?: providerId
 }
 
 private fun ownedActiveAuth(token: String, auth: ProviderAuthState): ProviderAuthState.Active? =
@@ -169,14 +165,14 @@ private fun projectProviderAuthUiState(providerId: String, internals: ProviderAu
         stage = projectAuthStage(internals.authState, internals.phase),
     )
 
-private fun initialAuthPhase(savedState: SavedStateHandle, initialToken: String?): AuthLifecyclePhase = when {
+private fun initialAuthPhase(savedState: SavedStateHandle): AuthLifecyclePhase = when {
     savedState.get<Boolean>("cancelled") == true -> AuthLifecyclePhase.Cancelled
     savedState.get<Boolean>("finished") == true -> AuthLifecyclePhase.Finished
     savedState.get<Boolean>("started") == true -> AuthLifecyclePhase.Failed(
         error = UiText.Resource(R.string.provider_auth_interrupted),
         needsDiscard = false,
     )
-    else -> AuthLifecyclePhase.Running(token = initialToken!!)
+    else -> AuthLifecyclePhase.Running(token = UUID.randomUUID().toString())
 }
 
 class ProviderAuthViewModel(
@@ -191,20 +187,11 @@ class ProviderAuthViewModel(
     private val draftId = savedState.get<String>("draft-id")
     private var signInJob: Job? = null
 
-    private val initialToken: String? =
-        if (savedState.get<Boolean>("cancelled") != true &&
-            savedState.get<Boolean>("finished") != true &&
-            savedState.get<Boolean>("started") != true
-        ) {
-            UUID.randomUUID().toString()
-        } else {
-            null
-        }
     private val internals = MutableStateFlow(
         ProviderAuthInternals(
             providerState = session.state.value,
             authState = authentication.state.value,
-            phase = initialAuthPhase(savedState, initialToken),
+            phase = initialAuthPhase(savedState),
         ),
     )
     val state: StateFlow<ProviderAuthUiState> = internals
@@ -227,9 +214,9 @@ class ProviderAuthViewModel(
                 }
             }
         }
-        initialToken?.let { token ->
+        (internals.value.phase as? AuthLifecyclePhase.Running)?.let { running ->
             savedState["started"] = true
-            signInJob = viewModelScope.launch { runSignIn(token) }
+            signInJob = viewModelScope.launch { runSignIn(running.token) }
         }
     }
 

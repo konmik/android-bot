@@ -19,7 +19,9 @@ class AdbAuthorizationTimeoutSetting(
     private val context: Context,
     private val dispatchers: AppDispatchers,
 ) {
-    suspend fun isDisabled(): Boolean = withContext(dispatchers.io) { readDisabled() }
+    suspend fun isDisabled(): Boolean = withContext(dispatchers.io) {
+        isAdbAuthorizationTimeoutDisabled(Settings.Global.getString(context.contentResolver, SETTING))
+    }
 
     fun changes(): Flow<Unit> = callbackFlow {
         val resolver = context.contentResolver
@@ -32,9 +34,6 @@ class AdbAuthorizationTimeoutSetting(
         trySend(Unit)
         awaitClose { resolver.unregisterContentObserver(observer) }
     }.conflate().flowOn(dispatchers.io)
-
-    private fun readDisabled(): Boolean =
-        isAdbAuthorizationTimeoutDisabled(Settings.Global.getString(context.contentResolver, SETTING))
 
     companion object {
         const val SETTING = "adb_allowed_connection_time"

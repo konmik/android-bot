@@ -51,7 +51,6 @@ import com.zoffl.mybot.ui.components.AppIconButton
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 

@@ -68,7 +68,7 @@ data class ChatComposerState(
 data class RejectedChatPrompt(val id: String, val prompt: ChatPrompt)
 
 sealed interface ChatUiState {
-    data class Failed(val cwd: String, val error: UiText) : ChatUiState
+    data class Failed(val error: UiText) : ChatUiState
     data class Conversation(
         val cwd: String,
         val topBar: ChatTopBarState,
@@ -350,6 +350,6 @@ fun buildChatUiState(
     ownerId: String,
     rejectedPrompt: RejectedChatPrompt? = null,
 ): ChatUiState {
-    if (phase is ChatOpenPhase.Failed) return ChatUiState.Failed(cwd, phase.error)
+    if (phase is ChatOpenPhase.Failed) return ChatUiState.Failed(phase.error)
     return buildConversationState(cwd, phase is ChatOpenPhase.Opening, sources, rejectedPrompt, ownerId)
 }

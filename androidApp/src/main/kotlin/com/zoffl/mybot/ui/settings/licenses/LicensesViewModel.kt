@@ -17,12 +17,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class LicenseFamilyUi(
-    val id: String,
-    val name: String,
-    val text: String,
-)
-
 data class LicensedComponentUi(
     val id: String,
     val name: String,
@@ -33,7 +27,7 @@ data class LicensedComponentUi(
     val copyright: String,
     val sourceUrl: String,
     val notice: String?,
-    val family: LicenseFamilyUi?,
+    val family: LicenseFamily?,
 )
 
 data class LicenseLayerGroup(
@@ -45,7 +39,7 @@ sealed interface LicensesUiState {
     data object Loading : LicensesUiState
     data class Loaded(
         val groups: List<LicenseLayerGroup>,
-        val familiesById: Map<String, LicenseFamilyUi>,
+        val familiesById: Map<String, LicenseFamily>,
     ) : LicensesUiState
     data class Failed(val message: String) : LicensesUiState
 }
@@ -53,12 +47,9 @@ sealed interface LicensesUiState {
 private fun normalizeNotice(notice: String?): String? =
     notice?.trim()?.takeIf { it.isNotEmpty() }
 
-private fun toFamilyUi(family: LicenseFamily): LicenseFamilyUi =
-    LicenseFamilyUi(id = family.id, name = family.name, text = family.text)
-
 private fun toComponentUi(
     component: LicensedComponent,
-    familiesById: Map<String, LicenseFamilyUi>,
+    familiesById: Map<String, LicenseFamily>,
 ): LicensedComponentUi = LicensedComponentUi(
     id = component.id,
     name = component.name,
@@ -73,7 +64,7 @@ private fun toComponentUi(
 )
 
 fun projectLicenseCatalog(catalog: LicenseCatalog): LicensesUiState.Loaded {
-    val familiesById = catalog.families.associate { it.id to toFamilyUi(it) }
+    val familiesById = catalog.families.associateBy { it.id }
     val grouped = catalog.components.map { toComponentUi(it, familiesById) }.groupBy { it.layer }
     val groups = ComponentLayer.entries.mapNotNull { layer ->
         grouped[layer]?.takeIf { it.isNotEmpty() }?.let { LicenseLayerGroup(layer, it) }

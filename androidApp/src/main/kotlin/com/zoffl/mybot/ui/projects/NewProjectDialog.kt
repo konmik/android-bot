@@ -80,7 +80,7 @@ fun NewProjectDialog(
                 AppOutlinedButton(onClick = { if (!saving) dispatcher.onBackPressed() }, enabled = !saving) { Text(stringResource(R.string.common_cancel)) }
                 AppOutlinedButton(
                     onClick = {
-                        if (saving || ui !is NewProjectUiState.Ready || projectName.isBlank() || projectFolder.isBlank()) return@AppOutlinedButton
+                        if (!controlsEnabled || !canCreateProject) return@AppOutlinedButton
                         val name = projectName
                         val folder = projectFolder
                         saving = true

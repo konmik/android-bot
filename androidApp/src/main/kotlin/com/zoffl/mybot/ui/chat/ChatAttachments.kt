@@ -134,7 +134,7 @@ private fun launchImagePicker(
         launchPicker()
     } catch (failure: Exception) {
         onAwaitingImagePickerChange(false)
-        onError(errorMessage(failure, fallbackError))
+        onError(chatFailureMessage(failure, fallbackError))
     }
 }
 
@@ -161,7 +161,7 @@ private suspend fun runCameraCapture(
         throw cancelled
     } catch (failure: Exception) {
         onPendingCaptureIdChange(null)
-        onError(errorMessage(failure, fallbackError))
+        onError(chatFailureMessage(failure, fallbackError))
     } finally {
         onFinished()
     }
@@ -200,5 +200,5 @@ private fun launchPreparedCapture(
     launchCamera(capture.uri)
 }
 
-private fun errorMessage(failure: Exception, fallback: String): String =
+fun chatFailureMessage(failure: Exception, fallback: String): String =
     failure.message ?: fallback

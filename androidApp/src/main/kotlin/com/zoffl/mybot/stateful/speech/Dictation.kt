@@ -44,14 +44,12 @@ sealed interface DictationState {
 
     data class Listening(
         val requestId: String,
-        val error: UiText? = null,
         val microphoneGranted: Boolean = true,
         val owner: String? = null,
     ) : DictationState
 
     data class Finishing(
         val requestId: String,
-        val error: UiText? = null,
         val microphoneGranted: Boolean = true,
         val owner: String? = null,
     ) : DictationState
@@ -65,11 +63,7 @@ val DictationState.owner: String?
     }
 
 val DictationState.error: UiText?
-    get() = when (this) {
-        is DictationState.Idle -> error
-        is DictationState.Listening -> error
-        is DictationState.Finishing -> error
-    }
+    get() = (this as? DictationState.Idle)?.error
 
 val DictationState.microphoneGranted: Boolean
     get() = when (this) {
@@ -124,7 +118,7 @@ class Dictation(
         when (event) {
             SpeechEvent.EndOfSpeech -> mutableState.update { current ->
                 if (current is DictationState.Listening) {
-                    DictationState.Finishing(current.requestId, current.error, current.microphoneGranted, current.owner)
+                    DictationState.Finishing(current.requestId, current.microphoneGranted, current.owner)
                 } else {
                     current
                 }
@@ -136,7 +130,7 @@ class Dictation(
                     is DictationState.Idle -> return@update current
                 }
                 DictationState.Idle(
-                    error = event.error?.let(UiText::Literal) ?: current.error,
+                    error = event.error?.let(UiText::Literal),
                     transcript = DictationTranscript(id, event.text),
                     microphoneGranted = current.microphoneGranted,
                     owner = current.owner,
@@ -182,7 +176,7 @@ class Dictation(
 
     private fun finishListeningState(current: DictationState, requestId: String): DictationState =
         if (current is DictationState.Listening && current.requestId == requestId) {
-            DictationState.Finishing(current.requestId, current.error, current.microphoneGranted, current.owner)
+            DictationState.Finishing(current.requestId, current.microphoneGranted, current.owner)
         } else {
             current
         }

@@ -29,7 +29,6 @@ import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
@@ -67,10 +66,8 @@ class SessionService(
         deviceControl,
         visibility,
     )
-    private val collectors = mutableListOf<Job>()
     private var foreground = false
     private var setupLoaded = false
-    private var runtime: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -83,7 +80,7 @@ class SessionService(
             setupLoaded = true
         }
         scope.launch(dispatchers.io) { virtualScreenSettings.ensureLoaded() }
-        runtime = scope.launch(dispatchers.io) {
+        scope.launch(dispatchers.io) {
             socketServer.start().handleFailure { Log.w("SessionService", it) }
             val retention: HostRetentionId = host.retain().getOrElse {
                 Log.w("SessionService", it)
@@ -100,12 +97,12 @@ class SessionService(
         }
         scope.launch { providerSessions.load().handleFailure { Log.w("SessionService", it) } }
         scope.launch { credentials.initialize() }
-        collectors += scope.launch {
+        scope.launch {
             adbSetup.state.map { it.enabled }.distinctUntilChanged().drop(1).collect {
                 startService(Intent(this@SessionService, SessionService::class.java))
             }
         }
-        collectors += scope.launch {
+        scope.launch {
             notificationTracker.state.collect { notification ->
                 when (notification) {
                     is SessionNotification.Hidden -> hideForeground()
@@ -149,9 +146,6 @@ class SessionService(
     override fun onBind(intent: Intent): IBinder? = null
 
     override fun onDestroy() {
-        collectors.forEach { it.cancel() }
-        collectors.clear()
-        runtime?.cancel()
         scope.cancel()
         hideForeground()
         super.onDestroy()

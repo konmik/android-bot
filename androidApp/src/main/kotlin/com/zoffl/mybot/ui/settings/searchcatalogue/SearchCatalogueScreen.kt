@@ -49,23 +49,14 @@ fun SearchCatalogueScreen(
                 is SearchCatalogueUiState.Failed -> {
                     Text(current.message.asString(), color = MaterialTheme.colorScheme.error)
                 }
-                is SearchCatalogueUiState.Loading -> {
+                is SearchCatalogueUiState.Loading, is SearchCatalogueUiState.Loaded -> {
                     SearchCatalogueList(
-                        rows = current.rows,
+                        rows = when (current) {
+                            is SearchCatalogueUiState.Loading -> current.rows
+                            is SearchCatalogueUiState.Loaded -> current.rows
+                        },
                         query = query,
-                        enabled = false,
-                        showEmptyMessage = false,
-                        engineIcon = engineIcon,
-                        onSelect = onSelect,
-                        modifier = Modifier.fillMaxWidth().weight(1f),
-                    )
-                }
-                is SearchCatalogueUiState.Loaded -> {
-                    SearchCatalogueList(
-                        rows = current.rows,
-                        query = query,
-                        enabled = true,
-                        showEmptyMessage = true,
+                        loaded = current is SearchCatalogueUiState.Loaded,
                         engineIcon = engineIcon,
                         onSelect = onSelect,
                         modifier = Modifier.fillMaxWidth().weight(1f),
@@ -80,8 +71,7 @@ fun SearchCatalogueScreen(
 private fun SearchCatalogueList(
     rows: List<SearchCatalogueRow>,
     query: String,
-    enabled: Boolean,
-    showEmptyMessage: Boolean,
+    loaded: Boolean,
     engineIcon: ImageVector,
     onSelect: (SettingsDestination.SearchEditor) -> Unit,
     modifier: Modifier = Modifier,
@@ -100,7 +90,7 @@ private fun SearchCatalogueList(
             SettingsRow(
                 engine.displayName,
                 stringResource(engine.summaryRes),
-                enabled = enabled,
+                enabled = loaded,
                 icon = engineIcon,
                 shape = RoundedCornerShape(
                     topStart = if (index == 0) 20.dp else 4.dp,
@@ -111,7 +101,7 @@ private fun SearchCatalogueList(
                 onClick = { onSelect(SettingsDestination.SearchEditor(engine.id, adding = true)) },
             )
         }
-        if (showEmptyMessage && filtered.isEmpty()) {
+        if (loaded && filtered.isEmpty()) {
             item { Text(stringResource(R.string.search_catalogue_empty)) }
         }
     }

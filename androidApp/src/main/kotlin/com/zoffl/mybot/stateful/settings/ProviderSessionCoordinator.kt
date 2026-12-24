@@ -198,11 +198,10 @@ class ProviderSessionCoordinator(
     private suspend fun executeCatalogLoad(load: ActiveLoad) {
         try {
             val result = captureResult({ it.message.orEmpty() }) { getCatalog() }.flatMap { it.map { } }
-            internals.update { current ->
-                if (!current.available || current.content is ProviderCoordinatorCatalog.Loaded) current
-                else when (result) {
-                    is Result.Success -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = null))
-                    is Result.Failure -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = result.error))
+            if (result is Result.Failure) {
+                internals.update { current ->
+                    if (!current.available || current.content is ProviderCoordinatorCatalog.Loaded) current
+                    else current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = result.error))
                 }
             }
             load.result = result

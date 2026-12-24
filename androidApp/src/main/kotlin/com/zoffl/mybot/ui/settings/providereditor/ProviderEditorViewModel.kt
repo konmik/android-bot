@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
-import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.settings.PreparedAuthAnswer
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
 import com.zoffl.mybot.stateful.settings.ProviderAuthentication
@@ -120,9 +119,6 @@ private fun projectEditorState(providerId: String, draftId: String, internals: E
         is EditorPhase.Loaded -> projectLoadedEditorState(providerId, draftId, internals.providerState, internals.authState, phase)
     }
 
-private fun findInteractiveApiKeyMethod(methods: List<ProviderMethod>): ProviderMethod? =
-    methods.firstOrNull { it.id == "api_key" && it.interactive }
-
 private fun initialEditorPhase(savedState: SavedStateHandle): EditorPhase = when {
     savedState.get<Boolean>("saved") == true -> EditorPhase.Saved
     savedState.get<Boolean>("discarded") == true -> EditorPhase.Discarded
@@ -212,9 +208,11 @@ class ProviderEditorViewModel(
         currentCoroutineContext().ensureActive()
         val catalog = internals.value.providerState.catalog()
         val provider = findProvider(catalog, providerId)
-        val previewMethod = if (provider != null && catalog?.connectedDraftId != draftId) findInteractiveApiKeyMethod(provider.methods)?.id else null
-        val preview = if (previewMethod != null) {
-            captureResult({ authErrorText(it.message) }) { authentication.previewPrompt(providerId, previewMethod) }.flatMap { it }
+        val shouldPreviewApiKey = provider != null &&
+            catalog?.connectedDraftId != draftId &&
+            provider.methods.any { it.id == "api_key" && it.interactive }
+        val preview = if (shouldPreviewApiKey) {
+            captureResult({ authErrorText(it.message) }) { authentication.previewPrompt(providerId, "api_key") }.flatMap { it }
         } else {
             Result.Success(null)
         }
@@ -349,10 +347,8 @@ class ProviderEditorViewModel(
     }
 
     private fun canSaveReady(ready: ProviderEditorUiState.Ready, connectingToken: String?): Boolean =
-        ready.activity == ProviderEditorActivity.Idle && connectingToken == null && (
-            (ready.selectedMethod.interactive && ready.draftConnected) ||
-                (ready.selectedMethod.configured && ready.keyPrompt !is ProviderKeyPrompt.Waiting && ready.keyPrompt !is ProviderKeyPrompt.Active)
-            )
+        ready.activity == ProviderEditorActivity.Idle && connectingToken == null &&
+            ((ready.selectedMethod.interactive && ready.draftConnected) || ready.selectedMethod.configured)
 
     fun save() {
         val previous = internals.getAndUpdate { current ->

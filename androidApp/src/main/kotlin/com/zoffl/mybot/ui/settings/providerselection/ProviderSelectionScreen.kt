@@ -1,6 +1,5 @@
 package com.zoffl.mybot.ui.settings.providerselection
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,9 +71,9 @@ fun ProviderSelectionScreen(
                 actions = {
                     TopBarLoadingSlot(
                         loading = loading,
-                        label = stringResource(providerSelectionLoadingLabelRes(initialLoading)),
+                        label = stringResource(if (initialLoading) R.string.common_loading else R.string.provider_selection_searching),
                         reservedLabel = stringResource(R.string.provider_selection_searching),
-                        testTag = providerSelectionLoadingTag(initialLoading),
+                        testTag = if (initialLoading) "loading-layer" else "content-reload-progress",
                     )
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -152,10 +151,3 @@ private fun ProviderSelectionList(
         }
     }
 }
-
-@StringRes
-private fun providerSelectionLoadingLabelRes(initialLoading: Boolean): Int =
-    if (initialLoading) R.string.common_loading else R.string.provider_selection_searching
-
-private fun providerSelectionLoadingTag(initialLoading: Boolean): String =
-    if (initialLoading) "loading-layer" else "content-reload-progress"

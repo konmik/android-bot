@@ -268,7 +268,7 @@ class ChatViewModelTest {
         val model = createChatViewModel(SavedStateHandle(), "/projects/first", service,
             actions = mockChatActions({}, null, {}),
             chat = Result.Failure("The chat context is unavailable."))
-        assertEquals(ChatUiState.Failed("/projects/first", UiText.Literal("The chat context is unavailable.")), model.state.value)
+        assertEquals(ChatUiState.Failed(UiText.Literal("The chat context is unavailable.")), model.state.value)
     }
 
     @Test

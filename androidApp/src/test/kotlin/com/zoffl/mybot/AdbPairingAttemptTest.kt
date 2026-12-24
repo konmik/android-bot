@@ -110,8 +110,8 @@ class AdbPairingAttemptTest {
         val first = launch { pairing.start() }
         entered.await()
         coEvery { timeout.refresh() } returns Unit
-        pairing.prepareAttempt()
-        pairing.start()
+        val token = pairing.prepareAttempt()
+        pairing.start(token)
         runCurrent()
         val restarted = pairing.state.value
         released.complete(Unit)
@@ -239,8 +239,8 @@ class AdbPairingAttemptTest {
         runCurrent()
         pairing.start()
         setupState.value = setupState.value.copy(setupGeneration = 1)
-        pairing.prepareAttempt()
-        pairing.start()
+        val token = pairing.prepareAttempt()
+        pairing.start(token)
         runCurrent()
         val restarted = pairing.state.value
         runCurrent()

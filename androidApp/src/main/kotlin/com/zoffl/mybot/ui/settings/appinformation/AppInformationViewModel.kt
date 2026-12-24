@@ -10,15 +10,15 @@ import com.zoffl.mybot.gateway.monitor.MonitorSnapshot
 import com.zoffl.mybot.gateway.monitor.RamReading
 import com.zoffl.mybot.ui.components.formatDiskReading
 import com.zoffl.mybot.ui.components.formatMibFromKib
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 sealed interface RamSectionState {
@@ -50,13 +50,8 @@ class AppInformationViewModel(
     private val appVersion: AndroidAppVersion,
     private val monitor: DeviceSystemMonitor,
 ) : ViewModel() {
-    private val stateful: Stateful<AppInformationUiState> = stateful(
-        scope = viewModelScope,
-        initial = AppInformationUiState(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
-    )
-    val state: StateFlow<AppInformationUiState> = stateful.state
+    private val mutableState = MutableStateFlow(AppInformationUiState())
+    val state: StateFlow<AppInformationUiState> = mutableState.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -65,12 +60,12 @@ class AppInformationViewModel(
                 onFailure = { UiText.Resource(R.string.common_unavailable) },
             )
             currentCoroutineContext().ensureActive()
-            stateful.update { copy(version = loadedVersion) }
+            mutableState.update { it.copy(version = loadedVersion) }
         }
         viewModelScope.launch {
             val loadedDisk = monitor.disk().getOrElse { DiskSnapshot() }
             currentCoroutineContext().ensureActive()
-            stateful.update { copy(disk = formatDiskSection(loadedDisk)) }
+            mutableState.update { it.copy(disk = formatDiskSection(loadedDisk)) }
         }
     }
 
@@ -78,7 +73,7 @@ class AppInformationViewModel(
         monitor.observeRam(waitFirst = waitFirst).collect { result ->
             val snapshot = result.getOrElse { MonitorSnapshot() }
             currentCoroutineContext().ensureActive()
-            stateful.update { copy(ram = formatRamSection(snapshot)) }
+            mutableState.update { it.copy(ram = formatRamSection(snapshot)) }
         }
     }
 }

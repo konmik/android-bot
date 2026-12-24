@@ -88,7 +88,6 @@ private sealed interface AuthInternals {
         val preparedAnswer: PreparedAuthAnswer? = null,
         val progressRevision: Long = 0L,
     ) : AuthInternals
-    data object Closed : AuthInternals
 }
 
 private fun projectAuthPrompt(prompt: AuthPromptInternals): ActiveAuthPrompt = ActiveAuthPrompt(
@@ -102,7 +101,6 @@ private fun projectAuthState(coord: ProviderCoordinatorState, current: AuthInter
     ProviderCoordinatorState.Closed -> ProviderAuthState.Closed
     is ProviderCoordinatorState.Active -> when (current) {
         AuthInternals.Idle, is AuthInternals.Previewing -> ProviderAuthState.Idle
-        AuthInternals.Closed -> ProviderAuthState.Closed
         is AuthInternals.Active -> ProviderAuthState.Active(
             sessionToken = current.sessionToken,
             activePrompt = if (coord.connected) current.activePrompt?.let(::projectAuthPrompt) else null,
@@ -142,15 +140,13 @@ class ProviderAuthentication(
         Log.e("ProviderAuthentication", "Unexpected provider authentication failure.", error)
     }
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
-    private val internals = MutableStateFlow<AuthInternals>(
-        if (coordinator.state.value is ProviderCoordinatorState.Closed) AuthInternals.Closed else AuthInternals.Idle,
-    )
+    private val internals = MutableStateFlow<AuthInternals>(AuthInternals.Idle)
     val state: StateFlow<ProviderAuthState> = DerivedProviderAuthStateFlow(coordinator.state, internals)
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.state.first { it is ProviderCoordinatorState.Closed }
-            internals.update { AuthInternals.Closed }
+            internals.update { AuthInternals.Idle }
             scope.cancel()
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -251,12 +247,12 @@ class ProviderAuthentication(
             if (current is AuthInternals.Idle) next else current
         }
         if (after === next && coordinator.state.value is ProviderCoordinatorState.Closed) {
-            internals.update { AuthInternals.Closed }
+            internals.update { if (it === next) AuthInternals.Idle else it }
             return Result.Failure("Provider settings are closed.")
         }
         return when {
             after === next -> Result.Success(Unit)
-            after is AuthInternals.Closed || coordinator.state.value is ProviderCoordinatorState.Closed ->
+            coordinator.state.value is ProviderCoordinatorState.Closed ->
                 Result.Failure("Provider settings are closed.")
             else -> Result.Failure("Authentication is already running.")
         }
@@ -322,36 +318,35 @@ class ProviderAuthentication(
         }
     }
 
-    fun respond(answer: String, sessionToken: String? = null): Result<Unit, String> {
+    fun respond(answer: String, sessionToken: String? = null): Result<Unit, String> =
+        submitAnswer(answer, sessionToken, select = false)
+
+    fun choose(optionId: String, sessionToken: String? = null): Result<Unit, String> =
+        submitAnswer(optionId, sessionToken, select = true)
+
+    private fun submitAnswer(answer: String, sessionToken: String?, select: Boolean): Result<Unit, String> {
         val coord = coordinator.state.value as? ProviderCoordinatorState.Active ?: return Result.Success(Unit)
         if (!coord.connected) return Result.Success(Unit)
         val submitToken = Uuid.random().toString()
-        val after = internals.updateAndGet { current -> beginInputSubmission(current, sessionToken, submitToken) }
+        val after = internals.updateAndGet { current ->
+            beginSubmission(current, answer, sessionToken, submitToken, select)
+        }
         val active = after as? AuthInternals.Active ?: return Result.Success(Unit)
         val activePrompt = active.activePrompt ?: return Result.Success(Unit)
         if (!activePrompt.submitting || activePrompt.submitToken != submitToken) return Result.Success(Unit)
         return deliverAnswer(answer, active.sessionToken, activePrompt.id, submitToken)
     }
 
-    fun choose(optionId: String, sessionToken: String? = null): Result<Unit, String> {
-        val coord = coordinator.state.value as? ProviderCoordinatorState.Active ?: return Result.Success(Unit)
-        if (!coord.connected) return Result.Success(Unit)
-        val submitToken = Uuid.random().toString()
-        val after = internals.updateAndGet { current -> beginSelectSubmission(current, optionId, sessionToken, submitToken) }
-        val active = after as? AuthInternals.Active ?: return Result.Success(Unit)
-        val activePrompt = active.activePrompt ?: return Result.Success(Unit)
-        if (!activePrompt.submitting || activePrompt.submitToken != submitToken) return Result.Success(Unit)
-        return deliverAnswer(optionId, active.sessionToken, activePrompt.id, submitToken)
-    }
-
-    private fun beginInputSubmission(
+    private fun beginSubmission(
         current: AuthInternals,
+        answer: String,
         sessionToken: String?,
         submitToken: String,
+        select: Boolean,
     ): AuthInternals {
         if (current !is AuthInternals.Active || (sessionToken != null && current.sessionToken != sessionToken)) return current
         val activePrompt = current.activePrompt ?: return current
-        if (activePrompt.submitting || activePrompt.prompt !is AuthPrompt.Input) return current
+        if (activePrompt.submitting || !matchesSubmissionPrompt(activePrompt.prompt, answer, select)) return current
         return current.copy(
             activePrompt = activePrompt.copy(
                 submitting = true,
@@ -362,26 +357,9 @@ class ProviderAuthentication(
         )
     }
 
-    private fun beginSelectSubmission(
-        current: AuthInternals,
-        optionId: String,
-        sessionToken: String?,
-        submitToken: String,
-    ): AuthInternals {
-        if (current !is AuthInternals.Active || (sessionToken != null && current.sessionToken != sessionToken)) return current
-        val activePrompt = current.activePrompt ?: return current
-        if (activePrompt.submitting) return current
-        val select = activePrompt.prompt as? AuthPrompt.Select ?: return current
-        if (select.options.none { it.id == optionId }) return current
-        return current.copy(
-            activePrompt = activePrompt.copy(
-                submitting = true,
-                submitToken = submitToken,
-                submitProgressRevision = current.progressRevision,
-                error = null,
-            ),
-        )
-    }
+    private fun matchesSubmissionPrompt(prompt: AuthPrompt, answer: String, select: Boolean): Boolean =
+        if (select) prompt is AuthPrompt.Select && prompt.options.any { it.id == answer }
+        else prompt is AuthPrompt.Input
 
     private fun deliverAnswer(answer: String, sessionToken: String, promptId: String, submitToken: String): Result<Unit, String> {
         val sent = coordinator.answerAuthentication(answer, sessionToken, promptId)

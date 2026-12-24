@@ -28,12 +28,12 @@ sealed interface PermissionRequest {
     data class Settings(val action: String, val name: String) : PermissionRequest
 }
 
-fun permissionNameOf(request: PermissionRequest): String = when (request) {
+private fun permissionNameOf(request: PermissionRequest): String = when (request) {
     is PermissionRequest.Runtime -> request.name
     is PermissionRequest.Settings -> request.name
 }
 
-const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+private const val LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 
 enum class AppPermission(val request: PermissionRequest) {
     Notifications(PermissionRequest.Runtime(Manifest.permission.POST_NOTIFICATIONS)),
@@ -96,22 +96,16 @@ class AndroidPermissions(private val app: Application, private val dispatchers: 
     }.conflate().flowOn(dispatchers.io)
 
     private fun isGranted(permission: AppPermission): Boolean = when (permission) {
-        AppPermission.ExactAlarms -> isExactAlarmsGranted()
+        AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
         AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
         AppPermission.Notifications -> isNotificationsGranted()
-        AppPermission.Microphone -> isMicrophoneGranted()
-        AppPermission.LocalNetwork -> isLocalNetworkGranted()
+        AppPermission.Microphone -> isRuntimeGranted(Manifest.permission.RECORD_AUDIO)
+        AppPermission.LocalNetwork -> isRuntimeGranted(LOCAL_NETWORK_PERMISSION)
     }
-
-    private fun isExactAlarmsGranted(): Boolean = app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     private fun isNotificationsGranted(): Boolean =
         isRuntimeGranted(Manifest.permission.POST_NOTIFICATIONS) &&
             app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
-
-    private fun isMicrophoneGranted(): Boolean = isRuntimeGranted(Manifest.permission.RECORD_AUDIO)
-
-    private fun isLocalNetworkGranted(): Boolean = isRuntimeGranted(LOCAL_NETWORK_PERMISSION)
 
     private fun isRuntimeGranted(permission: String): Boolean =
         app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED

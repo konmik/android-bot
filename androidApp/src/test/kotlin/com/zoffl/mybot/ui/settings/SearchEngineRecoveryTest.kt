@@ -113,7 +113,7 @@ class SearchEngineRecoveryTest {
             runCurrent()
 
             assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.value).savedKey)
-            assertEquals("saved-key", search.readApiKey("keyed").assertSuccess())
+            assertEquals("saved-key", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 

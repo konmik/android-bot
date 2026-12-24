@@ -29,7 +29,7 @@ class AppPermissions(
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val observerLock = Any()
     private var observerJob: Job? = null
-    private val mutableState = MutableStateFlow(AppPermissionState(missing = emptyList()))
+    private val mutableState = MutableStateFlow(AppPermissionState())
     val state: StateFlow<AppPermissionState> = mutableState.asStateFlow()
 
     fun initialize() {

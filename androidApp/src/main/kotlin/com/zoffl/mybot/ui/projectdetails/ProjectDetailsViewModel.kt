@@ -34,16 +34,10 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-private val projectDiskRowLabels = listOf(
-    R.string.project_details_disk_folder,
-    R.string.project_details_disk_session,
-    R.string.project_details_disk_images,
-)
-
 data class ProjectDiskUsageRow(@StringRes val labelRes: Int, val value: UiText)
 
 sealed interface ProjectDiskUsageState {
-    data class Loading(val labelResIds: List<Int> = projectDiskRowLabels) : ProjectDiskUsageState
+    data object Loading : ProjectDiskUsageState
     data class Loaded(val rows: List<ProjectDiskUsageRow>) : ProjectDiskUsageState
 }
 
@@ -120,17 +114,6 @@ fun formatScheduledRunInstant(
     return formatScheduledRunDay(days, formatted)
 }
 
-fun nextScheduledRunSummary(
-    tasks: Collection<ScheduledTask>,
-    folder: String,
-    now: Instant,
-    zone: ZoneId,
-    locale: Locale,
-): UiText {
-    val earliest = earliestScheduledRun(tasks, projectCwd(folder)) ?: return UiText.Resource(R.string.project_details_not_scheduled)
-    return formatScheduledRunInstant(earliest, now, zone, locale)
-}
-
 private fun nextScheduledReading(schedules: ScheduleState, folder: String): ProjectDetailReading =
     when (schedules) {
         ScheduleState.Loading -> ProjectDetailReading.Loading
@@ -171,7 +154,7 @@ class ProjectDetailsViewModel(
             current = null,
             projects = projects.state.value,
             schedules = schedules.state.value,
-            diskUsage = ProjectDiskUsageState.Loading(),
+            diskUsage = ProjectDiskUsageState.Loading,
             folder = folder,
         ),
     )
@@ -181,7 +164,7 @@ class ProjectDetailsViewModel(
         viewModelScope.launch {
             combine(projects.state, schedules.state, ::Pair).collect { (projectState, scheduleState) ->
                 mutableState.update { current ->
-                    val diskUsage = (current as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading()
+                    val diskUsage = (current as? ProjectDetailsUiState.Ready)?.diskUsage ?: ProjectDiskUsageState.Loading
                     reduceProjectDetailsState(current, projectState, scheduleState, diskUsage, folder)
                 }
             }

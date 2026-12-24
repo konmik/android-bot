@@ -195,10 +195,6 @@ fun SearchEngineScreen(
                 dialog = SearchEngineDialog.None
             }
         },
-        onCancelDialog = {
-            deleteError = null
-            dialog = SearchEngineDialog.None
-        },
         onConfirmDiscard = {
             resetEditor()
             onBack()
@@ -233,7 +229,6 @@ private fun SearchEngineDialogHost(
     busy: Boolean,
     deleting: Boolean,
     onDismiss: () -> Unit,
-    onCancelDialog: () -> Unit,
     onConfirmDiscard: () -> Unit,
     onConfirmDelete: () -> Unit,
 ) {
@@ -243,7 +238,7 @@ private fun SearchEngineDialogHost(
             onDismissRequest = onDismiss,
             title = { Text(stringResource(R.string.common_discard_changes_title)) },
             text = { Text(stringResource(R.string.common_discard_changes_message)) },
-            dismissButton = { AppOutlinedButton(onClick = onCancelDialog) { Text(stringResource(R.string.common_keep_editing)) } },
+            dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_keep_editing)) } },
             confirmButton = { AppOutlinedButton(onClick = onConfirmDiscard) { Text(stringResource(R.string.common_discard)) } },
         )
         SearchEngineDialog.Delete -> if (engineName != null) AlertDialog(
@@ -258,7 +253,7 @@ private fun SearchEngineDialogHost(
                 }
             },
             dismissButton = {
-                AppOutlinedButton(onClick = onCancelDialog, enabled = !busy) { Text(stringResource(R.string.common_cancel)) }
+                AppOutlinedButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.common_cancel)) }
             },
             confirmButton = {
                 AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) {

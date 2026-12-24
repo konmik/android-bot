@@ -103,7 +103,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Your first engine will be selected as the default.").assertIsDisplayed()
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("", runBlocking { settings.readApiKey(engine.id).assertSuccess() })
+        assertEquals("", runBlocking { settings.loadEngine(engine.id, includeApiKey = true).assertSuccess().apiKey })
         when (val source = settings.state.value) {
             is Readiness.Ready -> assertEquals(engine.id, source.state.defaultEngine)
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The first saved engine must become ready.")
@@ -157,7 +157,7 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Select as default search engine").performClick()
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("replacement-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("replacement-key", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
         when (val source = search.state.value) {
             is Readiness.Ready -> assertEquals("keyed engine", source.state.defaultEngine)
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("Saved default must make search ready.")
@@ -177,7 +177,7 @@ class SearchEngineScreenTest {
         assertEquals(0, backed.get())
         compose.onNodeWithText("Discard").performClick()
         compose.waitUntil { backed.get() == 1 }
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("saved-key", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
     }
 
     @Test fun deletingEngineRequiresSeparateConfirmationAndCancelPreservesKey() {
@@ -186,11 +186,11 @@ class SearchEngineScreenTest {
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("Delete Keyed Engine?").assertIsDisplayed()
         compose.onNode(hasText("Cancel") and hasAnyAncestor(isDialog())).performClick()
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("saved-key", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
         compose.onNodeWithText("Delete engine").performClick()
         compose.onNodeWithText("Delete").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
         when (val source = search.state.value) {
             is Readiness.Ready -> assertTrue("keyed engine" !in searchEngineIds(source.state.settings))
             is Readiness.Partial, Readiness.Loading, Readiness.NotSetUp -> fail("The remaining default must keep search ready.")
@@ -202,7 +202,7 @@ class SearchEngineScreenTest {
         closeSoftKeyboard()
         restoration.emulateSavedInstanceStateRestore()
         compose.onNodeWithText("API key").assertTextContains("draft-key")
-        assertEquals("saved-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("saved-key", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
     }
 
     @Test fun savingFromTheEditorNavigatesOnceAndPersistsTheKey() {
@@ -219,7 +219,7 @@ class SearchEngineScreenTest {
         closeSoftKeyboard()
         compose.onNodeWithText("Save").performClick()
         compose.waitUntil { saved.get() == 1 }
-        assertEquals("retained-key", runBlocking { search.readApiKey("keyed engine").assertSuccess() })
+        assertEquals("retained-key", runBlocking { search.loadEngine("keyed engine", includeApiKey = true).assertSuccess().apiKey })
         restoration.emulateSavedInstanceStateRestore()
         compose.runOnIdle { assertEquals(1, saved.get()) }
     }

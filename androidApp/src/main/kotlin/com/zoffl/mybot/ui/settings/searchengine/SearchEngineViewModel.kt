@@ -165,26 +165,22 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
 
     suspend fun save(apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> {
         val result = settings.saveEngine(engineId, apiKey, useAsDefault)
-        if (result is Result.Success) {
-            mutableState.update { current ->
-                if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
-            }
-        }
+        if (result is Result.Success) clearSavedKey()
         return result
     }
 
     suspend fun delete(): Result<Unit, UiText> {
         if (adding) return Result.Failure(UiText.Resource(R.string.search_engine_error_unavailable))
         val result = settings.deleteEngine(engineId)
-        if (result is Result.Success) {
-            mutableState.update { current ->
-                if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
-            }
-        }
+        if (result is Result.Success) clearSavedKey()
         return result
     }
 
     override fun onCleared() {
+        clearSavedKey()
+    }
+
+    private fun clearSavedKey() {
         mutableState.update { current ->
             if (current is SearchEngineUiState.Loaded) current.copy(savedKey = "") else current
         }

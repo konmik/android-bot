@@ -17,8 +17,6 @@ import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-enum class BackupConnectionField { Host, Port, Username, Password, Folder }
-
 sealed interface BackupConnectionUiState {
     data object Loading : BackupConnectionUiState
     data class Failed(@StringRes val errorRes: Int) : BackupConnectionUiState

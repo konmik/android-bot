@@ -281,8 +281,6 @@ fun computeScrollRequest(
 private fun didScrollForResize(resizedAtBottom: Boolean, scrollRequest: Pair<Int, Int>?): Boolean =
     resizedAtBottom && scrollRequest != null
 
-private fun isAtTailReverseLayout(canScrollBackward: Boolean): Boolean = !canScrollBackward
-
 private fun isTailVisibleOrResized(
     tailInViewNow: Boolean,
     resizedAtBottom: Boolean,
@@ -310,7 +308,7 @@ fun computePreviouslyAtTail(
     resizedAtBottom: Boolean,
     scrollRequest: Pair<Int, Int>?,
 ): Boolean = if (useReverseHistoryLayout) {
-    isAtTailReverseLayout(canScrollBackward)
+    !canScrollBackward
 } else {
     isAtTailForwardLayout(stickToBottomNow, tailInViewNow, resizedAtBottom, scrollRequest)
 }

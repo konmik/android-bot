@@ -122,14 +122,14 @@ private fun DefaultModelContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        state.scopeSelector?.let { selector ->
+        state.scope?.let { selectedScope ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppOutlinedButton(onClick = { onSelectScope(DefaultModelScope.All) }, enabled = enabled) {
-                    RadioButton(selected = selector.selected == DefaultModelScope.All, onClick = null)
+                    RadioButton(selected = selectedScope == DefaultModelScope.All, onClick = null)
                     Text(stringResource(R.string.default_model_scope_all))
                 }
                 AppOutlinedButton(onClick = { onSelectScope(DefaultModelScope.Scoped) }, enabled = enabled) {
-                    RadioButton(selected = selector.selected == DefaultModelScope.Scoped, onClick = null)
+                    RadioButton(selected = selectedScope == DefaultModelScope.Scoped, onClick = null)
                     Text(stringResource(R.string.default_model_scope_scoped))
                 }
             }

@@ -40,8 +40,6 @@ sealed interface ProjectBackupState {
     data object Failed : ProjectBackupState
 }
 
-private fun initialBackupState(): ProjectBackupState = ProjectBackupState.Idle
-
 private fun clearFailedOnConnectionChange(current: ProjectBackupState): ProjectBackupState =
     if (current is ProjectBackupState.Failed) ProjectBackupState.Idle else current
 
@@ -57,7 +55,7 @@ class ProjectBackup(
         Log.e("ProjectBackup", "Unexpected project backup observer failure.", error)
     }
     private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
-    private val mutableState = MutableStateFlow(initialBackupState())
+    private val mutableState = MutableStateFlow<ProjectBackupState>(ProjectBackupState.Idle)
     val state: StateFlow<ProjectBackupState> = mutableState.asStateFlow()
 
     init {
@@ -108,47 +106,24 @@ class ProjectBackup(
         } finally {
             cleanup = withContext(NonCancellable) { archive.remove(artifact) }
         }
-        return combineUploadAndCleanup(uploaded, cleanup)
+        return uploaded.flatMap { name -> cleanup.map { name } }
     }
 
     private suspend fun createArchiveUnderLocks(): Result<BackupArtifact, String> {
         val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
-        var created: BackupArtifact? = null
-        var returned = false
         return try {
-            val result = createArchiveWithSessionsLocked()
-            if (result is Result.Success) created = result.value
-            returned = true
-            result
+            createArchiveWithSessionsLocked()
         } finally {
-            try {
-                lock.releaseBackup(reservation)
-            } finally {
-                val orphan = created
-                if (!returned && orphan != null) withContext(NonCancellable) { archive.remove(orphan) }
-            }
+            lock.releaseBackup(reservation)
         }
     }
 
     private suspend fun createArchiveWithSessionsLocked(): Result<BackupArtifact, String> {
         val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
-        var created: BackupArtifact? = null
-        var returned = false
         return try {
-            val result = archive.create()
-            if (result is Result.Success) created = result.value
-            returned = true
-            result
+            archive.create()
         } finally {
-            try {
-                sessions.releaseAllForBackup(sessionsReservation)
-            } finally {
-                val orphan = created
-                if (!returned && orphan != null) withContext(NonCancellable) { archive.remove(orphan) }
-            }
+            sessions.releaseAllForBackup(sessionsReservation)
         }
     }
-
-    private fun combineUploadAndCleanup(uploaded: Result<String, String>, cleanup: Result<Unit, String>): Result<String, String> =
-        uploaded.flatMap { name -> cleanup.map { name } }
 }

@@ -53,7 +53,6 @@ data class DefaultModelSectionUi(
 )
 
 data class ConfiguredProviderRow(
-    val id: String,
     val name: String,
     val status: String?,
     val configurable: Boolean,
@@ -132,7 +131,6 @@ private fun providerDestinationOf(provider: ModelProvider): ProviderRoute {
 
 private fun configuredProviderRowOf(provider: ModelProvider): ConfiguredProviderRow =
     ConfiguredProviderRow(
-        id = provider.id,
         name = provider.name,
         status = provider.status?.takeIf { it.isNotBlank() },
         configurable = provider.methods.isNotEmpty(),

@@ -123,17 +123,16 @@ class ChatViewModel(
 
     suspend fun loadOlder(): Result<Unit, String> = projectChats.loadOlder(cwd)
 
-    suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> {
-        if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure(UiText.Resource(R.string.chat_error_empty_input))
-        return projectChats.send(cwd, prompt).fold(
-            onSuccess = { Result.Success(it) },
-            onFailure = { Result.Failure(UiText.Literal(it)) },
-        )
-    }
+    suspend fun send(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::send)
 
-    suspend fun steer(prompt: ChatPrompt): Result<Unit, UiText> {
+    suspend fun steer(prompt: ChatPrompt): Result<Unit, UiText> = submitPrompt(prompt, projectChats::steer)
+
+    private suspend fun submitPrompt(
+        prompt: ChatPrompt,
+        dispatch: suspend (String, ChatPrompt) -> Result<Unit, String>,
+    ): Result<Unit, UiText> {
         if (prompt.text.isBlank() && prompt.images.isEmpty()) return Result.Failure(UiText.Resource(R.string.chat_error_empty_input))
-        return projectChats.steer(cwd, prompt).fold(
+        return dispatch(cwd, prompt).fold(
             onSuccess = { Result.Success(it) },
             onFailure = { Result.Failure(UiText.Literal(it)) },
         )

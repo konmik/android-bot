@@ -48,7 +48,6 @@ import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 data class ProviderMethodChoice(
-    val id: String,
     val name: String,
     val status: String,
     val destination: ProviderRoute,
@@ -99,7 +98,6 @@ private fun projectProviderMethodsState(providerId: String, source: ProviderStat
         title = UiText.Resource(R.string.providers_dialog_choose_method, listOf(provider.name)),
         choices = provider.methods.map { option ->
             ProviderMethodChoice(
-                id = option.id,
                 name = option.name,
                 status = option.status,
                 destination = providerMethodDestination(provider.id, option),

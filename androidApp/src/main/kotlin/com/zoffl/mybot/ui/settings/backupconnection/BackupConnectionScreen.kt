@@ -41,6 +41,8 @@ import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
+private enum class BackupConnectionField { Host, Port, Username, Password, Folder }
+
 @StringRes
 private fun backupFieldLabelRes(field: BackupConnectionField): Int = when (field) {
     BackupConnectionField.Host -> R.string.backup_field_host
