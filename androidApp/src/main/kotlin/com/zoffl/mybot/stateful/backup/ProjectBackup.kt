@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.backup
 
+import android.util.Log
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
@@ -11,37 +12,38 @@ import com.zoffl.mybot.stateful.settings.BackupSettings
 import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 sealed interface ProjectBackupState {
     data object Idle : ProjectBackupState
     data object Running : ProjectBackupState
     data class Saved(val fileName: String) : ProjectBackupState
-    data class Failed(val connection: BackupConnection?) : ProjectBackupState
+    data object Failed : ProjectBackupState
 }
 
-private fun reduceBackupState(
-    current: ProjectBackupState,
-    settingsState: BackupSettingsState,
-): ProjectBackupState =
-    if (current is ProjectBackupState.Failed && settingsState is BackupSettingsState.Loaded && settingsState.connection != current.connection) {
-        ProjectBackupState.Idle
-    } else {
-        current
-    }
+private fun initialBackupState(): ProjectBackupState = ProjectBackupState.Idle
+
+private fun clearFailedOnConnectionChange(current: ProjectBackupState): ProjectBackupState =
+    if (current is ProjectBackupState.Failed) ProjectBackupState.Idle else current
 
 class ProjectBackup(
     private val settings: BackupSettings,
@@ -51,40 +53,45 @@ class ProjectBackup(
     private val sftp: BackupSftp,
     dispatchers: AppDispatchers,
 ) {
-    private val runGate = Mutex()
-    private val stateful: Stateful<ProjectBackupState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = ProjectBackupState.Idle,
-        reduce = { settingsState -> reduceBackupState(this, settingsState) },
-        combined = settings.state,
-    )
-    val state: StateFlow<ProjectBackupState> = stateful.state
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("ProjectBackup", "Unexpected project backup observer failure.", error)
+    }
+    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
+    private val mutableState = MutableStateFlow(initialBackupState())
+    val state: StateFlow<ProjectBackupState> = mutableState.asStateFlow()
+
+    init {
+        scope.launch {
+            settings.state
+                .map { (it as? BackupSettingsState.Loaded)?.connection }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { mutableState.update(::clearFailedOnConnectionChange) }
+        }
+    }
 
     suspend fun run(): Result<String, String> {
-        if (!runGate.tryLock()) return Result.Failure("A backup is already running.")
-        stateful.update { ProjectBackupState.Running }
-        var attempted: BackupConnection? = null
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is ProjectBackupState.Running) current else ProjectBackupState.Running
+        }
+        if (previous is ProjectBackupState.Running) return Result.Failure("A backup is already running.")
         return try {
-            val result = settings.load().flatMap { connection ->
-                attempted = connection
-                createAndUploadBackup(connection)
-            }
+            val result = settings.load().flatMap { connection -> createAndUploadBackup(connection) }
             currentCoroutineContext().ensureActive()
-            stateful.update {
+            mutableState.update {
                 when (result) {
                     is Result.Success -> ProjectBackupState.Saved(result.value)
-                    is Result.Failure -> ProjectBackupState.Failed(attempted)
+                    is Result.Failure -> ProjectBackupState.Failed
                 }
             }
             result
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            stateful.update { ProjectBackupState.Failed(attempted) }
+            mutableState.update { ProjectBackupState.Failed }
             Result.Failure("Could not complete the backup.")
         } finally {
-            stateful.update { if (this is ProjectBackupState.Running) ProjectBackupState.Idle else this }
-            runGate.unlock()
+            mutableState.update { if (it is ProjectBackupState.Running) ProjectBackupState.Idle else it }
         }
     }
 
@@ -94,37 +101,51 @@ class ProjectBackup(
     }
 
     private suspend fun runBackupWithCleanup(connection: BackupConnection): Result<String, String> {
-        var created: BackupArtifact? = null
+        val artifact = createArchiveUnderLocks().getOrElse { return Result.Failure(it) }
         var cleanup: Result<Unit, String> = Result.Success(Unit)
         val uploaded = try {
-            val artifact = createArchiveUnderLocks { created = it }.getOrElse { return Result.Failure(it) }
             sftp.upload(connection, artifact).map { artifact.name }
         } finally {
-            val artifactToRemove = created
-            if (artifactToRemove != null) {
-                cleanup = withContext(NonCancellable) { archive.remove(artifactToRemove) }
-            }
+            cleanup = withContext(NonCancellable) { archive.remove(artifact) }
         }
         return combineUploadAndCleanup(uploaded, cleanup)
     }
 
-    private suspend fun createArchiveUnderLocks(onCreated: (BackupArtifact) -> Unit): Result<BackupArtifact, String> {
+    private suspend fun createArchiveUnderLocks(): Result<BackupArtifact, String> {
         val reservation = lock.reserveBackup().getOrElse { return Result.Failure(it) }
+        var created: BackupArtifact? = null
+        var returned = false
         return try {
-            createArchiveWithSessionsLocked(onCreated)
+            val result = createArchiveWithSessionsLocked()
+            if (result is Result.Success) created = result.value
+            returned = true
+            result
         } finally {
-            lock.releaseBackup(reservation)
+            try {
+                lock.releaseBackup(reservation)
+            } finally {
+                val orphan = created
+                if (!returned && orphan != null) withContext(NonCancellable) { archive.remove(orphan) }
+            }
         }
     }
 
-    private suspend fun createArchiveWithSessionsLocked(onCreated: (BackupArtifact) -> Unit): Result<BackupArtifact, String> {
+    private suspend fun createArchiveWithSessionsLocked(): Result<BackupArtifact, String> {
         val sessionsReservation = sessions.reserveAllForBackup().getOrElse { return Result.Failure(it) }
+        var created: BackupArtifact? = null
+        var returned = false
         return try {
             val result = archive.create()
-            if (result is Result.Success) onCreated(result.value)
+            if (result is Result.Success) created = result.value
+            returned = true
             result
         } finally {
-            sessions.releaseAllForBackup(sessionsReservation)
+            try {
+                sessions.releaseAllForBackup(sessionsReservation)
+            } finally {
+                val orphan = created
+                if (!returned && orphan != null) withContext(NonCancellable) { archive.remove(orphan) }
+            }
         }
     }
 

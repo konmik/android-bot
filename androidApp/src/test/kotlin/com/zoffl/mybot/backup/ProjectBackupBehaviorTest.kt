@@ -94,7 +94,7 @@ class ProjectBackupBehaviorTest {
         val fixture = Fixture(testScheduler).prepare()
         File(fixture.app.noBackupFilesDir, "backup-connection.json").writeText("malformed")
         assertEquals("Could not load the backup settings.", fixture.backup.run().assertFailure())
-        assertEquals(ProjectBackupState.Failed(null), fixture.backup.state.value)
+        assertEquals(ProjectBackupState.Failed, fixture.backup.state.value)
         verify(exactly = 0) { anyConstructed<JSch>().getSession(any(), any(), any()) }
         assertTrue(File(fixture.app.noBackupFilesDir, "backup-connection.json").delete())
         fixture.settings.save(BackupConnection("backup.example.test", "22", "backup-user", "secret", "/archives")).assertSuccess()
@@ -111,7 +111,7 @@ class ProjectBackupBehaviorTest {
         every { fixture.channel.rename(any(), any()) } throws IOException("rename failed")
         every { fixture.channel.rm(any()) } throws IOException("remove failed")
         assertEquals("rename failed", fixture.backup.run().assertFailure())
-        assertEquals(ProjectBackupState.Failed(connection), fixture.backup.state.value)
+        assertEquals(ProjectBackupState.Failed, fixture.backup.state.value)
         verify(exactly = 1) { fixture.channel.rm(match { it.endsWith(".part") }) }
         assertFalse(fixture.app.cacheDir.listFiles().orEmpty().any { it.name.startsWith("backup-") })
     }
@@ -147,7 +147,7 @@ class ProjectBackupBehaviorTest {
             }
             val backup = fixture.backupUsing(archives)
             assertEquals("Could not remove the backup file.", backup.run().assertFailure())
-            assertEquals(ProjectBackupState.Failed(connection), backup.state.value)
+            assertEquals(ProjectBackupState.Failed, backup.state.value)
             verify(exactly = 1) { fixture.channel.rename(".${archive.name}.part", archive.name) }
         } finally {
             assertTrue(File(fixture.app.cacheDir, archive.name).delete())

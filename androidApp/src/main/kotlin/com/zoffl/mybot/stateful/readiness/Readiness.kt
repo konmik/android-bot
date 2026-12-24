@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.readiness
 
+import android.util.Log
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.device.DeviceControlState
@@ -21,8 +22,9 @@ import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 
@@ -106,8 +108,11 @@ class SetupReadiness(
     permissions: AppPermissions,
     dispatchers: AppDispatchers,
 ) {
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("SetupReadiness", "Unexpected setup readiness failure.", error)
+    }
     private val stateful: Stateful<SetupStatus> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
+        scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler),
         initial = setupReadiness(providers.state.value, device.state.value, credentials.state.value, search.state.value, permissions.state.value),
         reduce = { it },
         combined = combine(providers.state, device.state, credentials.state, search.state, permissions.state, ::setupReadiness),

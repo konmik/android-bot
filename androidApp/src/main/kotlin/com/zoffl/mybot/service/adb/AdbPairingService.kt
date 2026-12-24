@@ -19,12 +19,14 @@ import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.replyToken
 import com.zoffl.mybot.util.AppDispatchers
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.launch
 
 class AdbPairingService(
@@ -32,9 +34,11 @@ class AdbPairingService(
     private val setup: AndroidAdbSetup,
     dispatchers: AppDispatchers,
 ) : Service() {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.main)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("AdbPairingService", "Unexpected ADB pairing service failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.main + exceptionHandler)
     private var attempt: Job? = null
-    private var sessionStarted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -45,9 +49,9 @@ class AdbPairingService(
         )
         startForeground(NOTIFICATION, notification(pairing.state.value), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         scope.launch {
-            pairing.state.collect { status ->
-                if (status is PairingStatus.Finished && sessionStarted) stopSelf()
-                else if (status !is PairingStatus.Finished) notifications.notify(NOTIFICATION, notification(status))
+            pairing.state.dropWhile { it is PairingStatus.Ready || it is PairingStatus.Finished }.collect { status ->
+                if (status is PairingStatus.Finished) stopSelf()
+                else notifications.notify(NOTIFICATION, notification(status))
             }
         }
     }
@@ -58,7 +62,6 @@ class AdbPairingService(
             stopSelf()
             return START_NOT_STICKY
         }
-        if (current is PairingStatus.Active) sessionStarted = true
         if (intent != null) handleAction(intent, current)
         return START_NOT_STICKY
     }
@@ -75,7 +78,6 @@ class AdbPairingService(
     }
 
     private fun startPairing() {
-        sessionStarted = true
         val previous = attempt
         val token = pairing.prepareAttempt()
         attempt = scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -86,7 +88,6 @@ class AdbPairingService(
     private suspend fun runStartPairing(previous: Job?, token: String) {
         cancelPrevious(previous)
         if (pairing.start(token)) startActivity(developerOptionsIntent())
-        else if (pairing.state.value is PairingStatus.Finished) stopSelf()
     }
 
     private fun cancelPairing(current: PairingStatus, intent: Intent) {

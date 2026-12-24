@@ -10,6 +10,7 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 fun isAdbAuthorizationTimeoutDisabled(rawValue: String?): Boolean = rawValue?.trim()?.toLongOrNull() == 0L
@@ -30,7 +31,7 @@ class AdbAuthorizationTimeoutSetting(
         resolver.registerContentObserver(Settings.Global.getUriFor(SETTING), false, observer)
         trySend(Unit)
         awaitClose { resolver.unregisterContentObserver(observer) }
-    }.conflate()
+    }.conflate().flowOn(dispatchers.io)
 
     private fun readDisabled(): Boolean =
         isAdbAuthorizationTimeoutDisabled(Settings.Global.getString(context.contentResolver, SETTING))

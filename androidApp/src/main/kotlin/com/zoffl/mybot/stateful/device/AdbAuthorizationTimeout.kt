@@ -1,18 +1,19 @@
 package com.zoffl.mybot.stateful.device
 
+import android.util.Log
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.util.AppDispatchers
-import com.zoffl.mybot.util.Stateful
-import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 data class AdbAuthorizationTimeoutState(val disabled: Boolean = false)
 
@@ -20,17 +21,14 @@ class AdbAuthorizationTimeout(
     private val setting: AdbAuthorizationTimeoutSetting,
     dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val gate = Mutex()
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("AdbAuthorizationTimeout", "Unexpected ADB timeout observer failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val observerLock = Any()
     private var observerJob: Job? = null
-    private val stateful: Stateful<AdbAuthorizationTimeoutState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = AdbAuthorizationTimeoutState(),
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
-    )
-    val state: StateFlow<AdbAuthorizationTimeoutState> = stateful.state
+    private val mutableState = MutableStateFlow(AdbAuthorizationTimeoutState())
+    val state: StateFlow<AdbAuthorizationTimeoutState> = mutableState.asStateFlow()
 
     fun startObserving() {
         val launched = synchronized(observerLock) {
@@ -38,7 +36,7 @@ class AdbAuthorizationTimeout(
             lateinit var job: Job
             job = scope.launch(start = CoroutineStart.LAZY) {
                 try {
-                    setting.changes().collect { refresh() }
+                    setting.changes().collectLatest { refresh() }
                 } finally {
                     synchronized(observerLock) {
                         if (observerJob === job) observerJob = null
@@ -52,9 +50,7 @@ class AdbAuthorizationTimeout(
     }
 
     suspend fun refresh() {
-        gate.withLock {
-            val disabled = setting.isDisabled()
-            stateful.update { copy(disabled = disabled) }
-        }
+        val disabled = setting.isDisabled()
+        mutableState.update { it.copy(disabled = disabled) }
     }
 }

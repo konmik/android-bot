@@ -1,24 +1,33 @@
 package com.zoffl.mybot.stateful.speech
 
+import android.util.Log
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.permissions.AppPermission
+import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.speech.SpeechEvent
 import com.zoffl.mybot.gateway.speech.SpeechGateway
 import com.zoffl.mybot.stateful.permissions.AppPermissions
 import com.zoffl.mybot.util.AppDispatchers
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.stateful
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 data class DictationTranscript(val id: String, val text: String)
 
@@ -27,7 +36,6 @@ sealed interface DictationState {
         val error: UiText? = null,
         val transcript: DictationTranscript? = null,
         val microphoneGranted: Boolean = true,
-        val consumeToken: String? = null,
         val owner: String? = null,
         val startingRequestId: String? = null,
         val pendingCancelToken: String? = null,
@@ -70,6 +78,15 @@ val DictationState.microphoneGranted: Boolean
         is DictationState.Finishing -> microphoneGranted
     }
 
+private fun applyMicrophonePermission(current: DictationState, snapshot: AppPermissionState): DictationState {
+    val granted = AppPermission.Microphone !in snapshot.missing
+    return when (current) {
+        is DictationState.Idle -> current.copy(microphoneGranted = granted)
+        is DictationState.Listening -> current.copy(microphoneGranted = granted)
+        is DictationState.Finishing -> current.copy(microphoneGranted = granted)
+    }
+}
+
 private fun isActiveRequest(state: DictationState, requestId: String): Boolean = when (state) {
     is DictationState.Listening -> state.requestId == requestId
     is DictationState.Finishing -> state.requestId == requestId
@@ -84,24 +101,20 @@ class Dictation(
     private val permissions: AppPermissions,
     dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("Dictation", "Unexpected dictation failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate + exceptionHandler)
     private val operations = Mutex()
-    private val stateful: Stateful<DictationState> = stateful(
-        scope = scope,
-        initial = DictationState.Idle(microphoneGranted = AppPermission.Microphone !in permissions.state.value.missing),
-        reduce = { snapshot ->
-            val granted = AppPermission.Microphone !in snapshot.missing
-            when (this) {
-                is DictationState.Idle -> copy(microphoneGranted = granted)
-                is DictationState.Listening -> copy(microphoneGranted = granted)
-                is DictationState.Finishing -> copy(microphoneGranted = granted)
-            }
-        },
-        combined = permissions.state,
-    )
-    val state: StateFlow<DictationState> = stateful.state
+    private val mutableState = MutableStateFlow(applyMicrophonePermission(DictationState.Idle(), permissions.state.value))
+    val state: StateFlow<DictationState> = mutableState.asStateFlow()
 
     init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            permissions.state.collect { snapshot ->
+                mutableState.update { current -> applyMicrophonePermission(current, snapshot) }
+            }
+        }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             gateway.events.collect(::receive)
         }
@@ -109,27 +122,31 @@ class Dictation(
 
     private fun receive(event: SpeechEvent) {
         when (event) {
-            SpeechEvent.EndOfSpeech -> stateful.update {
-                if (this is DictationState.Listening) DictationState.Finishing(requestId, error, microphoneGranted, owner) else this
+            SpeechEvent.EndOfSpeech -> mutableState.update { current ->
+                if (current is DictationState.Listening) {
+                    DictationState.Finishing(current.requestId, current.error, current.microphoneGranted, current.owner)
+                } else {
+                    current
+                }
             }
-            is SpeechEvent.Transcript -> stateful.update {
-                val id = when (this) {
-                    is DictationState.Listening -> requestId
-                    is DictationState.Finishing -> requestId
-                    is DictationState.Idle -> return@update this
+            is SpeechEvent.Transcript -> mutableState.update { current ->
+                val id = when (current) {
+                    is DictationState.Listening -> current.requestId
+                    is DictationState.Finishing -> current.requestId
+                    is DictationState.Idle -> return@update current
                 }
                 DictationState.Idle(
-                    error = event.error?.let(UiText::Literal) ?: error,
+                    error = event.error?.let(UiText::Literal) ?: current.error,
                     transcript = DictationTranscript(id, event.text),
-                    microphoneGranted = microphoneGranted,
-                    owner = owner,
+                    microphoneGranted = current.microphoneGranted,
+                    owner = current.owner,
                 )
             }
-            is SpeechEvent.Error -> stateful.update {
-                if (this is DictationState.Idle) this else DictationState.Idle(
+            is SpeechEvent.Error -> mutableState.update { current ->
+                if (current is DictationState.Idle) current else DictationState.Idle(
                     error = UiText.Literal(event.message),
-                    microphoneGranted = microphoneGranted,
-                    owner = owner,
+                    microphoneGranted = current.microphoneGranted,
+                    owner = current.owner,
                 )
             }
         }
@@ -138,7 +155,7 @@ class Dictation(
     suspend fun toggle(owner: String? = null) {
         operations.withLock {
             flushPendingGatewayCancelLocked()
-            val current = state.value
+            val current = mutableState.value
             if (current is DictationState.Idle) startListeningLocked(owner)
             else stopIfListeningLocked(current, owner)
         }
@@ -151,10 +168,15 @@ class Dictation(
     }
 
     private suspend fun stopListeningLocked(requestId: String) {
-        stateful.update { finishListeningState(this, requestId) }
-        if (!isFinishingRequest(state.value, requestId)) return
-        gateway.stop().handleFailure { message ->
-            failFinishingRequest(requestId, message)
+        val after = mutableState.updateAndGet { current -> finishListeningState(current, requestId) }
+        if (!isFinishingRequest(after, requestId)) return
+        try {
+            gateway.stop().handleFailure { message ->
+                failFinishingRequest(requestId, message)
+            }
+        } catch (cancelled: CancellationException) {
+            resetCancelledRequest(requestId)
+            throw cancelled
         }
     }
 
@@ -169,77 +191,100 @@ class Dictation(
         current is DictationState.Finishing && current.requestId == requestId
 
     private fun failFinishingRequest(requestId: String, message: String) {
-        stateful.update {
-            if (isFinishingRequest(this, requestId)) {
-                DictationState.Idle(error = UiText.Literal(message), microphoneGranted = microphoneGranted, owner = owner)
+        mutableState.update { current ->
+            if (isFinishingRequest(current, requestId)) {
+                DictationState.Idle(error = UiText.Literal(message), microphoneGranted = current.microphoneGranted, owner = current.owner)
             } else {
-                this
+                current
             }
         }
     }
 
     private fun releaseStartingRequest(requestId: String) {
-        stateful.update {
-            if (this is DictationState.Idle && startingRequestId == requestId) {
-                copy(startingRequestId = null)
+        mutableState.update { current ->
+            if (current is DictationState.Idle && current.startingRequestId == requestId) {
+                current.copy(startingRequestId = null)
             } else {
-                this
+                current
             }
         }
     }
 
-    private suspend fun startListeningLocked(owner: String?) {
-        val id = UUID.randomUUID().toString()
-        stateful.update {
-            if (this is DictationState.Idle && transcript == null && startingRequestId == null) {
-                DictationState.Idle(microphoneGranted = microphoneGranted, owner = owner, startingRequestId = id)
+    private suspend fun resetCancelledRequest(requestId: String) {
+        mutableState.update { current ->
+            if (isActiveRequest(current, requestId)) {
+                DictationState.Idle(microphoneGranted = current.microphoneGranted, owner = current.owner)
             } else {
-                this
+                current
             }
         }
-        val claimed = (state.value as? DictationState.Idle)?.startingRequestId == id
-        if (!claimed) return
+        withContext(NonCancellable) { gateway.cancel().handleFailure { } }
+    }
+
+    private suspend fun startListeningLocked(owner: String?) {
+        val id = UUID.randomUUID().toString()
+        val claimed = mutableState.updateAndGet { current ->
+            if (current is DictationState.Idle && current.transcript == null && current.startingRequestId == null) {
+                DictationState.Idle(microphoneGranted = current.microphoneGranted, owner = owner, startingRequestId = id)
+            } else {
+                current
+            }
+        }
+        if ((claimed as? DictationState.Idle)?.startingRequestId != id) return
         try {
             val available = gateway.isAvailable().getOrElse { message ->
-                stateful.update {
-                    if (this is DictationState.Idle && startingRequestId == id) {
-                        DictationState.Idle(error = UiText.Literal(message), microphoneGranted = microphoneGranted, owner = owner)
+                mutableState.update { current ->
+                    if (current is DictationState.Idle && current.startingRequestId == id) {
+                        DictationState.Idle(error = UiText.Literal(message), microphoneGranted = current.microphoneGranted, owner = owner)
                     } else {
-                        this
+                        current
                     }
                 }
                 return
             }
             if (!available) {
-                stateful.update {
-                    if (this is DictationState.Idle && startingRequestId == id) {
-                        DictationState.Idle(error = UiText.Resource(R.string.dictation_error_unavailable), microphoneGranted = microphoneGranted, owner = owner)
+                mutableState.update { current ->
+                    if (current is DictationState.Idle && current.startingRequestId == id) {
+                        DictationState.Idle(
+                            error = UiText.Resource(R.string.dictation_error_unavailable),
+                            microphoneGranted = current.microphoneGranted,
+                            owner = owner,
+                        )
                     } else {
-                        this
+                        current
                     }
                 }
                 return
             }
-            stateful.update {
-                if (this is DictationState.Idle && startingRequestId == id) {
-                    if (!microphoneGranted) {
-                        DictationState.Idle(error = UiText.Resource(R.string.dictation_error_grant_microphone), microphoneGranted = false, owner = owner)
+            val started = mutableState.updateAndGet { current ->
+                if (current is DictationState.Idle && current.startingRequestId == id) {
+                    if (!current.microphoneGranted) {
+                        DictationState.Idle(
+                            error = UiText.Resource(R.string.dictation_error_grant_microphone),
+                            microphoneGranted = false,
+                            owner = owner,
+                        )
                     } else {
                         DictationState.Listening(id, microphoneGranted = true, owner = owner)
                     }
                 } else {
-                    this
+                    current
                 }
             }
-            if ((state.value as? DictationState.Listening)?.requestId != id) return
-            gateway.start().handleFailure { message ->
-                stateful.update {
-                    if (isActiveRequest(this, id)) {
-                        DictationState.Idle(error = UiText.Literal(message), microphoneGranted = microphoneGranted, owner = this.owner)
-                    } else {
-                        this
+            if ((started as? DictationState.Listening)?.requestId != id) return
+            try {
+                gateway.start().handleFailure { message ->
+                    mutableState.update { current ->
+                        if (isActiveRequest(current, id)) {
+                            DictationState.Idle(error = UiText.Literal(message), microphoneGranted = current.microphoneGranted, owner = current.owner)
+                        } else {
+                            current
+                        }
                     }
                 }
+            } catch (cancelled: CancellationException) {
+                resetCancelledRequest(id)
+                throw cancelled
             }
         } finally {
             releaseStartingRequest(id)
@@ -247,43 +292,43 @@ class Dictation(
     }
 
     private suspend fun flushPendingGatewayCancelLocked() {
-        val idle = state.value as? DictationState.Idle ?: return
+        val idle = mutableState.value as? DictationState.Idle ?: return
         val cancelToken = idle.pendingCancelToken ?: return
         val cancelOwner = idle.pendingCancelOwner
         gateway.cancel().handleFailure { message ->
-            stateful.update {
-                if (this is DictationState.Idle && pendingCancelToken == cancelToken) {
-                    DictationState.Idle(error = UiText.Literal(message), microphoneGranted = microphoneGranted, owner = cancelOwner)
+            mutableState.update { current ->
+                if (current is DictationState.Idle && current.pendingCancelToken == cancelToken) {
+                    DictationState.Idle(error = UiText.Literal(message), microphoneGranted = current.microphoneGranted, owner = cancelOwner)
                 } else {
-                    this
+                    current
                 }
             }
             return
         }
-        stateful.update {
-            if (this is DictationState.Idle && pendingCancelToken == cancelToken) {
-                copy(pendingCancelToken = null, pendingCancelOwner = null)
+        mutableState.update { current ->
+            if (current is DictationState.Idle && current.pendingCancelToken == cancelToken) {
+                current.copy(pendingCancelToken = null, pendingCancelOwner = null)
             } else {
-                this
+                current
             }
         }
     }
 
     fun cancel(owner: String? = null) {
         val cancelToken = UUID.randomUUID().toString()
-        stateful.update {
-            if (!isOwnedBy(this, owner)) {
-                this
-            } else if (this is DictationState.Listening || this is DictationState.Finishing) {
+        mutableState.update { current ->
+            if (!isOwnedBy(current, owner)) {
+                current
+            } else if (current is DictationState.Listening || current is DictationState.Finishing) {
                 DictationState.Idle(
-                    microphoneGranted = microphoneGranted,
+                    microphoneGranted = current.microphoneGranted,
                     pendingCancelToken = cancelToken,
                     pendingCancelOwner = owner,
                 )
             } else {
-                val idle = this as DictationState.Idle
+                val idle = current as DictationState.Idle
                 DictationState.Idle(
-                    microphoneGranted = microphoneGranted,
+                    microphoneGranted = current.microphoneGranted,
                     pendingCancelToken = idle.pendingCancelToken,
                     pendingCancelOwner = idle.pendingCancelOwner,
                 )
@@ -295,14 +340,13 @@ class Dictation(
     }
 
     fun consumeTranscript(id: String, owner: String? = null): Boolean {
-        val token = UUID.randomUUID().toString()
-        stateful.update {
-            if (this is DictationState.Idle && transcript?.id == id && isOwnedBy(this, owner)) {
-                copy(transcript = null, consumeToken = token)
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is DictationState.Idle && current.transcript?.id == id && isOwnedBy(current, owner)) {
+                current.copy(transcript = null)
             } else {
-                this
+                current
             }
         }
-        return (state.value as? DictationState.Idle)?.consumeToken == token
+        return previous is DictationState.Idle && previous.transcript?.id == id && isOwnedBy(previous, owner)
     }
 }

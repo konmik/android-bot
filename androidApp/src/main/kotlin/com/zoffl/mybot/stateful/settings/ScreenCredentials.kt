@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.settings
 
+import android.util.Log
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -12,25 +13,29 @@ import com.zoffl.mybot.gateway.settings.ScreenStatus
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+
+private const val SCREEN_CREDENTIAL_TIMEOUT_MS = 30_000L
 
 class ScreenCredentials(
     private val store: ScreenCredentialStore,
@@ -38,22 +43,22 @@ class ScreenCredentials(
     private val screen: ScreenStatus,
     dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("ScreenCredentials", "Unexpected screen credentials failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val operations = Mutex()
-    private val stateful: Stateful<CredentialStatus> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = Readiness.Loading,
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
-    )
-    val state: StateFlow<CredentialStatus> = stateful.state
+    private val mutableState = MutableStateFlow<CredentialStatus>(Readiness.Loading)
+    val state: StateFlow<CredentialStatus> = mutableState.asStateFlow()
 
     suspend fun initialize() {
-        if (state.value != Readiness.Loading) return
+        if (mutableState.value != Readiness.Loading) return
         currentCoroutineContext().ensureActive()
         val job = scope.launch {
-            operations.withLock {
-                if (state.value == Readiness.Loading) refreshLocked()
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+                operations.withLock {
+                    if (mutableState.value == Readiness.Loading) refreshLocked()
+                }
             }
         }
         job.join()
@@ -64,15 +69,17 @@ class ScreenCredentials(
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, String> = Result.Failure("Could not save the screen credential.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            operations.withLock {
-                val saved = captureResult("Could not save the screen credential.") {
-                    store.save(kind, secret)
-                }.flatMap { it }
-                when (saved) {
-                    is Result.Success -> stateful.update { Readiness.Ready(ScreenCredentialState(kind)) }
-                    is Result.Failure -> refreshLocked()
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+                operations.withLock {
+                    val saved = captureResult("Could not save the screen credential.") {
+                        store.save(kind, secret)
+                    }.flatMap { it }
+                    when (saved) {
+                        is Result.Success -> mutableState.update { Readiness.Ready(ScreenCredentialState(kind)) }
+                        is Result.Failure -> refreshLocked()
+                    }
+                    result = saved
                 }
-                result = saved
             }
         }
         job.join()
@@ -84,15 +91,17 @@ class ScreenCredentials(
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, String> = Result.Failure("Could not remove the screen credential.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            operations.withLock {
-                val removed = captureResult("Could not remove the screen credential.") {
-                    store.delete()
-                }.flatMap { it }
-                when (removed) {
-                    is Result.Success -> stateful.update { Readiness.NotSetUp }
-                    is Result.Failure -> stateful.update { Readiness.Partial(CredentialAttention()) }
+            withTimeout(SCREEN_CREDENTIAL_TIMEOUT_MS) {
+                operations.withLock {
+                    val removed = captureResult("Could not remove the screen credential.") {
+                        store.delete()
+                    }.flatMap { it }
+                    when (removed) {
+                        is Result.Success -> mutableState.update { Readiness.NotSetUp }
+                        is Result.Failure -> mutableState.update { Readiness.Partial(CredentialAttention()) }
+                    }
+                    result = removed
                 }
-                result = removed
             }
         }
         job.join()
@@ -101,7 +110,7 @@ class ScreenCredentials(
     }
 
     suspend fun requireUnlocked(owner: String): Result<Unit, DeviceError> = operations.withLock {
-        if (state.value == Readiness.Loading) refreshLocked()
+        if (mutableState.value == Readiness.Loading) refreshLocked()
         val alreadyUnlocked = checkAlreadyUnlocked().getOrElse { return@withLock Result.Failure(it) }
         if (alreadyUnlocked) Result.Success(Unit) else unlockLockedScreen(owner)
     }
@@ -114,7 +123,7 @@ class ScreenCredentials(
 
     private suspend fun verifyArmedWhileUnlocked(): Result<Boolean, DeviceError> = when (val armed = store.requireArmed()) {
         is Result.Success -> {
-            stateful.update { Readiness.Ready(ScreenCredentialState(armed.value)) }
+            mutableState.update { Readiness.Ready(ScreenCredentialState(armed.value)) }
             Result.Success(isScreenUnlocked())
         }
         is Result.Failure -> {
@@ -143,7 +152,7 @@ class ScreenCredentials(
             if (!isScreenUnlocked()) return Result.Failure(unlockFailed())
             withContext(NonCancellable) {
                 store.confirm(reserved).handleFailure { return@withContext Result.Failure(unlockFailed()) }
-                stateful.update { Readiness.Ready(ScreenCredentialState(reserved.kind)) }
+                mutableState.update { Readiness.Ready(ScreenCredentialState(reserved.kind)) }
                 confirmed = true
                 Result.Success(Unit)
             }
@@ -157,17 +166,15 @@ class ScreenCredentials(
     private fun normalizeUnlockError(error: DeviceError): DeviceError =
         if (error.code.startsWith("screen_unlock_")) error else unlockFailed()
 
-    private suspend fun markCredentialAttention(kind: CredentialKind) {
-        withContext(NonCancellable) {
-            stateful.update { Readiness.Partial(CredentialAttention(kind)) }
-        }
+    private fun markCredentialAttention(kind: CredentialKind) {
+        mutableState.update { Readiness.Partial(CredentialAttention(kind)) }
     }
 
     private suspend fun refreshLocked() {
         val read = captureResult("Could not read screen credential status.") {
             store.readStatus()
         }.flatMap { it }
-        stateful.update {
+        mutableState.update {
             when (read) {
                 is Result.Success -> read.value?.let { status ->
                     if (status.attempt == ScreenCredentialAttempt.Armed) Readiness.Ready(ScreenCredentialState(status.kind))
@@ -179,7 +186,7 @@ class ScreenCredentials(
     }
 
     private fun applyReserveFailure(failure: ReserveCredentialFailure) {
-        stateful.update {
+        mutableState.update {
             when (failure) {
                 ReserveCredentialFailure.Missing -> Readiness.NotSetUp
                 is ReserveCredentialFailure.NotArmed -> Readiness.Partial(CredentialAttention(failure.kind))

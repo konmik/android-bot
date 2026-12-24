@@ -23,9 +23,9 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -41,9 +41,8 @@ class SessionNotificationTrackerTest {
         val providers = MutableStateFlow<ProviderState>(Readiness.NotSetUp)
         val device = MutableStateFlow<DeviceState>(Readiness.Ready(DeviceControlState()))
         val visibility = AppVisibility(mockDispatchers())
-        val tracker = tracker(projects, providers, device, visibility)
+        val tracker = tracker(backgroundScope, projects, providers, device, visibility)
 
-        backgroundScope.launch { tracker.track() }
         runCurrent()
         assertVisible(R.string.session_idle, false, tracker.state.value)
 
@@ -93,9 +92,8 @@ class SessionNotificationTrackerTest {
         val providers = MutableStateFlow<ProviderState>(Readiness.Loading)
         val device = MutableStateFlow<DeviceState>(Readiness.NotSetUp)
         val visibility = AppVisibility(mockDispatchers()).apply { setVisible(true) }
-        val tracker = tracker(projects, providers, device, visibility)
+        val tracker = tracker(backgroundScope, projects, providers, device, visibility)
 
-        backgroundScope.launch { tracker.track() }
         runCurrent()
         assertTrue(tracker.state.value is SessionNotification.Hidden)
 
@@ -133,15 +131,16 @@ class SessionNotificationTrackerTest {
     }
 
     private fun tracker(
+        scope: CoroutineScope,
         projects: MutableStateFlow<ProjectChatsState>,
         providers: MutableStateFlow<ProviderState>,
         device: MutableStateFlow<DeviceState>,
         visibility: AppVisibility,
     ) = SessionNotificationTracker(
+        scope = scope,
         session = mockk<ProjectChats> { every { state } returns projects },
         providerSessions = mockk<ProviderModelsClient> { every { state } returns providers },
         deviceControl = mockk<AndroidDeviceControl> { every { state } returns device },
         visibility = visibility,
-        dispatchers = mockDispatchers(),
     )
 }

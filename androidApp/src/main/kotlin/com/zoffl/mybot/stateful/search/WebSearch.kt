@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.search
 
+import android.util.Log
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchEngine
@@ -8,25 +9,29 @@ import com.zoffl.mybot.gateway.search.SearchSettingsStore
 import com.zoffl.mybot.stateful.readiness.Readiness
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
-import com.zoffl.mybot.util.stateful
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+
+private const val SEARCH_SETTINGS_TIMEOUT_MS = 30_000L
 
 class StoredWebSearch(
     private val store: SearchSettingsStore,
@@ -35,15 +40,18 @@ class StoredWebSearch(
 ) {
     private data class LoadedSearch(val configuration: SearchConfiguration, val settings: SearchSettings, val defaultEngine: String?)
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private sealed interface SearchMutation {
+        data class Save(val id: String, val apiKey: String, val useAsDefault: Boolean) : SearchMutation
+        data class Delete(val id: String) : SearchMutation
+    }
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("StoredWebSearch", "Unexpected web search settings failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val operations = Mutex()
-    private val stateful: Stateful<SearchState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = Readiness.Loading,
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
-    )
-    val state: StateFlow<SearchState> = stateful.state
+    private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
+    val state: StateFlow<SearchState> = mutableState.asStateFlow()
 
     fun findEngine(id: String): SearchEngine? = catalogue.find(id)
 
@@ -63,7 +71,14 @@ class StoredWebSearch(
     }
 
     suspend fun saveEngine(id: String, apiKey: String, useAsDefault: Boolean): Result<Unit, UiText> =
-        updateSettings { loaded -> buildSavedConfiguration(loaded, id, apiKey, useAsDefault) }
+        updateSettings(SearchMutation.Save(id, apiKey, useAsDefault))
+
+    suspend fun deleteEngine(id: String): Result<Unit, UiText> = updateSettings(SearchMutation.Delete(id))
+
+    private fun applyMutation(loaded: LoadedSearch, mutation: SearchMutation): Result<SearchConfiguration, UiText> = when (mutation) {
+        is SearchMutation.Save -> buildSavedConfiguration(loaded, mutation.id, mutation.apiKey, mutation.useAsDefault)
+        is SearchMutation.Delete -> buildDeletedConfiguration(loaded, mutation.id)
+    }
 
     private fun buildSavedConfiguration(
         loaded: LoadedSearch,
@@ -78,6 +93,20 @@ class StoredWebSearch(
                 engines = current.engines.orEmpty() + id,
                 apiKeys = updatedApiKeys(current.apiKeys, engine, id, apiKey),
                 defaultEngine = updatedDefaultEngine(current.defaultEngine, loaded.settings, id, useAsDefault),
+            ),
+        )
+    }
+
+    private fun buildDeletedConfiguration(loaded: LoadedSearch, id: String): Result<SearchConfiguration, UiText> {
+        if (findEngine(id) == null) {
+            return Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
+        }
+        val current = loaded.configuration
+        return Result.Success(
+            current.copy(
+                engines = current.engines.orEmpty() - id,
+                apiKeys = current.apiKeys - id,
+                defaultEngine = if (current.defaultEngine == id) replacementSearchEngine(loaded.settings, id)?.id else current.defaultEngine,
             ),
         )
     }
@@ -97,19 +126,6 @@ class StoredWebSearch(
         useAsDefault: Boolean,
     ): String? = if (useAsDefault || searchEngineIds(settings).isEmpty()) id else currentDefault
 
-    suspend fun deleteEngine(id: String): Result<Unit, UiText> = updateSettings { (current, settings) ->
-        if (findEngine(id) == null) {
-            return@updateSettings Result.Failure(UiText.Resource(R.string.search_validation_unknown_engine))
-        }
-        Result.Success(
-            current.copy(
-                engines = current.engines.orEmpty() - id,
-                apiKeys = current.apiKeys - id,
-                defaultEngine = if (current.defaultEngine == id) replacementSearchEngine(settings, id)?.id else current.defaultEngine,
-            ),
-        )
-    }
-
     suspend fun readDefaultEngine(): Result<DefaultSearchEngine, DefaultSearchEngineFailure> = operations.withLock {
         val loaded = readAndPublishLocked().getOrElse {
             return@withLock Result.Failure(DefaultSearchEngineFailure.SettingsUnreadable)
@@ -125,35 +141,35 @@ class StoredWebSearch(
     }
 
     private fun failedLoad(error: String): Result<Nothing, String> {
-        stateful.update { Readiness.Partial(SearchSetupState.Failed(error)) }
+        mutableState.update { Readiness.Partial(SearchSetupState.Failed(error)) }
         return Result.Failure(error)
     }
 
-    private suspend fun updateSettings(
-        transform: (LoadedSearch) -> Result<SearchConfiguration, UiText>,
-    ): Result<Unit, UiText> {
+    private suspend fun updateSettings(mutation: SearchMutation): Result<Unit, UiText> {
         currentCoroutineContext().ensureActive()
         var result: Result<Unit, UiText> = Result.Failure(UiText.Resource(R.string.search_settings_error_save))
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            operations.withLock {
-                val read = captureResult({ UiText.Resource(R.string.search_settings_error_load) }) {
-                    store.read().fold(
-                        onSuccess = { Result.Success(projectSettings(it)) },
-                        onFailure = {
-                            failedLoad(it)
-                            Result.Failure(UiText.Literal(it))
-                        },
-                    )
-                }.flatMap { it }
-                val current = read.getOrElse { error ->
-                    result = Result.Failure(error)
-                    return@withLock
+            withTimeout(SEARCH_SETTINGS_TIMEOUT_MS) {
+                operations.withLock {
+                    val read = captureResult({ UiText.Resource(R.string.search_settings_error_load) }) {
+                        store.read().fold(
+                            onSuccess = { Result.Success(projectSettings(it)) },
+                            onFailure = {
+                                failedLoad(it)
+                                Result.Failure(UiText.Literal(it))
+                            },
+                        )
+                    }.flatMap { it }
+                    val current = read.getOrElse { error ->
+                        result = Result.Failure(error)
+                        return@withLock
+                    }
+                    val saved = captureResult({ UiText.Resource(R.string.search_settings_error_save) }) {
+                        applyMutation(current, mutation).flatMap { writeSettings(it) }
+                    }.flatMap { it }
+                    publishSettings(saved.getOrElse { current })
+                    result = saved.map {}
                 }
-                val saved = captureResult({ UiText.Resource(R.string.search_settings_error_save) }) {
-                    transform(current).flatMap { writeSettings(it) }
-                }.flatMap { it }
-                publishSettings(saved.getOrElse { current })
-                result = saved.map {}
             }
         }
         job.join()
@@ -201,7 +217,7 @@ class StoredWebSearch(
     }
 
     private fun publishSettings(loaded: LoadedSearch) {
-        stateful.update {
+        mutableState.update {
             if (loaded.defaultEngine == null) Readiness.Partial(SearchSetupState.NeedsDefault(loaded.settings))
             else Readiness.Ready(SearchPreferences(loaded.settings, loaded.defaultEngine))
         }

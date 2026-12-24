@@ -15,10 +15,12 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.commitChanges
 import com.zoffl.mybot.util.flatMap
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
 sealed interface PermissionRequest {
@@ -82,23 +84,24 @@ class AndroidPermissions(private val app: Application, private val dispatchers: 
                 appOps.startWatchingMode(operation, app.packageName, listener)
                 registered = true
             }
+        } catch (cancelled: CancellationException) {
+            if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
+            throw cancelled
         } catch (_: Exception) {
             if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
             close()
             return@callbackFlow
         }
         awaitClose { captureResult({}) { appOps.stopWatchingMode(listener) } }
-    }.conflate()
+    }.conflate().flowOn(dispatchers.io)
 
-    private val grantChecks: Map<AppPermission, () -> Boolean> = mapOf(
-        AppPermission.ExactAlarms to ::isExactAlarmsGranted,
-        AppPermission.AllFilesAccess to Environment::isExternalStorageManager,
-        AppPermission.Notifications to ::isNotificationsGranted,
-        AppPermission.Microphone to ::isMicrophoneGranted,
-        AppPermission.LocalNetwork to ::isLocalNetworkGranted,
-    )
-
-    private fun isGranted(permission: AppPermission): Boolean = grantChecks[permission]?.invoke() == true
+    private fun isGranted(permission: AppPermission): Boolean = when (permission) {
+        AppPermission.ExactAlarms -> isExactAlarmsGranted()
+        AppPermission.AllFilesAccess -> Environment.isExternalStorageManager()
+        AppPermission.Notifications -> isNotificationsGranted()
+        AppPermission.Microphone -> isMicrophoneGranted()
+        AppPermission.LocalNetwork -> isLocalNetworkGranted()
+    }
 
     private fun isExactAlarmsGranted(): Boolean = app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 

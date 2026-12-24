@@ -1,5 +1,6 @@
 package com.zoffl.mybot.stateful.settings
 
+import android.util.Log
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ProviderAuthLinkMode
@@ -14,6 +15,7 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -136,7 +138,10 @@ class ProviderAuthentication(
     private val coordinator: ProviderSessionCoordinator,
     dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("ProviderAuthentication", "Unexpected provider authentication failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val internals = MutableStateFlow<AuthInternals>(
         if (coordinator.state.value is ProviderCoordinatorState.Closed) AuthInternals.Closed else AuthInternals.Idle,
     )
@@ -145,7 +150,7 @@ class ProviderAuthentication(
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             coordinator.state.first { it is ProviderCoordinatorState.Closed }
-            internals.value = AuthInternals.Closed
+            internals.update { AuthInternals.Closed }
             scope.cancel()
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -243,7 +248,11 @@ class ProviderAuthentication(
             return Result.Failure("Provider settings are closed.")
         }
         val after = internals.updateAndGet { current ->
-            if (current is AuthInternals.Idle && coordinator.state.value !is ProviderCoordinatorState.Closed) next else current
+            if (current is AuthInternals.Idle) next else current
+        }
+        if (after === next && coordinator.state.value is ProviderCoordinatorState.Closed) {
+            internals.update { AuthInternals.Closed }
+            return Result.Failure("Provider settings are closed.")
         }
         return when {
             after === next -> Result.Success(Unit)

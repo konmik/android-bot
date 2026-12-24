@@ -5,14 +5,13 @@ import androidx.annotation.StringRes
 import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
-import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.stateful
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -20,11 +19,16 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -45,7 +49,6 @@ sealed interface PairingStatus {
         @StringRes val messageRes: Int?,
         val showOnScreen: Boolean,
         val kind: AdbSetupStatusKind,
-        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Waiting(
@@ -53,7 +56,6 @@ sealed interface PairingStatus {
         @StringRes val messageRes: Int?,
         val showOnScreen: Boolean,
         val kind: AdbSetupStatusKind,
-        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Pairing(
@@ -61,7 +63,6 @@ sealed interface PairingStatus {
         @StringRes val messageRes: Int?,
         val showOnScreen: Boolean,
         val kind: AdbSetupStatusKind,
-        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Connecting(
@@ -69,7 +70,6 @@ sealed interface PairingStatus {
         @StringRes val messageRes: Int?,
         val showOnScreen: Boolean,
         val kind: AdbSetupStatusKind,
-        val setupGeneration: Long = 0L,
     ) : Active
 
     data class DisablingTimeout(
@@ -77,7 +77,6 @@ sealed interface PairingStatus {
         @StringRes val messageRes: Int?,
         val showOnScreen: Boolean,
         val kind: AdbSetupStatusKind,
-        val setupGeneration: Long = 0L,
     ) : Active
 
     data class Finished(
@@ -95,21 +94,23 @@ private data class PairingStatusDetails(
 
 private data class ActivePairingDetails(
     val replyToken: String,
-    val setupGeneration: Long,
     val status: PairingStatusDetails,
 )
 
-private fun PairingStatus.Active.activeDetails(): ActivePairingDetails = when (this) {
-    is PairingStatus.CheckingTimeout -> ActivePairingDetails(replyToken, setupGeneration, PairingStatusDetails(messageRes, showOnScreen, kind))
-    is PairingStatus.Waiting -> ActivePairingDetails(replyToken, setupGeneration, PairingStatusDetails(messageRes, showOnScreen, kind))
-    is PairingStatus.Pairing -> ActivePairingDetails(replyToken, setupGeneration, PairingStatusDetails(messageRes, showOnScreen, kind))
-    else -> lateActiveDetails()
-}
+private data class PairingRecord(
+    val status: PairingStatus,
+    val setupGeneration: Long = 0L,
+    val setup: AdbSetupState,
+    val connection: AdbConnectionState,
+    val timeout: AdbAuthorizationTimeoutState,
+)
 
-private fun PairingStatus.Active.lateActiveDetails(): ActivePairingDetails = when (this) {
-    is PairingStatus.Connecting -> ActivePairingDetails(replyToken, setupGeneration, PairingStatusDetails(messageRes, showOnScreen, kind))
-    is PairingStatus.DisablingTimeout -> ActivePairingDetails(replyToken, setupGeneration, PairingStatusDetails(messageRes, showOnScreen, kind))
-    else -> ActivePairingDetails("", 0L, PairingStatusDetails(null, false, AdbSetupStatusKind.Info))
+private fun PairingStatus.Active.activeDetails(): ActivePairingDetails = when (this) {
+    is PairingStatus.CheckingTimeout -> ActivePairingDetails(replyToken, PairingStatusDetails(messageRes, showOnScreen, kind))
+    is PairingStatus.Waiting -> ActivePairingDetails(replyToken, PairingStatusDetails(messageRes, showOnScreen, kind))
+    is PairingStatus.Pairing -> ActivePairingDetails(replyToken, PairingStatusDetails(messageRes, showOnScreen, kind))
+    is PairingStatus.Connecting -> ActivePairingDetails(replyToken, PairingStatusDetails(messageRes, showOnScreen, kind))
+    is PairingStatus.DisablingTimeout -> ActivePairingDetails(replyToken, PairingStatusDetails(messageRes, showOnScreen, kind))
 }
 
 private fun PairingStatus.details(): PairingStatusDetails = when (this) {
@@ -131,9 +132,6 @@ val PairingStatus.kind: AdbSetupStatusKind
 val PairingStatus.Active.replyToken: String
     get() = activeDetails().replyToken
 
-val PairingStatus.Active.setupGeneration: Long
-    get() = activeDetails().setupGeneration
-
 @OptIn(ExperimentalUuidApi::class)
 class AdbPairing(
     private val connection: AdbConnection,
@@ -141,20 +139,38 @@ class AdbPairing(
     private val timeout: AdbAuthorizationTimeout,
     private val dispatchers: AppDispatchers,
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
-    private val stateful: Stateful<PairingStatus> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = project(PairingStatus.Ready(), setup.state.value, connection.state.value, timeout.state.value),
-        reduce = { (setupState, connState, timeoutState) -> project(this, setupState, connState, timeoutState) },
-        combined = combine(setup.state, connection.state, timeout.state, ::Triple),
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("AdbPairing", "Unexpected ADB pairing failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate + exceptionHandler)
+    private val internals = MutableStateFlow(
+        projectRecord(
+            PairingRecord(
+                status = PairingStatus.Ready(),
+                setupGeneration = 0L,
+                setup = setup.state.value,
+                connection = connection.state.value,
+                timeout = timeout.state.value,
+            ),
+        ),
     )
-    val state: StateFlow<PairingStatus> = stateful.state
+    val state: StateFlow<PairingStatus> = internals
+        .map { it.status }
+        .distinctUntilChanged()
+        .stateIn(scope, SharingStarted.Eagerly, internals.value.status)
 
     init {
         timeout.startObserving()
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            state.map { status ->
-                when (status) {
+            combine(setup.state, connection.state, timeout.state, ::Triple).collect { (setupState, connState, timeoutState) ->
+                internals.update { current ->
+                    projectRecord(current.copy(setup = setupState, connection = connState, timeout = timeoutState))
+                }
+            }
+        }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            internals.map { record ->
+                when (val status = record.status) {
                     is PairingStatus.Waiting -> status.replyToken to true
                     is PairingStatus.DisablingTimeout -> status.replyToken to false
                     else -> null
@@ -163,16 +179,28 @@ class AdbPairing(
                 if (entry == null) return@collectLatest
                 val (token, waiting) = entry
                 delay(5.minutes)
-                updateStatus { status -> applyInactivityTimeout(status, token, waiting) }
+                internals.update { current ->
+                    projectRecord(current.copy(status = applyInactivityTimeout(current.status, token, waiting)))
+                }
             }
         }
     }
 
     fun prepareAttempt(): String {
         val token = Uuid.random().toString()
-        val generation = setup.state.value.setupGeneration
-        updateStatus {
-            PairingStatus.CheckingTimeout(token, R.string.adb_pairing_status_checking, false, AdbSetupStatusKind.Progress, generation)
+        val setupState = setup.state.value
+        val connState = connection.state.value
+        val timeoutState = timeout.state.value
+        internals.update { current ->
+            projectRecord(
+                current.copy(
+                    status = PairingStatus.CheckingTimeout(token, R.string.adb_pairing_status_checking, false, AdbSetupStatusKind.Progress),
+                    setupGeneration = setupState.setupGeneration,
+                    setup = setupState,
+                    connection = connState,
+                    timeout = timeoutState,
+                ),
+            )
         }
         return token
     }
@@ -185,50 +213,62 @@ class AdbPairing(
             finishIfActive(token, R.string.adb_pairing_status_cancelled)
             throw cancelled
         }
-        val disabled = timeout.state.value.disabled
-        updateStatus { status -> transitionToWaitingIfChecking(status, token, disabled) }
-        val current = state.value
-        return current is PairingStatus.Active && current.replyToken == token
+        val setupState = setup.state.value
+        val connState = connection.state.value
+        val timeoutState = timeout.state.value
+        val updated = internals.updateAndGet { current ->
+            val next = transitionToWaitingIfChecking(current.status, token, timeoutState.disabled)
+            projectRecord(current.copy(status = next, setup = setupState, connection = connState, timeout = timeoutState))
+        }
+        return updated.status is PairingStatus.Active && updated.status.replyToken == token
     }
 
     private fun resolveStartToken(preparedToken: String?): String? {
-        val current = state.value
         if (preparedToken != null) {
-            return if (current is PairingStatus.CheckingTimeout && current.replyToken == preparedToken) {
-                preparedToken
+            val current = internals.value.status
+            return if (current is PairingStatus.CheckingTimeout && current.replyToken == preparedToken) preparedToken else null
+        }
+        val newToken = Uuid.random().toString()
+        val setupState = setup.state.value
+        val connState = connection.state.value
+        val timeoutState = timeout.state.value
+        val updated = internals.updateAndGet { current ->
+            if (current.status is PairingStatus.CheckingTimeout) {
+                current
             } else {
-                null
+                projectRecord(
+                    current.copy(
+                        status = PairingStatus.CheckingTimeout(newToken, R.string.adb_pairing_status_checking, false, AdbSetupStatusKind.Progress),
+                        setupGeneration = setupState.setupGeneration,
+                        setup = setupState,
+                        connection = connState,
+                        timeout = timeoutState,
+                    ),
+                )
             }
         }
-        return if (current is PairingStatus.CheckingTimeout) current.replyToken else prepareAttempt()
+        return (updated.status as? PairingStatus.CheckingTimeout)?.replyToken
     }
 
     private fun transitionToWaitingIfChecking(
         status: PairingStatus,
         token: String,
         timeoutDisabled: Boolean,
-    ): PairingStatus {
-        if (status !is PairingStatus.CheckingTimeout) return status
-        return checkingToWaiting(status, token, timeoutDisabled)
-    }
-
-    private fun checkingToWaiting(
-        status: PairingStatus.CheckingTimeout,
-        token: String,
-        timeoutDisabled: Boolean,
     ): PairingStatus =
-        if (status.replyToken == token) {
-            PairingStatus.Waiting(token, waitingMessageRes(timeoutDisabled), false, AdbSetupStatusKind.Info, status.setupGeneration)
+        if (status is PairingStatus.CheckingTimeout && status.replyToken == token) {
+            PairingStatus.Waiting(token, waitingMessageRes(timeoutDisabled), false, AdbSetupStatusKind.Info)
         } else {
             status
         }
 
     fun cancel(replyToken: String?) {
         if (replyToken == null) return
-        updateStatus { status ->
-            if (status is PairingStatus.Active && status.replyToken == replyToken) {
-                PairingStatus.Finished(R.string.adb_pairing_status_cancelled, true, AdbSetupStatusKind.Info)
-            } else status
+        internals.update { current ->
+            if (current.status is PairingStatus.Active && current.status.replyToken == replyToken) {
+                projectRecord(current.copy(status = PairingStatus.Finished(R.string.adb_pairing_status_cancelled, true, AdbSetupStatusKind.Info)))
+            } else {
+                current
+            }
         }
     }
 
@@ -303,48 +343,30 @@ class AdbPairing(
     private fun isTimeoutState(status: PairingStatus.Active, waiting: Boolean): Boolean =
         status is PairingStatus.Waiting || (!waiting && status is PairingStatus.DisablingTimeout)
 
-    private fun updateStatus(transform: (PairingStatus) -> PairingStatus) {
-        val setupState = setup.state.value
-        val connState = connection.state.value
-        val timeoutState = timeout.state.value
-        stateful.update { project(transform(this), setupState, connState, timeoutState) }
-    }
-
     private fun finishIfActive(token: String, @StringRes messageRes: Int) {
-        updateStatus { status ->
-            if (status is PairingStatus.Active && status.replyToken == token) {
-                PairingStatus.Finished(messageRes, true, AdbSetupStatusKind.Info)
-            } else status
+        internals.update { current ->
+            if (current.status is PairingStatus.Active && current.status.replyToken == token) {
+                projectRecord(current.copy(status = PairingStatus.Finished(messageRes, true, AdbSetupStatusKind.Info)))
+            } else {
+                current
+            }
         }
     }
 
     private fun transition(expectedToken: String, next: PairingStatus): Boolean {
-        updateStatus { status ->
-            if (status is PairingStatus.Active && status.replyToken == expectedToken) {
-                withGeneration(next, status.setupGeneration)
+        val setupState = setup.state.value
+        val connState = connection.state.value
+        val timeoutState = timeout.state.value
+        val updated = internals.updateAndGet { current ->
+            if (current.status is PairingStatus.Active && current.status.replyToken == expectedToken) {
+                projectRecord(current.copy(status = next, setup = setupState, connection = connState, timeout = timeoutState))
             } else {
-                status
+                current
             }
         }
-        val current = state.value
-        return current is PairingStatus.Active && next is PairingStatus.Active &&
-            current::class == next::class && current.replyToken == next.replyToken
-    }
-
-    private fun withGeneration(status: PairingStatus, generation: Long): PairingStatus =
-        if (status is PairingStatus.Active) activeWithGeneration(status, generation) else status
-
-    private fun activeWithGeneration(status: PairingStatus.Active, generation: Long): PairingStatus = when (status) {
-        is PairingStatus.CheckingTimeout -> status.copy(setupGeneration = generation)
-        is PairingStatus.Waiting -> status.copy(setupGeneration = generation)
-        is PairingStatus.Pairing -> status.copy(setupGeneration = generation)
-        else -> lateActiveWithGeneration(status, generation)
-    }
-
-    private fun lateActiveWithGeneration(status: PairingStatus.Active, generation: Long): PairingStatus = when (status) {
-        is PairingStatus.Connecting -> status.copy(setupGeneration = generation)
-        is PairingStatus.DisablingTimeout -> status.copy(setupGeneration = generation)
-        else -> status
+        val resultStatus = updated.status
+        return resultStatus is PairingStatus.Active && next is PairingStatus.Active &&
+            resultStatus::class == next::class && resultStatus.replyToken == next.replyToken
     }
 
     @StringRes
@@ -352,25 +374,20 @@ class AdbPairing(
         if (timeoutDisabled) R.string.adb_pairing_status_open_wireless_debugging
         else R.string.adb_pairing_status_disable_timeout_and_pair
 
-    private fun project(
-        status: PairingStatus,
-        setup: AdbSetupState,
-        connection: AdbConnectionState,
-        timeout: AdbAuthorizationTimeoutState,
-    ): PairingStatus {
-        if (isStaleGeneration(status, setup)) {
-            return PairingStatus.Finished(status.messageRes, status.showOnScreen, status.kind)
+    private fun projectRecord(record: PairingRecord): PairingRecord {
+        val status = record.status
+        if (status is PairingStatus.Active && record.setup.setupGeneration > record.setupGeneration) {
+            return record.copy(status = PairingStatus.Finished(status.messageRes, status.showOnScreen, status.kind))
         }
-        val connected = connection is AdbConnectionState.Connected
-        return when (status) {
-            is PairingStatus.Waiting -> projectWaiting(status, connected, timeout.disabled)
-            is PairingStatus.DisablingTimeout -> projectDisablingTimeout(status, connected, timeout.disabled)
+        val connected = record.connection is AdbConnectionState.Connected
+        val timeoutDisabled = record.timeout.disabled
+        val projected = when (status) {
+            is PairingStatus.Waiting -> projectWaiting(status, connected, timeoutDisabled)
+            is PairingStatus.DisablingTimeout -> projectDisablingTimeout(status, connected, timeoutDisabled)
             else -> status
         }
+        return record.copy(status = projected)
     }
-
-    private fun isStaleGeneration(status: PairingStatus, setup: AdbSetupState): Boolean =
-        status is PairingStatus.Active && setup.setupGeneration > status.setupGeneration
 
     private fun projectWaiting(
         status: PairingStatus.Waiting,
@@ -378,7 +395,7 @@ class AdbPairing(
         timeoutDisabled: Boolean,
     ): PairingStatus = when {
         connected && timeoutDisabled -> PairingStatus.Finished(R.string.adb_pairing_status_connected_ready, true, AdbSetupStatusKind.Success)
-        connected -> PairingStatus.DisablingTimeout(status.replyToken, R.string.adb_pairing_status_connected_timeout_required, true, AdbSetupStatusKind.Info, status.setupGeneration)
+        connected -> PairingStatus.DisablingTimeout(status.replyToken, R.string.adb_pairing_status_connected_timeout_required, true, AdbSetupStatusKind.Info)
         !status.showOnScreen -> status.copy(messageRes = waitingMessageRes(timeoutDisabled))
         else -> status
     }
@@ -389,7 +406,7 @@ class AdbPairing(
         timeoutDisabled: Boolean,
     ): PairingStatus = when {
         connected && timeoutDisabled -> PairingStatus.Finished(R.string.adb_pairing_status_connected_ready, true, AdbSetupStatusKind.Success)
-        !connected -> PairingStatus.Waiting(status.replyToken, waitingMessageRes(timeoutDisabled), false, AdbSetupStatusKind.Info, status.setupGeneration)
+        !connected -> PairingStatus.Waiting(status.replyToken, waitingMessageRes(timeoutDisabled), false, AdbSetupStatusKind.Info)
         else -> status
     }
 }

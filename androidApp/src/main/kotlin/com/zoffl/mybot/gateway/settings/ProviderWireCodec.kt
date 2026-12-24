@@ -171,32 +171,30 @@ fun encodeAuthResponseCommand(promptId: String, value: String): HostCommand<*> =
 fun encodeCancelAuthCommand(requestId: String): HostCommand<*> =
     HostCommand(WireCancelAuthCommand.serializer(), WireCancelAuthCommand("cancel_auth", requestId))
 
-private fun hostEventDecoders(): Map<String, (WireHostHeader, String) -> Result<DecodedProviderHostEvent?, String>> = mapOf(
-    "fatal" to ::decodeFatalHostEvent,
-    "catalog" to ::decodeCatalogHostEvent,
-    "response" to { wire, frame -> Result.Success(decodeResponse(wire, frame)) },
-    "auth_prompt" to { wire, frame -> Result.Success(decodeAuthPrompt(wire, frame)) },
-    "auth_prompt_closed" to ::decodeAuthPromptClosed,
-    "auth_event" to ::decodeAuthProgress,
-)
-
 fun decodeProviderHostEvent(frame: String): Result<DecodedProviderHostEvent?, String> =
     captureResult("Invalid provider settings event.") {
         val wire = appJson.decodeFromString<WireHostEventEnvelope<WireHostHeader>>(frame).event
-        val decoder = hostEventDecoders()[wire.type] ?: return@captureResult Result.Success(null)
-        decoder(wire, frame)
+        when (wire.type) {
+            "fatal" -> decodeFatalHostEvent(wire)
+            "catalog" -> decodeCatalogHostEvent(frame)
+            "response" -> Result.Success(decodeResponse(wire, frame))
+            "auth_prompt" -> Result.Success(decodeAuthPrompt(wire, frame))
+            "auth_prompt_closed" -> decodeAuthPromptClosed(wire)
+            "auth_event" -> decodeAuthProgress(wire, frame)
+            else -> Result.Success(null)
+        }
     }.flatMap { it }
 
-private fun decodeFatalHostEvent(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String> =
+private fun decodeFatalHostEvent(wire: WireHostHeader): Result<DecodedProviderHostEvent?, String> =
     Result.Failure(wire.error ?: "Provider settings stopped.")
 
-private fun decodeCatalogHostEvent(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String> {
+private fun decodeCatalogHostEvent(frame: String): Result<DecodedProviderHostEvent?, String> {
     val data = appJson.decodeFromString<WireHostEventEnvelope<WireCatalogFrame>>(frame).event.data
         ?: return Result.Failure("Invalid provider settings event.")
     return Result.Success(DecodedProviderHostEvent.Catalog(data))
 }
 
-private fun decodeAuthPromptClosed(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String> {
+private fun decodeAuthPromptClosed(wire: WireHostHeader): Result<DecodedProviderHostEvent?, String> {
     val request = wire.requestId ?: return Result.Success(null)
     val promptId = wire.promptId ?: return Result.Failure("Invalid provider settings event.")
     return Result.Success(DecodedProviderHostEvent.PromptClosed(request, promptId))

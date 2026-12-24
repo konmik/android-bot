@@ -1,20 +1,27 @@
 package com.zoffl.mybot.stateful.permissions
 
+import android.util.Log
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.util.AppDispatchers
-import com.zoffl.mybot.util.Stateful
-import com.zoffl.mybot.util.stateful
 import java.util.UUID
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 
 sealed interface PermissionGrantWorkflowState {
     data object Idle : PermissionGrantWorkflowState
-    data class Launching(val token: String) : PermissionGrantWorkflowState
-    data class AwaitingResult(val token: String, val remaining: List<AppPermission>) : PermissionGrantWorkflowState
+    data object InProgress : PermissionGrantWorkflowState
 }
 
 sealed interface PermissionLaunchDecision {
@@ -22,6 +29,15 @@ sealed interface PermissionLaunchDecision {
     data class Settings(val permission: AppPermission, val action: String) : PermissionLaunchDecision
     data class AppDetails(val permission: AppPermission) : PermissionLaunchDecision
 }
+
+private sealed interface WorkflowInternals {
+    data object Idle : WorkflowInternals
+    data class Launching(val token: String) : WorkflowInternals
+    data class AwaitingResult(val token: String, val remaining: List<AppPermission>) : WorkflowInternals
+}
+
+private fun projectWorkflowState(internals: WorkflowInternals): PermissionGrantWorkflowState =
+    if (internals is WorkflowInternals.Idle) PermissionGrantWorkflowState.Idle else PermissionGrantWorkflowState.InProgress
 
 private fun shouldOpenAppDetails(
     permission: AppPermission,
@@ -50,50 +66,58 @@ private fun remainingAfter(
     current: AppPermission,
 ): List<AppPermission> = candidates.dropWhile { it != current }.drop(1)
 
-private fun reduceWorkflowState(
-    current: PermissionGrantWorkflowState,
+private fun reduceWorkflowInternals(
+    current: WorkflowInternals,
     permissionsState: AppPermissionState,
-): PermissionGrantWorkflowState =
-    if (permissionsState.missing.isEmpty()) PermissionGrantWorkflowState.Idle else current
+): WorkflowInternals =
+    if (permissionsState.missing.isEmpty()) WorkflowInternals.Idle else current
 
 class PermissionGrantWorkflow(
     private val permissions: AppPermissions,
     dispatchers: AppDispatchers,
 ) {
-    private val stateful: Stateful<PermissionGrantWorkflowState> = stateful(
-        scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
-        initial = PermissionGrantWorkflowState.Idle,
-        reduce = { permissionsState -> reduceWorkflowState(this, permissionsState) },
-        combined = permissions.state,
-    )
-    val state: StateFlow<PermissionGrantWorkflowState> = stateful.state
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("PermissionGrantWorkflow", "Unexpected permission workflow observer failure.", error)
+    }
+    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
+    private val internals = MutableStateFlow(reduceWorkflowInternals(WorkflowInternals.Idle, permissions.state.value))
+    val state: StateFlow<PermissionGrantWorkflowState> = internals
+        .map(::projectWorkflowState)
+        .stateIn(scope, SharingStarted.Eagerly, projectWorkflowState(internals.value))
+
+    init {
+        scope.launch {
+            permissions.state.collect { permissionsState ->
+                internals.update { current -> reduceWorkflowInternals(current, permissionsState) }
+            }
+        }
+    }
 
     suspend fun start(rationalePermissions: Set<AppPermission>): PermissionLaunchDecision? {
         val token = UUID.randomUUID().toString()
-        stateful.update {
-            if (this is PermissionGrantWorkflowState.Idle) PermissionGrantWorkflowState.Launching(token) else this
+        val updated = internals.updateAndGet { current ->
+            if (current is WorkflowInternals.Idle) WorkflowInternals.Launching(token) else current
         }
-        if (state.value != PermissionGrantWorkflowState.Launching(token)) return null
+        if (updated != WorkflowInternals.Launching(token)) return null
         return advance(token, null, rationalePermissions)
     }
 
     suspend fun continueAfterResult(rationalePermissions: Set<AppPermission>): PermissionLaunchDecision? {
-        val awaiting = state.value as? PermissionGrantWorkflowState.AwaitingResult ?: return null
         val token = UUID.randomUUID().toString()
-        stateful.update {
-            if (this == awaiting) PermissionGrantWorkflowState.Launching(token) else this
+        val previous = internals.getAndUpdate { current ->
+            if (current is WorkflowInternals.AwaitingResult) WorkflowInternals.Launching(token) else current
         }
-        if (state.value != PermissionGrantWorkflowState.Launching(token)) return null
+        val awaiting = previous as? WorkflowInternals.AwaitingResult ?: return null
         return advance(token, awaiting.remaining, rationalePermissions)
     }
 
     fun cancel() {
-        stateful.update { PermissionGrantWorkflowState.Idle }
+        internals.update { WorkflowInternals.Idle }
     }
 
     private fun releaseLaunchingToken(token: String) {
-        stateful.update {
-            if (this == PermissionGrantWorkflowState.Launching(token)) PermissionGrantWorkflowState.Idle else this
+        internals.update { current ->
+            if (current == WorkflowInternals.Launching(token)) WorkflowInternals.Idle else current
         }
     }
 
@@ -104,18 +128,18 @@ class PermissionGrantWorkflow(
     ): PermissionLaunchDecision? {
         try {
             permissions.refresh()
-            if (state.value != PermissionGrantWorkflowState.Launching(token)) return null
             val currentState = permissions.state.value
             val pool = candidates ?: currentState.missing
             val next = pool.firstOrNull { it in currentState.missing } ?: return null
             val decision = decidePermissionLaunch(next, currentState, next in rationalePermissions)
             val remaining = remainingAfter(pool, next)
-            permissions.requested(next)
-            val awaiting = PermissionGrantWorkflowState.AwaitingResult(token, remaining)
-            stateful.update {
-                if (this == PermissionGrantWorkflowState.Launching(token)) awaiting else this
+            val awaiting = WorkflowInternals.AwaitingResult(token, remaining)
+            val updated = internals.updateAndGet { current ->
+                if (current == WorkflowInternals.Launching(token)) awaiting else current
             }
-            return decision.takeIf { state.value == awaiting }
+            if (updated != awaiting) return null
+            permissions.requested(next)
+            return decision
         } finally {
             releaseLaunchingToken(token)
         }

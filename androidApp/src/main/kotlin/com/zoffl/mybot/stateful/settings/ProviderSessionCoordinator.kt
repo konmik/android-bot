@@ -23,6 +23,7 @@ import com.zoffl.mybot.util.map
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -126,10 +127,12 @@ class ProviderSessionCoordinator(
         @Volatile var cancelled: CancellationException? = null
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
+        Log.e("ProviderCoordinator", "Unexpected provider coordinator failure.", error)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
     private val operations = Mutex()
     private val loadLock = Any()
-    private val connectionLock = Any()
     private val cleanupLock = Any()
     private var activeLoad: ActiveLoad? = null
     private val cleanupJobs = mutableSetOf<Job>()
@@ -295,10 +298,9 @@ class ProviderSessionCoordinator(
         synchronized(loadLock) { activeLoad?.job }?.cancel()
         scope.launch {
             try {
-                disconnectLocked("Provider settings are closed.")
+                host.close().handleFailure { Log.w("ProviderCoordinator", it) }
                 operations.withLock {
                     disconnectLocked("Provider settings are closed.")
-                    host.close().handleFailure { Log.w("ProviderCoordinator", it) }
                 }
                 eventsJob.join()
                 idleJob.join()
@@ -334,9 +336,10 @@ class ProviderSessionCoordinator(
         }
         val startVersion = internals.value.catalogVersion
         val fetched = host.refreshCatalog(context).getOrElse { error ->
+            val connected = host.isConnected()
             return failRefresh(error) { current ->
                 current.available && current.catalogVersion == startVersion &&
-                    ((host.isConnected() && isConnectionActive(current, epoch)) || current.content is ProviderCoordinatorCatalog.Unloaded)
+                    ((connected && isConnectionActive(current, epoch)) || current.content is ProviderCoordinatorCatalog.Unloaded)
             }
         }
         val applied = internals.updateAndGet { current ->
@@ -392,23 +395,25 @@ class ProviderSessionCoordinator(
             return Result.Failure(it)
         }
         currentCoroutineContext().ensureActive()
-        val snapshot = synchronized(connectionLock) {
-            if (!host.isConnected()) return Result.Failure("Provider settings stopped.")
-            internals.updateAndGet { current ->
-                if (!current.available) current
-                else current.copy(connectionEpoch = current.connectionEpoch + 1, activeOwner = owner)
-            }
+        if (!host.isConnected()) return Result.Failure("Provider settings stopped.")
+        val snapshot = internals.updateAndGet { current ->
+            if (!current.available) current
+            else current.copy(connectionEpoch = current.connectionEpoch + 1, activeOwner = owner)
         }
         if (!snapshot.available || snapshot.activeOwner != owner) return Result.Failure("Provider settings stopped.")
+        if (!host.isConnected()) {
+            detachState("Provider settings stopped.")
+            return Result.Failure("Provider settings stopped.")
+        }
         return Result.Success(snapshot.connectionEpoch)
     }
 
-    private suspend fun connectHostUnderLock(cwd: String, owner: String): Result<*, String> = withContext(NonCancellable) {
-        val reservation = projectLock.reserveProjectChange().getOrElse { return@withContext Result.Failure(it) }
-        try {
+    private suspend fun connectHostUnderLock(cwd: String, owner: String): Result<*, String> {
+        val reservation = projectLock.reserveProjectChange().getOrElse { return Result.Failure(it) }
+        return try {
             host.connect(cwd, owner, DisplayPolicy.VirtualOnly)
         } finally {
-            projectLock.releaseProjectChange(reservation)
+            withContext(NonCancellable) { projectLock.releaseProjectChange(reservation) }
         }
     }
 
@@ -428,10 +433,8 @@ class ProviderSessionCoordinator(
     }
 
     private fun handleDisconnected(message: String) {
-        val owner = synchronized(connectionLock) {
-            if (host.isConnected()) return
-            detachState(message)
-        }
+        if (host.isConnected()) return
+        val owner = detachState(message)
         owner?.let(::launchUnregister)
     }
 
