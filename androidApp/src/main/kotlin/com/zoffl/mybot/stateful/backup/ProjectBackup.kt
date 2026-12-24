@@ -8,6 +8,7 @@ import com.zoffl.mybot.gateway.settings.validationError
 import com.zoffl.mybot.stateful.projects.ProjectLock
 import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.settings.BackupSettings
+import com.zoffl.mybot.stateful.settings.BackupSettingsState
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
@@ -22,7 +23,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 
@@ -32,6 +32,16 @@ sealed interface ProjectBackupState {
     data class Saved(val fileName: String) : ProjectBackupState
     data class Failed(val connection: BackupConnection?) : ProjectBackupState
 }
+
+private fun reduceBackupState(
+    current: ProjectBackupState,
+    settingsState: BackupSettingsState,
+): ProjectBackupState =
+    if (current is ProjectBackupState.Failed && settingsState is BackupSettingsState.Loaded && settingsState.connection != current.connection) {
+        ProjectBackupState.Idle
+    } else {
+        current
+    }
 
 class ProjectBackup(
     private val settings: BackupSettings,
@@ -45,8 +55,8 @@ class ProjectBackup(
     private val stateful: Stateful<ProjectBackupState> = stateful(
         scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate),
         initial = ProjectBackupState.Idle,
-        reduce = { this },
-        combined = emptyFlow<Unit>(),
+        reduce = { settingsState -> reduceBackupState(this, settingsState) },
+        combined = settings.state,
     )
     val state: StateFlow<ProjectBackupState> = stateful.state
 

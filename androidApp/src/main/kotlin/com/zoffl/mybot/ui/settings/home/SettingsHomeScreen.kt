@@ -10,10 +10,6 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
@@ -23,22 +19,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
-import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
-
-@Composable
-private fun backupHostSummary(backupReady: BackupRowState.Ready?): String =
-    backupReady?.hostSummary?.asString().orEmpty()
-
-@Composable
-private fun backupRunSummary(backupReady: BackupRowState.Ready?): String =
-    backupReady?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default)
-
-private fun canRunBackupNow(enabled: Boolean, backupReady: BackupRowState.Ready?): Boolean =
-    if (enabled) isBackupReadyToRun(backupReady) else false
-
-private fun isBackupReadyToRun(backupReady: BackupRowState.Ready?): Boolean =
-    if (backupReady == null) false else backupReady.canRun
 
 @Composable
 fun SettingsHomeScreen(
@@ -46,9 +27,7 @@ fun SettingsHomeScreen(
     model: SettingsHomeViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var runningBackup by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val backingUp = state.backingUp || runningBackup
+    val backingUp = state.backingUp
     val enabled = !backingUp
 
     SettingsPage(SettingsDestination.Home(), backEnabled = enabled, loading = backingUp, loadingLabel = stringResource(R.string.settings_home_backing_up)) {
@@ -91,27 +70,24 @@ fun SettingsHomeScreen(
                 onNavigate(SettingsDestination.ScreenCredential())
             }
         }
-        val backupReady = state.backup as? BackupRowState.Ready
-        SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = state.backup is BackupRowState.Loading) {
-            SettingsRow(stringResource(R.string.settings_connection_title), backupHostSummary(backupReady), enabled, Icons.Outlined.Settings, home = true) {
+        SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = state.backup.loading) {
+            SettingsRow(
+                stringResource(R.string.settings_connection_title),
+                state.backup.hostSummary?.asString().orEmpty(),
+                enabled,
+                Icons.Outlined.Settings,
+                home = true,
+            ) {
                 onNavigate(SettingsDestination.BackupConnection())
             }
             SettingsRow(
                 stringResource(R.string.settings_home_back_up_now),
-                backupRunSummary(backupReady),
-                canRunBackupNow(enabled, backupReady),
+                state.backup.backupSummary.asString(),
+                enabled && !state.backup.loading,
                 Icons.Outlined.Refresh,
                 home = true,
             ) {
-                if (!enabled) return@SettingsRow
-                runningBackup = true
-                scope.launch {
-                    try {
-                        model.runBackup()
-                    } finally {
-                        runningBackup = false
-                    }
-                }
+                model.runBackup()
             }
         }
         SettingsCategory(stringResource(R.string.settings_home_category_system), home = true) {

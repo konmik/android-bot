@@ -18,25 +18,26 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.backupConnectionOf
 import com.zoffl.mybot.stateful.settings.catalog
-import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.Stateful
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.stateful
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-sealed interface BackupRowState {
-    data object Loading : BackupRowState
-    data class Ready(val hostSummary: UiText?, val backupSummary: UiText, val canRun: Boolean) : BackupRowState
-}
+data class BackupSectionState(
+    val loading: Boolean = true,
+    val hostSummary: UiText? = null,
+    val backupSummary: UiText = UiText.Resource(R.string.settings_home_backup_summary_default),
+)
 
 data class SettingsHomeUiState(
     val defaultModelSummary: UiText? = null,
     val deviceConnected: Boolean = false,
     val backingUp: Boolean = false,
-    val backup: BackupRowState = BackupRowState.Loading,
+    val backup: BackupSectionState = BackupSectionState(),
 )
 
 private fun findDisplayModelName(catalog: ProviderCatalog, ref: ModelRef): String {
@@ -75,7 +76,7 @@ private fun backupErrorOf(
     connection: BackupConnection?,
 ): UiText? = when {
     settings is BackupSettingsState.Failed -> UiText.Resource(R.string.backup_error_load)
-    backup is ProjectBackupState.Failed && backup.connection == connection -> backupFailureMessage(connection)
+    backup is ProjectBackupState.Failed -> backupFailureMessage(connection)
     else -> null
 }
 
@@ -95,16 +96,16 @@ private fun backupHostSummaryOf(connection: BackupConnection?): UiText? {
     return if (connection.host.isBlank()) UiText.Resource(R.string.common_not_configured) else UiText.Literal(connection.host)
 }
 
-private fun backupRowOf(
+private fun backupSectionOf(
     settings: BackupSettingsState,
     backup: ProjectBackupState,
-): BackupRowState {
-    if (settings is BackupSettingsState.Unloaded) return BackupRowState.Loading
+): BackupSectionState {
+    if (settings is BackupSettingsState.Unloaded) return BackupSectionState(loading = true)
     val connection = backupConnectionOf(settings)
-    return BackupRowState.Ready(
+    return BackupSectionState(
+        loading = false,
         hostSummary = backupHostSummaryOf(connection),
         backupSummary = backupSummaryOf(settings, backup, connection),
-        canRun = connection != null || settings is BackupSettingsState.Failed,
     )
 }
 
@@ -117,7 +118,7 @@ private fun settingsHomeState(
     defaultModelSummary = defaultModelSummaryOf(provider),
     deviceConnected = isDeviceConnected(device),
     backingUp = backup is ProjectBackupState.Running,
-    backup = backupRowOf(settings, backup),
+    backup = backupSectionOf(settings, backup),
 )
 
 class SettingsHomeViewModel(
@@ -140,5 +141,9 @@ class SettingsHomeViewModel(
         }
     }
 
-    suspend fun runBackup(): Result<String, String> = backup.run()
+    fun runBackup() {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            backup.run().handleFailure { }
+        }
+    }
 }

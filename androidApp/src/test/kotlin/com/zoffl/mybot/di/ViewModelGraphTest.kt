@@ -27,7 +27,7 @@ import com.zoffl.mybot.ui.projects.NewProjectUiState
 import com.zoffl.mybot.ui.projects.NewProjectViewModel
 import com.zoffl.mybot.ui.settings.appinformation.AppInformationViewModel
 import com.zoffl.mybot.ui.settings.devicecontrol.DeviceControlViewModel
-import com.zoffl.mybot.ui.settings.home.BackupRowState
+import com.zoffl.mybot.ui.settings.home.BackupSectionState
 import com.zoffl.mybot.ui.settings.home.SettingsHomeViewModel
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionUiState
 import com.zoffl.mybot.ui.settings.providerselection.ProviderSelectionViewModel
@@ -93,10 +93,10 @@ class ViewModelGraphTest {
             koin.get<BackupSettings>().save(connection).assertSuccess()
             runCurrent()
             assertEquals(
-                BackupRowState.Ready(
-                    UiText.Literal("backup.example"),
-                    UiText.Resource(R.string.settings_home_backup_summary_default),
-                    canRun = true,
+                BackupSectionState(
+                    loading = false,
+                    hostSummary = UiText.Literal("backup.example"),
+                    backupSummary = UiText.Resource(R.string.settings_home_backup_summary_default),
                 ),
                 home.state.value.backup,
             )
