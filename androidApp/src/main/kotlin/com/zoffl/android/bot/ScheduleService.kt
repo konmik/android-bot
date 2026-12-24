@@ -1,4 +1,4 @@
-package com.zoffl.mybot.service.schedule
+package com.zoffl.android.bot
 
 import android.app.Notification
 import android.app.NotificationChannel

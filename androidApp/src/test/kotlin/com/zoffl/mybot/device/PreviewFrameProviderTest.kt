@@ -8,7 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
-import com.zoffl.mybot.service.device.PreviewFrameProvider
+import com.zoffl.android.bot.PreviewFrameProvider
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers

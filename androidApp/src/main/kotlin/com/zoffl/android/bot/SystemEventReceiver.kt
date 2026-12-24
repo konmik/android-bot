@@ -1,4 +1,4 @@
-package com.zoffl.mybot.service
+package com.zoffl.android.bot
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.content.BroadcastReceiver
@@ -26,7 +26,7 @@ class SystemEventReceiver(
         if (intent.action == "com.zoffl.mybot.SCHEDULE_DUE") {
             try {
                 context.startForegroundService(
-                    Intent().setClassName(context, "com.zoffl.mybot.service.schedule.ScheduleService").putExtras(intent),
+                    Intent().setClassName(context, "com.zoffl.android.bot.ScheduleService").putExtras(intent),
                 )
             } catch (error: ForegroundServiceStartNotAllowedException) {
                 Log.w("SystemEventReceiver", "Could not start schedule service.", error)
@@ -47,7 +47,7 @@ class SystemEventReceiver(
                         if (setup.start()) {
                             try {
                                 context.startForegroundService(
-                                    Intent().setClassName(context, "com.zoffl.mybot.service.SessionService")
+                                    Intent().setClassName(context, "com.zoffl.android.bot.SessionService")
                                         .setAction(SessionService.RECOVER_DEVICE_CONTROL),
                                 )
                             } catch (error: ForegroundServiceStartNotAllowedException) {

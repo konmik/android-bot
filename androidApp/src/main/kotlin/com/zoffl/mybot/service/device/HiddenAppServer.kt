@@ -45,7 +45,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 @SuppressLint("PrivateApi")
-class HiddenAppServer(private val imeClassName: String = "com.zoffl.mybot.service.device.AdbInputMethod") {
+class HiddenAppServer(private val imeClassName: String = "com.zoffl.android.bot.AdbInputMethod") {
     private val ioDispatcher = AppDispatchers().io
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val commandMutex = Mutex()

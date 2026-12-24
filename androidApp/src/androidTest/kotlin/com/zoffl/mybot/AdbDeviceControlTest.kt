@@ -217,7 +217,7 @@ class AdbDeviceControlTest {
                 }
                 assertTrue(blocked.await(2, TimeUnit.SECONDS))
                 val pending = executor.submit<JSONObject> { request(owner, "type", JSONObject().put("value", "must not appear")) }
-                await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString() }
+                await { shell("settings get secure default_input_method").trim() == ComponentName(app.packageName, "com.zoffl.android.bot.AdbInputMethod").flattenToShortString() }
                 helperCoverage.captureBeforeExit()
                 testDeviceControl().stop()
                 release.countDown()

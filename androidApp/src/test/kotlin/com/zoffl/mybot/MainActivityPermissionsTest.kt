@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.service.SessionService
+import com.zoffl.android.bot.MainActivity
+import com.zoffl.android.bot.SessionService
 
 import android.Manifest
 import com.zoffl.mybot.result.assertFailure
@@ -27,7 +28,7 @@ import com.zoffl.mybot.stateful.projects.ProjectSessionRegistry
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.android.bot.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
 import com.zoffl.mybot.util.AppDispatchers

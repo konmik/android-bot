@@ -4,7 +4,7 @@ import android.app.Application
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
-import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.android.bot.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.assertEquals

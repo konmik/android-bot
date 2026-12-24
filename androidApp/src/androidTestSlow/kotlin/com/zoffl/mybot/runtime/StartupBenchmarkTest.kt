@@ -11,7 +11,7 @@ import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses
-import com.zoffl.mybot.MainActivity
+import com.zoffl.android.bot.MainActivity
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.chat.ChatState
 import com.zoffl.mybot.stateful.chat.ConversationOrigin

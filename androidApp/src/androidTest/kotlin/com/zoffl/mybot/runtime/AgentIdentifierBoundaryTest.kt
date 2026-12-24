@@ -9,7 +9,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.zoffl.mybot.ExactAlarmAccessRule
-import com.zoffl.mybot.MainActivity
+import com.zoffl.android.bot.MainActivity
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.notifications.UserNotifications
 import com.zoffl.mybot.gateway.runtime.LinuxProcesses

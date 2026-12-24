@@ -19,8 +19,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
-        android:name=".MyBotApplication"
-        android:appComponentFactory="com.zoffl.mybot.di.AndroidComponentFactory"
+        android:name="com.zoffl.android.bot.MyBotApplication"
+        android:appComponentFactory="com.zoffl.android.bot.AndroidComponentFactory"
         tools:replace="android:appComponentFactory"
         android:allowBackup="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -30,12 +30,12 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
-        <service android:name="com.zoffl.mybot.service.device.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name" tools:ignore="Instantiatable">
+        <service android:name="com.zoffl.android.bot.AdbInputMethod" android:exported="true" android:permission="android.permission.BIND_INPUT_METHOD" android:label="@string/app_name" tools:ignore="Instantiatable">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/adb_input_method" />
         </service>
-        <provider android:name="com.zoffl.mybot.service.device.AdbInputProvider" android:authorities="${applicationId}.adb-input" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="Instantiatable" />
-        <provider android:name="com.zoffl.mybot.service.device.PreviewFrameProvider" android:authorities="${applicationId}.preview-frame" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="Instantiatable" />
+        <provider android:name="com.zoffl.android.bot.AdbInputProvider" android:authorities="${applicationId}.adb-input" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="Instantiatable" />
+        <provider android:name="com.zoffl.android.bot.PreviewFrameProvider" android:authorities="${applicationId}.preview-frame" android:exported="true" android:permission="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="Instantiatable" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.images"
@@ -44,7 +44,7 @@
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/image_paths" />
         </provider>
         <service
-            android:name=".service.SessionService"
+            android:name="com.zoffl.android.bot.SessionService"
             tools:ignore="Instantiatable"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -53,7 +53,7 @@
                 android:value="Keeps user-enabled device control connected and interactive chat sessions running while the app is in the background." />
         </service>
         <service
-            android:name="com.zoffl.mybot.service.schedule.ScheduleService"
+            android:name="com.zoffl.android.bot.ScheduleService"
             android:exported="false"
             tools:ignore="Instantiatable"
             android:foregroundServiceType="specialUse">
@@ -61,7 +61,7 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs user-scheduled prompts, shell commands, and Android intents at their requested time." />
         </service>
-        <receiver android:name=".service.SystemEventReceiver" android:exported="false" tools:ignore="Instantiatable">
+        <receiver android:name="com.zoffl.android.bot.SystemEventReceiver" android:exported="false" tools:ignore="Instantiatable">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -71,7 +71,7 @@
             </intent-filter>
         </receiver>
         <service
-            android:name=".service.adb.AdbPairingService"
+            android:name="com.zoffl.android.bot.AdbPairingService"
             tools:ignore="Instantiatable"
             android:exported="false"
             android:foregroundServiceType="specialUse">
@@ -83,7 +83,7 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
-            android:name=".MainActivity"
+            android:name="com.zoffl.android.bot.MainActivity"
             android:theme="@style/AppStartingTheme"
             tools:ignore="Instantiatable">
             <intent-filter>

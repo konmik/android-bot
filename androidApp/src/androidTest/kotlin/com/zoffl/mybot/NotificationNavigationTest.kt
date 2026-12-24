@@ -1,6 +1,7 @@
 package com.zoffl.mybot
 
-import com.zoffl.mybot.service.SessionService
+import com.zoffl.android.bot.MainActivity
+import com.zoffl.android.bot.SessionService
 
 import com.zoffl.mybot.stateful.search.SearchPreferences
 

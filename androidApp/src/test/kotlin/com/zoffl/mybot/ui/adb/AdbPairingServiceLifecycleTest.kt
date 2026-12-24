@@ -3,7 +3,7 @@ package com.zoffl.mybot.ui.adb
 import com.zoffl.mybot.R
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.fixtures.mockDispatchers
-import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.android.bot.AdbPairingService
 import com.zoffl.mybot.fixtures.mockAdbAuthorizationTimeout
 
 import com.zoffl.mybot.stateful.device.AdbPairing

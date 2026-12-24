@@ -23,7 +23,7 @@ import com.zoffl.mybot.gateway.device.AdbPairingClient
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.stateful.device.AdbPairing
-import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.android.bot.AdbPairingService
 import com.zoffl.mybot.stateful.device.AdbSetupStatusKind
 import com.zoffl.mybot.result.assertSuccess
 import java.io.File

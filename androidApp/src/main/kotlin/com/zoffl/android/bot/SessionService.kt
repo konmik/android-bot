@@ -1,4 +1,4 @@
-package com.zoffl.mybot.service
+package com.zoffl.android.bot
 
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Notification
@@ -11,10 +11,11 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
 import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.MainActivity
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
+import com.zoffl.mybot.service.SessionNotification
+import com.zoffl.mybot.service.SessionNotificationTracker
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup

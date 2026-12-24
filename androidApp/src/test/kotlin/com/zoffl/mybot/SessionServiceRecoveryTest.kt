@@ -10,8 +10,8 @@ import com.zoffl.mybot.fixtures.mockDispatchers
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.HostRetentionId
-import com.zoffl.mybot.service.SessionService
-import com.zoffl.mybot.service.SystemEventReceiver
+import com.zoffl.android.bot.SessionService
+import com.zoffl.android.bot.SystemEventReceiver
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.chat.ChatState

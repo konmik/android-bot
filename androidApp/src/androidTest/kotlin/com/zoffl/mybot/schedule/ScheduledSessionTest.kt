@@ -22,7 +22,7 @@ import android.net.LocalSocketAddress
 import com.zoffl.mybot.gateway.device.DeviceResult
 import com.zoffl.mybot.service.device.DeviceCommandRouter
 import com.zoffl.mybot.service.device.DeviceSocketServer
-import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.android.bot.ScheduleService
 import com.zoffl.mybot.stateful.chat.ConversationOrigin
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl

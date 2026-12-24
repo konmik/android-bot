@@ -9,7 +9,7 @@ import android.view.inputmethod.ExtractedText
 import android.view.inputmethod.InputConnection
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.fixtures.mockDispatchers
-import com.zoffl.mybot.service.device.AdbInputMethod
+import com.zoffl.android.bot.AdbInputMethod
 import com.zoffl.mybot.stateful.device.AdbInputReply
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.util.AppDispatchers

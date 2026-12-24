@@ -8,7 +8,7 @@ import com.zoffl.mybot.gateway.runtime.AgentInstaller
 import com.zoffl.mybot.gateway.runtime.AgentStorage
 import com.zoffl.mybot.result.assertFailure
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.service.SystemEventReceiver
+import com.zoffl.android.bot.SystemEventReceiver
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.schedule.ScheduleTasks
 import com.zoffl.mybot.util.Result

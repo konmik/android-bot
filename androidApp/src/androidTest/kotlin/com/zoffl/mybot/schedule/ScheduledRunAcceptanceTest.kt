@@ -7,7 +7,7 @@ import com.zoffl.mybot.gateway.schedule.ScheduledTaskStore
 import com.zoffl.mybot.gateway.schedule.TaskAction
 import com.zoffl.mybot.gateway.schedule.TaskSchedule
 import com.zoffl.mybot.service.device.DeviceSocketServer
-import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.android.bot.ScheduleService
 import com.zoffl.mybot.stateful.device.AndroidAdbSetup
 import com.zoffl.mybot.stateful.device.VirtualScreenSettings
 import com.zoffl.mybot.stateful.projects.ProjectChats

@@ -1,4 +1,4 @@
-package com.zoffl.mybot
+package com.zoffl.android.bot
 
 import android.app.Application
 import android.content.Context

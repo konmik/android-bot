@@ -1,4 +1,4 @@
-package com.zoffl.mybot.service.device
+package com.zoffl.android.bot
 
 import android.inputmethodservice.InputMethodService
 import android.text.TextUtils

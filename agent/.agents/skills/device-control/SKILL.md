@@ -19,7 +19,7 @@ Run `scripts/control.mjs` through bash for app lookup, screen actions, and scree
 - Batch predictable actions (such as `tap`, `type`, and `editor-action`) with `scripts/control.mjs batch '<JSON_ARRAY>'`. A batch stops at the first failure, waits for idle, and captures one final screenshot by default. Pass `--no-wait` to skip the trailing idle wait or `--no-screenshot` to omit the final screenshot.
 - Tap an input field to focus it before `type` or `editor-action`.
 - Leave apps and tabs open unless the user asks to close them.
-- After controlling the main screen, return to the bot app with `scripts/control.mjs intent --main-screen --component com.zoffl.android.bot/com.zoffl.mybot.MainActivity`. After virtual screen control, finish without opening the bot app.
+- After controlling the main screen, return to the bot app with `scripts/control.mjs intent --main-screen --component com.zoffl.android.bot/com.zoffl.android.bot.MainActivity`. After virtual screen control, finish without opening the bot app.
 
 ## Errors and control lease
 

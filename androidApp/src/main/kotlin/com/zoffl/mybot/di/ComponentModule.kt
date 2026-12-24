@@ -1,13 +1,13 @@
 package com.zoffl.mybot.di
 
-import com.zoffl.mybot.MainActivity
-import com.zoffl.mybot.service.SessionService
-import com.zoffl.mybot.service.SystemEventReceiver
-import com.zoffl.mybot.service.adb.AdbPairingService
-import com.zoffl.mybot.service.device.AdbInputMethod
-import com.zoffl.mybot.service.device.AdbInputProvider
-import com.zoffl.mybot.service.device.PreviewFrameProvider
-import com.zoffl.mybot.service.schedule.ScheduleService
+import com.zoffl.android.bot.AdbInputMethod
+import com.zoffl.android.bot.AdbInputProvider
+import com.zoffl.android.bot.AdbPairingService
+import com.zoffl.android.bot.MainActivity
+import com.zoffl.android.bot.PreviewFrameProvider
+import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.SessionService
+import com.zoffl.android.bot.SystemEventReceiver
 import org.koin.core.module.dsl.factoryOf
 import org.koin.dsl.module
 

@@ -9,8 +9,8 @@ import android.os.Process
 import com.zoffl.mybot.fixtures.mockAdbConnection
 import com.zoffl.mybot.gateway.device.AdbInputRecoveryStore
 import com.zoffl.mybot.gateway.device.InputRecoveryRecord
-import com.zoffl.mybot.service.device.AdbInputMethod
-import com.zoffl.mybot.service.device.AdbInputProvider
+import com.zoffl.android.bot.AdbInputMethod
+import com.zoffl.android.bot.AdbInputProvider
 import com.zoffl.mybot.stateful.device.AdbInputSession
 import com.zoffl.mybot.util.Result
 import io.mockk.coEvery

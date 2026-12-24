@@ -4,9 +4,9 @@
   "resultType": "com.zoffl.mybot.util.Result",
   "statefulType": "com.zoffl.mybot.util.Stateful",
   "atomicWriter": "com.zoffl.mybot.util.writeAtomically",
-  "componentFactory": "com.zoffl.mybot.di.AndroidComponentFactory",
+  "componentFactory": "com.zoffl.android.bot.AndroidComponentFactory",
   "module": ":androidApp",
-  "coveragePackage": "com/zoffl/mybot/**",
+  "coveragePackage": "com/zoffl/**",
   "additionalCoverage": [
     "**/hidden-helper-*.ec"
   ],

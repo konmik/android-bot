@@ -102,16 +102,16 @@ class InputMethodTransactionTest {
 
     @Test
     fun anAlreadyEnabledBotKeyboardRemainsEnabledAfterTheOperation() = withInput { input ->
-        app.enabled.add("com.example/com.zoffl.mybot.service.device.AdbInputMethod")
+        app.enabled.add("com.example/com.zoffl.android.bot.AdbInputMethod")
         input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals("original/.Keyboard", app.current)
-        assertEquals(setOf("original/.Keyboard", "com.example/com.zoffl.mybot.service.device.AdbInputMethod"), app.enabled)
+        assertEquals(setOf("original/.Keyboard", "com.example/com.zoffl.android.bot.AdbInputMethod"), app.enabled)
         assertNull(app.recovery)
     }
 
     @Test
     fun persistedRecoveryRestoresThePreviousKeyboardWithoutEditingText() = withInput { input ->
-        app.current = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        app.current = "com.example/com.zoffl.android.bot.AdbInputMethod"
         app.enabled.add(app.current)
         app.recovery = Bundle().apply {
             putString("previous", "original/.Keyboard")
@@ -127,20 +127,20 @@ class InputMethodTransactionTest {
     @Test
     @Config(sdk = [35])
     fun aPreviouslySelectedBotKeyboardRestoresTheDeviceKeyboard() = withInput { input ->
-        app.current = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        app.current = "com.example/com.zoffl.android.bot.AdbInputMethod"
         app.enabled.add(app.current)
         app.deviceKeyboard = "original/.Keyboard"
         input.perform("owner", null, false, null, typeAction()).assertSuccess()
         assertEquals(listOf("A message"), app.entered)
         assertEquals("original/.Keyboard", app.current)
-        assertTrue(app.enabled.contains("com.example/com.zoffl.mybot.service.device.AdbInputMethod"))
+        assertTrue(app.enabled.contains("com.example/com.zoffl.android.bot.AdbInputMethod"))
         assertNull(app.recovery)
     }
 
     @Test
     @Config(sdk = [35])
     fun aMissingDeviceKeyboardDoesNotSelectAnInvalidKeyboard() = withInput { input ->
-        val selected = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        val selected = "com.example/com.zoffl.android.bot.AdbInputMethod"
         app.current = selected
         app.enabled.add(selected)
         for (missing in listOf("", "null")) {
@@ -164,7 +164,7 @@ class InputMethodTransactionTest {
     @Test
     @Config(sdk = [35])
     fun virtualEditingLeavesPendingGlobalKeyboardRecoveryAvailable() = withInput(virtualDisplayId = 7) { input ->
-        val selected = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        val selected = "com.example/com.zoffl.android.bot.AdbInputMethod"
         app.current = selected
         app.enabled.add(selected)
         app.recovery = Bundle().apply {
@@ -253,7 +253,7 @@ class InputMethodTransactionTest {
     @Test
     @Config(sdk = [35])
     fun anUnreadableDeviceKeyboardPreventsSwitchingAndCanBeRetried() = withInput { input ->
-        val keyboard = "com.example/com.zoffl.mybot.service.device.AdbInputMethod"
+        val keyboard = "com.example/com.zoffl.android.bot.AdbInputMethod"
         app.current = keyboard
         app.enabled.add(keyboard)
         app.deviceKeyboard = "original/.Keyboard"
@@ -291,7 +291,7 @@ class InputMethodTransactionTest {
         val provider = HiddenInputProviderGateway(dispatcher)
         block(HiddenInputController(
             app, tasks, displays, shell, provider,
-            "com.example/com.zoffl.mybot.service.device.AdbInputMethod",
+            "com.example/com.zoffl.android.bot.AdbInputMethod",
             Uri.parse("content://com.example.adb-input"),
             dispatcher,
         ))

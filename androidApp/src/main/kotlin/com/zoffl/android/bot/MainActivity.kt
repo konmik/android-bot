@@ -1,4 +1,4 @@
-package com.zoffl.mybot
+package com.zoffl.android.bot
 
 import android.content.Intent
 import android.os.Bundle
@@ -63,7 +63,7 @@ class MainActivity(
         super.onStart()
         visibility.setVisible(true)
         lifecycleScope.launch { schedules.resume().handleFailure { } }
-        startService(Intent().setClassName(this, "com.zoffl.mybot.service.SessionService"))
+        startService(Intent(this, SessionService::class.java))
     }
 
     override fun onStop() {

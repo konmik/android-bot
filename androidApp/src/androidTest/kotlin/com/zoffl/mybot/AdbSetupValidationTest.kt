@@ -25,7 +25,8 @@ import androidx.test.espresso.intent.Intents
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasAction
 import androidx.test.espresso.intent.matcher.IntentMatchers.hasFlags
 import androidx.test.platform.app.InstrumentationRegistry
-import com.zoffl.mybot.service.adb.AdbPairingService
+import com.zoffl.android.bot.AdbPairingService
+import com.zoffl.android.bot.MainActivity
 import com.zoffl.mybot.stateful.device.AdbConnectionState
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.allOf

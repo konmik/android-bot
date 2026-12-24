@@ -85,6 +85,6 @@ class AndroidScheduleAlarms(private val app: Application, private val dispatcher
     }
 
     private fun intent(id: String, generation: String, nextRunAt: String?) = Intent()
-        .setClassName(app, "com.zoffl.mybot.service.SystemEventReceiver").setAction("com.zoffl.mybot.SCHEDULE_DUE")
+        .setClassName(app, "com.zoffl.android.bot.SystemEventReceiver").setAction("com.zoffl.mybot.SCHEDULE_DUE")
         .setData("mybot-schedule:$id".toUri()).putExtra("id", id).putExtra("generation", generation).putExtra("due", nextRunAt)
 }

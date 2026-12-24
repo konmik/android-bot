@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
+import com.zoffl.android.bot.MainActivity
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.IntentLaunchSpec
 import com.zoffl.mybot.result.assertSuccess
@@ -232,7 +233,7 @@ class HiddenLaunchTest {
             val tasks = harness.shell("dumpsys activity activities")
             harness.evidence.resolve("tasks-after-takeover.txt").writeText(tasks)
             assertTrue("The same task must be on display 0", Regex("(?:#| t)$taskId\\b").containsMatchIn(tasks.substringAfter("Display #0").substringBefore("Display #")))
-            harness.success(owner, "intent", JSONObject().put("hidden", false).put("component", "${harness.app.packageName}/com.zoffl.mybot.MainActivity"))
+            harness.success(owner, "intent", JSONObject().put("hidden", false).put("component", "${harness.app.packageName}/com.zoffl.android.bot.MainActivity"))
             harness.await { harness.displayNode(0) { it.packageName?.toString() == harness.app.packageName } != null }
             helperCoverage.disconnect().assertSuccess()
             harness.await { testDeviceControl().state.value !is Readiness.Ready }

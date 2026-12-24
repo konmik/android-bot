@@ -18,7 +18,7 @@ class AdbInputRecoveryStore(private val context: Context, private val dispatcher
     private val gate = Mutex()
 
     fun expectedImeComponent(): String =
-        ComponentName(context.packageName, "com.zoffl.mybot.service.device.AdbInputMethod").flattenToShortString()
+        ComponentName(context.packageName, "com.zoffl.android.bot.AdbInputMethod").flattenToShortString()
 
     suspend fun currentDefaultIme(): Result<String?, String> = withContext(dispatchers.io) {
         captureResult("Could not read default input method.") {

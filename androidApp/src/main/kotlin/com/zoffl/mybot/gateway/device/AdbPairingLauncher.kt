@@ -8,7 +8,7 @@ import com.zoffl.mybot.util.captureResult
 
 class AdbPairingLauncher(private val app: Application) {
     fun start() {
-        app.startForegroundService(Intent().setClassName(app, "com.zoffl.mybot.service.adb.AdbPairingService").setAction("com.zoffl.mybot.adb.START"))
+        app.startForegroundService(Intent().setClassName(app, "com.zoffl.android.bot.AdbPairingService").setAction("com.zoffl.mybot.adb.START"))
     }
 
     fun openDeveloperOptions(): Result<Unit, String> = captureResult("Could not open developer options.") {

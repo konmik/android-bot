@@ -15,7 +15,7 @@ def adb(arguments, *command, binary=False):
 
 
 def runtime(arguments):
-    adb(arguments, "shell", "am", "start", "-W", "-n", arguments.package + "/com.zoffl.mybot.MainActivity")
+    adb(arguments, "shell", "am", "start", "-W", "-n", arguments.package + "/com.zoffl.android.bot.MainActivity")
     deadline = time.monotonic() + 90
     while True:
         app_pids = adb(arguments, "shell", "pidof", arguments.package).split()
@@ -85,7 +85,7 @@ def application(arguments):
     samples = []
     for trial in range(1, arguments.runs + 1):
         adb(arguments, "shell", "am", "force-stop", arguments.package)
-        output = adb(arguments, "shell", "am", "start", "-W", "-n", arguments.package + "/com.zoffl.mybot.MainActivity")
+        output = adb(arguments, "shell", "am", "start", "-W", "-n", arguments.package + "/com.zoffl.android.bot.MainActivity")
         fields = dict(line.split(": ", 1) for line in output.splitlines() if ": " in line)
         success = fields.get("Status") == "ok" and fields.get("LaunchState") == "COLD" and "TotalTime" in fields
         sample = {"trial": trial, "scenario": "app_first_frame", "success": success}

@@ -15,7 +15,6 @@ import android.provider.Settings
 import androidx.test.platform.app.InstrumentationRegistry
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.result.assertFailure
-import com.zoffl.mybot.di.AndroidComponentFactory
 import com.zoffl.mybot.di.sharedModule
 import com.zoffl.mybot.di.deviceModule
 import com.zoffl.mybot.gateway.device.DisplayPolicy

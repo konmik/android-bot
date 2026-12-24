@@ -38,8 +38,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.Rule
 import androidx.test.filters.LargeTest
-import com.zoffl.mybot.service.schedule.ScheduleService
-import com.zoffl.mybot.service.SystemEventReceiver
+import com.zoffl.android.bot.ScheduleService
+import com.zoffl.android.bot.SystemEventReceiver
 import android.app.UiAutomation
 import android.os.ParcelFileDescriptor
 import android.app.NotificationManager

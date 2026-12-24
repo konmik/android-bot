@@ -13,7 +13,7 @@ import com.zoffl.mybot.gateway.runtime.chatMessageText
 import com.zoffl.mybot.gateway.runtime.hostEventEnvelope
 import com.zoffl.mybot.gateway.runtime.toJsonObject
 import com.zoffl.mybot.result.assertSuccess
-import com.zoffl.mybot.service.SessionService
+import com.zoffl.android.bot.SessionService
 import com.zoffl.mybot.service.device.DeviceSocketServer
 import com.zoffl.mybot.stateful.AppVisibility
 import com.zoffl.mybot.stateful.chat.data
