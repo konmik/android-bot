@@ -168,7 +168,7 @@ fun ProviderAuthScreen(
                         copyingUrl = true
                         scope.launch {
                             try {
-                                model.copyUrl(url, stage.userCode)
+                                model.copyUrl(url)
                             } finally {
                                 copyingUrl = false
                             }

@@ -125,7 +125,6 @@ fun SearchEngineScreen(
         },
         bottomBar = {
             SearchEngineBottomBar(
-                adding = destination.adding,
                 loaded = loaded,
                 busy = busy,
                 mutating = mutating,
@@ -182,84 +181,97 @@ fun SearchEngineScreen(
             },
         )
     }
-    SearchEngineDialogHost(
-        dialog = dialog,
-        engineName = loaded?.engine?.displayName,
-        deleteDescription = loaded?.deleteDescription,
-        deleteError = deleteError,
-        busy = busy,
-        deleting = deleting,
-        onDismiss = {
-            if (!mutating) {
-                deleteError = null
-                dialog = SearchEngineDialog.None
-            }
-        },
-        onConfirmDiscard = {
-            resetEditor()
-            onBack()
-        },
-        onConfirmDelete = {
-            if (busy || destination.adding) return@SearchEngineDialogHost
-            deleting = true
+    val dismissModal = {
+        if (!mutating) {
             deleteError = null
-            scope.launch {
-                try {
-                    when (val result = model.delete()) {
-                        is Result.Success -> {
-                            resetEditor()
-                            onSaved()
+            dialog = SearchEngineDialog.None
+        }
+    }
+    when (dialog) {
+        SearchEngineDialog.None -> Unit
+        SearchEngineDialog.Discard -> DiscardSearchEngineChangesModal(
+            onDismiss = dismissModal,
+            onConfirm = {
+                resetEditor()
+                onBack()
+            },
+        )
+        SearchEngineDialog.Delete -> {
+            val engineName = loaded?.engine?.displayName
+            if (engineName != null) {
+                DeleteSearchEngineModal(
+                    engineName = engineName,
+                    deleteDescription = loaded.deleteDescription,
+                    deleteError = deleteError,
+                    busy = busy,
+                    deleting = deleting,
+                    onDismiss = dismissModal,
+                    onConfirm = {
+                        if (busy || destination.adding) return@DeleteSearchEngineModal
+                        deleting = true
+                        deleteError = null
+                        scope.launch {
+                            try {
+                                when (val result = model.delete()) {
+                                    is Result.Success -> {
+                                        resetEditor()
+                                        onSaved()
+                                    }
+                                    is Result.Failure -> deleteError = result.error
+                                }
+                            } finally {
+                                deleting = false
+                            }
                         }
-                        is Result.Failure -> deleteError = result.error
-                    }
-                } finally {
-                    deleting = false
-                }
+                    },
+                )
             }
-        },
+        }
+    }
+}
+
+@Composable
+private fun DiscardSearchEngineChangesModal(
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.common_discard_changes_title)) },
+        text = { Text(stringResource(R.string.common_discard_changes_message)) },
+        dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_keep_editing)) } },
+        confirmButton = { AppOutlinedButton(onClick = onConfirm) { Text(stringResource(R.string.common_discard)) } },
     )
 }
 
 @Composable
-private fun SearchEngineDialogHost(
-    dialog: SearchEngineDialog,
-    engineName: String?,
+private fun DeleteSearchEngineModal(
+    engineName: String,
     deleteDescription: UiText?,
     deleteError: UiText?,
     busy: Boolean,
     deleting: Boolean,
     onDismiss: () -> Unit,
-    onConfirmDiscard: () -> Unit,
-    onConfirmDelete: () -> Unit,
+    onConfirm: () -> Unit,
 ) {
-    when (dialog) {
-        SearchEngineDialog.None -> Unit
-        SearchEngineDialog.Discard -> AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.common_discard_changes_title)) },
-            text = { Text(stringResource(R.string.common_discard_changes_message)) },
-            dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_keep_editing)) } },
-            confirmButton = { AppOutlinedButton(onClick = onConfirmDiscard) { Text(stringResource(R.string.common_discard)) } },
-        )
-        SearchEngineDialog.Delete -> if (engineName != null) AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(stringResource(R.string.search_engine_delete_title, engineName)) },
-            text = {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(deleteDescription?.asString().orEmpty())
-                    deleteError?.let { error ->
-                        Text(error.asString(), modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error)
-                    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.search_engine_delete_title, engineName)) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                Text(deleteDescription?.asString().orEmpty())
+                deleteError?.let { error ->
+                    Text(error.asString(), modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error)
                 }
-            },
-            dismissButton = {
-                AppOutlinedButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.common_cancel)) }
-            },
-            confirmButton = {
-                AppOutlinedButton(onClick = onConfirmDelete, enabled = !busy) {
-                    LoadingButtonContent(deleting) { Text(stringResource(R.string.common_delete)) }
-                }
-            },
-        )
-    }
+            }
+        },
+        dismissButton = {
+            AppOutlinedButton(onClick = onDismiss, enabled = !busy) { Text(stringResource(R.string.common_cancel)) }
+        },
+        confirmButton = {
+            AppOutlinedButton(onClick = onConfirm, enabled = !busy) {
+                LoadingButtonContent(deleting) { Text(stringResource(R.string.common_delete)) }
+            }
+        },
+    )
 }

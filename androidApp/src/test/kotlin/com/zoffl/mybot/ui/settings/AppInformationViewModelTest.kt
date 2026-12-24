@@ -81,7 +81,7 @@ class AppInformationViewModelTest {
             runCurrent()
             assertEquals(0, loads)
             assertEquals(1, diskLoads)
-            val firstPoll = launch { model.observeRam(waitFirst = model.state.value.ram is RamSectionState.Loaded) }
+            val firstPoll = launch { model.observeRam() }
             runCurrent()
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
             assertEquals(1, loads)
@@ -96,7 +96,7 @@ class AppInformationViewModelTest {
             assertEquals(2, loads)
             assertEquals(1, diskLoads)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("2", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
-            val secondPoll = launch { model.observeRam(waitFirst = model.state.value.ram is RamSectionState.Loaded) }
+            val secondPoll = launch { model.observeRam() }
             runCurrent()
             assertEquals(2, loads)
             advanceTimeBy(2000)
@@ -119,7 +119,7 @@ class AppInformationViewModelTest {
             val monitor = MonitorScenario().apply { readRam = { Result.Success(MonitorSnapshot(app = RamReading.Resident(1024))) } }
             val model = fixtureInformation("1.0", monitor.mock)
             store.put("information", model)
-            val polling = launch { model.observeRam(waitFirst = false) }
+            val polling = launch { model.observeRam() }
             runCurrent()
             val previous = model.state.value
             runCurrent()
@@ -149,7 +149,7 @@ class AppInformationViewModelTest {
             monitor.readDisk = { try { Result.Success(reading.await()) } finally { diskFinished = true } }
             val model = fixtureInformation(null, monitor.mock)
             store.put("information", model)
-            val polling = launch { model.observeRam(waitFirst = false) }
+            val polling = launch { model.observeRam() }
             runCurrent()
             assertFalse(diskFinished)
             assertIs<RamSectionState.Loading>(model.state.value.ram)
@@ -184,7 +184,7 @@ class AppInformationViewModelTest {
             assertNull(model.state.value.version)
             assertIs<RamSectionState.Loading>(model.state.value.ram)
             assertIs<DiskSectionState.Loading>(model.state.value.disk)
-            val polling = launch { model.observeRam(waitFirst = false) }
+            val polling = launch { model.observeRam() }
             runCurrent()
             assertEquals(UiText.Resource(R.string.common_unavailable), model.state.value.version)
             ramReady.complete(MonitorSnapshot(app = RamReading.Resident(1536), pi = RamReading.Stopped))

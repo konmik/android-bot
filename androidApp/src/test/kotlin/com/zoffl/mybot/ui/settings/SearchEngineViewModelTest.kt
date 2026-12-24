@@ -104,12 +104,12 @@ class SearchEngineViewModelTest {
 
             File(directory.root, "search.json.tmp").mkdir()
             assertEquals(UiText.Literal("Could not save search engine settings."), model.save("discarded", false).assertFailure())
-            assertEquals("original", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+            assertEquals("original", search.loadEngine("keyed").assertSuccess().apiKey)
             File(directory.root, "search.json.tmp").delete()
 
             model.save("new-key", true).assertSuccess()
             assertEquals("keyed", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
-            assertEquals("new-key", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+            assertEquals("new-key", search.loadEngine("keyed").assertSuccess().apiKey)
             assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.first { it is SearchEngineUiState.Loaded && it.savedKey == "" }).savedKey)
 
             val edit = fixtureSearchEngine(search, "keyed", false)
@@ -117,7 +117,7 @@ class SearchEngineViewModelTest {
             edit.state.first { it is SearchEngineUiState.Loaded }
             edit.delete().assertSuccess()
             assertEquals("free", assertIs<Readiness.Ready<SearchPreferences>>(search.state.value).state.defaultEngine)
-            assertEquals("", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+            assertEquals("", search.loadEngine("keyed").assertSuccess().apiKey)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 
@@ -193,7 +193,7 @@ class SearchEngineViewModelTest {
         val loading = MutableStateFlow<SearchState>(Readiness.Loading)
         val source = mockk<StoredWebSearch> {
             every { state } returns loading
-            coEvery { loadEngine(any(), any()) } coAnswers { awaitCancellation() }
+            coEvery { loadEngine(any()) } coAnswers { awaitCancellation() }
         }
         try {
             val model = fixtureSearchEngine(source, "keyed", false)

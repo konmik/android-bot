@@ -53,7 +53,7 @@ class AppInformationCancellationTest {
             }
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val polling = launch { model.observeRam(waitFirst = false) }
+            val polling = launch { model.observeRam() }
             runCurrent()
             assertEquals(1, reads)
             assertEquals(UiText.Resource(R.string.usage_mib, listOf("1", "0")), assertIs<RamSectionState.Loaded>(model.state.value.ram).app)
@@ -78,7 +78,7 @@ class AppInformationCancellationTest {
         try {
             val model = fixtureInformation("1.0", monitor)
             store.put("information", model)
-            val polling = launch { model.observeRam(waitFirst = false) }
+            val polling = launch { model.observeRam() }
             runCurrent()
             polling.cancel()
             store.clear()

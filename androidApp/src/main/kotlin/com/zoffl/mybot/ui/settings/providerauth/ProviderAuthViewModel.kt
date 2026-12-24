@@ -121,10 +121,12 @@ private fun projectUrlState(
     running: AuthLifecyclePhase.Running,
 ): ProviderAuthUrlState? {
     val url = auth.url ?: return null
-    val copyKey = CopyKey(url, auth.userCode)
+    val copyFeedback = running.copyFeedback?.takeIf { scoped ->
+        scoped.key.url == url && (scoped.key.userCode == null || scoped.key.userCode == auth.userCode)
+    }?.feedback
     return ProviderAuthUrlState(
         url = url,
-        copyFeedback = running.copyFeedback?.takeIf { it.key == copyKey }?.feedback,
+        copyFeedback = copyFeedback,
         browserError = running.browserError?.takeIf { it.url == url }?.error,
     )
 }
@@ -371,9 +373,9 @@ class ProviderAuthViewModel(
         performOpenBrowser(url, token)
     }
 
-    suspend fun copyUrl(url: String, feedbackUserCode: String? = null) {
+    suspend fun copyUrl(url: String) {
         val token = runningToken() ?: return
-        performCopy(url, R.string.provider_auth_url_copied, CopyKey(url, feedbackUserCode), token)
+        performCopy(url, R.string.provider_auth_url_copied, CopyKey(url, userCode = null), token)
     }
 
     private suspend fun performOpenBrowser(url: String, token: String) {

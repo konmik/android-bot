@@ -68,8 +68,6 @@ private fun readBackupField(field: BackupConnectionField, connection: BackupConn
     BackupConnectionField.Folder -> connection.folder
 }
 
-private data class BackupFieldEdit(val field: BackupConnectionField, val value: String)
-
 @Composable
 private fun formatBackupFieldValue(field: BackupConnectionField, value: String): String = when {
     value.isEmpty() -> stringResource(R.string.common_not_configured)
@@ -89,7 +87,7 @@ fun BackupConnectionScreen(
     var editedUsername by rememberSaveable { mutableStateOf<String?>(null) }
     var editedPassword by rememberSaveable { mutableStateOf<String?>(null) }
     var editedFolder by rememberSaveable { mutableStateOf<String?>(null) }
-    var editing by remember { mutableStateOf<BackupFieldEdit?>(null) }
+    var editingField by remember { mutableStateOf<BackupConnectionField?>(null) }
     var saving by remember { mutableStateOf(false) }
     var saveErrorRes by remember { mutableStateOf<Int?>(null) }
 
@@ -116,7 +114,7 @@ fun BackupConnectionScreen(
                     enabled = enabled,
                     saving = saving,
                     errorRes = saveErrorRes ?: current.loadErrorRes,
-                    onEditField = { field, value -> editing = BackupFieldEdit(field, value) },
+                    onEditField = { field -> editingField = field },
                     onBack = onBack,
                     onSave = {
                         if (saving) return@BackupConnectionFields
@@ -134,23 +132,23 @@ fun BackupConnectionScreen(
                         }
                     },
                 )
-                editing?.let { edit ->
+                editingField?.let { field ->
                     BackupFieldEditor(
-                        edit = edit,
+                        field = field,
+                        initialValue = readBackupField(field, draft),
                         enabled = enabled,
-                        onValueChange = { editing = edit.copy(value = it) },
-                        onConfirm = {
-                            when (edit.field) {
-                                BackupConnectionField.Host -> editedHost = edit.value
-                                BackupConnectionField.Port -> editedPort = edit.value
-                                BackupConnectionField.Username -> editedUsername = edit.value
-                                BackupConnectionField.Password -> editedPassword = edit.value
-                                BackupConnectionField.Folder -> editedFolder = edit.value
+                        onConfirm = { value ->
+                            when (field) {
+                                BackupConnectionField.Host -> editedHost = value
+                                BackupConnectionField.Port -> editedPort = value
+                                BackupConnectionField.Username -> editedUsername = value
+                                BackupConnectionField.Password -> editedPassword = value
+                                BackupConnectionField.Folder -> editedFolder = value
                             }
                             saveErrorRes = null
-                            editing = null
+                            editingField = null
                         },
-                        onDismiss = { editing = null },
+                        onDismiss = { editingField = null },
                     )
                 }
             }
@@ -164,7 +162,7 @@ private fun BackupConnectionFields(
     enabled: Boolean,
     saving: Boolean,
     @StringRes errorRes: Int?,
-    onEditField: (BackupConnectionField, String) -> Unit,
+    onEditField: (BackupConnectionField) -> Unit,
     onBack: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -197,7 +195,7 @@ private fun BackupFieldRow(
     field: BackupConnectionField,
     draft: BackupConnection,
     enabled: Boolean,
-    onEditField: (BackupConnectionField, String) -> Unit,
+    onEditField: (BackupConnectionField) -> Unit,
 ) {
     val value = readBackupField(field, draft)
     SettingsRow(
@@ -205,32 +203,33 @@ private fun BackupFieldRow(
         formatBackupFieldValue(field, value),
         enabled = enabled,
     ) {
-        if (enabled) onEditField(field, value)
+        if (enabled) onEditField(field)
     }
 }
 
 @Composable
 private fun BackupFieldEditor(
-    edit: BackupFieldEdit,
+    field: BackupConnectionField,
+    initialValue: String,
     enabled: Boolean,
-    onValueChange: (String) -> Unit,
-    onConfirm: () -> Unit,
+    onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val focusRequester = remember(edit.field) { FocusRequester() }
-    var focusRequested by remember(edit.field) { mutableStateOf(false) }
-    val fieldLabel = stringResource(backupFieldLabelRes(edit.field))
+    var value by remember(field, initialValue) { mutableStateOf(initialValue) }
+    val focusRequester = remember(field) { FocusRequester() }
+    var focusRequested by remember(field) { mutableStateOf(false) }
+    val fieldLabel = stringResource(backupFieldLabelRes(field))
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(fieldLabel) },
         text = {
             OutlinedTextField(
-                value = edit.value,
-                onValueChange = onValueChange,
+                value = value,
+                onValueChange = { value = it },
                 label = { Text(fieldLabel) },
                 shape = MaterialTheme.shapes.extraSmall,
-                keyboardOptions = KeyboardOptions(keyboardType = backupFieldKeyboardType(edit.field)),
-                visualTransformation = if (edit.field == BackupConnectionField.Password) PasswordVisualTransformation() else VisualTransformation.None,
+                keyboardOptions = KeyboardOptions(keyboardType = backupFieldKeyboardType(field)),
+                visualTransformation = if (field == BackupConnectionField.Password) PasswordVisualTransformation() else VisualTransformation.None,
                 singleLine = true,
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester).onPlaced {
@@ -242,7 +241,7 @@ private fun BackupFieldEditor(
             )
         },
         confirmButton = {
-            AppOutlinedButton(onClick = onConfirm, enabled = enabled) { Text(stringResource(R.string.common_ok)) }
+            AppOutlinedButton(onClick = { onConfirm(value) }, enabled = enabled) { Text(stringResource(R.string.common_ok)) }
         },
         dismissButton = { AppOutlinedButton(onClick = onDismiss) { Text(stringResource(R.string.common_cancel)) } },
     )

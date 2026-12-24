@@ -155,10 +155,10 @@ private fun hasDictationTranscript(dictation: DictationState): Boolean =
     dictation is DictationState.Idle && dictation.transcript != null
 
 private fun isDictationInProgress(dictation: DictationState): Boolean =
-    dictation !is DictationState.Idle || dictation.transcript != null || dictation.startingRequestId != null
+    dictation !is DictationState.Idle || dictation.transcript != null || dictation.starting
 
 private fun isDictationEnabled(canDictate: Boolean, visibleDictation: DictationState): Boolean =
-    canDictate && !hasDictationTranscript(visibleDictation) && (visibleDictation as? DictationState.Idle)?.startingRequestId == null
+    canDictate && !hasDictationTranscript(visibleDictation) && (visibleDictation as? DictationState.Idle)?.starting != true
 
 private fun isSessionUnscheduled(session: ProjectSessionState?): Boolean =
     session != null && session.scheduled == 0
@@ -237,7 +237,7 @@ private fun scheduledCount(session: ProjectSessionState?): Int = session?.schedu
 private fun isDictationHeldByOther(dictation: DictationState, ownerId: String): Boolean {
     val owner = dictation.owner ?: return false
     if (owner == ownerId) return false
-    return dictation !is DictationState.Idle || dictation.transcript != null || dictation.startingRequestId != null
+    return dictation !is DictationState.Idle || dictation.transcript != null || dictation.starting
 }
 
 private fun chatAvailability(

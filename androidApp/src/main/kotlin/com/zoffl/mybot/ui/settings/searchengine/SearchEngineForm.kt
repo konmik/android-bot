@@ -113,7 +113,6 @@ fun SearchEngineScreenBody(
 
 @Composable
 fun SearchEngineBottomBar(
-    adding: Boolean,
     loaded: SearchEngineUiState.Loaded?,
     busy: Boolean,
     mutating: Boolean,
@@ -127,7 +126,7 @@ fun SearchEngineBottomBar(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!adding && loaded != null && loaded.deleteDescription != null) {
+        if (loaded?.deleteDescription != null) {
             AppOutlinedButton(
                 onClick = onRequestDelete,
                 enabled = !busy,

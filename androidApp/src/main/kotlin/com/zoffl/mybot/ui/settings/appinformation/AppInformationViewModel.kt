@@ -69,7 +69,8 @@ class AppInformationViewModel(
         }
     }
 
-    suspend fun observeRam(waitFirst: Boolean) {
+    suspend fun observeRam() {
+        val waitFirst = mutableState.value.ram is RamSectionState.Loaded
         monitor.observeRam(waitFirst = waitFirst).collect { result ->
             val snapshot = result.getOrElse { MonitorSnapshot() }
             currentCoroutineContext().ensureActive()

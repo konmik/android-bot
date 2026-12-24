@@ -79,9 +79,9 @@ class SettingsMutationContractsTest {
         store.put("editor", model)
         runCurrent()
         assertEquals(UiText.Resource(R.string.search_validation_invalid_key), model.save("invalid\nkey", true).assertFailure())
-        assertEquals("", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+        assertEquals("", search.loadEngine("keyed").assertSuccess().apiKey)
         model.save("corrected-key", true).assertSuccess()
-        assertEquals("corrected-key", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+        assertEquals("corrected-key", search.loadEngine("keyed").assertSuccess().apiKey)
     }
 
     @Test

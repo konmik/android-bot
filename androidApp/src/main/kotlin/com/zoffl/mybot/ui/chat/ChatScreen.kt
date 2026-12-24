@@ -181,8 +181,6 @@ fun ChatContent(
     var attachmentError by remember(cwd) { mutableStateOf<String?>(null) }
     var importGeneration by remember(cwd) { mutableStateOf(0L) }
     var clearGeneration by rememberSaveable(cwd) { mutableStateOf(0) }
-    var awaitingImagePicker by rememberSaveable(cwd) { mutableStateOf(false) }
-    var pendingCaptureId by rememberSaveable(cwd) { mutableStateOf<String?>(null) }
     var awaitingSubmittedTurn by remember(cwd) { mutableStateOf(false) }
     val actionScope = rememberCoroutineScope()
     val attachFallback = stringResource(R.string.chat_error_attach_image)
@@ -313,8 +311,6 @@ fun ChatContent(
                 clearGeneration++
                 importGeneration++
                 attachmentError = null
-                awaitingImagePicker = false
-                pendingCaptureId = null
             }
             is Result.Failure -> requestError = UiText.Literal(result.error)
         }
@@ -406,15 +402,11 @@ fun ChatContent(
             ) {
                 ImageAttachmentMenu(
                     cwd = cwd,
+                    clearGeneration = clearGeneration,
                     enabled = flags.attachEnabled,
                     error = attachmentError,
                     preparingCamera = preparingCamera,
                     onPreparingCameraChange = { preparingCamera = it },
-                    getClearGeneration = { clearGeneration },
-                    getAwaitingImagePicker = { awaitingImagePicker },
-                    onAwaitingImagePickerChange = { awaitingImagePicker = it },
-                    getPendingCaptureId = { pendingCaptureId },
-                    onPendingCaptureIdChange = { pendingCaptureId = it },
                     onCreateCameraCapture = chatModel::createCameraCapture,
                     onImportPickedImage = { uri -> startImport { chatModel.importAttachment(uri) } },
                     onImportCameraCapture = { id -> startImport { chatModel.importCameraCapture(id) } },

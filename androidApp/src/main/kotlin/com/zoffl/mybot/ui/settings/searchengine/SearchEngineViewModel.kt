@@ -146,7 +146,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
             when (result) {
                 is Result.Success -> SearchEngineUiState.Loaded(
                     engine = result.value.engine,
-                    savedKey = result.value.apiKey,
+                    savedKey = if (adding) "" else result.value.apiKey,
                     defaultState = resolveDefaultState(result.value.engine.id, source),
                     deleteDescription = resolveDeleteDescription(result.value.engine.id, adding, source),
                 )
@@ -156,7 +156,7 @@ class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: S
     }
 
     private suspend fun loadEngineSafely(): Result<LoadedSearchEngine, UiText> = try {
-        settings.loadEngine(engineId, includeApiKey = !adding)
+        settings.loadEngine(engineId)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: Exception) {

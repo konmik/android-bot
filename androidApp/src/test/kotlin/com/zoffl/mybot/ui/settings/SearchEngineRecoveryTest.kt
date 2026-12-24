@@ -58,7 +58,7 @@ class SearchEngineRecoveryTest {
         val loading = MutableStateFlow<SearchState>(Readiness.Loading)
         val search = mockk<StoredWebSearch> {
             every { state } returns loading
-            coEvery { loadEngine(any(), any()) } coAnswers {
+            coEvery { loadEngine(any()) } coAnswers {
                 entered.complete(Unit)
                 try { awaitCancellation() } finally { cancelled.complete(Unit) }
             }
@@ -113,7 +113,7 @@ class SearchEngineRecoveryTest {
             runCurrent()
 
             assertEquals("", assertIs<SearchEngineUiState.Loaded>(model.state.value).savedKey)
-            assertEquals("saved-key", search.loadEngine("keyed", includeApiKey = true).assertSuccess().apiKey)
+            assertEquals("saved-key", search.loadEngine("keyed").assertSuccess().apiKey)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 

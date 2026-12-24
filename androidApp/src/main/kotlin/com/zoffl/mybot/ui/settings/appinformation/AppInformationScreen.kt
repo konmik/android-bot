@@ -22,7 +22,7 @@ fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(model, lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            model.observeRam(waitFirst = state.ram is RamSectionState.Loaded)
+            model.observeRam()
         }
     }
     SettingsPage(SettingsDestination.AppInformation()) {

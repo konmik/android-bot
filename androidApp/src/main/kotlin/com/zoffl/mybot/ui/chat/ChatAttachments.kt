@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -34,35 +35,32 @@ import kotlinx.coroutines.launch
 @Composable
 fun ImageAttachmentMenu(
     cwd: String?,
+    clearGeneration: Int,
     enabled: Boolean,
     error: String?,
     preparingCamera: Boolean,
     onPreparingCameraChange: (Boolean) -> Unit,
-    getClearGeneration: () -> Int,
-    getAwaitingImagePicker: () -> Boolean,
-    onAwaitingImagePickerChange: (Boolean) -> Unit,
-    getPendingCaptureId: () -> String?,
-    onPendingCaptureIdChange: (String?) -> Unit,
     onCreateCameraCapture: suspend () -> Result<PreparedCameraCapture, String>,
     onImportPickedImage: (Uri) -> Unit,
     onImportCameraCapture: (String) -> Unit,
     onError: (String) -> Unit,
 ): Unit = key(cwd) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val currentOnAwaitingImagePickerChange by rememberUpdatedState(onAwaitingImagePickerChange)
-    val currentOnPendingCaptureIdChange by rememberUpdatedState(onPendingCaptureIdChange)
+    var awaitingImagePicker by rememberSaveable(clearGeneration) { mutableStateOf(false) }
+    var pendingCaptureId by rememberSaveable(clearGeneration) { mutableStateOf<String?>(null) }
+    val currentClearGeneration by rememberUpdatedState(clearGeneration)
     val currentOnImportPickedImage by rememberUpdatedState(onImportPickedImage)
     val currentOnImportCameraCapture by rememberUpdatedState(onImportCameraCapture)
     val scope = rememberCoroutineScope()
 
     val imagePickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val wasAwaiting = getAwaitingImagePicker()
-        currentOnAwaitingImagePickerChange(false)
+        val wasAwaiting = awaitingImagePicker
+        awaitingImagePicker = false
         if (wasAwaiting && uri != null) currentOnImportPickedImage(uri)
     }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { photoTaken ->
-        val captureId = getPendingCaptureId()
-        currentOnPendingCaptureIdChange(null)
+        val captureId = pendingCaptureId
+        pendingCaptureId = null
         if (captureId != null && photoTaken) currentOnImportCameraCapture(captureId)
     }
     val pickerFallback = stringResource(R.string.chat_error_open_image_picker)
@@ -74,9 +72,9 @@ fun ImageAttachmentMenu(
         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
             DropdownMenuItem(text = { Text(stringResource(R.string.chat_pick_image)) }, onClick = {
                 menuExpanded = false
-                if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
+                if (isAttachmentBusy(awaitingImagePicker, preparingCamera, pendingCaptureId)) return@DropdownMenuItem
                 launchImagePicker(
-                    onAwaitingImagePickerChange = onAwaitingImagePickerChange,
+                    onAwaitingImagePickerChange = { awaitingImagePicker = it },
                     launchPicker = {
                         imagePickerLauncher.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     },
@@ -86,15 +84,15 @@ fun ImageAttachmentMenu(
             })
             DropdownMenuItem(text = { Text(stringResource(R.string.chat_take_photo)) }, onClick = {
                 menuExpanded = false
-                if (isAttachmentBusy(getAwaitingImagePicker, preparingCamera, getPendingCaptureId)) return@DropdownMenuItem
-                val launchGen = getClearGeneration()
+                if (isAttachmentBusy(awaitingImagePicker, preparingCamera, pendingCaptureId)) return@DropdownMenuItem
+                val launchGen = currentClearGeneration
                 onPreparingCameraChange(true)
                 scope.launch {
                     runCameraCapture(
                         launchGen = launchGen,
-                        getClearGeneration = getClearGeneration,
+                        getClearGeneration = { currentClearGeneration },
                         onCreateCameraCapture = onCreateCameraCapture,
-                        onPendingCaptureIdChange = onPendingCaptureIdChange,
+                        onPendingCaptureIdChange = { pendingCaptureId = it },
                         launchCamera = { uri -> cameraLauncher.launch(uri) },
                         fallbackError = cameraFallback,
                         onError = onError,
@@ -108,20 +106,10 @@ fun ImageAttachmentMenu(
 }
 
 private fun isAttachmentBusy(
-    getAwaitingImagePicker: () -> Boolean,
+    awaitingImagePicker: Boolean,
     preparingCamera: Boolean,
-    getPendingCaptureId: () -> String?,
-): Boolean {
-    if (getAwaitingImagePicker()) return true
-    return isCameraBusy(preparingCamera, getPendingCaptureId)
-}
-
-private fun isCameraBusy(preparingCamera: Boolean, getPendingCaptureId: () -> String?): Boolean {
-    if (preparingCamera) return true
-    return hasPendingCapture(getPendingCaptureId())
-}
-
-private fun hasPendingCapture(pendingCaptureId: String?): Boolean = pendingCaptureId != null
+    pendingCaptureId: String?,
+): Boolean = awaitingImagePicker || preparingCamera || pendingCaptureId != null
 
 private fun launchImagePicker(
     onAwaitingImagePickerChange: (Boolean) -> Unit,
