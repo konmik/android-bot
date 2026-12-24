@@ -30,6 +30,7 @@ import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingRequest
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupConnection
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupUiState
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelChoice
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.util.Result
@@ -103,14 +104,17 @@ class SettingsMutationContractsTest {
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
         runCurrent()
-        assertEquals("Could not save the default model", model.select(modelRefOf(choice)).assertFailure())
-        assertEquals(modelRefOf(old), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.defaultModel)
-        model.select(modelRefOf(choice)).assertSuccess()
+        model.select(modelRefOf(choice))
+        runCurrent()
+        val failed = assertIs<DefaultModelUiState.Loaded>(model.state.value)
+        assertEquals(UiText.Literal("Could not save the default model"), failed.error)
+        assertTrue(failed.models.first { it.ref == modelRefOf(old) }.selected)
+        model.select(modelRefOf(choice))
         runCurrent()
         assertEquals(2, saves)
         val loaded = assertIs<DefaultModelUiState.Loaded>(model.state.value)
         assertNull(loaded.error)
-        assertEquals(modelRefOf(choice), loaded.catalog.defaultModel)
+        assertTrue(loaded.models.first { it.ref == modelRefOf(choice) }.selected)
     }
 
     @Test
@@ -127,18 +131,18 @@ class SettingsMutationContractsTest {
         val model = DefaultModelViewModel(session.mock)
         store.put("picker", model)
         runCurrent()
-        val saving = async { model.select(modelRefOf(choice)) }
+        model.select(modelRefOf(choice))
         runCurrent()
         val queries = session.queries.toList()
-        val visible = assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog
-        saving.cancel()
+        val visible = assertIs<DefaultModelUiState.Loaded>(model.state.value).models
+        store.clear()
         runCurrent()
         assertTrue(cancelled.isCompleted)
         val loaded = assertIs<DefaultModelUiState.Loaded>(model.state.value)
         assertNull(loaded.error)
         assertEquals(queries, session.queries)
-        assertEquals(visible, loaded.catalog)
-        assertEquals(listOf(choice), loaded.catalog.models)
+        assertEquals(visible, loaded.models)
+        assertEquals(listOf(DefaultModelChoice(modelRefOf(choice), "New", selected = false)), loaded.models)
     }
 
     @Test

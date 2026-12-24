@@ -19,10 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,15 +30,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zoffl.mybot.R
-import com.zoffl.mybot.gateway.settings.modelRefOf
+import com.zoffl.mybot.gateway.settings.ModelRef
 import com.zoffl.mybot.ui.components.AppOutlinedButton
 import com.zoffl.mybot.ui.components.asString
 import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsSearchField
-import com.zoffl.mybot.util.UiText
-import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -50,109 +43,129 @@ fun DefaultModelScreen(
     model: DefaultModelViewModel = koinViewModel(),
 ) {
     val state by model.state.collectAsState()
-    var saving by remember { mutableStateOf(false) }
-    var saveError by remember { mutableStateOf<String?>(null) }
-    val coroutineScope = rememberCoroutineScope()
+    val current = state
+    val initialLoading = current is DefaultModelUiState.Loading
+    val loading = when (current) {
+        DefaultModelUiState.Loading -> true
+        is DefaultModelUiState.Loaded -> current.activity == DefaultModelActivity.Reloading
+        is DefaultModelUiState.Failed -> false
+    }
 
-    val enabled = !saving
-    val loaded = state as? DefaultModelUiState.Loaded
-    val catalog = loaded?.catalog
-    val initialLoading = state is DefaultModelUiState.Loading
-    val loadingModels = loaded != null && (loaded.querying || loaded.catalog.refreshing)
     SettingsPage(
         SettingsDestination.DefaultModel(),
-        loading = initialLoading || loadingModels,
+        loading = loading,
         loadingTestTag = if (initialLoading) "loading-layer" else "content-reload-progress",
     ) {
-        if (catalog == null) {
-            (saveError?.let(UiText::Literal) ?: (state as? DefaultModelUiState.Failed)?.error)?.let { Text(it.asString()) }
-            return@SettingsPage
+        when (current) {
+            DefaultModelUiState.Loading -> Unit
+            is DefaultModelUiState.Failed -> Text(current.error.asString())
+            is DefaultModelUiState.Loaded -> DefaultModelContent(
+                state = current,
+                onSearchChange = model::setSearch,
+                onSelectScope = model::setScope,
+                onSelectModel = model::select,
+            )
         }
-        val error = saveError?.let(UiText::Literal) ?: loaded.error ?: catalog.selectionError?.let(UiText::Literal)
-        val canSelect = enabled && !loadingModels
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SettingsSearchField(loaded.search, { saveError = null; model.setQuery(it, loaded.scope) }, stringResource(R.string.default_model_search_label), enabled)
-            Column {
-                Text(
-                    stringResource(R.string.default_model_hint_configured),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    stringResource(R.string.default_model_hint_images),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (catalog.hasScopes) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "all") }, enabled = enabled) {
-                    RadioButton(selected = catalog.scope == "all", onClick = null)
+    }
+}
+
+@Composable
+private fun DefaultModelContent(
+    state: DefaultModelUiState.Loaded,
+    onSearchChange: (String) -> Unit,
+    onSelectScope: (DefaultModelScope) -> Unit,
+    onSelectModel: (ModelRef) -> Unit,
+) {
+    val enabled = state.activity != DefaultModelActivity.Saving
+    val canSelect = state.activity == DefaultModelActivity.Idle
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsSearchField(state.search, onSearchChange, stringResource(R.string.default_model_search_label), enabled)
+        Column {
+            Text(
+                stringResource(R.string.default_model_hint_configured),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                stringResource(R.string.default_model_hint_images),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        state.scopeSelector?.let { selector ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                AppOutlinedButton(onClick = { onSelectScope(DefaultModelScope.All) }, enabled = enabled) {
+                    RadioButton(selected = selector.selected == DefaultModelScope.All, onClick = null)
                     Text(stringResource(R.string.default_model_scope_all))
                 }
-                AppOutlinedButton(onClick = { saveError = null; model.setQuery(loaded.search, "scoped") }, enabled = enabled) {
-                    RadioButton(selected = catalog.scope == "scoped", onClick = null)
+                AppOutlinedButton(onClick = { onSelectScope(DefaultModelScope.Scoped) }, enabled = enabled) {
+                    RadioButton(selected = selector.selected == DefaultModelScope.Scoped, onClick = null)
                     Text(stringResource(R.string.default_model_scope_scoped))
                 }
             }
-            catalog.refreshError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            catalog.diagnostics.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
-            error?.let {
-                Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        state.refreshError?.let {
+            Text(it.asString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        state.diagnostics.forEach {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        state.error?.let {
+            Text(it.asString(), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f).selectableGroup(),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            items(state.models, key = { "${it.ref.provider}/${it.ref.modelId}" }) { choice ->
+                DefaultModelChoiceRow(
+                    choice = choice,
+                    enabled = canSelect,
+                    onSelect = { onSelectModel(choice.ref) },
+                )
             }
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).selectableGroup(),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                    items(catalog.models, key = { "${it.provider}/${it.modelId}" }) { choice ->
-                        val ref = modelRefOf(choice)
-                        val selected = ref == catalog.defaultModel
-                        Surface(
-                            selected = selected,
-                            onClick = {
-                                if (!canSelect) return@Surface
-                                saving = true
-                                saveError = null
-                                coroutineScope.launch {
-                                    try {
-                                        model.select(ref).handleFailure { saveError = it }
-                                    } finally {
-                                        saving = false
-                                    }
-                                }
-                            },
-                            enabled = canSelect,
-                            modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent,
-                        ) {
-                            Row(
-                                Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                RadioButton(selected = selected, onClick = null)
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(choice.name, style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        stringResource(R.string.common_pair_slash, choice.provider, choice.modelId),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (catalog.models.isEmpty()) item {
-                        Text(
-                            stringResource(R.string.default_model_empty),
-                            modifier = Modifier.padding(vertical = 16.dp),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+            if (state.models.isEmpty() && state.activity != DefaultModelActivity.Reloading) item {
+                Text(
+                    stringResource(R.string.default_model_empty),
+                    modifier = Modifier.padding(vertical = 16.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultModelChoiceRow(
+    choice: DefaultModelChoice,
+    enabled: Boolean,
+    onSelect: () -> Unit,
+) {
+    Surface(
+        selected = choice.selected,
+        onClick = onSelect,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().semantics { role = Role.RadioButton },
+        shape = RoundedCornerShape(16.dp),
+        color = if (choice.selected) lerp(MaterialTheme.colorScheme.surfaceContainer, MaterialTheme.colorScheme.secondaryContainer, 0.48f) else Color.Transparent,
+    ) {
+        Row(
+            Modifier.heightIn(min = 80.dp).padding(horizontal = 16.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            RadioButton(selected = choice.selected, onClick = null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(choice.name, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.common_pair_slash, choice.ref.provider, choice.ref.modelId),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (choice.selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

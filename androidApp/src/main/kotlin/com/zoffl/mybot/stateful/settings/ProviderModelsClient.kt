@@ -40,17 +40,19 @@ private fun projectProviderState(coord: ProviderCoordinatorState): ProviderState
     is ProviderCoordinatorState.Active -> projectActiveCoordinator(coord)
 }
 
-private fun projectActiveCoordinator(coord: ProviderCoordinatorState.Active): ProviderState {
-    val catalog = coord.catalog
-    if (catalog != null) {
+private fun projectActiveCoordinator(coord: ProviderCoordinatorState.Active): ProviderState = when (val content = coord.content) {
+    is ProviderCoordinatorCatalog.Loaded -> {
+        val catalog = content.catalog
         val busy = coord.working || catalog.refreshing
         val defaultModel = catalog.availableDefaultModel()
-        return if (defaultModel != null) Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
+        if (defaultModel != null) Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
         else Readiness.Partial(ProviderSetupState.NeedsDefault(catalog, busy))
     }
-    val loadError = coord.loadError ?: return Readiness.Loading
-    val error = if (loadError.isNotBlank()) UiText.Literal(loadError) else UiText.Resource(R.string.provider_selection_error_load)
-    return Readiness.Partial(ProviderSetupState.Failed(error, coord.working))
+    is ProviderCoordinatorCatalog.Unloaded -> {
+        val loadError = content.error ?: return Readiness.Loading
+        val error = if (loadError.isNotBlank()) UiText.Literal(loadError) else UiText.Resource(R.string.provider_selection_error_load)
+        Readiness.Partial(ProviderSetupState.Failed(error, coord.working))
+    }
 }
 
 class ProviderModelsClient(

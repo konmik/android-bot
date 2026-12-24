@@ -6,6 +6,7 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.modelRefOf
+import com.zoffl.mybot.stateful.settings.ProviderCoordinatorCatalog
 import com.zoffl.mybot.stateful.settings.ProviderCoordinatorState
 import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.stateful.settings.ProviderSessionCoordinator
@@ -43,13 +44,13 @@ class ProviderDefaultModelTest {
 
     @Test fun waitsForRefreshThenUsesFirstProviderModelAcrossAllScopes() = runTest {
         val coordState = MutableStateFlow<ProviderCoordinatorState>(
-            ProviderCoordinatorState.Active(connected = true, catalog = catalog.copy(refreshing = true)),
+            ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshing = true))),
         )
         val mockCoordinator = coordinator(coordState).apply {
             coEvery { query(ProviderQuery(scope = "all")) } returns Result.Success(catalog)
             coEvery { setDefault(modelRefOf(added)) } coAnswers {
                 val updated = catalog.copy(defaultModel = modelRefOf(added))
-                coordState.value = ProviderCoordinatorState.Active(connected = true, catalog = updated)
+                coordState.value = ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(updated))
                 Result.Success(updated)
             }
         }
@@ -59,7 +60,7 @@ class ProviderDefaultModelTest {
         runCurrent()
         assertFalse(selection.isCompleted)
         coVerify(exactly = 0) { mockCoordinator.setDefault(any()) }
-        coordState.value = ProviderCoordinatorState.Active(connected = true, catalog = catalog)
+        coordState.value = ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog))
         runCurrent()
         assertEquals(Result.Success(Unit), selection.await())
         assertEquals(modelRefOf(added), client.state.value.catalog()?.defaultModel)
@@ -70,7 +71,7 @@ class ProviderDefaultModelTest {
 
     @Test fun existingValidModelFromProviderIsPreserved() = runTest {
         val coordState = MutableStateFlow<ProviderCoordinatorState>(
-            ProviderCoordinatorState.Active(connected = true, catalog = catalog.copy(defaultModel = modelRefOf(other))),
+            ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog.copy(defaultModel = modelRefOf(other)))),
         )
         val mockCoordinator = coordinator(coordState)
         val client = ProviderModelsClient(mockCoordinator)
@@ -85,7 +86,7 @@ class ProviderDefaultModelTest {
     @Test fun missingCompatibleModelsAndPersistenceFailuresAreReturned() = runTest {
         val initial = catalog.copy(models = listOf(old))
         val coordState = MutableStateFlow<ProviderCoordinatorState>(
-            ProviderCoordinatorState.Active(connected = true, catalog = initial),
+            ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(initial)),
         )
         val mockCoordinator = coordinator(coordState).apply {
             coEvery { query(any()) } returns Result.Success(initial)
@@ -94,7 +95,7 @@ class ProviderDefaultModelTest {
         runCurrent()
         assertEquals(Result.Failure(UiText.Resource(R.string.provider_editor_error_no_image_models)), client.selectProviderDefault("added"))
         coVerify(exactly = 0) { mockCoordinator.setDefault(any()) }
-        coordState.value = ProviderCoordinatorState.Active(connected = true, catalog = catalog)
+        coordState.value = ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog))
         runCurrent()
         coEvery { mockCoordinator.query(any()) } returns Result.Success(catalog)
         coEvery { mockCoordinator.setDefault(modelRefOf(added)) } returns Result.Failure("Disk full")
@@ -106,7 +107,7 @@ class ProviderDefaultModelTest {
 
     @Test fun workerClosureEndsWaitingForRefresh() = runTest {
         val coordState = MutableStateFlow<ProviderCoordinatorState>(
-            ProviderCoordinatorState.Active(connected = true, catalog = catalog.copy(refreshing = true)),
+            ProviderCoordinatorState.Active(connected = true, content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshing = true))),
         )
         val mockCoordinator = coordinator(coordState)
         val client = ProviderModelsClient(mockCoordinator)

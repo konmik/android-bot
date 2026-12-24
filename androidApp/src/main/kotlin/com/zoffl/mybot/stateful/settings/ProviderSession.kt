@@ -9,21 +9,35 @@ import com.zoffl.mybot.util.UiText
 
 typealias ProviderState = Readiness<ProviderSessionState, ProviderSetupState>
 
+sealed interface ProviderCoordinatorCatalog {
+    data class Unloaded(val error: String? = null) : ProviderCoordinatorCatalog
+    data class Loaded(val catalog: ProviderCatalog) : ProviderCoordinatorCatalog
+}
+
 sealed interface ProviderCoordinatorState {
     data class Active(
         val connected: Boolean = false,
         val working: Boolean = false,
-        val catalog: ProviderCatalog? = null,
-        val loadError: String? = null,
+        val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
     ) : ProviderCoordinatorState
 
     data object Closed : ProviderCoordinatorState
 }
 
-data class ProviderSessionState(val catalog: ProviderCatalog, val defaultModel: AvailableModel, val working: Boolean = false)
+fun ProviderCoordinatorCatalog.catalogOrNull(): ProviderCatalog? =
+    (this as? ProviderCoordinatorCatalog.Loaded)?.catalog
+
+data class ProviderSessionState(
+    val catalog: ProviderCatalog,
+    val defaultModel: AvailableModel,
+    val working: Boolean = false,
+)
 
 sealed interface ProviderSetupState {
-    data class NeedsDefault(val catalog: ProviderCatalog, val working: Boolean = false) : ProviderSetupState
+    data class NeedsDefault(
+        val catalog: ProviderCatalog,
+        val working: Boolean = false,
+    ) : ProviderSetupState
     data class Failed(val error: UiText, val working: Boolean = false) : ProviderSetupState
 }
 

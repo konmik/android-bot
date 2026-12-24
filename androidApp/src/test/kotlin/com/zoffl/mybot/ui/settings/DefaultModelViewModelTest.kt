@@ -7,13 +7,13 @@ import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.gateway.settings.modelRefOf
+import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelChoice
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelUiState
 import com.zoffl.mybot.ui.settings.defaultmodel.DefaultModelViewModel
 import com.zoffl.mybot.util.Result
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -47,18 +47,26 @@ class DefaultModelViewModelTest {
             store.put("models", model)
             runCurrent()
 
-            val search = launch { model.query("Second", "all") }
+            model.setSearch("Second")
             runCurrent()
-            assertEquals(listOf(first, second), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.models)
+            assertEquals(
+                listOf(
+                    DefaultModelChoice(modelRefOf(first), "First", selected = true),
+                    DefaultModelChoice(modelRefOf(second), "Second", selected = false),
+                ),
+                assertIs<DefaultModelUiState.Loaded>(model.state.value).models,
+            )
 
             session.state.value = providerFixtureState(catalog.copy(modelEffort = effort.copy(level = "high")))
             runCurrent()
             found.complete(catalog.copy(models = listOf(second)))
             runCurrent()
 
-            assertEquals(listOf(second), assertIs<DefaultModelUiState.Loaded>(model.state.value).catalog.models)
-            assertEquals(listOf(ProviderQuery(), ProviderQuery(modelSearch = "Second", scope = "all")), session.queries)
-            search.cancel()
+            assertEquals(
+                listOf(DefaultModelChoice(modelRefOf(second), "Second", selected = false)),
+                assertIs<DefaultModelUiState.Loaded>(model.state.value).models,
+            )
+            assertEquals(listOf(ProviderQuery(), ProviderQuery(modelSearch = "Second")), session.queries)
         } finally { store.clear(); runCurrent(); Dispatchers.resetMain() }
     }
 }

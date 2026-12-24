@@ -61,9 +61,8 @@ private data class CoordinatorInternals(
     val available: Boolean = true,
     val activeOwner: String? = null,
     val inFlightRequests: Set<String> = emptySet(),
-    val catalog: ProviderCatalog? = null,
+    val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
     val catalogVersion: Long = 0L,
-    val loadError: String? = null,
     val queries: List<CachedProviderQuery> = emptyList(),
     val connectionEpoch: Long = 0L,
     val activityRevision: Long = 0L,
@@ -73,7 +72,7 @@ private data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long
 
 private fun toPublicState(internals: CoordinatorInternals): ProviderCoordinatorState =
     if (!internals.available) ProviderCoordinatorState.Closed
-    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), internals.catalog, internals.loadError)
+    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), internals.content)
 
 @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
 private class DerivedCoordinatorStateFlow(private val source: StateFlow<CoordinatorInternals>) : StateFlow<ProviderCoordinatorState> {
@@ -86,29 +85,33 @@ private class DerivedCoordinatorStateFlow(private val source: StateFlow<Coordina
 }
 
 private fun computeIdleDisconnectKey(internals: CoordinatorInternals, visibility: AppVisibilityState): IdleDisconnectKey? =
-    if (internals.available && internals.activeOwner != null && !visibility.visible && internals.inFlightRequests.isEmpty() && internals.catalog?.refreshing != true) {
+    if (internals.available && internals.activeOwner != null && !visibility.visible && internals.inFlightRequests.isEmpty() && internals.content.catalogOrNull()?.refreshing != true) {
         IdleDisconnectKey(internals.connectionEpoch, internals.activityRevision, visibility.revision)
     } else null
 
 private fun catalogContentChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
     previous?.copy(refreshing = false, refreshError = null) != next?.copy(refreshing = false, refreshError = null)
 
-private fun applyCatalogUpdate(
-    current: CoordinatorInternals,
-    fetched: ProviderCatalog,
-    incrementVersion: Boolean,
-): CoordinatorInternals {
-    val wasRefreshing = current.catalog?.refreshing == true
-    val nextRev = if (wasRefreshing || fetched.refreshing) current.activityRevision + 1 else current.activityRevision
-    val clearedQueries = if (catalogContentChanged(current.catalog, fetched)) emptyList() else current.queries
+private fun applyCatalogUpdate(current: CoordinatorInternals, fetched: ProviderCatalog, incrementVersion: Boolean): CoordinatorInternals {
+    val previousCatalog = current.content.catalogOrNull()
+    val nextRev = if (previousCatalog?.refreshing == true || fetched.refreshing) current.activityRevision + 1 else current.activityRevision
+    val clearedQueries = if (catalogContentChanged(previousCatalog, fetched)) emptyList() else current.queries
     val nextVersion = if (incrementVersion) current.catalogVersion + 1 else current.catalogVersion
-    return current.copy(
-        catalog = fetched,
-        catalogVersion = nextVersion,
-        loadError = null,
-        queries = clearedQueries,
-        activityRevision = nextRev,
+    return current.copy(content = ProviderCoordinatorCatalog.Loaded(fetched), catalogVersion = nextVersion, queries = clearedQueries, activityRevision = nextRev)
+}
+
+private fun clearLoadedRefreshError(current: CoordinatorInternals): CoordinatorInternals {
+    if (!current.available) return current
+    val catalog = current.content.catalogOrNull() ?: return current
+    return if (catalog.refreshError == null) current
+    else current.copy(content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshError = null)))
+}
+
+private fun applyRefreshFailure(current: CoordinatorInternals, error: String): CoordinatorInternals = when (val c = current.content) {
+    is ProviderCoordinatorCatalog.Loaded -> current.copy(
+        content = ProviderCoordinatorCatalog.Loaded(c.catalog.copy(refreshing = false, refreshError = error.takeIf(String::isNotBlank))),
     )
+    is ProviderCoordinatorCatalog.Unloaded -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = error))
 }
 
 class ProviderSessionCoordinator(
@@ -180,7 +183,7 @@ class ProviderSessionCoordinator(
     private fun acquireActiveLoad(): Result<ActiveLoad?, String> = synchronized(loadLock) {
         val current = internals.value
         if (!current.available) return Result.Failure("Provider settings are closed.")
-        if (current.catalog != null) return Result.Success(null)
+        if (current.content is ProviderCoordinatorCatalog.Loaded) return Result.Success(null)
         val existing = activeLoad
         if (existing != null && !existing.job.isCompleted && !existing.job.isCancelled) return Result.Success(existing)
         lateinit var created: ActiveLoad
@@ -194,10 +197,10 @@ class ProviderSessionCoordinator(
         try {
             val result = captureResult({ it.message.orEmpty() }) { getCatalog() }.flatMap { it.map { } }
             internals.update { current ->
-                if (!current.available) current
+                if (!current.available || current.content is ProviderCoordinatorCatalog.Loaded) current
                 else when (result) {
-                    is Result.Success -> current.copy(loadError = null)
-                    is Result.Failure -> current.copy(loadError = if (current.catalog == null) result.error else null)
+                    is Result.Success -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = null))
+                    is Result.Failure -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = result.error))
                 }
             }
             load.result = result
@@ -229,7 +232,9 @@ class ProviderSessionCoordinator(
     }
 
     suspend fun getCatalog(): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.getCatalog(ctx) }
-    suspend fun refreshCatalog(): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.refreshCatalog(ctx) }
+    suspend fun refreshCatalog(): Result<ProviderCatalog, String> = withRequestTracking {
+        operations.withLock { runRefreshCatalogLocked() }
+    }
     suspend fun setDefault(model: ModelRef): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setDefault(ctx, model) }
     suspend fun setEffort(model: ModelRef, level: String): Result<ProviderCatalog, String> = runCatalogOperation { ctx -> host.setEffort(ctx, model, level) }
     suspend fun login(provider: String, method: String, draftId: String?): Result<ProviderCatalog, String> =
@@ -273,7 +278,8 @@ class ProviderSessionCoordinator(
             }
         }
         if (!isConnectionActive(applied, epoch)) return Result.Failure("Provider settings stopped.")
-        return Result.Success(fetched)
+        val live = applied.content.catalogOrNull()
+        return Result.Success(if (live != null) fetched.copy(refreshing = live.refreshing, refreshError = live.refreshError) else fetched)
     }
 
     private fun isConnectionActive(snapshot: CoordinatorInternals, epoch: Long): Boolean =
@@ -282,7 +288,7 @@ class ProviderSessionCoordinator(
     fun answerAuthentication(answer: String): Result<Unit, String> = host.answerAuthentication(answer)
 
     fun close() {
-        val previous = internals.getAndUpdate { it.copy(available = false) }
+        val previous = internals.getAndUpdate { it.copy(available = false, queries = emptyList()) }
         if (!previous.available) return
         eventsJob.cancel()
         idleJob.cancel()
@@ -305,34 +311,56 @@ class ProviderSessionCoordinator(
 
     private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? {
         val snapshot = internals.getAndUpdate { current ->
+            if (!current.available) return@getAndUpdate current
             val cached = current.queries.firstOrNull { it.context == context && it.query == query } ?: return@getAndUpdate current
             current.copy(queries = current.queries.filterNot { it == cached } + cached)
         }
+        if (!snapshot.available) return null
         val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return null
-        return cached.catalog.copy(
-            refreshing = snapshot.catalog?.refreshing == true,
-            refreshError = snapshot.catalog?.refreshError,
-        )
+        val live = snapshot.content.catalogOrNull()
+        return if (live != null) cached.catalog.copy(refreshing = live.refreshing, refreshError = live.refreshError) else cached.catalog
+    }
+
+    private suspend fun runRefreshCatalogLocked(): Result<ProviderCatalog, String> {
+        val initial = internals.updateAndGet(::clearLoadedRefreshError)
+        val context = loadAvailableContext().getOrElse { error ->
+            return failRefresh(error) { it.available && it.catalogVersion == initial.catalogVersion }
+        }
+        val epoch = ensureConnectedLocked(context).getOrElse { error ->
+            return failRefresh(error) {
+                it.available && it.catalogVersion == initial.catalogVersion && it.activeOwner == null &&
+                    it.content.catalogOrNull()?.refreshError == null
+            }
+        }
+        val startVersion = internals.value.catalogVersion
+        val fetched = host.refreshCatalog(context).getOrElse { error ->
+            return failRefresh(error) { current ->
+                current.available && current.catalogVersion == startVersion &&
+                    ((host.isConnected() && isConnectionActive(current, epoch)) || current.content is ProviderCoordinatorCatalog.Unloaded)
+            }
+        }
+        val applied = internals.updateAndGet { current ->
+            if (isConnectionActive(current, epoch) && current.catalogVersion == startVersion) applyCatalogUpdate(current, fetched, false) else current
+        }
+        if (!isConnectionActive(applied, epoch)) return Result.Failure("Provider settings stopped.")
+        return Result.Success(fetched)
+    }
+
+    private fun failRefresh(error: String, shouldApply: (CoordinatorInternals) -> Boolean): Result<ProviderCatalog, String> {
+        internals.update { current -> if (shouldApply(current)) applyRefreshFailure(current, error) else current }
+        return Result.Failure(error)
     }
 
     private suspend fun runCatalogOperation(action: suspend (ProviderContext) -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> =
-        withRequestTracking {
-            operations.withLock { runCatalogOperationLocked(action) }
-        }
+        withRequestTracking { operations.withLock { runCatalogOperationLocked(action) } }
 
-    private suspend fun runCatalogOperationLocked(
-        action: suspend (ProviderContext) -> Result<ProviderCatalog, String>,
-    ): Result<ProviderCatalog, String> {
+    private suspend fun runCatalogOperationLocked(action: suspend (ProviderContext) -> Result<ProviderCatalog, String>): Result<ProviderCatalog, String> {
         val context = loadAvailableContext().getOrElse { return Result.Failure(it) }
         val epoch = ensureConnectedLocked(context).getOrElse { return Result.Failure(it) }
         val startVersion = internals.value.catalogVersion
         val fetched = action(context).getOrElse { return Result.Failure(it) }
         val applied = internals.updateAndGet { current ->
-            if (isConnectionActive(current, epoch) && current.catalogVersion == startVersion) {
-                applyCatalogUpdate(current, fetched, incrementVersion = false)
-            } else {
-                current
-            }
+            if (isConnectionActive(current, epoch) && current.catalogVersion == startVersion) applyCatalogUpdate(current, fetched, false) else current
         }
         if (!isConnectionActive(applied, epoch)) return Result.Failure("Provider settings stopped.")
         return Result.Success(fetched)
@@ -432,42 +460,30 @@ class ProviderSessionCoordinator(
         }
     }
 
-    private fun detachState(message: String): String? {
-        val previous = internals.getAndUpdate { current ->
-            val cat = current.catalog
-            val nextCatalog = cat?.copy(
-                refreshing = false,
-                refreshError = if (cat.refreshing) message else cat.refreshError,
-                connectedDraftId = null,
-            )
-            val clearedQueries = if (catalogContentChanged(cat, nextCatalog)) emptyList() else current.queries
-            current.copy(
-                connectionEpoch = current.connectionEpoch + 1,
-                activeOwner = null,
-                catalog = nextCatalog,
-                queries = clearedQueries,
-            )
-        }
-        return previous.activeOwner
-    }
+    private fun detachState(message: String): String? = internals.getAndUpdate { current ->
+        val cat = current.content.catalogOrNull()
+        val nextCatalog = cat?.copy(refreshing = false, refreshError = if (cat.refreshing) message else cat.refreshError, connectedDraftId = null)
+        val clearedQueries = if (catalogContentChanged(cat, nextCatalog)) emptyList() else current.queries
+        current.copy(
+            connectionEpoch = current.connectionEpoch + 1,
+            activeOwner = null,
+            content = if (nextCatalog != null) ProviderCoordinatorCatalog.Loaded(nextCatalog) else current.content,
+            queries = clearedQueries,
+        )
+    }.activeOwner
 
     private suspend fun <T> withRequestTracking(block: suspend () -> Result<T, String>): Result<T, String> {
         currentCoroutineContext().ensureActive()
         val requestId = UUID.randomUUID().toString()
         val accepted = internals.updateAndGet { current ->
             if (!current.available) current
-            else current.copy(
-                inFlightRequests = current.inFlightRequests + requestId,
-                activityRevision = current.activityRevision + 1,
-            )
+            else current.copy(inFlightRequests = current.inFlightRequests + requestId, activityRevision = current.activityRevision + 1)
         }
         if (requestId !in accepted.inFlightRequests) return Result.Failure("Provider settings are closed.")
         return try {
             block()
         } finally {
-            internals.update { current ->
-                current.copy(inFlightRequests = current.inFlightRequests - requestId)
-            }
+            internals.update { it.copy(inFlightRequests = it.inFlightRequests - requestId) }
         }
     }
 }
