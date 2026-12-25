@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.settings
 
-import android.util.Log
 import com.zoffl.mybot.gateway.device.DeviceError
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.device.HiddenApps
@@ -18,7 +17,6 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.NonCancellable
@@ -43,10 +41,7 @@ class ScreenCredentials(
     private val screen: ScreenStatus,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("ScreenCredentials", "Unexpected screen credentials failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val mutableState = MutableStateFlow<CredentialStatus>(Readiness.Loading)
     val state: StateFlow<CredentialStatus> = mutableState.asStateFlow()

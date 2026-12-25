@@ -141,11 +141,21 @@ private suspend fun parseMarkdownOnDefault(
 fun rememberParsedMarkdown(content: String?): State? {
     if (content == null) return null
     val cache = LocalParsedMarkdownCache.current
-    cache[content]?.let { return it }
+    return cache[content] ?: collectAndCacheMarkdown(content, cache)
+}
+
+@Composable
+private fun collectAndCacheMarkdown(
+    content: String,
+    cache: ParsedMarkdownCache,
+): State? {
     val state = rememberMarkdownState(content, retainState = true, immediate = false).state.collectAsState().value
     if (state is State.Success) cache[content] = state
-    return state.takeUnless { it is State.Loading }
+    return nonLoadingMarkdownState(state)
 }
+
+private fun nonLoadingMarkdownState(state: State): State? =
+    if (state is State.Loading) null else state
 
 private suspend fun parseSingleAssistantMessage(
     key: String,

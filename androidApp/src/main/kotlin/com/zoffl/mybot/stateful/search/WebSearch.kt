@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.search
 
-import android.util.Log
 import com.zoffl.mybot.R
 import com.zoffl.mybot.gateway.search.SearchConfiguration
 import com.zoffl.mybot.gateway.search.SearchEngine
@@ -16,7 +15,6 @@ import com.zoffl.mybot.util.fold
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -45,10 +43,7 @@ class StoredWebSearch(
         data class Delete(val id: String) : SearchMutation
     }
 
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("StoredWebSearch", "Unexpected web search settings failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val mutableState = MutableStateFlow<SearchState>(Readiness.Loading)
     val state: StateFlow<SearchState> = mutableState.asStateFlow()

@@ -86,6 +86,12 @@ fun DeviceControlScreen(
     }
 }
 
+private fun isVirtualScreenChecked(section: VirtualScreenSectionState): Boolean =
+    section is VirtualScreenSectionState.Loaded && section.alwaysOn
+
+private fun isVirtualScreenEnabled(section: VirtualScreenSectionState, saving: Boolean): Boolean =
+    section is VirtualScreenSectionState.Loaded && !section.saving && !saving
+
 @Composable
 private fun VirtualScreenCategory(
     section: VirtualScreenSectionState,
@@ -93,23 +99,25 @@ private fun VirtualScreenCategory(
     error: String?,
     onToggleAlwaysOn: (Boolean) -> Unit,
 ) {
-    val checked = section is VirtualScreenSectionState.Loaded && section.alwaysOn
-    val enabled = section is VirtualScreenSectionState.Loaded && !section.saving && !saving
     SettingsCategory(stringResource(R.string.device_control_category_virtual_screen)) {
         SettingsSwitchRow(
             title = stringResource(R.string.device_control_virtual_screen_always_on_title),
             summary = stringResource(R.string.device_control_virtual_screen_always_on_summary),
-            checked = checked,
-            enabled = enabled,
+            checked = isVirtualScreenChecked(section),
+            enabled = isVirtualScreenEnabled(section, saving),
             onCheckedChange = onToggleAlwaysOn,
         )
     }
-    if (section is VirtualScreenSectionState.Loaded && error != null) {
-        Text(
-            error,
-            modifier = Modifier.padding(horizontal = 16.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
-    }
+    VirtualScreenErrorText(section, error)
+}
+
+@Composable
+private fun VirtualScreenErrorText(section: VirtualScreenSectionState, error: String?) {
+    if (section !is VirtualScreenSectionState.Loaded || error == null) return
+    Text(
+        error,
+        modifier = Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
+    )
 }

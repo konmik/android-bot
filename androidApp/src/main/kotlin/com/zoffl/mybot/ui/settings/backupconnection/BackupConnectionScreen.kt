@@ -75,6 +75,21 @@ private fun formatBackupFieldValue(field: BackupConnectionField, value: String):
     else -> value
 }
 
+private fun buildBackupDraft(
+    connection: BackupConnection,
+    host: String?,
+    port: String?,
+    username: String?,
+    password: String?,
+    folder: String?,
+): BackupConnection = BackupConnection(
+    host = host ?: connection.host,
+    port = port ?: connection.port,
+    username = username ?: connection.username,
+    password = password ?: connection.password,
+    folder = folder ?: connection.folder,
+)
+
 @Composable
 fun BackupConnectionScreen(
     onBack: () -> Unit,
@@ -101,13 +116,7 @@ fun BackupConnectionScreen(
                 Text(stringResource(current.errorRes), color = MaterialTheme.colorScheme.error)
             }
             is BackupConnectionUiState.Loaded -> {
-                val draft = BackupConnection(
-                    host = editedHost ?: current.connection.host,
-                    port = editedPort ?: current.connection.port,
-                    username = editedUsername ?: current.connection.username,
-                    password = editedPassword ?: current.connection.password,
-                    folder = editedFolder ?: current.connection.folder,
-                )
+                val draft = buildBackupDraft(current.connection, editedHost, editedPort, editedUsername, editedPassword, editedFolder)
                 val enabled = !saving
                 BackupConnectionFields(
                     draft = draft,

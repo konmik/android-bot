@@ -72,6 +72,15 @@ private fun searchEditorTitleRes(adding: Boolean): Int =
 private fun settingsDestinationTitle(destination: SettingsDestination): String =
     settingsDestinationTitleRes(destination)?.let { stringResource(it) }.orEmpty()
 
+private fun settingsPageBottomPadding(displayedPage: SettingsDestination) = when (displayedPage) {
+    is SettingsDestination.SearchCatalogue, is SettingsDestination.DataPolicy, is SettingsDestination.Licenses -> 0.dp
+    is SettingsDestination.BackupConnection -> 12.dp
+    else -> 24.dp
+}
+
+private fun usesExitUntilCollapsedScroll(displayedPage: SettingsDestination): Boolean =
+    displayedPage == SettingsDestination.Home() || displayedPage == SettingsDestination.ScreenCredential()
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsPage(
@@ -87,15 +96,12 @@ fun SettingsPage(
     val scrollState = rememberScrollState()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val screenCredential = displayedPage == SettingsDestination.ScreenCredential()
-    val bottomPadding = when (displayedPage) {
-        is SettingsDestination.SearchCatalogue, is SettingsDestination.DataPolicy, is SettingsDestination.Licenses -> 0.dp
-        is SettingsDestination.BackupConnection -> 12.dp
-        else -> 24.dp
-    }
+    val bottomPadding = settingsPageBottomPadding(displayedPage)
     val imeVisible = screenCredential && WindowInsets.ime.getBottom(LocalDensity.current) > 0
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding().then(
-            if (displayedPage == SettingsDestination.Home() || screenCredential) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier),
+            if (usesExitUntilCollapsedScroll(displayedPage)) Modifier.nestedScroll(scrollBehavior.nestedScrollConnection) else Modifier,
+        ),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             val navigationIcon: @Composable () -> Unit = {

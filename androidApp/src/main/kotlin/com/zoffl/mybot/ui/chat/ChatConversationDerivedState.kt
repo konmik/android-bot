@@ -307,9 +307,12 @@ fun resolveChatBodyStage(
 ): ChatBodyStage = when (content) {
     is ChatContentState.Messages -> ChatBodyStage.Messages
     ChatContentState.Empty.General -> ChatBodyStage.Empty
-    is ChatContentState.Empty.Bot -> if (content.instructions == null || hasParsedInstructions) ChatBodyStage.Empty else ChatBodyStage.Loading
+    is ChatContentState.Empty.Bot -> resolveBotEmptyStage(content, hasParsedInstructions)
     ChatContentState.Loading, ChatContentState.Failed -> ChatBodyStage.Loading
 }
+
+private fun resolveBotEmptyStage(content: ChatContentState.Empty.Bot, hasParsedInstructions: Boolean): ChatBodyStage =
+    if (content.instructions == null || hasParsedInstructions) ChatBodyStage.Empty else ChatBodyStage.Loading
 
 fun shouldShowChatLoadingPill(content: ChatContentState, bodyStage: ChatBodyStage): Boolean =
     bodyStage == ChatBodyStage.Loading && content !is ChatContentState.Failed

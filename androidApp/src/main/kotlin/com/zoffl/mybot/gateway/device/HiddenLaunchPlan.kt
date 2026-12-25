@@ -30,17 +30,33 @@ fun planHiddenLaunch(
     resolved: ComponentName,
 ): HiddenLaunchPlan {
     val affinity = resolveTaskAffinity(context, intent, resolved)
-    val existingOnHidden = currentTasks.firstOrNull { it.displayId == displayId && taskMatchesAffinity(context, it, affinity) }
-    val hasOnOtherDisplay = currentTasks.any { it.displayId != displayId && taskMatchesAffinity(context, it, affinity) }
-    if (existingOnHidden != null && intent.flags and TASK_REPLACE_FLAGS == 0) {
-        return planExistingHiddenTask(context, currentTasks, displayId, spec, resolved, affinity, existingOnHidden, hasOnOtherDisplay)
+    val existingOnHidden = findExistingHiddenTask(context, currentTasks, displayId, affinity)
+    val hasOnOtherDisplay = hasAffinityOnOtherDisplay(context, currentTasks, displayId, affinity)
+    return if (canReuseExistingTask(existingOnHidden, intent.flags)) {
+        planExistingHiddenTask(context, currentTasks, displayId, spec, resolved, affinity, existingOnHidden!!, hasOnOtherDisplay)
+    } else {
+        HiddenLaunchPlan.StartActivity(createSeparateTask = hasOnOtherDisplay, targetAffinity = affinity, alreadyTop = false)
     }
-    return HiddenLaunchPlan.StartActivity(
-        createSeparateTask = hasOnOtherDisplay,
-        targetAffinity = affinity,
-        alreadyTop = false,
-    )
 }
+
+private fun findExistingHiddenTask(
+    context: Context,
+    currentTasks: List<RunningTaskSummary>,
+    displayId: Int,
+    affinity: String,
+): RunningTaskSummary? =
+    currentTasks.firstOrNull { it.displayId == displayId && taskMatchesAffinity(context, it, affinity) }
+
+private fun hasAffinityOnOtherDisplay(
+    context: Context,
+    currentTasks: List<RunningTaskSummary>,
+    displayId: Int,
+    affinity: String,
+): Boolean =
+    currentTasks.any { it.displayId != displayId && taskMatchesAffinity(context, it, affinity) }
+
+private fun canReuseExistingTask(existing: RunningTaskSummary?, flags: Int): Boolean =
+    existing != null && flags and TASK_REPLACE_FLAGS == 0
 
 private fun planExistingHiddenTask(
     context: Context,
@@ -52,24 +68,42 @@ private fun planExistingHiddenTask(
     existing: RunningTaskSummary,
     hasOnOtherDisplay: Boolean,
 ): HiddenLaunchPlan {
-    val alreadyTop = currentTasks.firstOrNull { it.displayId == displayId }?.taskId == existing.taskId
-    if (!hasExplicitLaunchPayload(spec) && matchesTaskEntryComponent(context, resolved, existing)) {
+    val alreadyTop = isTaskTopOnDisplay(currentTasks, displayId, existing.taskId)
+    if (shouldBringExistingToFront(context, spec, resolved, existing)) {
         return HiddenLaunchPlan.BringToFront(existing.taskId, alreadyTop)
     }
-    val sameTopActivity = alreadyTop && existing.topActivity == resolved
-    return if (hasOnOtherDisplay) {
-        HiddenLaunchPlan.StartInTask(existing.taskId, sameTopActivity)
-    } else {
-        HiddenLaunchPlan.StartActivity(createSeparateTask = false, targetAffinity = affinity, alreadyTop = sameTopActivity)
-    }
+    return planLaunchIntoExistingTask(existing, affinity, hasOnOtherDisplay, alreadyTop && existing.topActivity == resolved)
+}
+
+private fun isTaskTopOnDisplay(currentTasks: List<RunningTaskSummary>, displayId: Int, taskId: Int): Boolean =
+    currentTasks.firstOrNull { it.displayId == displayId }?.taskId == taskId
+
+private fun shouldBringExistingToFront(
+    context: Context,
+    spec: IntentLaunchSpec,
+    resolved: ComponentName,
+    existing: RunningTaskSummary,
+): Boolean = !hasExplicitLaunchPayload(spec) && matchesTaskEntryComponent(context, resolved, existing)
+
+private fun planLaunchIntoExistingTask(
+    existing: RunningTaskSummary,
+    affinity: String,
+    hasOnOtherDisplay: Boolean,
+    sameTopActivity: Boolean,
+): HiddenLaunchPlan = if (hasOnOtherDisplay) {
+    HiddenLaunchPlan.StartInTask(existing.taskId, sameTopActivity)
+} else {
+    HiddenLaunchPlan.StartActivity(createSeparateTask = false, targetAffinity = affinity, alreadyTop = sameTopActivity)
 }
 
 private fun hasExplicitLaunchPayload(spec: IntentLaunchSpec): Boolean =
-    spec.uri != null ||
-        spec.data != null ||
-        spec.type != null ||
-        spec.extras.isNotEmpty() ||
-        (spec.action != null && spec.action != Intent.ACTION_MAIN)
+    hasExplicitUriOrData(spec) || hasExplicitExtrasOrAction(spec)
+
+private fun hasExplicitUriOrData(spec: IntentLaunchSpec): Boolean =
+    spec.uri != null || spec.data != null || spec.type != null
+
+private fun hasExplicitExtrasOrAction(spec: IntentLaunchSpec): Boolean =
+    spec.extras.isNotEmpty() || (spec.action != null && spec.action != Intent.ACTION_MAIN)
 
 private fun matchesTaskEntryComponent(
     context: Context,
@@ -90,14 +124,19 @@ private fun isLauncherComponent(context: Context, resolved: ComponentName): Bool
 
 private fun resolveTaskAffinity(context: Context, intent: Intent, resolved: ComponentName): String {
     val fromIntent = captureResult({}) { intent.resolveActivityInfo(context.packageManager, 0)?.taskAffinity }
-    if (fromIntent is Result.Success && !fromIntent.value.isNullOrEmpty()) return fromIntent.value
-    return resolveComponentAffinity(context, resolved)
+    return nonEmptyResultValue(fromIntent) ?: resolveComponentAffinity(context, resolved)
 }
 
 private fun resolveComponentAffinity(context: Context, component: ComponentName): String {
     val info = captureResult({}) { context.packageManager.getActivityInfo(component, 0).taskAffinity }
-    return if (info is Result.Success && !info.value.isNullOrEmpty()) info.value else component.packageName
+    return nonEmptyResultValue(info) ?: component.packageName
 }
+
+private fun nonEmptyResultValue(result: Result<String?, Unit>): String? =
+    if (result is Result.Success) nonEmptyOrNull(result.value) else null
+
+private fun nonEmptyOrNull(value: String?): String? =
+    if (value.isNullOrEmpty()) null else value
 
 fun taskMatchesAffinity(context: Context, task: RunningTaskSummary, targetAffinity: String): Boolean {
     val component = task.baseActivity ?: task.topActivity ?: return false

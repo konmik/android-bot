@@ -163,11 +163,14 @@ private fun projectProvidersUiState(internals: ProvidersInternals): ProvidersUiS
 private fun isSelectableEffort(source: ProviderState, model: ModelRef, level: String): Boolean {
     val catalog = source.catalog() ?: return false
     val effort = catalog.modelEffort ?: return false
-    return effort.model == catalog.defaultModel &&
-        effort.model == model &&
-        level in effort.supportedLevels &&
-        effort.level != level
+    return matchesActiveEffortModel(catalog, effort, model) && isDistinctSupportedLevel(effort, level)
 }
+
+private fun matchesActiveEffortModel(catalog: ProviderCatalog, effort: ModelEffort, model: ModelRef): Boolean =
+    effort.model == catalog.defaultModel && effort.model == model
+
+private fun isDistinctSupportedLevel(effort: ModelEffort, level: String): Boolean =
+    level in effort.supportedLevels && effort.level != level
 
 class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel() {
     private val internals = MutableStateFlow(ProvidersInternals(source = session.state.value))
@@ -199,51 +202,63 @@ class ProvidersViewModel(private val session: ProviderModelsClient) : ViewModel(
 
     suspend fun selectEffort(model: ModelRef, level: String): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
+        val claim = claimEffortSave(model, level) ?: return Result.Success(Unit)
+        claim.handleFailure { return Result.Failure(it) }
+        return executeEffortSave(model, level)
+    }
+
+    private fun claimEffortSave(model: ModelRef, level: String): Result<Unit, String>? {
         val previous = internals.getAndUpdate { current ->
-            if (current.savingEffort || !isSelectableEffort(current.source, model, level)) {
-                current
-            } else {
-                current.copy(savingEffort = true, errorModel = null, error = null)
-            }
+            if (current.savingEffort || !isSelectableEffort(current.source, model, level)) current
+            else current.copy(savingEffort = true, errorModel = null, error = null)
         }
         if (previous.savingEffort) return Result.Failure("Effort is already being updated.")
-        if (!isSelectableEffort(previous.source, model, level)) return Result.Success(Unit)
+        return if (isSelectableEffort(previous.source, model, level)) Result.Success(Unit) else null
+    }
+
+    private suspend fun executeEffortSave(model: ModelRef, level: String): Result<Unit, String> {
         var outcome: Result<Unit, String> = Result.Failure("Could not update effort.")
         var launched = false
         try {
             val job = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 launched = true
-                try {
-                    val result = captureResult({ it.message ?: "Could not update effort." }) {
-                        session.setModelEffort(model, level)
-                    }.flatMap { it }
-                    outcome = result
-                    internals.update { current ->
-                        val sameModel = current.source.catalog()?.defaultModel == model
-                        when (result) {
-                            is Result.Success -> current.copy(savingEffort = false, errorModel = null, error = null)
-                            is Result.Failure -> if (sameModel) {
-                                current.copy(savingEffort = false, errorModel = model, error = result.error)
-                            } else {
-                                current.copy(savingEffort = false, errorModel = null, error = null)
-                            }
-                        }
-                    }
-                } finally {
-                    internals.update { current ->
-                        if (current.savingEffort) current.copy(savingEffort = false) else current
-                    }
-                }
+                outcome = runEffortUpdate(model, level)
             }
             job.join()
             if (job.isCancelled) throw CancellationException("Effort update was cancelled.")
             return outcome
         } finally {
-            if (!launched) {
-                internals.update { current ->
-                    if (current.savingEffort) current.copy(savingEffort = false) else current
-                }
+            if (!launched) clearSavingEffort()
+        }
+    }
+
+    private suspend fun runEffortUpdate(model: ModelRef, level: String): Result<Unit, String> = try {
+        val result = captureResult({ it.message ?: "Could not update effort." }) {
+            session.setModelEffort(model, level)
+        }.flatMap { it }
+        applyEffortResult(model, result)
+        result
+    } finally {
+        clearSavingEffort()
+    }
+
+    private fun applyEffortResult(model: ModelRef, result: Result<Unit, String>) {
+        internals.update { current ->
+            when (result) {
+                is Result.Success -> current.copy(savingEffort = false, errorModel = null, error = null)
+                is Result.Failure -> applyEffortFailure(current, model, result.error)
             }
         }
+    }
+
+    private fun applyEffortFailure(current: ProvidersInternals, model: ModelRef, error: String): ProvidersInternals =
+        if (current.source.catalog()?.defaultModel == model) {
+            current.copy(savingEffort = false, errorModel = model, error = error)
+        } else {
+            current.copy(savingEffort = false, errorModel = null, error = null)
+        }
+
+    private fun clearSavingEffort() {
+        internals.update { current -> if (current.savingEffort) current.copy(savingEffort = false) else current }
     }
 }

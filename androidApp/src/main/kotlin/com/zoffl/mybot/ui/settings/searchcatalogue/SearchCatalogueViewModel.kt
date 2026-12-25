@@ -83,19 +83,27 @@ private fun isSettingsUnavailable(search: SearchState): Boolean =
 private fun projectCatalogueState(internals: SearchCatalogueInternals): SearchCatalogueUiState = when (val loaded = internals.catalogue) {
     is CatalogueLoad.Failed -> SearchCatalogueUiState.Failed(loaded.error)
     CatalogueLoad.Loading -> SearchCatalogueUiState.Loading()
-    is CatalogueLoad.Loaded -> {
-        val saved = savedSearchEngineIds(internals.search)
-        when {
-            internals.refreshingSettings -> SearchCatalogueUiState.Loading(
-                rows = if (saved != null) availableCatalogueRows(loaded.providers, saved) else emptyList(),
-            )
-            saved != null -> SearchCatalogueUiState.Loaded(availableCatalogueRows(loaded.providers, saved))
-            isSettingsUnavailable(internals.search) || internals.settingsLoadFailed ->
-                SearchCatalogueUiState.Failed(UiText.Resource(R.string.search_catalogue_error_load))
-            else -> SearchCatalogueUiState.Loading()
-        }
-    }
+    is CatalogueLoad.Loaded -> projectLoadedCatalogue(loaded.providers, internals)
 }
+
+private fun projectLoadedCatalogue(
+    providers: List<SearchEngine>,
+    internals: SearchCatalogueInternals,
+): SearchCatalogueUiState {
+    val saved = savedSearchEngineIds(internals.search)
+    if (internals.refreshingSettings) {
+        return SearchCatalogueUiState.Loading(rows = if (saved != null) availableCatalogueRows(providers, saved) else emptyList())
+    }
+    if (saved != null) return SearchCatalogueUiState.Loaded(availableCatalogueRows(providers, saved))
+    return unloadedCatalogueState(internals)
+}
+
+private fun unloadedCatalogueState(internals: SearchCatalogueInternals): SearchCatalogueUiState =
+    if (isSettingsUnavailable(internals.search) || internals.settingsLoadFailed) {
+        SearchCatalogueUiState.Failed(UiText.Resource(R.string.search_catalogue_error_load))
+    } else {
+        SearchCatalogueUiState.Loading()
+    }
 
 class SearchCatalogueViewModel(
     private val settings: StoredWebSearch,

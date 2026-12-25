@@ -40,6 +40,7 @@ class HiddenLaunchDeduplicationTest {
         val displayZero = harness.shell("dumpsys activity activities")
             .substringAfter("Display #0")
             .substringBefore("Display #")
+            .substringBefore("ActivityTaskSupervisor state:")
         return Regex("""\* Task\{[0-9a-f]+ #(\d+) [^\n]*A=\d+:${Regex.escape(affinity)}\b""")
             .findAll(displayZero)
             .map { it.groupValues[1].toInt() }

@@ -144,7 +144,10 @@ private fun stateForPhase(chat: ChatState, phase: ChatPhase, data: ChatConversat
 }
 
 private fun failedState(data: ChatConversationData): ChatState =
-    ChatState.Failed(data, (data.error as? UiText.Literal)?.value ?: "The session failed.")
+    ChatState.Failed(data, literalMessageOrDefault(data.error, "The session failed."))
+
+private fun literalMessageOrDefault(error: UiText?, fallback: String): String =
+    if (error is UiText.Literal) error.value else fallback
 
 private fun isAcknowledged(accepted: Boolean, event: PiSessionEvent): Boolean =
     accepted || isAcceptedPromptReply(event)

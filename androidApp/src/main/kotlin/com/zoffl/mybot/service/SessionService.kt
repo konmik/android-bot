@@ -27,7 +27,6 @@ import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -55,10 +54,7 @@ class SessionService(
         const val RECOVER_DEVICE_CONTROL = "com.zoffl.mybot.RECOVER_DEVICE_CONTROL"
     }
 
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("SessionService", "Unexpected session service failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
     private val notificationTracker = SessionNotificationTracker(
         scope,
         session,

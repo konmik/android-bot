@@ -75,24 +75,12 @@ fun SettingsHomeScreen(
             }
         }
         SettingsCategory(stringResource(R.string.settings_home_category_backup), home = true, loading = loadedBackup == null) {
-            SettingsRow(
-                stringResource(R.string.settings_connection_title),
-                loadedBackup?.hostSummary?.asString().orEmpty(),
-                enabled,
-                Icons.Outlined.Settings,
-                home = true,
-            ) {
-                onNavigate(SettingsDestination.BackupConnection())
-            }
-            SettingsRow(
-                stringResource(R.string.settings_home_back_up_now),
-                loadedBackup?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default),
-                enabled && loadedBackup != null,
-                Icons.Outlined.Refresh,
-                home = true,
-            ) {
-                scope.launch { model.runBackup() }
-            }
+            BackupCategoryRows(
+                loadedBackup = loadedBackup,
+                enabled = enabled,
+                onConnectionClick = { onNavigate(SettingsDestination.BackupConnection()) },
+                onBackupNow = { scope.launch { model.runBackup() } },
+            )
         }
         SettingsCategory(stringResource(R.string.settings_home_category_system), home = true) {
             SettingsRow(
@@ -125,3 +113,36 @@ fun SettingsHomeScreen(
         }
     }
 }
+
+@Composable
+private fun BackupCategoryRows(
+    loadedBackup: BackupSectionState.Loaded?,
+    enabled: Boolean,
+    onConnectionClick: () -> Unit,
+    onBackupNow: () -> Unit,
+) {
+    SettingsRow(
+        stringResource(R.string.settings_connection_title),
+        backupHostSummaryText(loadedBackup),
+        enabled,
+        Icons.Outlined.Settings,
+        home = true,
+        onClick = onConnectionClick,
+    )
+    SettingsRow(
+        stringResource(R.string.settings_home_back_up_now),
+        backupStatusSummaryText(loadedBackup),
+        enabled && loadedBackup != null,
+        Icons.Outlined.Refresh,
+        home = true,
+        onClick = onBackupNow,
+    )
+}
+
+@Composable
+private fun backupHostSummaryText(loadedBackup: BackupSectionState.Loaded?): String =
+    loadedBackup?.hostSummary?.asString().orEmpty()
+
+@Composable
+private fun backupStatusSummaryText(loadedBackup: BackupSectionState.Loaded?): String =
+    loadedBackup?.backupSummary?.asString() ?: stringResource(R.string.settings_home_backup_summary_default)

@@ -67,10 +67,11 @@ private fun rejectionMessage(error: String?): UiText =
     error?.let(UiText::Literal) ?: UiText.Resource(R.string.chat_error_rejected_request, listOf(BuildConfig.APP_NAME))
 
 private fun ChatState.reject(error: String?): ChatState {
-    val message = rejectionMessage(error)
-    val next = data.copy(error = message)
-    return if (this is ChatState.Starting) ChatState.Failed(next, error ?: "Request rejected.") else withData(next)
+    val next = data.copy(error = rejectionMessage(error))
+    return if (this is ChatState.Starting) ChatState.Failed(next, startingRejectionReason(error)) else withData(next)
 }
+
+private fun startingRejectionReason(error: String?): String = error ?: "Request rejected."
 
 private fun ChatState.receiveSnapshot(snapshot: SessionSnapshot, error: String?): ChatState {
     val nextData = snapshotData(data, snapshot, error)

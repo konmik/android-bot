@@ -7,7 +7,6 @@ import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.handleFailure
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -23,10 +22,7 @@ class AppPermissions(
     private val gateway: AndroidPermissions,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("AppPermissions", "Unexpected permission observer failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val observerLock = Any()
     private var observerJob: Job? = null
     private val mutableState = MutableStateFlow(AppPermissionState())

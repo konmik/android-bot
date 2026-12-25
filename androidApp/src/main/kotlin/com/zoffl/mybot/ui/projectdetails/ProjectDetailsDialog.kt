@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +55,14 @@ import com.zoffl.mybot.ui.viewModelArguments
 import com.zoffl.mybot.util.Result
 import java.time.Instant
 import java.time.ZoneId
-import java.util.Locale
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
+
+private fun shouldShowDeleteProjectDialog(
+    readyState: ProjectDetailsUiState.Ready?,
+    showConfirmation: Boolean,
+    deleting: Boolean,
+): Boolean = readyState != null && (showConfirmation || deleting)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -100,9 +106,10 @@ fun ProjectDetailsDialog(
         }
     }
 
-    if (readyState != null && (showConfirmation || deleting)) {
+    if (shouldShowDeleteProjectDialog(readyState, showConfirmation, deleting)) {
+        val project = readyState ?: return
         DeleteProjectConfirmationModal(
-            projectName = readyState.name,
+            projectName = project.name,
             deleting = deleting,
             deleteError = deleteError,
             onDismiss = {
@@ -268,6 +275,6 @@ private fun nextScheduledRunSummary(nextScheduledRun: NextScheduledRunState): St
         nextScheduledRun.runAt,
         Instant.now(),
         ZoneId.systemDefault(),
-        Locale.getDefault(),
+        LocalLocale.current.platformLocale,
     ).asString()
 }

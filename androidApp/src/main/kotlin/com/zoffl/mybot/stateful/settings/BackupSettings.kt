@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.settings
 
-import android.util.Log
 import com.zoffl.mybot.gateway.settings.BackupConnection
 import com.zoffl.mybot.gateway.settings.BackupSettingsStore
 import com.zoffl.mybot.util.AppDispatchers
@@ -9,7 +8,6 @@ import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -42,10 +40,7 @@ class BackupSettings(
     private val store: BackupSettingsStore,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("BackupSettings", "Unexpected backup settings failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val saveGate = Mutex()
     private val mutableState = MutableStateFlow<BackupSettingsState>(BackupSettingsState.Unloaded)

@@ -78,16 +78,24 @@ private fun deleteDescriptionText(
 private fun resolveDefaultState(engineId: String, source: SearchState): DefaultEngineState = when (source) {
     Readiness.Loading -> DefaultEngineState.Unavailable
     Readiness.NotSetUp -> DefaultEngineState.FirstEngine
-    is Readiness.Ready -> when {
-        source.state.defaultEngine == engineId -> DefaultEngineState.CurrentDefault
-        searchEngineIds(source.state.settings).isEmpty() -> DefaultEngineState.FirstEngine
-        else -> DefaultEngineState.Selectable
-    }
-    is Readiness.Partial -> when (val partial = source.state) {
-        is SearchSetupState.NeedsDefault ->
-            if (searchEngineIds(partial.settings).isEmpty()) DefaultEngineState.FirstEngine else DefaultEngineState.Selectable
-        is SearchSetupState.Failed -> DefaultEngineState.Unavailable
-    }
+    is Readiness.Ready -> resolveReadyDefaultState(engineId, source.state.defaultEngine, source.state.settings)
+    is Readiness.Partial -> resolvePartialDefaultState(source.state)
+}
+
+private fun resolveReadyDefaultState(
+    engineId: String,
+    defaultEngine: String,
+    settings: SearchSettings,
+): DefaultEngineState = when {
+    defaultEngine == engineId -> DefaultEngineState.CurrentDefault
+    searchEngineIds(settings).isEmpty() -> DefaultEngineState.FirstEngine
+    else -> DefaultEngineState.Selectable
+}
+
+private fun resolvePartialDefaultState(partial: SearchSetupState): DefaultEngineState = when (partial) {
+    is SearchSetupState.NeedsDefault ->
+        if (searchEngineIds(partial.settings).isEmpty()) DefaultEngineState.FirstEngine else DefaultEngineState.Selectable
+    is SearchSetupState.Failed -> DefaultEngineState.Unavailable
 }
 
 private fun resolveDeleteDescription(
@@ -96,23 +104,24 @@ private fun resolveDeleteDescription(
     source: SearchState,
 ): UiText? {
     if (adding) return null
-    val settingsAndDefault: Pair<SearchSettings, String?> = when (source) {
-        is Readiness.Ready -> source.state.settings to source.state.defaultEngine
-        is Readiness.Partial -> when (val partial = source.state) {
-            is SearchSetupState.NeedsDefault -> partial.settings to null
-            is SearchSetupState.Failed -> return null
-        }
-        Readiness.Loading, Readiness.NotSetUp -> return null
-    }
-    val (preferences, defaultEngine) = settingsAndDefault
+    val (preferences, defaultEngine) = deleteSettingsSource(source) ?: return null
     val replacement = replacementSearchEngine(preferences, engineId)
-    val hasSavedKey = engineId in preferences.configuredKeys
-    return deleteDescriptionText(engineId, defaultEngine, replacement, hasSavedKey)
+    return deleteDescriptionText(engineId, defaultEngine, replacement, engineId in preferences.configuredKeys)
 }
 
-private fun loadExceptionMessage(error: Exception): UiText =
-    if (error is IllegalArgumentException && error.message != null) UiText.Literal(error.message!!)
-    else UiText.Resource(R.string.search_engine_error_load)
+private fun deleteSettingsSource(source: SearchState): Pair<SearchSettings, String?>? = when (source) {
+    is Readiness.Ready -> source.state.settings to source.state.defaultEngine
+    is Readiness.Partial -> partialDeleteSettingsSource(source.state)
+    Readiness.Loading, Readiness.NotSetUp -> null
+}
+
+private fun partialDeleteSettingsSource(partial: SearchSetupState): Pair<SearchSettings, String?>? =
+    if (partial is SearchSetupState.NeedsDefault) partial.settings to null else null
+
+private fun loadExceptionMessage(error: Exception): UiText {
+    val message = if (error is IllegalArgumentException) error.message else null
+    return if (message != null) UiText.Literal(message) else UiText.Resource(R.string.search_engine_error_load)
+}
 
 class SearchEngineViewModel(private val settings: StoredWebSearch, savedState: SavedStateHandle) : ViewModel() {
     private val engineId = savedState.get<String>("engine-id")!!

@@ -66,11 +66,12 @@ private fun toComponentUi(
 fun projectLicenseCatalog(catalog: LicenseCatalog): LicensesUiState.Loaded {
     val familiesById = catalog.families.associateBy { it.id }
     val grouped = catalog.components.map { toComponentUi(it, familiesById) }.groupBy { it.layer }
-    val groups = ComponentLayer.entries.mapNotNull { layer ->
-        grouped[layer]?.takeIf { it.isNotEmpty() }?.let { LicenseLayerGroup(layer, it) }
-    }
+    val groups = ComponentLayer.entries.mapNotNull { layer -> buildLayerGroup(layer, grouped[layer]) }
     return LicensesUiState.Loaded(groups = groups, familiesById = familiesById)
 }
+
+private fun buildLayerGroup(layer: ComponentLayer, items: List<LicensedComponentUi>?): LicenseLayerGroup? =
+    if (items.isNullOrEmpty()) null else LicenseLayerGroup(layer, items)
 
 class LicensesViewModel(
     private val catalogue: LicenseCatalogue,

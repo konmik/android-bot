@@ -51,10 +51,10 @@ fun hasSearchEngineChanges(
     loaded: SearchEngineUiState.Loaded,
     apiKey: String,
     editedDefault: Boolean?,
-): Boolean {
-    val defaultChanged = loaded.defaultState is DefaultEngineState.Selectable && (editedDefault ?: false)
-    return apiKey != loaded.savedKey || defaultChanged
-}
+): Boolean = apiKey != loaded.savedKey || isDefaultSelectionChanged(loaded.defaultState, editedDefault)
+
+private fun isDefaultSelectionChanged(defaultState: DefaultEngineState, editedDefault: Boolean?): Boolean =
+    defaultState is DefaultEngineState.Selectable && editedDefault == true
 
 @StringRes
 private fun defaultEngineDescriptionRes(defaultState: DefaultEngineState): Int = when (defaultState) {

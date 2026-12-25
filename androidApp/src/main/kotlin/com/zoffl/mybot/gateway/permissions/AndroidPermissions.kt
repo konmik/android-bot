@@ -78,22 +78,40 @@ class AndroidPermissions(private val app: Application, private val dispatchers: 
         val listener = AppOpsManager.OnOpChangedListener { _, _ ->
             app.mainExecutor.execute { trySend(Unit) }
         }
-        var registered = false
-        try {
-            required.mapNotNull { AppOpsManager.permissionToOp(permissionNameOf(it.request)) }.forEach { operation ->
-                appOps.startWatchingMode(operation, app.packageName, listener)
-                registered = true
-            }
-        } catch (cancelled: CancellationException) {
-            if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
-            throw cancelled
-        } catch (_: Exception) {
-            if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
+        if (!registerAppOpsWatcher(appOps, listener)) {
             close()
             return@callbackFlow
         }
         awaitClose { captureResult({}) { appOps.stopWatchingMode(listener) } }
     }.conflate().flowOn(dispatchers.io)
+
+    private fun registerAppOpsWatcher(
+        appOps: AppOpsManager,
+        listener: AppOpsManager.OnOpChangedListener,
+    ): Boolean {
+        var registered = false
+        return try {
+            required.mapNotNull { AppOpsManager.permissionToOp(permissionNameOf(it.request)) }.forEach { operation ->
+                appOps.startWatchingMode(operation, app.packageName, listener)
+                registered = true
+            }
+            true
+        } catch (cancelled: CancellationException) {
+            stopWatchingIfRegistered(appOps, listener, registered)
+            throw cancelled
+        } catch (_: Exception) {
+            stopWatchingIfRegistered(appOps, listener, registered)
+            false
+        }
+    }
+
+    private fun stopWatchingIfRegistered(
+        appOps: AppOpsManager,
+        listener: AppOpsManager.OnOpChangedListener,
+        registered: Boolean,
+    ) {
+        if (registered) captureResult({}) { appOps.stopWatchingMode(listener) }
+    }
 
     private fun isGranted(permission: AppPermission): Boolean = when (permission) {
         AppPermission.ExactAlarms -> app.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()

@@ -71,7 +71,7 @@ class StartupBenchmarkTest {
                         session.state.first { it.chat is ChatState.Ready || it.chat is ChatState.Failed }.chat
                     }
                     val elapsedMs = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000.0
-                    assertTrue((state as? ChatState.Failed)?.message ?: state.data.error, state is ChatState.Ready)
+                    assertTrue((state as? ChatState.Failed)?.message ?: state.data.error?.toString(), state is ChatState.Ready)
                     assertNull(state.data.error)
                     assertTrue(state.data.messages.isEmpty())
                     assertNotNull(state.data.model)

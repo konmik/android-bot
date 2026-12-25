@@ -1,9 +1,7 @@
 package com.zoffl.mybot.stateful.device
 
-import android.util.Log
 import com.zoffl.mybot.gateway.device.AdbAuthorizationTimeoutSetting
 import com.zoffl.mybot.util.AppDispatchers
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -21,10 +19,7 @@ class AdbAuthorizationTimeout(
     private val setting: AdbAuthorizationTimeoutSetting,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("AdbAuthorizationTimeout", "Unexpected ADB timeout observer failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val observerLock = Any()
     private var observerJob: Job? = null
     private val mutableState = MutableStateFlow(AdbAuthorizationTimeoutState())

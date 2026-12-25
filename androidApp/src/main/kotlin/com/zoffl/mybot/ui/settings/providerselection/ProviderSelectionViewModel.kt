@@ -79,20 +79,26 @@ private fun applySearchResult(
     if (current.generation != requestGeneration) return current
     val nextUi = when (result) {
         is Result.Success -> ProviderSelectionUiState.Loaded(providers = matchingProviderRows(result.value))
-        is Result.Failure -> when (val existing = current.ui) {
-            is ProviderSelectionUiState.Loaded -> existing.copy(searching = false, error = result.error)
-            ProviderSelectionUiState.Loading, is ProviderSelectionUiState.Failed ->
-                ProviderSelectionUiState.Failed(result.error)
-        }
+        is Result.Failure -> searchFailureState(current.ui, result.error)
     }
     return current.copy(ui = nextUi)
 }
 
+private fun searchFailureState(existing: ProviderSelectionUiState, error: UiText): ProviderSelectionUiState = when (existing) {
+    is ProviderSelectionUiState.Loaded -> existing.copy(searching = false, error = error)
+    ProviderSelectionUiState.Loading, is ProviderSelectionUiState.Failed -> ProviderSelectionUiState.Failed(error)
+}
+
 private fun clearSearching(current: SelectionInternals, requestGeneration: Long): SelectionInternals {
     if (current.generation != requestGeneration) return current
-    val loaded = current.ui as? ProviderSelectionUiState.Loaded ?: return current
-    return if (loaded.searching) current.copy(ui = loaded.copy(searching = false)) else current
+    return current.copy(ui = stopLoadedSearching(current.ui))
 }
+
+private fun stopLoadedSearching(ui: ProviderSelectionUiState): ProviderSelectionUiState =
+    if (ui is ProviderSelectionUiState.Loaded) clearLoadedSearching(ui) else ui
+
+private fun clearLoadedSearching(ui: ProviderSelectionUiState.Loaded): ProviderSelectionUiState.Loaded =
+    if (ui.searching) ui.copy(searching = false) else ui
 
 class ProviderSelectionViewModel(private val session: ProviderModelsClient) : ViewModel() {
     private val internals = MutableStateFlow(

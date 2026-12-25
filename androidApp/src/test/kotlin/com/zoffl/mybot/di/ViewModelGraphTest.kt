@@ -37,6 +37,7 @@ import com.zoffl.mybot.ui.settings.providerauth.ProviderAuthViewModel
 import com.zoffl.mybot.ui.settings.screencredential.ScreenCredentialViewModel
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineUiState
 import com.zoffl.mybot.ui.settings.searchengine.SearchEngineViewModel
+import com.zoffl.mybot.util.AppDispatchers
 import com.zoffl.mybot.util.UiText
 import com.zoffl.mybot.util.resolve
 import kotlinx.coroutines.CoroutineDispatcher
@@ -146,6 +147,7 @@ class ViewModelGraphTest {
     private suspend fun TestScope.graph(action: suspend (Koin, ComponentActivity, Scope) -> Unit) {
         val dispatcher = StandardTestDispatcher(testScheduler)
         fun testDispatcher(): CoroutineDispatcher = dispatcher
+        fun testDispatchers(): AppDispatchers = mockDispatchers(dispatcher)
         Dispatchers.setMain(dispatcher)
         val app = RuntimeEnvironment.getApplication()
         app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
@@ -153,7 +155,7 @@ class ViewModelGraphTest {
             androidContext(app)
             modules(sharedModule(), deviceModule(), viewModelModule(), module {
                 singleOf(::testDispatcher)
-                single { mockDispatchers(dispatcher) }
+                singleOf(::testDispatchers)
             })
         }
         val scope = container.koin.createScope("graph", named("graph"))

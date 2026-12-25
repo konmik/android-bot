@@ -30,6 +30,7 @@ import com.zoffl.mybot.stateful.settings.ProviderModelsClient
 import com.zoffl.mybot.service.adb.AdbPairingService
 import com.zoffl.mybot.ui.settings.adbsetup.AdbPairingPermission
 import com.zoffl.mybot.ui.settings.adbsetup.AdbSetupViewModel
+import com.zoffl.mybot.util.AppDispatchers
 import kotlin.test.assertIs
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -194,7 +195,7 @@ class MainActivityPermissionsTest {
         action: suspend (ActivityController<MainActivity>) -> Unit,
     ) {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        val dispatchers = mockDispatchers(dispatcher)
+        fun testDispatchers(): AppDispatchers = mockDispatchers(dispatcher)
         Dispatchers.setMain(dispatcher)
         val app = RuntimeEnvironment.getApplication()
         if (corruptSchedules) File(app.filesDir, "scheduled-tasks.json").writeText("not-json")
@@ -203,7 +204,7 @@ class MainActivityPermissionsTest {
         val container = startKoin {
             androidContext(app)
             modules(sharedModule(), deviceModule(), viewModelModule(), module {
-                single { dispatchers }
+                singleOf(::testDispatchers)
             })
         }
         val controller = ActivityController.of(MainActivity(container.koin.get(), container.koin.get(), container.koin.get(), container.koin.get()), Intent(app, MainActivity::class.java))

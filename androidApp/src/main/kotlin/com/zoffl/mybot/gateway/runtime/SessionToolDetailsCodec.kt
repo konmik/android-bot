@@ -50,47 +50,74 @@ private val UNESCAPED_DOUBLE_QUOTE = Regex("""\\(["\\$`])""")
 private val UNESCAPED_BARE = Regex("""\\(.)""")
 
 fun parseToolCallDetails(name: String, arguments: String?): ChatToolCallDetails? {
+    val args = decodeToolArguments(arguments) ?: return null
+    val target = extractCommandTarget(name, args)?.takeIf(String::isNotBlank) ?: return null
+    return buildToolCallDetails(name, target)
+}
+
+private fun decodeToolArguments(arguments: String?): WireCommandToolArguments? {
     if (arguments.isNullOrBlank()) return null
     val parsed = captureResult("Invalid tool arguments.") {
         appJson.decodeFromString<WireCommandToolArguments>(arguments)
     }
-    if (parsed is Result.Failure) return null
-    val target = extractCommandTarget(name, (parsed as Result.Success).value)?.takeIf(String::isNotBlank) ?: return null
-    return if (name == "bash") parseControlCommand(target) ?: ChatToolCallDetails.Command(target)
-    else ChatToolCallDetails.Command(target)
+    return (parsed as? Result.Success)?.value
 }
 
+private fun buildToolCallDetails(name: String, target: String): ChatToolCallDetails =
+    if (name == "bash") parseControlCommand(target) ?: ChatToolCallDetails.Command(target)
+    else ChatToolCallDetails.Command(target)
+
 private fun extractCommandTarget(name: String, args: WireCommandToolArguments): String? = when (name) {
-    "read", "write", "edit" -> args.path?.substringAfterLast('/')?.substringAfterLast('\\')
+    "read", "write", "edit" -> extractBaseFileName(args.path)
     "bash" -> args.command
     "find", "grep" -> args.pattern
     "ls" -> args.path
     else -> null
 }
 
+private fun extractBaseFileName(path: String?): String? =
+    path?.substringAfterLast('/')?.substringAfterLast('\\')
+
 private fun parseControlCommand(command: String): ChatToolCallDetails? {
     val tokens = splitShellTokens(command) ?: return null
-    val scriptIndex = if (tokens.firstOrNull()?.let { it == "node" || it.endsWith("/node") } == true) 1 else 0
-    val script = tokens.getOrNull(scriptIndex) ?: return null
-    if (script != "control.mjs" && !script.endsWith("/control.mjs")) return null
+    val scriptIndex = controlScriptIndex(tokens)
+    if (!isControlScriptToken(tokens.getOrNull(scriptIndex))) return null
     val subcommand = tokens.getOrNull(scriptIndex + 1) ?: return null
     return parseControlSubcommand(subcommand, tokens.subList(scriptIndex + 2, tokens.size))
 }
 
+private fun controlScriptIndex(tokens: List<String>): Int =
+    if (isNodeToken(tokens.firstOrNull())) 1 else 0
+
+private fun isNodeToken(token: String?): Boolean =
+    token != null && (token == "node" || token.endsWith("/node"))
+
+private fun isControlScriptToken(token: String?): Boolean =
+    token != null && (token == "control.mjs" || token.endsWith("/control.mjs"))
+
 private fun parseControlSubcommand(subcommand: String, rest: List<String>): ChatToolCallDetails? = when (subcommand) {
     "apps" -> ChatToolCallDetails.PhoneApps
     "screenshot" -> ChatToolCallDetails.Phone(emptyList(), includesScreenshot = true)
-    "tap" -> ChatToolCallDetails.Phone(
+    "tap" -> parseTapSubcommand(rest)
+    "press" -> parsePressSubcommand(rest)
+    "batch" -> parseBatchSubcommand(rest)
+    else -> parseStaticControlSubcommand(subcommand)
+}
+
+private fun parseTapSubcommand(rest: List<String>): ChatToolCallDetails.Phone =
+    ChatToolCallDetails.Phone(
         listOf(PhoneToolAction.Tap(parseTapLocation(rest.getOrNull(0)?.toDoubleOrNull(), rest.getOrNull(1)?.toDoubleOrNull()))),
         includesScreenshot = false,
     )
-    "press" -> ChatToolCallDetails.Phone(
+
+private fun parsePressSubcommand(rest: List<String>): ChatToolCallDetails.Phone =
+    ChatToolCallDetails.Phone(
         listOf(PhoneToolAction.Press(rest.firstOrNull { !it.startsWith("-") }.orEmpty())),
         includesScreenshot = false,
     )
-    "batch" -> parseBatchSubcommand(rest)
-    else -> STATIC_CONTROL_ACTIONS[subcommand]?.let { ChatToolCallDetails.Phone(listOf(it), includesScreenshot = false) }
-}
+
+private fun parseStaticControlSubcommand(subcommand: String): ChatToolCallDetails.Phone? =
+    STATIC_CONTROL_ACTIONS[subcommand]?.let { ChatToolCallDetails.Phone(listOf(it), includesScreenshot = false) }
 
 private fun parseBatchSubcommand(rest: List<String>): ChatToolCallDetails? {
     val payload = findBatchPayload(rest) ?: return null
@@ -114,14 +141,24 @@ private fun findBatchPayload(rest: List<String>): String? {
 }
 
 fun parseScreenshotSize(output: String?): ScreenshotSize? {
+    val result = decodeControlResult(output) ?: return null
+    val metrics = extractScreenshotMetrics(result)
+    return toPositiveScreenshotSize(metrics.width, metrics.height)
+}
+
+private fun decodeControlResult(output: String?): WireControlResult? {
     if (output.isNullOrBlank()) return null
     val trimmed = output.trim()
-    val decoded = decodeControlOutput(trimmed) ?: decodeLastLine(trimmed) ?: return null
-    val result = decoded.result ?: return null
-    val metrics = result.results.lastOrNull { it.command == "screenshot" }?.result
+    val decoded = decodeControlOutput(trimmed) ?: decodeLastLine(trimmed)
+    return decoded?.result
+}
+
+private fun extractScreenshotMetrics(result: WireControlResult): WireScreenshotMetrics =
+    result.results.lastOrNull { it.command == "screenshot" }?.result
         ?: WireScreenshotMetrics(result.width, result.height)
-    val width = metrics.width ?: return null
-    val height = metrics.height ?: return null
+
+private fun toPositiveScreenshotSize(width: Float?, height: Float?): ScreenshotSize? {
+    if (width == null || height == null) return null
     return if (width > 0f && height > 0f) ScreenshotSize(width, height) else null
 }
 
@@ -155,21 +192,24 @@ private fun splitShellTokens(input: String): List<String>? {
     var pos = 0
     while (pos < input.length) {
         if (input[pos].isWhitespace()) {
-            if (hasToken) {
-                tokens.add(current.toString())
-                current.setLength(0)
-                hasToken = false
-            }
+            hasToken = flushShellToken(tokens, current, hasToken)
             pos++
-            continue
+        } else {
+            val match = SHELL_TOKEN_REGEX.matchAt(input, pos) ?: return null
+            current.append(decodeShellSegment(match))
+            hasToken = true
+            pos = match.range.last + 1
         }
-        val match = SHELL_TOKEN_REGEX.matchAt(input, pos) ?: return null
-        current.append(decodeShellSegment(match))
-        hasToken = true
-        pos = match.range.last + 1
     }
-    if (hasToken) tokens.add(current.toString())
+    flushShellToken(tokens, current, hasToken)
     return tokens
+}
+
+private fun flushShellToken(tokens: MutableList<String>, current: StringBuilder, hasToken: Boolean): Boolean {
+    if (!hasToken) return false
+    tokens.add(current.toString())
+    current.setLength(0)
+    return false
 }
 
 private fun decodeShellSegment(match: MatchResult): String {

@@ -10,7 +10,6 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.provider.Settings
-import android.util.Log
 import androidx.core.net.toUri
 import com.zoffl.mybot.R
 import com.zoffl.mybot.stateful.device.AdbPairing
@@ -19,7 +18,6 @@ import com.zoffl.mybot.stateful.device.PairingStatus
 import com.zoffl.mybot.stateful.device.messageRes
 import com.zoffl.mybot.stateful.device.replyToken
 import com.zoffl.mybot.util.AppDispatchers
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -34,10 +32,7 @@ class AdbPairingService(
     private val setup: AndroidAdbSetup,
     dispatchers: AppDispatchers,
 ) : Service() {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("AdbPairingService", "Unexpected ADB pairing service failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.main + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.main)
     private var attempt: Job? = null
 
     override fun onCreate() {

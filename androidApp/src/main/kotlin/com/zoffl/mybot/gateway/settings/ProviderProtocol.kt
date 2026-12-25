@@ -1,6 +1,5 @@
 package com.zoffl.mybot.gateway.settings
 
-import android.util.Log
 import com.zoffl.mybot.gateway.device.DisplayPolicy
 import com.zoffl.mybot.gateway.runtime.AgentHostGateway
 import com.zoffl.mybot.gateway.runtime.HostCommand
@@ -14,7 +13,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -56,10 +54,7 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
         var succeeded: Boolean = false,
     )
 
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("ProviderHostGateway", "Unexpected provider gateway failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val requests = Mutex()
     private val lock = Any()
     private val eventStream = MutableSharedFlow<ProviderHostEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -226,15 +221,19 @@ class ProviderHostGateway(private val host: AgentHostGateway, dispatchers: AppDi
     }
 
     fun answerAuthentication(answer: String, requestId: String? = null, promptId: String? = null): Result<Unit, String> {
-        val (session, targetPromptId) = synchronized(lock) {
-            val matchesLogin = requestId == null || activeLoginId == requestId
-            val matchesPrompt = promptId == null || activePromptId == promptId
-            if (matchesLogin && matchesPrompt) active to activePromptId else active to null
-        }
+        val (session, targetPromptId) = synchronized(lock) { resolveActivePromptTargetLocked(requestId, promptId) }
         if (session == null) return Result.Failure("Provider settings stopped.")
         val target = targetPromptId ?: return Result.Failure("No active authentication prompt.")
         return host.send(session.key, encodeAuthResponseCommand(target, answer))
     }
+
+    private fun resolveActivePromptTargetLocked(requestId: String?, promptId: String?): Pair<ActiveSession?, String?> {
+        val matches = matchesOptionalId(requestId, activeLoginId) && matchesOptionalId(promptId, activePromptId)
+        return active to activePromptId.takeIf { matches }
+    }
+
+    private fun matchesOptionalId(expected: String?, actual: String?): Boolean =
+        expected == null || actual == expected
 
     private suspend fun sendRequest(
         requestId: String,

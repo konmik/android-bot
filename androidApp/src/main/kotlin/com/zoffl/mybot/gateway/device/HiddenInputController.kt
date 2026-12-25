@@ -249,7 +249,10 @@ class HiddenInputController(
     }
 
     private fun firstPackageOnDisplay(running: List<RunningTaskSummary>, displayId: Int): String? =
-        running.firstOrNull { it.displayId == displayId && it.topActivity != null }?.topActivity?.packageName
+        running.firstOrNull { hasTopActivityOnDisplay(it, displayId) }?.topActivity?.packageName
+
+    private fun hasTopActivityOnDisplay(task: RunningTaskSummary, displayId: Int): Boolean =
+        task.displayId == displayId && task.topActivity != null
 
     private fun buildSessionRequest(displayId: Int, focusedPackage: String, inputOwner: String, inputLease: String): Bundle =
         Bundle().apply {

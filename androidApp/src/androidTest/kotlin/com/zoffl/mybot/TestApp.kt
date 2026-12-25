@@ -73,7 +73,9 @@ import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import io.mockk.coEvery
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
+import io.mockk.runs
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -186,6 +188,7 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
     private val credentialState = service.state.map { it.credentialStatus }.stateIn(scope, SharingStarted.Eagerly, service.state.value.credentialStatus)
     val credentials = mockk<ScreenCredentials> {
         every { state } returns credentialState
+        coEvery { initialize() } just runs
         coEvery { save(any(), any()) } coAnswers { actions.saveCredential(firstArg(), secondArg()) }
         coEvery { remove() } coAnswers { actions.removeCredential() }
     }

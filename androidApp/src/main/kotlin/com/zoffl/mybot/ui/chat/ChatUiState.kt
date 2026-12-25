@@ -105,9 +105,11 @@ private data class ChatActionAvailability(
 
 fun isActiveSessionLoaded(cwd: String, projectFolder: String?, projects: ProjectChatsState): Boolean {
     if (projects.projects.selectedFolder != projectFolder) return false
-    val session = projects.sessions[cwd] ?: return false
-    return session.loaded && session.availability == SessionAvailability.Open && projects.chat.data.cwd == cwd
+    return isOpenLoadedSession(projects.sessions[cwd], projects.chat.data.cwd, cwd)
 }
+
+private fun isOpenLoadedSession(session: ProjectSessionState?, activeCwd: String?, cwd: String): Boolean =
+    session != null && session.loaded && session.availability == SessionAvailability.Open && activeCwd == cwd
 
 fun isChatDictationRouteEligible(cwd: String, projects: ProjectChatsState): Boolean {
     val session = projects.sessions[cwd]
@@ -144,12 +146,17 @@ private fun canDictateInChat(routeReady: Boolean, chat: ChatState): Boolean =
     routeReady && chat !is ChatState.Failed && chat !is ChatState.Clearing
 
 private fun visibleDictationState(dictation: DictationState, canDictate: Boolean, ownerId: String): DictationState {
-    if (dictation.owner != null && dictation.owner != ownerId) {
+    if (isOwnedByOther(dictation.owner, ownerId)) {
         return DictationState.Idle(microphoneGranted = dictation.microphoneGranted)
     }
-    if (canDictate || dictation !is DictationState.Idle) return dictation
-    return if (dictation.transcript != null) dictation.copy(transcript = null) else dictation
+    return if (canDictate) dictation else stripHiddenTranscript(dictation)
 }
+
+private fun isOwnedByOther(owner: String?, ownerId: String): Boolean =
+    owner != null && owner != ownerId
+
+private fun stripHiddenTranscript(dictation: DictationState): DictationState =
+    if (dictation is DictationState.Idle && dictation.transcript != null) dictation.copy(transcript = null) else dictation
 
 private fun hasDictationTranscript(dictation: DictationState): Boolean =
     dictation is DictationState.Idle && dictation.transcript != null
@@ -219,14 +226,20 @@ private fun chatContentFor(
     isFailed: Boolean,
 ): ChatContentState {
     val timeline = if (session != null) chatTimeline(data.messages) else ChatTimelineState()
-    return when {
-        timeline.turns.isNotEmpty() -> ChatContentState.Messages(timeline)
-        isFailed -> ChatContentState.Failed
-        session == null || !session.hasConfirmedEmptyHistory -> ChatContentState.Loading
-        cwd == OPEN_CHAT_CWD -> ChatContentState.Empty.General
-        project == null || !session.botInstructionsLoaded -> ChatContentState.Loading
-        else -> ChatContentState.Empty.Bot(projectCwd(project), session.botInstructions)
-    }
+    if (timeline.turns.isNotEmpty()) return ChatContentState.Messages(timeline)
+    if (isFailed) return ChatContentState.Failed
+    return emptyOrLoadingChatContent(cwd, project, session)
+}
+
+private fun emptyOrLoadingChatContent(
+    cwd: String,
+    project: Project?,
+    session: ProjectSessionState?,
+): ChatContentState {
+    if (session == null || !session.hasConfirmedEmptyHistory) return ChatContentState.Loading
+    if (cwd == OPEN_CHAT_CWD) return ChatContentState.Empty.General
+    return if (project == null || !session.botInstructionsLoaded) ChatContentState.Loading
+    else ChatContentState.Empty.Bot(projectCwd(project), session.botInstructions)
 }
 
 private fun projectTitle(project: Project?): UiText =
@@ -235,9 +248,8 @@ private fun projectTitle(project: Project?): UiText =
 private fun scheduledCount(session: ProjectSessionState?): Int = session?.scheduled ?: 0
 
 private fun isDictationHeldByOther(dictation: DictationState, ownerId: String): Boolean {
-    val owner = dictation.owner ?: return false
-    if (owner == ownerId) return false
-    return dictation !is DictationState.Idle || dictation.transcript != null || dictation.starting
+    if (!isOwnedByOther(dictation.owner, ownerId)) return false
+    return isDictationInProgress(dictation)
 }
 
 private fun chatAvailability(
@@ -310,7 +322,7 @@ private fun buildComposerState(
     data: ChatConversationData,
     availability: ChatActionAvailability,
 ): ChatComposerState = ChatComposerState(
-    statusMessage = data.activityMessage?.takeIf { data.activity != PiActivity.Idle && it.isNotEmpty() },
+    statusMessage = activeActivityMessage(data),
     inputEnabled = !opening && !availability.isFailed,
     sendEnabled = availability.canSend,
     showSteer = availability.isResponding,
@@ -320,6 +332,9 @@ private fun buildComposerState(
     dictationEnabled = isDictationEnabled(availability.canDictate, availability.visibleDictation),
     chatError = data.error,
 )
+
+private fun activeActivityMessage(data: ChatConversationData): String? =
+    data.activityMessage?.takeIf { data.activity != PiActivity.Idle && it.isNotEmpty() }
 
 private fun buildConversationState(
     cwd: String,

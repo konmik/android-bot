@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.device
 
-import android.util.Log
 import com.zoffl.mybot.gateway.device.AdbSettingsStore
 import com.zoffl.mybot.gateway.device.AdbTransport
 import com.zoffl.mybot.util.AppDispatchers
@@ -8,9 +7,9 @@ import com.zoffl.mybot.util.Result
 import com.zoffl.mybot.util.captureResult
 import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
+import com.zoffl.mybot.util.handleFailure
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.SupervisorJob
@@ -50,10 +49,7 @@ class VirtualScreenSettings(
     connection: AdbConnection,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("VirtualScreenSettings", "Unexpected virtual screen settings failure.", error)
-    }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val policyLock = Mutex()
     private val mutableState = MutableStateFlow<VirtualScreenSettingsState>(VirtualScreenSettingsState.Unloaded)
     val state: StateFlow<VirtualScreenSettingsState> = mutableState.asStateFlow()
@@ -119,38 +115,41 @@ class VirtualScreenSettings(
 
     suspend fun setAlwaysOn(enabled: Boolean): Result<Unit, String> {
         currentCoroutineContext().ensureActive()
-        val previous = mutableState.getAndUpdate { current ->
-            if (current is VirtualScreenSettingsState.Loaded && !current.saving) current.copy(saving = true) else current
-        }
-        if (previous !is VirtualScreenSettingsState.Loaded) {
-            return Result.Failure("Virtual screen setting is still loading.")
-        }
-        if (previous.saving) {
-            return Result.Failure("Virtual screen setting is already saving.")
-        }
+        tryBeginAlwaysOnSave().handleFailure { return Result.Failure(it) }
         var result: Result<Unit, String> = Result.Failure("Could not save the virtual screen setting.")
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            try {
-                val written = withTimeout(VIRTUAL_SCREEN_SETTINGS_TIMEOUT_MS) {
-                    policyLock.withLock {
-                        captureResult("Could not save the virtual screen setting.") {
-                            settings.setVirtualScreenAlwaysOn(enabled)
-                        }.flatMap { it }
-                    }
-                }
-                result = written.map {
-                    mutableState.update {
-                        VirtualScreenSettingsState.Loaded(alwaysOn = enabled, saving = false)
-                    }
-                }
-            } finally {
-                mutableState.update { current ->
-                    if (current is VirtualScreenSettingsState.Loaded && current.saving) current.copy(saving = false) else current
-                }
-            }
+            result = persistAlwaysOn(enabled)
         }
         job.join()
         if (job.isCancelled) throw CancellationException("Virtual screen save was cancelled.")
         return result
+    }
+
+    private fun tryBeginAlwaysOnSave(): Result<Unit, String> {
+        val previous = mutableState.getAndUpdate { current ->
+            if (current is VirtualScreenSettingsState.Loaded && !current.saving) current.copy(saving = true) else current
+        }
+        if (previous !is VirtualScreenSettingsState.Loaded) return Result.Failure("Virtual screen setting is still loading.")
+        if (previous.saving) return Result.Failure("Virtual screen setting is already saving.")
+        return Result.Success(Unit)
+    }
+
+    private suspend fun persistAlwaysOn(enabled: Boolean): Result<Unit, String> = try {
+        val written = withTimeout(VIRTUAL_SCREEN_SETTINGS_TIMEOUT_MS) {
+            policyLock.withLock {
+                captureResult("Could not save the virtual screen setting.") {
+                    settings.setVirtualScreenAlwaysOn(enabled)
+                }.flatMap { it }
+            }
+        }
+        written.map { mutableState.update { VirtualScreenSettingsState.Loaded(alwaysOn = enabled, saving = false) } }
+    } finally {
+        clearSavingState()
+    }
+
+    private fun clearSavingState() {
+        mutableState.update { current ->
+            if (current is VirtualScreenSettingsState.Loaded && current.saving) current.copy(saving = false) else current
+        }
     }
 }

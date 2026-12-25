@@ -92,23 +92,43 @@ fun ProviderSelectionScreen(
                 },
                 label = stringResource(R.string.provider_selection_search_label),
             )
-            when (val current = state) {
-                ProviderSelectionUiState.Loading -> Unit
-                is ProviderSelectionUiState.Failed -> {
-                    Text(current.error.asString(), color = MaterialTheme.colorScheme.error)
-                }
-                is ProviderSelectionUiState.Loaded -> {
-                    current.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
-                    ProviderSelectionList(
-                        providers = current.providers,
-                        searching = current.searching,
-                        onNavigate = onNavigate,
-                        modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 8.dp),
-                    )
-                }
-            }
+            ProviderSelectionBody(
+                state = state,
+                onNavigate = onNavigate,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
         }
     }
+}
+
+@Composable
+private fun ProviderSelectionBody(
+    state: ProviderSelectionUiState,
+    onNavigate: (ProviderRoute) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    when (state) {
+        ProviderSelectionUiState.Loading -> Unit
+        is ProviderSelectionUiState.Failed -> {
+            Text(state.error.asString(), color = MaterialTheme.colorScheme.error)
+        }
+        is ProviderSelectionUiState.Loaded -> ProviderSelectionLoadedBody(state, onNavigate, modifier)
+    }
+}
+
+@Composable
+private fun ProviderSelectionLoadedBody(
+    state: ProviderSelectionUiState.Loaded,
+    onNavigate: (ProviderRoute) -> Unit,
+    modifier: Modifier,
+) {
+    state.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
+    ProviderSelectionList(
+        providers = state.providers,
+        searching = state.searching,
+        onNavigate = onNavigate,
+        modifier = modifier.padding(top = 8.dp),
+    )
 }
 
 @Composable

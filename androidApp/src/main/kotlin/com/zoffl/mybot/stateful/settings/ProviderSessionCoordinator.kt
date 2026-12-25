@@ -9,7 +9,6 @@ import com.zoffl.mybot.gateway.settings.ProviderHostEvent
 import com.zoffl.mybot.gateway.settings.ProviderHostGateway
 import com.zoffl.mybot.gateway.settings.ProviderQuery
 import com.zoffl.mybot.stateful.AppVisibility
-import com.zoffl.mybot.stateful.AppVisibilityState
 import com.zoffl.mybot.stateful.device.AndroidDeviceControl
 import com.zoffl.mybot.stateful.projects.ProjectChats
 import com.zoffl.mybot.stateful.projects.ProjectLock
@@ -23,7 +22,6 @@ import com.zoffl.mybot.util.map
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalForInheritanceCoroutinesApi
@@ -55,65 +53,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-private data class CachedProviderQuery(val context: ProviderContext, val query: ProviderQuery, val catalog: ProviderCatalog)
-
-private data class CoordinatorInternals(
-    val available: Boolean = true,
-    val activeOwner: String? = null,
-    val inFlightRequests: Set<String> = emptySet(),
-    val content: ProviderCoordinatorCatalog = ProviderCoordinatorCatalog.Unloaded(),
-    val catalogVersion: Long = 0L,
-    val queries: List<CachedProviderQuery> = emptyList(),
-    val connectionEpoch: Long = 0L,
-    val activityRevision: Long = 0L,
-)
-
-private data class IdleDisconnectKey(val epoch: Long, val activityRevision: Long, val visibilityRevision: Long)
-
-private fun toPublicState(internals: CoordinatorInternals): ProviderCoordinatorState =
-    if (!internals.available) ProviderCoordinatorState.Closed
-    else ProviderCoordinatorState.Active(internals.activeOwner != null, internals.inFlightRequests.isNotEmpty(), internals.content)
-
-@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-private class DerivedCoordinatorStateFlow(private val source: StateFlow<CoordinatorInternals>) : StateFlow<ProviderCoordinatorState> {
-    override val value: ProviderCoordinatorState get() = toPublicState(source.value)
-    override val replayCache: List<ProviderCoordinatorState> get() = listOf(value)
-    override suspend fun collect(collector: FlowCollector<ProviderCoordinatorState>): Nothing {
-        source.map(::toPublicState).distinctUntilChanged().collect(collector)
-        awaitCancellation()
-    }
-}
-
-private fun computeIdleDisconnectKey(internals: CoordinatorInternals, visibility: AppVisibilityState): IdleDisconnectKey? =
-    if (internals.available && internals.activeOwner != null && !visibility.visible && internals.inFlightRequests.isEmpty() && internals.content.catalogOrNull()?.refreshing != true) {
-        IdleDisconnectKey(internals.connectionEpoch, internals.activityRevision, visibility.revision)
-    } else null
-
-private fun catalogContentChanged(previous: ProviderCatalog?, next: ProviderCatalog?): Boolean =
-    previous?.copy(refreshing = false, refreshError = null) != next?.copy(refreshing = false, refreshError = null)
-
-private fun applyCatalogUpdate(current: CoordinatorInternals, fetched: ProviderCatalog, incrementVersion: Boolean): CoordinatorInternals {
-    val previousCatalog = current.content.catalogOrNull()
-    val nextRev = if (previousCatalog?.refreshing == true || fetched.refreshing) current.activityRevision + 1 else current.activityRevision
-    val clearedQueries = if (catalogContentChanged(previousCatalog, fetched)) emptyList() else current.queries
-    val nextVersion = if (incrementVersion) current.catalogVersion + 1 else current.catalogVersion
-    return current.copy(content = ProviderCoordinatorCatalog.Loaded(fetched), catalogVersion = nextVersion, queries = clearedQueries, activityRevision = nextRev)
-}
-
-private fun clearLoadedRefreshError(current: CoordinatorInternals): CoordinatorInternals {
-    if (!current.available) return current
-    val catalog = current.content.catalogOrNull() ?: return current
-    return if (catalog.refreshError == null) current
-    else current.copy(content = ProviderCoordinatorCatalog.Loaded(catalog.copy(refreshError = null)))
-}
-
-private fun applyRefreshFailure(current: CoordinatorInternals, error: String): CoordinatorInternals = when (val c = current.content) {
-    is ProviderCoordinatorCatalog.Loaded -> current.copy(
-        content = ProviderCoordinatorCatalog.Loaded(c.catalog.copy(refreshing = false, refreshError = error.takeIf(String::isNotBlank))),
-    )
-    is ProviderCoordinatorCatalog.Unloaded -> current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = error))
-}
-
 class ProviderSessionCoordinator(
     private val deviceControl: AndroidDeviceControl,
     dispatchers: AppDispatchers,
@@ -127,17 +66,24 @@ class ProviderSessionCoordinator(
         @Volatile var cancelled: CancellationException? = null
     }
 
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("ProviderCoordinator", "Unexpected provider coordinator failure.", error)
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    private inner class DerivedCoordinatorStateFlow : StateFlow<ProviderCoordinatorState> {
+        override val value: ProviderCoordinatorState get() = toPublicState(internals.value)
+        override val replayCache: List<ProviderCoordinatorState> get() = listOf(value)
+        override suspend fun collect(collector: FlowCollector<ProviderCoordinatorState>): Nothing {
+            internals.map(::toPublicState).distinctUntilChanged().collect(collector)
+            awaitCancellation()
+        }
     }
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + exceptionHandler)
+
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val operations = Mutex()
     private val loadLock = Any()
     private val cleanupLock = Any()
     private var activeLoad: ActiveLoad? = null
     private val cleanupJobs = mutableSetOf<Job>()
     private val internals = MutableStateFlow(CoordinatorInternals())
-    val state: StateFlow<ProviderCoordinatorState> = DerivedCoordinatorStateFlow(internals)
+    val state: StateFlow<ProviderCoordinatorState> = DerivedCoordinatorStateFlow()
     private val mutableAuthEvents = MutableSharedFlow<ProviderAuthEvent>(extraBufferCapacity = 64, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val authEvents: Flow<ProviderAuthEvent> = mutableAuthEvents.asSharedFlow()
     private val eventsJob: Job
@@ -186,32 +132,44 @@ class ProviderSessionCoordinator(
         val current = internals.value
         if (!current.available) return Result.Failure("Provider settings are closed.")
         if (current.content is ProviderCoordinatorCatalog.Loaded) return Result.Success(null)
-        val existing = activeLoad
-        if (existing != null && !existing.job.isCompleted && !existing.job.isCancelled) return Result.Success(existing)
+        return Result.Success(findRunningLoad() ?: createActiveLoad())
+    }
+
+    private fun findRunningLoad(): ActiveLoad? = activeLoad?.takeIf(::isLoadRunning)
+
+    private fun isLoadRunning(load: ActiveLoad): Boolean = !load.job.isCompleted && !load.job.isCancelled
+
+    private fun createActiveLoad(): ActiveLoad {
         lateinit var created: ActiveLoad
         val job = scope.launch(start = CoroutineStart.LAZY) { executeCatalogLoad(created) }
         created = ActiveLoad(job)
         activeLoad = created
-        Result.Success(created)
+        return created
     }
 
     private suspend fun executeCatalogLoad(load: ActiveLoad) {
         try {
             val result = captureResult({ it.message.orEmpty() }) { getCatalog() }.flatMap { it.map { } }
-            if (result is Result.Failure) {
-                internals.update { current ->
-                    if (!current.available || current.content is ProviderCoordinatorCatalog.Loaded) current
-                    else current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = result.error))
-                }
-            }
+            if (result is Result.Failure) recordInitialLoadFailure(result.error)
             load.result = result
         } catch (cancelled: CancellationException) {
             load.cancelled = cancelled
             throw cancelled
         } finally {
-            synchronized(loadLock) {
-                if (activeLoad === load) activeLoad = null
-            }
+            clearActiveLoad(load)
+        }
+    }
+
+    private fun recordInitialLoadFailure(error: String) {
+        internals.update { current ->
+            if (!current.available || current.content is ProviderCoordinatorCatalog.Loaded) current
+            else current.copy(content = ProviderCoordinatorCatalog.Unloaded(error = error))
+        }
+    }
+
+    private fun clearActiveLoad(load: ActiveLoad) {
+        synchronized(loadLock) {
+            if (activeLoad === load) activeLoad = null
         }
     }
 
@@ -269,22 +227,26 @@ class ProviderSessionCoordinator(
         val epoch = ensureConnectedLocked(context).getOrElse { return Result.Failure(it) }
         val startVersion = internals.value.catalogVersion
         val fetched = host.queryCatalog(context, query).getOrElse { return Result.Failure(it) }
-        val applied = internals.updateAndGet { current ->
-            if (!isConnectionActive(current, epoch) || current.catalogVersion != startVersion) {
-                current
-            } else {
-                val next = (current.queries.filterNot { it.context == context && it.query == query } +
-                    CachedProviderQuery(context, query, fetched)).takeLast(32)
-                current.copy(queries = next)
-            }
-        }
+        val applied = cacheQueryResult(context, query, fetched, epoch, startVersion)
         if (!isConnectionActive(applied, epoch)) return Result.Failure("Provider settings stopped.")
-        val live = applied.content.catalogOrNull()
-        return Result.Success(if (live != null) fetched.copy(refreshing = live.refreshing, refreshError = live.refreshError) else fetched)
+        return Result.Success(withLiveRefreshFlags(applied, fetched))
     }
 
-    private fun isConnectionActive(snapshot: CoordinatorInternals, epoch: Long): Boolean =
-        snapshot.available && snapshot.activeOwner != null && snapshot.connectionEpoch == epoch
+    private fun cacheQueryResult(
+        context: ProviderContext,
+        query: ProviderQuery,
+        fetched: ProviderCatalog,
+        epoch: Long,
+        startVersion: Long,
+    ): CoordinatorInternals = internals.updateAndGet { current ->
+        if (!isConnectionActive(current, epoch) || current.catalogVersion != startVersion) {
+            current
+        } else {
+            val next = (current.queries.filterNot { it.context == context && it.query == query } +
+                CachedProviderQuery(context, query, fetched)).takeLast(32)
+            current.copy(queries = next)
+        }
+    }
 
     fun answerAuthentication(answer: String, sessionToken: String? = null, promptId: String? = null): Result<Unit, String> =
         host.answerAuthentication(answer, sessionToken, promptId)
@@ -311,41 +273,37 @@ class ProviderSessionCoordinator(
     }
 
     private fun reuseCachedQuery(context: ProviderContext, query: ProviderQuery): ProviderCatalog? {
-        val snapshot = internals.getAndUpdate { current ->
-            if (!current.available) return@getAndUpdate current
-            val cached = current.queries.firstOrNull { it.context == context && it.query == query } ?: return@getAndUpdate current
-            current.copy(queries = current.queries.filterNot { it == cached } + cached)
-        }
+        val snapshot = internals.getAndUpdate { current -> promoteCachedQuery(current, context, query) }
         if (!snapshot.available) return null
-        val cached = snapshot.queries.firstOrNull { it.context == context && it.query == query } ?: return null
-        val live = snapshot.content.catalogOrNull()
-        return if (live != null) cached.catalog.copy(refreshing = live.refreshing, refreshError = live.refreshError) else cached.catalog
+        val cached = findCachedQuery(snapshot, context, query) ?: return null
+        return withLiveRefreshFlags(snapshot, cached.catalog)
     }
 
     private suspend fun runRefreshCatalogLocked(): Result<ProviderCatalog, String> {
         val initial = internals.updateAndGet(::clearLoadedRefreshError)
         val context = loadAvailableContext().getOrElse { error ->
-            return failRefresh(error) { it.available && it.catalogVersion == initial.catalogVersion }
+            return failRefresh(error) { isMatchingCatalogVersion(it, initial.catalogVersion) }
         }
         val epoch = ensureConnectedLocked(context).getOrElse { error ->
-            return failRefresh(error) {
-                it.available && it.catalogVersion == initial.catalogVersion && it.activeOwner == null &&
-                    it.content.catalogOrNull()?.refreshError == null
-            }
+            return failRefresh(error) { shouldApplyConnectRefreshFailure(it, initial.catalogVersion) }
         }
+        return fetchRefreshedCatalogLocked(context, epoch)
+    }
+
+    private suspend fun fetchRefreshedCatalogLocked(context: ProviderContext, epoch: Long): Result<ProviderCatalog, String> {
         val startVersion = internals.value.catalogVersion
         val fetched = host.refreshCatalog(context).getOrElse { error ->
             val connected = host.isConnected()
-            return failRefresh(error) { current ->
-                current.available && current.catalogVersion == startVersion &&
-                    ((connected && isConnectionActive(current, epoch)) || current.content is ProviderCoordinatorCatalog.Unloaded)
-            }
+            return failRefresh(error) { shouldApplyFetchRefreshFailure(it, startVersion, epoch, connected) }
         }
+        return commitRefreshedCatalog(epoch, startVersion, fetched)
+    }
+
+    private fun commitRefreshedCatalog(epoch: Long, startVersion: Long, fetched: ProviderCatalog): Result<ProviderCatalog, String> {
         val applied = internals.updateAndGet { current ->
-            if (isConnectionActive(current, epoch) && current.catalogVersion == startVersion) applyCatalogUpdate(current, fetched, false) else current
+            if (isMatchingActiveCatalog(current, epoch, startVersion)) applyCatalogUpdate(current, fetched, false) else current
         }
-        if (!isConnectionActive(applied, epoch)) return Result.Failure("Provider settings stopped.")
-        return Result.Success(fetched)
+        return if (isConnectionActive(applied, epoch)) Result.Success(fetched) else Result.Failure("Provider settings stopped.")
     }
 
     private fun failRefresh(error: String, shouldApply: (CoordinatorInternals) -> Boolean): Result<ProviderCatalog, String> {
@@ -369,11 +327,25 @@ class ProviderSessionCoordinator(
     }
 
     private suspend fun ensureConnectedLocked(context: ProviderContext): Result<Long, String> {
+        val existing = checkExistingConnectionLocked().getOrElse { return Result.Failure(it) }
+        if (existing != null) return Result.Success(existing)
+        return reconnectHostLocked(context)
+    }
+
+    private fun checkExistingConnectionLocked(): Result<Long?, String> {
         val current = internals.value
         if (!current.available) return Result.Failure("Provider settings are closed.")
-        if (current.activeOwner != null && host.isConnected()) return Result.Success(current.connectionEpoch)
-        if (current.activeOwner != null || host.isConnected()) disconnectLocked("Provider settings stopped.")
+        val epoch = if (current.activeOwner != null && host.isConnected()) current.connectionEpoch else null
+        return Result.Success(epoch)
+    }
+
+    private suspend fun reconnectHostLocked(context: ProviderContext): Result<Long, String> {
+        disconnectStaleConnectionLocked(internals.value.activeOwner != null, host.isConnected())
         return openHostConnectionLocked(context)
+    }
+
+    private suspend fun disconnectStaleConnectionLocked(hasOwner: Boolean, connected: Boolean) {
+        if (hasOwner || connected) disconnectLocked("Provider settings stopped.")
     }
 
     private suspend fun openHostConnectionLocked(context: ProviderContext): Result<Long, String> {
@@ -395,16 +367,18 @@ class ProviderSessionCoordinator(
         }
         currentCoroutineContext().ensureActive()
         if (!host.isConnected()) return Result.Failure("Provider settings stopped.")
+        return activateConnectedOwner(owner)
+    }
+
+    private fun activateConnectedOwner(owner: String): Result<Long, String> {
         val snapshot = internals.updateAndGet { current ->
             if (!current.available) current
             else current.copy(connectionEpoch = current.connectionEpoch + 1, activeOwner = owner)
         }
-        if (!snapshot.available || snapshot.activeOwner != owner) return Result.Failure("Provider settings stopped.")
-        if (!host.isConnected()) {
-            detachState("Provider settings stopped.")
-            return Result.Failure("Provider settings stopped.")
-        }
-        return Result.Success(snapshot.connectionEpoch)
+        if (!isActivatedOwner(snapshot, owner)) return Result.Failure("Provider settings stopped.")
+        if (host.isConnected()) return Result.Success(snapshot.connectionEpoch)
+        detachState("Provider settings stopped.")
+        return Result.Failure("Provider settings stopped.")
     }
 
     private suspend fun connectHostUnderLock(cwd: String, owner: String): Result<*, String> {

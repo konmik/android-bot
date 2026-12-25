@@ -19,46 +19,47 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
-@OptIn(ExperimentalForInheritanceCoroutinesApi::class)
-private class DerivedProviderStateFlow(
-    private val source: StateFlow<ProviderCoordinatorState>,
-) : StateFlow<ProviderState> {
-    override val value: ProviderState
-        get() = projectProviderState(source.value)
-
-    override val replayCache: List<ProviderState>
-        get() = listOf(value)
-
-    override suspend fun collect(collector: FlowCollector<ProviderState>): Nothing {
-        source.map(::projectProviderState).distinctUntilChanged().collect(collector)
-        awaitCancellation()
-    }
-}
-
 private fun projectProviderState(coord: ProviderCoordinatorState): ProviderState = when (coord) {
     ProviderCoordinatorState.Closed -> Readiness.NotSetUp
     is ProviderCoordinatorState.Active -> projectActiveCoordinator(coord)
 }
 
 private fun projectActiveCoordinator(coord: ProviderCoordinatorState.Active): ProviderState = when (val content = coord.content) {
-    is ProviderCoordinatorCatalog.Loaded -> {
-        val catalog = content.catalog
-        val busy = coord.working || catalog.refreshing
-        val defaultModel = catalog.availableDefaultModel()
-        if (defaultModel != null) Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
-        else Readiness.Partial(ProviderSetupState.NeedsDefault(catalog, busy))
-    }
-    is ProviderCoordinatorCatalog.Unloaded -> {
-        val loadError = content.error ?: return Readiness.Loading
-        val error = if (loadError.isNotBlank()) UiText.Literal(loadError) else UiText.Resource(R.string.provider_selection_error_load)
-        Readiness.Partial(ProviderSetupState.Failed(error, coord.working))
-    }
+    is ProviderCoordinatorCatalog.Loaded -> projectLoadedCoordinator(content.catalog, coord.working)
+    is ProviderCoordinatorCatalog.Unloaded -> projectUnloadedCoordinator(content.error, coord.working)
+}
+
+private fun projectLoadedCoordinator(catalog: ProviderCatalog, working: Boolean): ProviderState {
+    val busy = working || catalog.refreshing
+    val defaultModel = catalog.availableDefaultModel()
+    return if (defaultModel != null) Readiness.Ready(ProviderSessionState(catalog, defaultModel, busy))
+    else Readiness.Partial(ProviderSetupState.NeedsDefault(catalog, busy))
+}
+
+private fun projectUnloadedCoordinator(loadError: String?, working: Boolean): ProviderState {
+    if (loadError == null) return Readiness.Loading
+    val error = if (loadError.isNotBlank()) UiText.Literal(loadError) else UiText.Resource(R.string.provider_selection_error_load)
+    return Readiness.Partial(ProviderSetupState.Failed(error, working))
 }
 
 class ProviderModelsClient(
     private val coordinator: ProviderSessionCoordinator,
 ) {
-    val state: StateFlow<ProviderState> = DerivedProviderStateFlow(coordinator.state)
+    @OptIn(ExperimentalForInheritanceCoroutinesApi::class)
+    private inner class DerivedProviderStateFlow : StateFlow<ProviderState> {
+        override val value: ProviderState
+            get() = projectProviderState(coordinator.state.value)
+
+        override val replayCache: List<ProviderState>
+            get() = listOf(value)
+
+        override suspend fun collect(collector: FlowCollector<ProviderState>): Nothing {
+            coordinator.state.map(::projectProviderState).distinctUntilChanged().collect(collector)
+            awaitCancellation()
+        }
+    }
+
+    val state: StateFlow<ProviderState> = DerivedProviderStateFlow()
 
     suspend fun load(): Result<Unit, String> = coordinator.load()
 

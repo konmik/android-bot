@@ -133,6 +133,9 @@ fun formatComponentNotice(component: LicensedComponentUi, resources: Resources):
     appendTrimmedParagraph(component.family?.text)
 }
 
+private fun toggleKeyInSet(keys: Set<String>, key: String): Set<String> =
+    if (key in keys) keys - key else keys + key
+
 private fun toLicenseCopyFeedback(result: Result<Unit, String>, copiedMessage: String): LicenseCopyFeedback =
     when (result) {
         is Result.Success -> LicenseCopyFeedback(copiedMessage, isError = false)
@@ -216,14 +219,9 @@ private fun LicensesLoadedContent(
                     expandedComponentId = expandedComponentId,
                     onToggleGroup = {
                         if (searching) {
-                            searchCollapsedGroups = if (group.key in searchCollapsedGroups) {
-                                searchCollapsedGroups - group.key
-                            } else {
-                                searchCollapsedGroups + group.key
-                            }
+                            searchCollapsedGroups = toggleKeyInSet(searchCollapsedGroups, group.key)
                         } else {
-                            val base = customOpenGroups ?: defaultOpen
-                            customOpenGroups = if (group.key in base) base - group.key else base + group.key
+                            customOpenGroups = toggleKeyInSet(customOpenGroups ?: defaultOpen, group.key)
                         }
                     },
                     onOpenFamily = { family -> dialogFamilyId = family.id },

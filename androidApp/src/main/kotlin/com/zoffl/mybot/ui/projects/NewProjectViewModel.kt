@@ -39,10 +39,18 @@ class NewProjectViewModel(
     val state: StateFlow<NewProjectUiState> = stateful.state
 
     suspend fun create(name: String, folder: String): Result<String, UiText?> {
-        if (name.isBlank() || folder.isBlank() || readiness.state.value.hasIncompleteSetup()) {
-            return Result.Failure(null)
-        }
-        val result: Result<String, UiText?> = captureResult<Result<String, UiText?>, UiText?>({
+        if (!canCreateProject(name, folder)) return Result.Failure(null)
+        val result = createProjectRecord(name, folder)
+        currentCoroutineContext().ensureActive()
+        if (readiness.state.value.hasIncompleteSetup()) return Result.Failure(null)
+        return result
+    }
+
+    private fun canCreateProject(name: String, folder: String): Boolean =
+        name.isNotBlank() && folder.isNotBlank() && !readiness.state.value.hasIncompleteSetup()
+
+    private suspend fun createProjectRecord(name: String, folder: String): Result<String, UiText?> =
+        captureResult<Result<String, UiText?>, UiText?>({
             it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.new_project_error_create)
         }) {
             projects.create(name, folder).fold(
@@ -50,8 +58,4 @@ class NewProjectViewModel(
                 onFailure = { Result.Failure(UiText.Literal(it)) },
             )
         }.flatMap { it }
-        currentCoroutineContext().ensureActive()
-        if (readiness.state.value.hasIncompleteSetup()) return Result.Failure(null)
-        return result
-    }
 }

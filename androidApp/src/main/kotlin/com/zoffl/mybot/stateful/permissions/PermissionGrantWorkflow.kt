@@ -1,12 +1,10 @@
 package com.zoffl.mybot.stateful.permissions
 
-import android.util.Log
 import com.zoffl.mybot.gateway.permissions.AppPermission
 import com.zoffl.mybot.gateway.permissions.AppPermissionState
 import com.zoffl.mybot.gateway.permissions.PermissionRequest
 import com.zoffl.mybot.util.AppDispatchers
 import java.util.UUID
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -76,10 +74,7 @@ class PermissionGrantWorkflow(
     private val permissions: AppPermissions,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("PermissionGrantWorkflow", "Unexpected permission workflow observer failure.", error)
-    }
-    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
+    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate)
     private val internals = MutableStateFlow<WorkflowInternals>(WorkflowInternals.Idle)
     val state: StateFlow<PermissionGrantWorkflowState> = internals
         .map(::projectWorkflowState)

@@ -127,44 +127,26 @@ fun ProviderAuthScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             state.providerName?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
-            when (stage) {
-                ProviderAuthStage.Starting, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
-                ProviderAuthStage.Cancelling -> lastActive?.let { displayed ->
-                    ActiveProviderAuthContent(
-                        active = displayed,
-                        response = response,
-                        enabled = false,
-                        openingBrowser = true,
-                        copyingUrl = true,
-                        onOpenBrowser = {},
-                        onCopyUrl = {},
-                        onEditResponse = {},
-                        onSubmitResponse = {},
-                        onChooseOption = {},
-                    )
-                }
-                is ProviderAuthStage.Failed -> Text(stage.error.asString(), color = MaterialTheme.colorScheme.error)
-                is ProviderAuthStage.Active -> ActiveProviderAuthContent(
-                    active = stage,
-                    response = response,
-                    enabled = true,
-                    openingBrowser = openingBrowser,
-                    copyingUrl = copyingUrl,
-                    onOpenBrowser = {
-                        val url = stage.urlAction?.url ?: return@ActiveProviderAuthContent
-                        if (openingBrowser) return@ActiveProviderAuthContent
+            ProviderAuthStageContent(
+                stage = stage,
+                lastActive = lastActive,
+                response = response,
+                openingBrowser = openingBrowser,
+                copyingUrl = copyingUrl,
+                onOpenBrowser = { url, userCode ->
+                    if (!openingBrowser) {
                         openingBrowser = true
                         scope.launch {
                             try {
-                                model.openBrowserAndCopyCode(url, stage.userCode)
+                                model.openBrowserAndCopyCode(url, userCode)
                             } finally {
                                 openingBrowser = false
                             }
                         }
-                    },
-                    onCopyUrl = {
-                        val url = stage.urlAction?.url ?: return@ActiveProviderAuthContent
-                        if (copyingUrl) return@ActiveProviderAuthContent
+                    }
+                },
+                onCopyUrl = { url ->
+                    if (!copyingUrl) {
                         copyingUrl = true
                         scope.launch {
                             try {
@@ -173,14 +155,63 @@ fun ProviderAuthScreen(
                                 copyingUrl = false
                             }
                         }
-                    },
-                    onEditResponse = { response = it },
-                    onSubmitResponse = { model.respond(response) },
-                    onChooseOption = { optionId -> model.choose(optionId) },
-                )
-            }
+                    }
+                },
+                onEditResponse = { response = it },
+                onSubmitResponse = { model.respond(response) },
+                onChooseOption = model::choose,
+            )
         }
     }
+}
+
+@Composable
+private fun ProviderAuthStageContent(
+    stage: ProviderAuthStage,
+    lastActive: ProviderAuthStage.Active?,
+    response: String,
+    openingBrowser: Boolean,
+    copyingUrl: Boolean,
+    onOpenBrowser: (String, String?) -> Unit,
+    onCopyUrl: (String) -> Unit,
+    onEditResponse: (String) -> Unit,
+    onSubmitResponse: () -> Unit,
+    onChooseOption: (String) -> Unit,
+) {
+    when (stage) {
+        ProviderAuthStage.Starting, ProviderAuthStage.Cancelled, ProviderAuthStage.Finished -> Unit
+        ProviderAuthStage.Cancelling -> CancellingProviderAuthContent(lastActive, response)
+        is ProviderAuthStage.Failed -> Text(stage.error.asString(), color = MaterialTheme.colorScheme.error)
+        is ProviderAuthStage.Active -> ActiveProviderAuthContent(
+            active = stage,
+            response = response,
+            enabled = true,
+            openingBrowser = openingBrowser,
+            copyingUrl = copyingUrl,
+            onOpenBrowser = { stage.urlAction?.url?.let { onOpenBrowser(it, stage.userCode) } },
+            onCopyUrl = { stage.urlAction?.url?.let(onCopyUrl) },
+            onEditResponse = onEditResponse,
+            onSubmitResponse = onSubmitResponse,
+            onChooseOption = onChooseOption,
+        )
+    }
+}
+
+@Composable
+private fun CancellingProviderAuthContent(lastActive: ProviderAuthStage.Active?, response: String) {
+    if (lastActive == null) return
+    ActiveProviderAuthContent(
+        active = lastActive,
+        response = response,
+        enabled = false,
+        openingBrowser = true,
+        copyingUrl = true,
+        onOpenBrowser = {},
+        onCopyUrl = {},
+        onEditResponse = {},
+        onSubmitResponse = {},
+        onChooseOption = {},
+    )
 }
 
 @Composable
@@ -196,28 +227,57 @@ private fun ActiveProviderAuthContent(
     onSubmitResponse: () -> Unit,
     onChooseOption: (String) -> Unit,
 ) {
+    ActiveProviderAuthHeader(active)
+    ActiveProviderAuthUrlSection(active.urlAction, enabled, openingBrowser, copyingUrl, onOpenBrowser, onCopyUrl)
+    ActiveProviderAuthPromptSection(active.prompt, response, enabled, onEditResponse, onSubmitResponse, onChooseOption)
+}
+
+@Composable
+private fun ActiveProviderAuthHeader(active: ProviderAuthStage.Active) {
     active.prompt?.error?.let { Text(it.asString(), color = MaterialTheme.colorScheme.error) }
     active.message?.let { Text(it.asString(), style = MaterialTheme.typography.bodyMedium) }
     active.userCode?.let { Text(it, style = MaterialTheme.typography.headlineMedium) }
-    active.urlAction?.let { urlAction ->
-        ProviderAuthUrlContent(
-            urlAction = urlAction,
-            browserEnabled = enabled && !openingBrowser,
-            copyEnabled = enabled && !copyingUrl,
-            onOpenBrowser = onOpenBrowser,
-            onCopyUrl = onCopyUrl,
-        )
-    }
-    active.prompt?.let { promptState ->
-        ProviderAuthPrompt(
-            prompt = promptState.prompt,
-            answer = response,
-            onEdit = onEditResponse,
-            onSubmit = onSubmitResponse,
-            onChoose = onChooseOption,
-            enabled = enabled && !promptState.submitting,
-        )
-    }
+}
+
+private fun isUrlActionEnabled(enabled: Boolean, busy: Boolean): Boolean = enabled && !busy
+
+@Composable
+private fun ActiveProviderAuthUrlSection(
+    urlAction: ProviderAuthUrlState?,
+    enabled: Boolean,
+    openingBrowser: Boolean,
+    copyingUrl: Boolean,
+    onOpenBrowser: () -> Unit,
+    onCopyUrl: () -> Unit,
+) {
+    if (urlAction == null) return
+    ProviderAuthUrlContent(
+        urlAction = urlAction,
+        browserEnabled = isUrlActionEnabled(enabled, openingBrowser),
+        copyEnabled = isUrlActionEnabled(enabled, copyingUrl),
+        onOpenBrowser = onOpenBrowser,
+        onCopyUrl = onCopyUrl,
+    )
+}
+
+@Composable
+private fun ActiveProviderAuthPromptSection(
+    promptState: ProviderAuthPromptState?,
+    response: String,
+    enabled: Boolean,
+    onEditResponse: (String) -> Unit,
+    onSubmitResponse: () -> Unit,
+    onChooseOption: (String) -> Unit,
+) {
+    if (promptState == null) return
+    ProviderAuthPrompt(
+        prompt = promptState.prompt,
+        answer = response,
+        onEdit = onEditResponse,
+        onSubmit = onSubmitResponse,
+        onChoose = onChooseOption,
+        enabled = enabled && !promptState.submitting,
+    )
 }
 
 @Composable

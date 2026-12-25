@@ -14,6 +14,7 @@ import com.zoffl.mybot.ui.settings.SettingsDestination
 import com.zoffl.mybot.ui.settings.components.SettingsCategory
 import com.zoffl.mybot.ui.settings.components.SettingsPage
 import com.zoffl.mybot.ui.settings.components.SettingsRow
+import com.zoffl.mybot.util.UiText
 import org.koin.compose.viewmodel.koinViewModel
 
 @Composable
@@ -35,6 +36,9 @@ fun AppInformationScreen(model: AppInformationViewModel = koinViewModel()) {
 }
 
 @Composable
+private fun uiTextOrEmpty(text: UiText?): String = if (text != null) text.asString() else ""
+
+@Composable
 private fun RamUsageCategory(section: RamSectionState) {
     val loaded = section as? RamSectionState.Loaded
     SettingsCategory(
@@ -42,9 +46,9 @@ private fun RamUsageCategory(section: RamSectionState) {
         loading = section is RamSectionState.Loading,
         loadingLabel = stringResource(R.string.app_info_ram_reading),
     ) {
-        SettingsRow(stringResource(R.string.app_info_row_app), loaded?.app?.asString().orEmpty())
-        SettingsRow(stringResource(R.string.app_info_row_runtime), loaded?.runtime?.asString().orEmpty())
-        SettingsRow(stringResource(R.string.app_info_row_other), loaded?.other?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_app), uiTextOrEmpty(loaded?.app))
+        SettingsRow(stringResource(R.string.app_info_row_runtime), uiTextOrEmpty(loaded?.runtime))
+        SettingsRow(stringResource(R.string.app_info_row_other), uiTextOrEmpty(loaded?.other))
     }
 }
 
@@ -56,9 +60,9 @@ private fun DiskUsageCategory(section: DiskSectionState) {
         loading = section is DiskSectionState.Loading,
         loadingLabel = stringResource(R.string.app_info_disk_scanning),
     ) {
-        SettingsRow(stringResource(R.string.app_info_row_bots), loaded?.bots?.asString().orEmpty())
-        SettingsRow(stringResource(R.string.app_info_row_runtime), loaded?.runtime?.asString().orEmpty())
-        SettingsRow(stringResource(R.string.app_info_row_sandbox), loaded?.sandbox?.asString().orEmpty())
-        SettingsRow(stringResource(R.string.app_info_row_other), loaded?.other?.asString().orEmpty())
+        SettingsRow(stringResource(R.string.app_info_row_bots), uiTextOrEmpty(loaded?.bots))
+        SettingsRow(stringResource(R.string.app_info_row_runtime), uiTextOrEmpty(loaded?.runtime))
+        SettingsRow(stringResource(R.string.app_info_row_sandbox), uiTextOrEmpty(loaded?.sandbox))
+        SettingsRow(stringResource(R.string.app_info_row_other), uiTextOrEmpty(loaded?.other))
     }
 }

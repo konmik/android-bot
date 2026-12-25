@@ -1,6 +1,5 @@
 package com.zoffl.mybot.stateful.backup
 
-import android.util.Log
 import com.zoffl.mybot.gateway.backup.BackupArchive
 import com.zoffl.mybot.gateway.backup.BackupArtifact
 import com.zoffl.mybot.gateway.backup.BackupSftp
@@ -16,7 +15,6 @@ import com.zoffl.mybot.util.flatMap
 import com.zoffl.mybot.util.getOrElse
 import com.zoffl.mybot.util.map
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -51,10 +49,7 @@ class ProjectBackup(
     private val sftp: BackupSftp,
     dispatchers: AppDispatchers,
 ) {
-    private val exceptionHandler = CoroutineExceptionHandler { _, error ->
-        Log.e("ProjectBackup", "Unexpected project backup observer failure.", error)
-    }
-    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate + exceptionHandler)
+    private val scope = CoroutineScope(Job() + dispatchers.mainImmediate)
     private val mutableState = MutableStateFlow<ProjectBackupState>(ProjectBackupState.Idle)
     val state: StateFlow<ProjectBackupState> = mutableState.asStateFlow()
 

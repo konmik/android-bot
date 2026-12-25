@@ -195,10 +195,18 @@ private fun ComposerStatusPill(
     val activeStatus = activeComposerStatus(isImporting, statusMessage)
     var renderedStatus by remember { mutableStateOf(activeStatus) }
     if (activeStatus != null) renderedStatus = activeStatus
-    val displayed = activeStatus ?: renderedStatus
+    ComposerStatusPillBox(activeStatus != null, activeStatus ?: renderedStatus, modifier)
+}
+
+@Composable
+private fun ComposerStatusPillBox(
+    loading: Boolean,
+    displayed: ComposerStatus?,
+    modifier: Modifier,
+) {
     Box(modifier, contentAlignment = Alignment.CenterStart) {
         LoadingPill(
-            loading = activeStatus != null,
+            loading = loading,
             label = displayed?.label.orEmpty(),
             labelContentDescription = displayed?.contentDescription,
             testTag = displayed?.testTag ?: "chat-working-status",

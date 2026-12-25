@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -93,37 +94,54 @@ private fun projectLoadedState(
     queryCatalog: ProviderCatalog,
     internals: DefaultModelInternals,
 ): DefaultModelUiState.Loaded {
-    val defaultModel = if (canonical != null) canonical.defaultModel else queryCatalog.defaultModel
-    val refreshError = if (canonical != null) canonical.refreshError else queryCatalog.refreshError
-    val selectionError = if (canonical != null) canonical.selectionError else queryCatalog.selectionError
-    val choices = queryCatalog.models.map { choice ->
-        val ref = modelRefOf(choice)
-        DefaultModelChoice(ref = ref, name = choice.name, selected = ref == defaultModel)
-    }
-    val selectedScope = effectiveModelScope(internals) ?: parseModelScope(queryCatalog.scope)
+    val activeCatalog = canonical ?: queryCatalog
     return DefaultModelUiState.Loaded(
-        scope = if (queryCatalog.hasScopes) selectedScope else null,
-        models = choices,
+        scope = selectedModelScope(queryCatalog, internals),
+        models = buildModelChoices(queryCatalog, activeCatalog.defaultModel),
         diagnostics = queryCatalog.diagnostics,
-        refreshError = refreshError?.let(UiText::Literal),
-        error = internals.saveError ?: internals.queryError ?: selectionError?.let(UiText::Literal),
-        reloading = internals.querying || canonical?.refreshing == true,
+        refreshError = activeCatalog.refreshError?.let(UiText::Literal),
+        error = loadedErrorText(internals, activeCatalog.selectionError),
+        reloading = isModelListReloading(internals.querying, canonical),
     )
 }
 
+private fun selectedModelScope(queryCatalog: ProviderCatalog, internals: DefaultModelInternals): DefaultModelScope? {
+    if (!queryCatalog.hasScopes) return null
+    return effectiveModelScope(internals) ?: parseModelScope(queryCatalog.scope)
+}
+
+private fun isModelListReloading(querying: Boolean, canonical: ProviderCatalog?): Boolean =
+    querying || canonical?.refreshing == true
+
+private fun buildModelChoices(queryCatalog: ProviderCatalog, defaultModel: ModelRef?): List<DefaultModelChoice> =
+    queryCatalog.models.map { choice ->
+        val ref = modelRefOf(choice)
+        DefaultModelChoice(ref = ref, name = choice.name, selected = ref == defaultModel)
+    }
+
+private fun loadedErrorText(internals: DefaultModelInternals, selectionError: String?): UiText? =
+    internals.saveError ?: internals.queryError ?: selectionError?.let(UiText::Literal)
+
 private fun projectDefaultModelState(internals: DefaultModelInternals): DefaultModelUiState {
-    val providerState = internals.providerState
-    val canonical = providerState.catalog()
+    val canonical = internals.providerState.catalog()
     val queryCatalog = internals.queryCatalog
     if (queryCatalog != null) return projectLoadedState(canonical, queryCatalog, internals)
     if (internals.querying && internals.queryError == null) return DefaultModelUiState.Loading
-    val failure = internals.queryError ?: canonical?.refreshError?.let(UiText::Literal) ?: providerState.setupError()
-    if (failure != null) return DefaultModelUiState.Failed(failure)
-    if (providerState is Readiness.NotSetUp) {
-        return DefaultModelUiState.Failed(UiText.Resource(R.string.default_model_error_load))
-    }
-    return DefaultModelUiState.Loading
+    val failure = resolveUnloadedFailure(internals, canonical)
+    return if (failure != null) DefaultModelUiState.Failed(failure) else DefaultModelUiState.Loading
 }
+
+private fun resolveUnloadedFailure(internals: DefaultModelInternals, canonical: ProviderCatalog?): UiText? =
+    explicitUnloadedFailure(internals, canonical) ?: notSetUpFailure(internals.providerState)
+
+private fun explicitUnloadedFailure(internals: DefaultModelInternals, canonical: ProviderCatalog?): UiText? =
+    internals.queryError ?: canonicalOrSetupFailure(canonical, internals.providerState)
+
+private fun canonicalOrSetupFailure(canonical: ProviderCatalog?, providerState: ProviderState): UiText? =
+    canonical?.refreshError?.let(UiText::Literal) ?: providerState.setupError()
+
+private fun notSetUpFailure(providerState: ProviderState): UiText? =
+    if (providerState is Readiness.NotSetUp) UiText.Resource(R.string.default_model_error_load) else null
 
 private fun applyQueryResult(
     current: DefaultModelInternals,
@@ -145,7 +163,10 @@ private fun applyQueryResult(
 }
 
 private fun clearQuerying(current: DefaultModelInternals, requestGeneration: Long): DefaultModelInternals =
-    if (current.generation == requestGeneration && current.querying) current.copy(querying = false) else current
+    if (current.generation == requestGeneration) stopQuerying(current) else current
+
+private fun stopQuerying(current: DefaultModelInternals): DefaultModelInternals =
+    if (current.querying) current.copy(querying = false) else current
 
 class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewModel() {
     private val internals = MutableStateFlow(DefaultModelInternals(providerState = session.state.value))
@@ -178,7 +199,7 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
             var activeJob: Job? = null
             internals
                 .map { DefaultModelQueryKey(it.generation, it.search, it.scope) }
-                .distinctUntilChanged()
+                .distinctUntilChangedBy { it.generation }
                 .collect { key ->
                     activeJob?.cancel()
                     activeJob = launch {
@@ -241,21 +262,25 @@ class DefaultModelViewModel(private val session: ProviderModelsClient) : ViewMod
         internals.update { current -> current.copy(saveError = null) }
         val result = captureResult({ it.message.orEmpty() }) { session.setDefault(model) }.flatMap { it }
         currentCoroutineContext().ensureActive()
-        return when (result) {
-            is Result.Success -> {
-                internals.update { current -> current.copy(saveError = null) }
-                Result.Success(Unit)
+        return applySelectResult(startGeneration, result)
+    }
+
+    private fun applySelectResult(startGeneration: Long, result: Result<Unit, String>): Result<Unit, UiText> = when (result) {
+        is Result.Success -> {
+            internals.update { current -> current.copy(saveError = null) }
+            Result.Success(Unit)
+        }
+        is Result.Failure -> {
+            val error = selectErrorText(result.error)
+            internals.update { current ->
+                if (current.generation == startGeneration) current.copy(saveError = error) else current
             }
-            is Result.Failure -> {
-                val error = result.error.takeIf(String::isNotBlank)?.let(UiText::Literal)
-                    ?: UiText.Resource(R.string.default_model_error_load)
-                internals.update { current ->
-                    if (current.generation == startGeneration) current.copy(saveError = error) else current
-                }
-                Result.Failure(error)
-            }
+            Result.Failure(error)
         }
     }
+
+    private fun selectErrorText(message: String): UiText =
+        if (message.isBlank()) UiText.Resource(R.string.default_model_error_load) else UiText.Literal(message)
 
     private suspend fun executeQuery(query: ProviderQuery): Result<ProviderCatalog, UiText> =
         captureResult({ it.message?.let(UiText::Literal) ?: UiText.Resource(R.string.default_model_error_load) }) {

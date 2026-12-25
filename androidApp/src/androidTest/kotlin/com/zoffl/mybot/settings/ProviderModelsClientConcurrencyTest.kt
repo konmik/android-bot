@@ -26,10 +26,12 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -53,7 +55,7 @@ class ProviderModelsClientConcurrencyTest {
                 coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
-                release.await()
+                withContext(NonCancellable) { release.await() }
                 transport.connection(this@mockk, owner)
 
                 }
@@ -156,7 +158,7 @@ class ProviderModelsClientConcurrencyTest {
                 coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
-                release.await()
+                withContext(NonCancellable) { release.await() }
                 transport.connection(this@mockk, owner)
 
                 }
@@ -187,7 +189,7 @@ class ProviderModelsClientConcurrencyTest {
                 coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
-                release.await()
+                withContext(NonCancellable) { release.await() }
                 transport.connection(this@mockk, owner)
 
                 }
@@ -216,7 +218,7 @@ class ProviderModelsClientConcurrencyTest {
                 coEvery { this@mockk.openSession(any(), any(), any(), any(), true) } coAnswers {
                     val owner = thirdArg<String>();
                 entered.complete(Unit)
-                release.await()
+                withContext(NonCancellable) { release.await() }
                 transport.connection(this@mockk, owner)
 
                 }

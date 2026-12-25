@@ -42,12 +42,14 @@ private fun captureHistoryAnchor(
     )
 }
 
-private fun isSameAnchor(
+private fun anchorRequestId(anchor: HistoryViewportAnchor?): Long? = anchor?.requestId
+
+fun isSameAnchor(
     anchor: HistoryViewportAnchor?,
     currentAnchor: HistoryViewportAnchor?,
 ): Boolean {
-    if (anchor == null || currentAnchor == null) return false
-    return currentAnchor.requestId == anchor.requestId
+    val expectedId = anchorRequestId(anchor) ?: return false
+    return anchorRequestId(currentAnchor) == expectedId
 }
 
 private fun isAnchorUnchangedAndIdle(

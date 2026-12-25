@@ -103,10 +103,13 @@ class ProjectSessionScheduledTurn(
         if (ready is Result.Failure) return ready
         val current = host.currentDetails()
         if (host.isWorkerChangedOrTerminal(worker, current.workerPhase)) {
-            return Result.Failure((current.chat.data.error as? UiText.Literal)?.value ?: "The conversation stopped.")
+            return Result.Failure(scheduledStoppedMessage(current.chat.data.error))
         }
         return Result.Success(Unit)
     }
+
+    private fun scheduledStoppedMessage(error: UiText?): String =
+        if (error is UiText.Literal) error.value else "The conversation stopped."
 
     private suspend fun reopenScheduledWorkerLocked(turnId: Long): Result<SessionWorkerHandle?, String> =
         when (val closed = host.closeLoadedLocked()) {

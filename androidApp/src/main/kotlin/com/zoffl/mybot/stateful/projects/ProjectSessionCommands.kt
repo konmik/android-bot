@@ -241,12 +241,15 @@ class ProjectSessionCommands(private val host: SessionCommandHost) {
     private fun resolveControlOutcome(worker: SessionWorkerHandle, controlId: Long): Result<Unit, String> {
         val current = host.currentDetails()
         if (host.isWorkerChangedOrTerminal(worker, current.workerPhase)) {
-            return Result.Failure((current.chat.data.error as? UiText.Literal)?.value ?: "The conversation is closed.")
+            return Result.Failure(controlClosedMessage(current.chat.data.error))
         }
         val avail = host.available()
         if (avail is Result.Failure) return avail
         return finishControlOutcome(current.lastControl, controlId)
     }
+
+    private fun controlClosedMessage(error: UiText?): String =
+        if (error is UiText.Literal) error.value else "The conversation is closed."
 
     private fun finishControlOutcome(lastControl: SessionControlResult?, controlId: Long): Result<Unit, String> {
         val response = if (lastControl != null && lastControl.id == controlId) lastControl.result

@@ -201,7 +201,7 @@ class AdbDeviceControlTest {
                     }
                 }
             }
-            success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
+            success(owner, "intent", JSONObject().put("hidden", false).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
             await { node(0) { it.contentDescription?.toString() == "ADB editor" } != null }
             tap(owner, 0, "ADB editor", description = true)
             success(owner, "type", JSONObject().put("value", "before Stop"))
@@ -228,7 +228,7 @@ class AdbDeviceControlTest {
                 assertTrue(success(owner, "status").getBoolean("connected"))
                 assertEquals(generation, testAdbConnection().state.value.generation)
                 testDeviceControl().resume(owner)
-                success(owner, "intent", JSONObject().put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
+                success(owner, "intent", JSONObject().put("hidden", false).put("component", "${instrumentation.context.packageName}/com.zoffl.mybot.AdbControlActivity"))
                 await { shell("settings get secure default_input_method").trim() == previousIme }
                 assertEquals("before Stop", node(0) { it.contentDescription?.toString() == "ADB editor" }?.text?.toString())
                 tap(owner, 0, "ADB editor", description = true)

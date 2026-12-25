@@ -97,7 +97,13 @@ class PiStatusTest {
     fun activityClassificationDoesNotInventANativeMessage() {
         compose.setContent {
             ChatScreen(
-                ChatState.Responding(ChatConversationData(activity = PiActivity.Working, thinkingLevel = ThinkingLevel.High)),
+                ChatState.Responding(
+                    ChatConversationData(
+                        messages = listOf(ChatMessage(ChatRole.User, "Hello")),
+                        activity = PiActivity.Working,
+                        thinkingLevel = ThinkingLevel.High,
+                    ),
+                ),
                 {},
             )
         }
@@ -306,10 +312,10 @@ class PiStatusTest {
         compose.setContent { ChatScreen(state.value, {}) }
         val title = compose.onNodeWithText("Chat").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
-        compose.onAllNodes(isHeading())[0].assertIsDisplayed()
         compose.onNodeWithContentDescription("${BuildConfig.APP_NAME} status: Loading").assertDoesNotExist()
         compose.runOnIdle { state.value = ChatState.Ready() }
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+        compose.onAllNodes(isHeading())[0].assertIsDisplayed()
         assertEquals(title, compose.onNodeWithText("Chat").fetchSemanticsNode().boundsInRoot)
     }
 

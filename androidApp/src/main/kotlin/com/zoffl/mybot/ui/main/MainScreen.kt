@@ -54,11 +54,16 @@ import com.zoffl.mybot.util.getOrElse
 import kotlinx.coroutines.launch
 import org.koin.compose.viewmodel.koinViewModel
 
+fun runtimePermissionName(permission: AppPermission): String? =
+    (permission.request as? PermissionRequest.Runtime)?.name
+
+private fun isRuntimeRationale(activity: Activity, permission: AppPermission): Boolean {
+    val name = runtimePermissionName(permission) ?: return false
+    return activity.shouldShowRequestPermissionRationale(name)
+}
+
 private fun rationalePermissions(activity: Activity): Set<AppPermission> =
-    AppPermission.entries.filterTo(mutableSetOf()) { permission ->
-        val request = permission.request
-        request is PermissionRequest.Runtime && activity.shouldShowRequestPermissionRationale(request.name)
-    }
+    AppPermission.entries.filterTo(mutableSetOf()) { isRuntimeRationale(activity, it) }
 
 private fun launchRuntimePermission(
     name: String,
@@ -92,6 +97,32 @@ private fun executePermissionDecision(
 private fun settingsActionForDecision(decision: PermissionLaunchDecision): String =
     if (decision is PermissionLaunchDecision.Settings) decision.action else Settings.ACTION_APPLICATION_DETAILS_SETTINGS
 
+fun shouldCancelAfterDecision(
+    activity: Activity,
+    decision: PermissionLaunchDecision?,
+    runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
+    settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
+): Boolean {
+    if (decision == null) return false
+    return !executePermissionDecision(activity, decision, runtimeLauncher, settingsLauncher)
+}
+
+private suspend fun runPermissionStep(
+    activity: Activity,
+    step: suspend (Set<AppPermission>) -> PermissionLaunchDecision?,
+    runtimeLauncher: ManagedActivityResultLauncher<String, Boolean>?,
+    settingsLauncher: ManagedActivityResultLauncher<Intent, ActivityResult>?,
+    onCancel: () -> Unit,
+) {
+    var shouldCancel = true
+    try {
+        val decision = step(rationalePermissions(activity))
+        shouldCancel = shouldCancelAfterDecision(activity, decision, runtimeLauncher, settingsLauncher)
+    } finally {
+        if (shouldCancel) onCancel()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun MainScreen(
@@ -120,18 +151,7 @@ fun MainScreen(
             return
         }
         scope.launch {
-            var launched = false
-            var shouldRelease = true
-            try {
-                val decision = step(rationalePermissions(currentActivity))
-                if (decision == null) {
-                    shouldRelease = false
-                    return@launch
-                }
-                launched = executePermissionDecision(currentActivity, decision, runtimeLauncher, settingsLauncher)
-            } finally {
-                if (!launched && shouldRelease) model.cancelPermissionGrant()
-            }
+            runPermissionStep(currentActivity, step, runtimeLauncher, settingsLauncher, model::cancelPermissionGrant)
         }
     }
 
@@ -204,7 +224,7 @@ fun MainScreen(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                     }
-                    items(current.cards, key = { it.name }) { card ->
+                    items(current.cards) { card ->
                         val cardModifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                         when (card) {
                             SetupCardKind.Model -> ModelSetupCard(onModelSettings, cardModifier, true)

@@ -174,16 +174,22 @@ fun encodeCancelAuthCommand(requestId: String): HostCommand<*> =
 fun decodeProviderHostEvent(frame: String): Result<DecodedProviderHostEvent?, String> =
     captureResult("Invalid provider settings event.") {
         val wire = appJson.decodeFromString<WireHostEventEnvelope<WireHostHeader>>(frame).event
-        when (wire.type) {
-            "fatal" -> decodeFatalHostEvent(wire)
-            "catalog" -> decodeCatalogHostEvent(frame)
-            "response" -> Result.Success(decodeResponse(wire, frame))
-            "auth_prompt" -> Result.Success(decodeAuthPrompt(wire, frame))
-            "auth_prompt_closed" -> decodeAuthPromptClosed(wire)
-            "auth_event" -> decodeAuthProgress(wire, frame)
-            else -> Result.Success(null)
-        }
+        decodeSessionHostEvent(wire, frame) ?: decodeAuthHostEvent(wire, frame) ?: Result.Success(null)
     }.flatMap { it }
+
+private fun decodeSessionHostEvent(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String>? = when (wire.type) {
+    "fatal" -> decodeFatalHostEvent(wire)
+    "catalog" -> decodeCatalogHostEvent(frame)
+    "response" -> Result.Success(decodeResponse(wire, frame))
+    else -> null
+}
+
+private fun decodeAuthHostEvent(wire: WireHostHeader, frame: String): Result<DecodedProviderHostEvent?, String>? = when (wire.type) {
+    "auth_prompt" -> Result.Success(decodeAuthPrompt(wire, frame))
+    "auth_prompt_closed" -> decodeAuthPromptClosed(wire)
+    "auth_event" -> decodeAuthProgress(wire, frame)
+    else -> null
+}
 
 private fun decodeFatalHostEvent(wire: WireHostHeader): Result<DecodedProviderHostEvent?, String> =
     Result.Failure(wire.error ?: "Provider settings stopped.")
@@ -231,13 +237,14 @@ private fun buildAuthPrompt(request: String, prompt: WireAuthPromptPayload): Dec
     val id = prompt.id ?: return null
     val kind = prompt.type ?: return null
     val message = prompt.message ?: return null
-    val parsed = when (kind) {
-        "select" -> AuthPrompt.Select(message, parseAuthOptions(prompt.options))
-        "secret" -> AuthPrompt.Input(AuthInputKind.Secret, message, prompt.placeholder)
-        "manual_code" -> AuthPrompt.Input(AuthInputKind.ManualCode, message)
-        else -> AuthPrompt.Input(AuthInputKind.Text, message, prompt.placeholder)
-    }
-    return DecodedProviderHostEvent.Prompt(request, id, parsed)
+    return DecodedProviderHostEvent.Prompt(request, id, parseAuthPromptKind(kind, message, prompt))
+}
+
+private fun parseAuthPromptKind(kind: String, message: String, prompt: WireAuthPromptPayload): AuthPrompt = when (kind) {
+    "select" -> AuthPrompt.Select(message, parseAuthOptions(prompt.options))
+    "secret" -> AuthPrompt.Input(AuthInputKind.Secret, message, prompt.placeholder)
+    "manual_code" -> AuthPrompt.Input(AuthInputKind.ManualCode, message)
+    else -> AuthPrompt.Input(AuthInputKind.Text, message, prompt.placeholder)
 }
 
 private fun parseAuthOptions(rawOptions: List<WireAuthOption>): List<AuthOption> =

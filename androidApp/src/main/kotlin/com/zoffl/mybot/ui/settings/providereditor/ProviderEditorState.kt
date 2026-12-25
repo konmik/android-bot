@@ -1,11 +1,16 @@
 package com.zoffl.mybot.ui.settings.providereditor
 
+import androidx.lifecycle.SavedStateHandle
+import com.zoffl.mybot.R
+import com.zoffl.mybot.gateway.settings.AuthInputKind
 import com.zoffl.mybot.gateway.settings.AuthPrompt
 import com.zoffl.mybot.gateway.settings.ModelProvider
 import com.zoffl.mybot.gateway.settings.ProviderCatalog
 import com.zoffl.mybot.gateway.settings.ProviderMethod
 import com.zoffl.mybot.stateful.settings.ProviderAuthState
+import com.zoffl.mybot.stateful.settings.ProviderState
 import com.zoffl.mybot.stateful.settings.availableDefaultModel
+import com.zoffl.mybot.stateful.settings.catalog
 import com.zoffl.mybot.util.UiText
 
 enum class ProviderDefaultRequirement {
@@ -71,13 +76,16 @@ fun findProvider(catalog: ProviderCatalog?, providerId: String): ModelProvider? 
 
 fun resolveDefaultRequirement(catalog: ProviderCatalog, providerId: String): ProviderDefaultRequirement {
     val defaultProvider = catalog.availableDefaultModel()?.provider
-    val hasOtherConfigured = catalog.providers.any { it.configured && it.id != providerId }
-    return when {
-        defaultProvider == providerId -> ProviderDefaultRequirement.CurrentDefault
-        defaultProvider == null && !hasOtherConfigured -> ProviderDefaultRequirement.FirstProvider
-        else -> ProviderDefaultRequirement.Optional
+    if (defaultProvider == providerId) return ProviderDefaultRequirement.CurrentDefault
+    return if (defaultProvider == null && !hasOtherConfiguredProvider(catalog, providerId)) {
+        ProviderDefaultRequirement.FirstProvider
+    } else {
+        ProviderDefaultRequirement.Optional
     }
 }
+
+private fun hasOtherConfiguredProvider(catalog: ProviderCatalog, providerId: String): Boolean =
+    catalog.providers.any { it.configured && it.id != providerId }
 
 fun buildProviderMethodOptions(
     methods: List<ProviderMethod>,
@@ -109,15 +117,226 @@ fun resolveProviderKeyPrompt(
     activeAuth: ProviderAuthState.Active?,
 ): ProviderKeyPrompt {
     if (!apiKeySelected || draftConnected) return ProviderKeyPrompt.Idle
-    if (connectingToken != null) {
-        val activePrompt = activeAuth?.activePrompt
-        return if (activePrompt != null) {
-            ProviderKeyPrompt.Active(activePrompt.id, activePrompt.prompt, activePrompt.submitting)
-        } else {
-            ProviderKeyPrompt.Waiting
-        }
+    if (connectingToken != null) return resolveConnectingKeyPrompt(activeAuth)
+    return resolvePreparedKeyPrompt(preparedKeyPrompt, keyPreviewError)
+}
+
+private fun resolveConnectingKeyPrompt(activeAuth: ProviderAuthState.Active?): ProviderKeyPrompt {
+    val activePrompt = activeAuth?.activePrompt ?: return ProviderKeyPrompt.Waiting
+    return ProviderKeyPrompt.Active(activePrompt.id, activePrompt.prompt, activePrompt.submitting)
+}
+
+private fun resolvePreparedKeyPrompt(preparedKeyPrompt: AuthPrompt?, keyPreviewError: UiText?): ProviderKeyPrompt = when {
+    preparedKeyPrompt != null -> ProviderKeyPrompt.Prepared(preparedKeyPrompt)
+    keyPreviewError != null -> ProviderKeyPrompt.PreviewFailed(keyPreviewError)
+    else -> ProviderKeyPrompt.Idle
+}
+
+sealed interface EditorPhase {
+    data class Loading(
+        val selectedMethodId: String? = null,
+        val selectedAsDefault: Boolean = false,
+    ) : EditorPhase
+
+    data class Loaded(
+        val loadError: UiText? = null,
+        val preparedKeyPrompt: AuthPrompt? = null,
+        val keyPreviewError: UiText? = null,
+        val selectedMethodId: String? = null,
+        val selectedAsDefault: Boolean = false,
+        val connectingToken: String? = null,
+        val activity: ProviderEditorActivity = ProviderEditorActivity.Idle,
+        val error: UiText? = null,
+        val needsDiscard: Boolean = false,
+    ) : EditorPhase
+
+    data class DiscardingUnloaded(
+        val selectedMethodId: String? = null,
+        val selectedAsDefault: Boolean = false,
+    ) : EditorPhase
+
+    data object Saved : EditorPhase
+    data object Discarded : EditorPhase
+}
+
+data class EditorInternals(
+    val providerState: ProviderState,
+    val authState: ProviderAuthState,
+    val phase: EditorPhase,
+)
+
+private fun ownedActiveAuth(token: String?, auth: ProviderAuthState): ProviderAuthState.Active? =
+    if (token != null && auth is ProviderAuthState.Active && auth.sessionToken == token) auth else null
+
+private fun projectLoadedEditorState(
+    providerId: String,
+    draftId: String,
+    source: ProviderState,
+    auth: ProviderAuthState,
+    loaded: EditorPhase.Loaded,
+): ProviderEditorUiState {
+    val catalog = source.catalog()
+    val provider = findProvider(catalog, providerId)
+    if (catalog == null || provider == null || provider.methods.isEmpty()) {
+        return unavailableEditorState(loaded)
     }
-    if (preparedKeyPrompt != null) return ProviderKeyPrompt.Prepared(preparedKeyPrompt)
-    if (keyPreviewError != null) return ProviderKeyPrompt.PreviewFailed(keyPreviewError)
-    return ProviderKeyPrompt.Idle
+    return buildReadyEditorState(providerId, draftId, catalog, provider, auth, loaded)
+}
+
+private fun unavailableEditorState(loaded: EditorPhase.Loaded): ProviderEditorUiState.Unavailable =
+    ProviderEditorUiState.Unavailable(
+        error = loaded.error ?: loaded.loadError ?: UiText.Resource(R.string.providers_dialog_setup_unavailable),
+        activity = loaded.activity,
+    )
+
+private fun buildReadyEditorState(
+    providerId: String,
+    draftId: String,
+    catalog: ProviderCatalog,
+    provider: ModelProvider,
+    auth: ProviderAuthState,
+    loaded: EditorPhase.Loaded,
+): ProviderEditorUiState.Ready {
+    val options = buildProviderMethodOptions(provider.methods, loaded.selectedMethodId)
+    val selectedOption = options.first { it.selected }
+    val draftConnected = catalog.connectedDraftId == draftId
+    val defaultRequirement = resolveDefaultRequirement(catalog, providerId)
+    val apiKeySelected = selectedOption.id == "api_key"
+    val activeAuth = ownedActiveAuth(loaded.connectingToken, auth)
+    val promptError = activePromptError(apiKeySelected, activeAuth)
+    return ProviderEditorUiState.Ready(
+        draftId = draftId,
+        providerName = provider.name,
+        configured = provider.configured,
+        methods = options,
+        selectedMethod = selectedOption,
+        draftConnected = draftConnected,
+        defaultRequirement = defaultRequirement,
+        useAsDefault = defaultRequirement != ProviderDefaultRequirement.Optional || loaded.selectedAsDefault,
+        keyPrompt = resolveProviderKeyPrompt(apiKeySelected, draftConnected, loaded.connectingToken, loaded.preparedKeyPrompt, loaded.keyPreviewError, activeAuth),
+        error = promptError ?: loaded.error,
+        activity = loaded.activity,
+    )
+}
+
+private fun activePromptError(apiKeySelected: Boolean, activeAuth: ProviderAuthState.Active?): UiText? {
+    if (!apiKeySelected) return null
+    val message = activeAuth?.activePrompt?.error ?: return null
+    return UiText.Literal(message)
+}
+
+fun projectEditorState(providerId: String, draftId: String, internals: EditorInternals): ProviderEditorUiState =
+    when (val phase = internals.phase) {
+        is EditorPhase.Loading -> ProviderEditorUiState.Loading
+        is EditorPhase.DiscardingUnloaded -> ProviderEditorUiState.Discarding
+        EditorPhase.Saved -> ProviderEditorUiState.Saved
+        EditorPhase.Discarded -> ProviderEditorUiState.Discarded
+        is EditorPhase.Loaded -> projectLoadedEditorState(providerId, draftId, internals.providerState, internals.authState, phase)
+    }
+
+fun initialEditorPhase(savedState: SavedStateHandle): EditorPhase = when {
+    savedState.get<Boolean>("saved") == true -> EditorPhase.Saved
+    savedState.get<Boolean>("discarded") == true -> EditorPhase.Discarded
+    else -> EditorPhase.Loading(
+        selectedMethodId = savedState.get<String>("selected-method"),
+        selectedAsDefault = savedState.get<Boolean>("selected-default") == true,
+    )
+}
+
+fun authErrorText(message: String?): UiText =
+    if (message.isNullOrBlank()) UiText.Resource(R.string.provider_auth_failed) else UiText.Literal(message)
+
+fun loadErrorText(message: String?): UiText =
+    if (message.isNullOrBlank()) UiText.Resource(R.string.provider_selection_error_load) else UiText.Literal(message)
+
+fun isBlankSecretAnswer(prompt: AuthPrompt.Input, answer: String): Boolean =
+    prompt.kind == AuthInputKind.Secret && answer.isBlank()
+
+fun containsSelectOption(select: AuthPrompt.Select, optionId: String): Boolean =
+    select.options.any { it.id == optionId }
+
+fun transitionPhaseToDiscarding(phase: EditorPhase): EditorPhase = when (phase) {
+    is EditorPhase.Loading -> EditorPhase.DiscardingUnloaded(phase.selectedMethodId, phase.selectedAsDefault)
+    is EditorPhase.Loaded -> discardLoadedPhase(phase)
+    is EditorPhase.DiscardingUnloaded, EditorPhase.Saved, EditorPhase.Discarded -> phase
+}
+
+private fun discardLoadedPhase(phase: EditorPhase.Loaded): EditorPhase.Loaded =
+    if (phase.activity == ProviderEditorActivity.Idle) {
+        phase.copy(activity = ProviderEditorActivity.Discarding, connectingToken = null, error = null)
+    } else {
+        phase
+    }
+
+fun initialNeedsDiscardFor(previous: EditorPhase): Boolean? = when (previous) {
+    is EditorPhase.Loading -> false
+    is EditorPhase.Loaded -> loadedNeedsDiscard(previous)
+    is EditorPhase.DiscardingUnloaded, EditorPhase.Saved, EditorPhase.Discarded -> null
+}
+
+private fun loadedNeedsDiscard(phase: EditorPhase.Loaded): Boolean? {
+    if (phase.activity != ProviderEditorActivity.Idle) return null
+    return phase.connectingToken != null || phase.needsDiscard
+}
+
+fun canSaveReady(ready: ProviderEditorUiState.Ready, connectingToken: String?): Boolean =
+    ready.activity == ProviderEditorActivity.Idle && connectingToken == null && hasSavableMethodState(ready)
+
+private fun hasSavableMethodState(ready: ProviderEditorUiState.Ready): Boolean =
+    (ready.selectedMethod.interactive && ready.draftConnected) || ready.selectedMethod.configured
+
+fun hasInteractiveApiKeyMethod(provider: ModelProvider?): Boolean =
+    provider != null && provider.methods.any { it.id == "api_key" && it.interactive }
+
+fun idleUnconnectedPhase(phase: EditorPhase): EditorPhase.Loaded? =
+    (phase as? EditorPhase.Loaded)?.takeIf(::isIdleUnconnected)
+
+private fun isIdleUnconnected(phase: EditorPhase.Loaded): Boolean =
+    phase.activity == ProviderEditorActivity.Idle && phase.connectingToken == null
+
+fun idleLoadedPhase(phase: EditorPhase): EditorPhase.Loaded? =
+    (phase as? EditorPhase.Loaded)?.takeIf { it.activity == ProviderEditorActivity.Idle }
+
+fun isReadyForApiKeyEntry(ready: ProviderEditorUiState.Ready): Boolean =
+    isIdleUnconnectedReady(ready) && isInteractiveApiKeyMethod(ready.selectedMethod)
+
+private fun isIdleUnconnectedReady(ready: ProviderEditorUiState.Ready): Boolean =
+    ready.activity == ProviderEditorActivity.Idle && !ready.draftConnected
+
+private fun isInteractiveApiKeyMethod(method: ProviderMethodOption): Boolean =
+    method.id == "api_key" && method.interactive
+
+fun canSubmitActiveInput(prompt: ProviderKeyPrompt.Active, answer: String): Boolean {
+    val input = prompt.prompt as? AuthPrompt.Input ?: return false
+    return !prompt.submitting && !isBlankSecretAnswer(input, answer)
+}
+
+fun canChooseActiveOption(prompt: ProviderKeyPrompt.Active, optionId: String): Boolean {
+    val select = prompt.prompt as? AuthPrompt.Select ?: return false
+    return !prompt.submitting && containsSelectOption(select, optionId)
+}
+
+fun connectingTokenOf(phase: EditorPhase): String? =
+    (phase as? EditorPhase.Loaded)?.connectingToken
+
+fun isSavableLoadedPhase(ready: ProviderEditorUiState.Ready, phase: EditorPhase): Boolean =
+    phase is EditorPhase.Loaded && canSaveReady(ready, phase.connectingToken)
+
+fun isSavingPhase(phase: EditorPhase): Boolean =
+    phase is EditorPhase.Loaded && phase.activity == ProviderEditorActivity.Saving
+
+fun isDiscardingPhase(phase: EditorPhase): Boolean =
+    phase is EditorPhase.DiscardingUnloaded || (phase is EditorPhase.Loaded && phase.activity == ProviderEditorActivity.Discarding)
+
+fun restoreFailedDiscardPhase(current: EditorPhase, error: UiText?, needsDiscard: Boolean): EditorPhase = when (current) {
+    is EditorPhase.Loaded -> if (current.activity == ProviderEditorActivity.Discarding) {
+        current.copy(activity = ProviderEditorActivity.Idle, connectingToken = null, error = error, needsDiscard = needsDiscard)
+    } else current
+    is EditorPhase.DiscardingUnloaded -> EditorPhase.Loaded(
+        selectedMethodId = current.selectedMethodId,
+        selectedAsDefault = current.selectedAsDefault,
+        error = error,
+        needsDiscard = needsDiscard,
+    )
+    else -> current
 }

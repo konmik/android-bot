@@ -73,7 +73,7 @@ fun SearchEngineScreen(
     val loading = state is SearchEngineUiState.Loading
     val mutating = saving || deleting
     val busy = loading || mutating
-    val hasChanges = loaded != null && hasSearchEngineChanges(loaded, editedApiKey ?: loaded.savedKey, editedDefault)
+    val hasChanges = hasUnsavedSearchChanges(loaded, editedApiKey, editedDefault)
 
     fun resetEditor() {
         editedApiKey = null
@@ -94,33 +94,17 @@ fun SearchEngineScreen(
         }
     }
 
-    BackHandler(enabled = mutating || hasChanges) {
+    BackHandler(enabled = shouldInterceptSearchBack(mutating, hasChanges)) {
         if (!mutating) dialog = SearchEngineDialog.Discard
     }
     Scaffold(
         modifier = Modifier.fillMaxSize().imePadding(),
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background,
-                ),
-                title = {
-                    Text(
-                        stringResource(if (destination.adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title),
-                        fontSize = 22.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                navigationIcon = {
-                    AppIconButton(onClick = ::requestBack, enabled = !mutating) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
-                    }
-                },
-                actions = {
-                    TopBarLoadingSlot(loading)
-                },
+            SearchEngineTopBar(
+                adding = destination.adding,
+                loading = loading,
+                backEnabled = !mutating,
+                onBack = ::requestBack,
             )
         },
         bottomBar = {
@@ -174,61 +158,154 @@ fun SearchEngineScreen(
                     saveError = null
                 }
             },
-            onToggleKeyVisibility = { if (!mutating) keyVisible = !keyVisible },
+            onToggleKeyVisibility = { keyVisible = toggleVisibility(keyVisible, mutating) },
             onToggleDefault = { value ->
                 editedDefault = value
                 saveError = null
             },
         )
     }
-    val dismissModal = {
-        if (!mutating) {
+    SearchEngineModals(
+        dialog = dialog,
+        loaded = loaded,
+        adding = destination.adding,
+        busy = busy,
+        mutating = mutating,
+        deleting = deleting,
+        deleteError = deleteError,
+        onDismiss = {
+            if (!mutating) {
+                deleteError = null
+                dialog = SearchEngineDialog.None
+            }
+        },
+        onConfirmDiscard = {
+            resetEditor()
+            onBack()
+        },
+        onConfirmDelete = {
+            if (busy || destination.adding) return@SearchEngineModals
+            deleting = true
             deleteError = null
-            dialog = SearchEngineDialog.None
-        }
-    }
+            scope.launch {
+                try {
+                    when (val result = model.delete()) {
+                        is Result.Success -> {
+                            resetEditor()
+                            onSaved()
+                        }
+                        is Result.Failure -> deleteError = result.error
+                    }
+                } finally {
+                    deleting = false
+                }
+            }
+        },
+    )
+}
+
+private fun shouldInterceptSearchBack(mutating: Boolean, hasChanges: Boolean): Boolean =
+    mutating || hasChanges
+
+fun toggleVisibility(current: Boolean, mutating: Boolean): Boolean =
+    if (mutating) current else !current
+
+private fun hasUnsavedSearchChanges(
+    loaded: SearchEngineUiState.Loaded?,
+    editedApiKey: String?,
+    editedDefault: Boolean?,
+): Boolean = loaded != null && hasSearchEngineChanges(loaded, editedApiKey ?: loaded.savedKey, editedDefault)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchEngineTopBar(
+    adding: Boolean,
+    loading: Boolean,
+    backEnabled: Boolean,
+    onBack: () -> Unit,
+) {
+    TopAppBar(
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = MaterialTheme.colorScheme.background,
+            scrolledContainerColor = MaterialTheme.colorScheme.background,
+        ),
+        title = {
+            Text(
+                stringResource(if (adding) R.string.settings_add_search_engine_title else R.string.settings_edit_search_engine_title),
+                fontSize = 22.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        navigationIcon = {
+            AppIconButton(onClick = onBack, enabled = backEnabled) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, stringResource(R.string.common_back))
+            }
+        },
+        actions = {
+            TopBarLoadingSlot(loading)
+        },
+    )
+}
+
+@Composable
+private fun SearchEngineModals(
+    dialog: SearchEngineDialog,
+    loaded: SearchEngineUiState.Loaded?,
+    adding: Boolean,
+    busy: Boolean,
+    mutating: Boolean,
+    deleting: Boolean,
+    deleteError: UiText?,
+    onDismiss: () -> Unit,
+    onConfirmDiscard: () -> Unit,
+    onConfirmDelete: () -> Unit,
+) {
     when (dialog) {
         SearchEngineDialog.None -> Unit
         SearchEngineDialog.Discard -> DiscardSearchEngineChangesModal(
-            onDismiss = dismissModal,
-            onConfirm = {
-                resetEditor()
-                onBack()
-            },
+            onDismiss = onDismiss,
+            onConfirm = onConfirmDiscard,
         )
-        SearchEngineDialog.Delete -> {
-            val engineName = loaded?.engine?.displayName
-            if (engineName != null) {
-                DeleteSearchEngineModal(
-                    engineName = engineName,
-                    deleteDescription = loaded.deleteDescription,
-                    deleteError = deleteError,
-                    busy = busy,
-                    deleting = deleting,
-                    onDismiss = dismissModal,
-                    onConfirm = {
-                        if (busy || destination.adding) return@DeleteSearchEngineModal
-                        deleting = true
-                        deleteError = null
-                        scope.launch {
-                            try {
-                                when (val result = model.delete()) {
-                                    is Result.Success -> {
-                                        resetEditor()
-                                        onSaved()
-                                    }
-                                    is Result.Failure -> deleteError = result.error
-                                }
-                            } finally {
-                                deleting = false
-                            }
-                        }
-                    },
-                )
-            }
-        }
+        SearchEngineDialog.Delete -> DeleteSearchEngineModalIfReady(
+            loaded = loaded,
+            adding = adding,
+            mutating = mutating,
+            busy = busy,
+            deleting = deleting,
+            deleteError = deleteError,
+            onDismiss = onDismiss,
+            onConfirm = onConfirmDelete,
+        )
     }
 }
+
+@Composable
+private fun DeleteSearchEngineModalIfReady(
+    loaded: SearchEngineUiState.Loaded?,
+    adding: Boolean,
+    mutating: Boolean,
+    busy: Boolean,
+    deleting: Boolean,
+    deleteError: UiText?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    if (!canDisplayDeleteModal(loaded, adding, mutating)) return
+    val current = loaded ?: return
+    DeleteSearchEngineModal(
+        engineName = current.engine.displayName,
+        deleteDescription = current.deleteDescription,
+        deleteError = deleteError,
+        busy = busy,
+        deleting = deleting,
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
+}
+
+fun canDisplayDeleteModal(loaded: SearchEngineUiState.Loaded?, adding: Boolean, mutating: Boolean): Boolean =
+    loaded != null && (!adding || mutating)
 
 @Composable
 private fun DiscardSearchEngineChangesModal(
