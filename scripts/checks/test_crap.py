@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_crap
 
 
-def report_xml(methods_xml, *, package='com/zoffl/mybot/app', cls='com/zoffl/mybot/app/Sample', source='Sample.kt'):
+def report_xml(methods_xml, *, package='com/zoffl/android/bot/app', cls='com/zoffl/android/bot/app/Sample', source='Sample.kt'):
     return (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<report name="rewrite">'

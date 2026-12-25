@@ -105,7 +105,7 @@ function openConversationSession({ sessionId, cwd, deviceOwner, displayPolicy, s
     const deps = await loadConversationDeps();
     if (closing) return;
     const settings = deps.SettingsManager.create(cwd, "/credentials");
-    settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/mybot/.agents/skills"])]);
+    settings.setSkillPaths([...new Set([...settings.getSkillPaths(), "/opt/com.zoffl.android.bot/.agents/skills"])]);
     await settings.flush();
     if (closing) return;
     modelRuntime = await deps.createModelRuntime(deps);

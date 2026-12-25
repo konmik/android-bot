@@ -17,5 +17,5 @@ export async function createPromptSections(directory = new URL("./sections/", im
     }
     return wrapSection(key, () => section(key, () => content, { tag: key !== "preamble" }));
   }));
-  return defineExtension({ name: "mybot-prompt-sections", wraps: wraps.filter(Boolean) });
+  return defineExtension({ name: "com.zoffl.android.bot-prompt-sections", wraps: wraps.filter(Boolean) });
 }

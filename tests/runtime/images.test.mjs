@@ -10,7 +10,7 @@ const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQ
 const guest = "/sessions/chat-1";
 
 function setup(t) {
-  const directory = mkdtempSync(join(tmpdir(), "mybot-images-"));
+  const directory = mkdtempSync(join(tmpdir(), "com.zoffl.android.bot-images-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   return { directory, images: new SessionImages(directory, guest) };
 }

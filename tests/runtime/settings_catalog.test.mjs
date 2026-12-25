@@ -74,8 +74,8 @@ async function fixture() {
     drainErrors: mock.fn(() => state.writeError ? [new Error("Disk full")] : []),
   };
   state.settingsFor = () => state.settings;
-  globalThis[Symbol.for("mybot.settings-catalog-test")] = state;
-  const prefix = 'const state = globalThis[Symbol.for("mybot.settings-catalog-test")];\n';
+  globalThis[Symbol.for("com.zoffl.android.bot.settings-catalog-test")] = state;
+  const prefix = 'const state = globalThis[Symbol.for("com.zoffl.android.bot.settings-catalog-test")];\n';
   const modules = {
     "index.mjs": prefix + "export class ModelRuntime { static async create(options) { state.creations++; if (options.refreshOnCreate !== false) await state.runtime.refresh({ allowNetwork: false }); return state.runtime; } } export class SettingsManager { static create(cwd) { return state.settingsFor(cwd); } } export async function resolveModelScopeWithDiagnostics(patterns, runtime) { const models = await runtime.getAvailable(); return { scopedModels: models.filter(model => patterns.includes(model.provider + '/' + model.id)).map(model => ({ model })), diagnostics: [] }; } export function readStoredCredential() {}",
   };
@@ -114,7 +114,7 @@ async function fixture() {
     hook.deregister();
     if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
     else process.env.PI_DURABLE_SOURCE = previous;
-    delete globalThis[Symbol.for("mybot.settings-catalog-test")];
+    delete globalThis[Symbol.for("com.zoffl.android.bot.settings-catalog-test")];
     await rm(directory, { recursive: true, force: true });
     throw error;
   }
@@ -134,7 +134,7 @@ async function fixture() {
         hook.deregister();
         if (previous === undefined) delete process.env.PI_DURABLE_SOURCE;
         else process.env.PI_DURABLE_SOURCE = previous;
-        delete globalThis[Symbol.for("mybot.settings-catalog-test")];
+        delete globalThis[Symbol.for("com.zoffl.android.bot.settings-catalog-test")];
         await rm(directory, { recursive: true, force: true });
       }
     },

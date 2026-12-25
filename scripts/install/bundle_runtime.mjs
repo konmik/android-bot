@@ -51,8 +51,8 @@ async function main() {
     }
   }
   const roots = [
-    { path: resolve(project, "scripts/runtime/environment"), guest: "/opt/mybot" },
-    { path: resolve(project, "agent"), guest: "/opt/mybot" },
+    { path: resolve(project, "scripts/runtime/environment"), guest: "/opt/com.zoffl.android.bot" },
+    { path: resolve(project, "agent"), guest: "/opt/com.zoffl.android.bot" },
     { path: source, guest: "/opt/pi" },
     { path: resolve(dependencies, "node_modules"), guest: "/opt/pi/node_modules" },
   ].map(entry => ({ ...entry, path: realpathSync(entry.path) })).sort((left, right) => right.path.length - left.path.length);

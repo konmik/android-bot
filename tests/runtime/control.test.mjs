@@ -15,7 +15,7 @@ const cliPath = fileURLToPath(new URL('../../agent/.agents/skills/device-control
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'
-    ? `\\\\.\\pipe\\mybot-phone-${randomUUID()}`
+    ? `\\\\.\\pipe\\com.zoffl.android.bot-phone-${randomUUID()}`
     : path.join(os.tmpdir(), `phone-${randomUUID()}.sock`);
   const sockets = new Set();
   const server = net.createServer(socket => {

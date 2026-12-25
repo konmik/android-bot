@@ -183,9 +183,9 @@ def main():
     for path in sorted((ROOT / "scripts/runtime/environment").iterdir()):
         if path.suffix != ".mjs":
             continue
-        common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+        common["opt/com.zoffl.android.bot/" + path.name] = ("file", 0o644, path.read_bytes())
     if entry := args.runtime_entry:
-        common["opt/mybot/" + entry.name] = ("file", 0o644, entry.read_bytes())
+        common["opt/com.zoffl.android.bot/" + entry.name] = ("file", 0o644, entry.read_bytes())
     bundle_metadata = json.loads((bundles / "bundles.json").read_text())
     for package in bundle_metadata["packages"]:
         link = "opt/pi/node_modules/" + package["name"]
@@ -194,16 +194,16 @@ def main():
             0o777,
             posixpath.relpath(package["directory"].lstrip("/"), posixpath.dirname(link)),
         )
-    common["opt/mybot/node_modules"] = ("symlink", 0o777, "../pi/node_modules")
+    common["opt/com.zoffl.android.bot/node_modules"] = ("symlink", 0o777, "../pi/node_modules")
     for path in sorted(bundles.iterdir()):
         if path.is_file() and path.name != "bundles.json":
-            common["opt/mybot/" + path.name] = ("file", 0o644, path.read_bytes())
+            common["opt/com.zoffl.android.bot/" + path.name] = ("file", 0o644, path.read_bytes())
     for path in (ROOT / "agent/workspace").rglob("*"):
         if path.is_file():
             payload = path.read_bytes()
             mode = 0o755 if payload.startswith(b"#!") else 0o644
             common[
-                "opt/mybot/workspace/"
+                "opt/com.zoffl.android.bot/workspace/"
                 + path.relative_to(ROOT / "agent/workspace").as_posix()
             ] = ("file", mode, payload)
     for path in (ROOT / "agent/.agents/skills").rglob("*"):
@@ -211,7 +211,7 @@ def main():
             payload = path.read_bytes()
             mode = 0o755 if payload.startswith(b"#!") else 0o644
             common[
-                "opt/mybot/.agents/skills/"
+                "opt/com.zoffl.android.bot/.agents/skills/"
                 + path.relative_to(ROOT / "agent/.agents/skills").as_posix()
             ] = ("file", mode, payload)
     for manifest in sorted((ROOT / "agent/extensions").glob("*/package.json")):
@@ -222,13 +222,13 @@ def main():
             for path in sorted(entry.rglob("*")) if entry.is_dir() else [entry]:
                 if path.is_file():
                     common[
-                        "opt/mybot/extensions/"
+                        "opt/com.zoffl.android.bot/extensions/"
                         + package.name
                         + "/"
                         + path.relative_to(package).as_posix()
                     ] = ("file", 0o644, path.read_bytes())
     for path, (kind, mode, payload) in common.items():
-        if kind == "file" and path.startswith("opt/mybot/") and path.lower().endswith(".md"):
+        if kind == "file" and path.startswith("opt/com.zoffl.android.bot/") and path.lower().endswith(".md"):
             common[path] = (kind, mode, render_markdown(path, payload, variables))
     assets = output / "assets/runtime/environment"
     assets.mkdir(parents=True, exist_ok=True)

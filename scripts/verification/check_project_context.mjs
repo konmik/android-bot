@@ -15,7 +15,7 @@ const { ConversationCommands } = await import(pathToFileURL(join(runtimeDirector
 const { SessionImages } = await import(pathToFileURL(join(runtimeDirectory, "images.mjs")));
 const { setDefaultModel } = await import(pathToFileURL(join(runtimeDirectory, "models.mjs")));
 
-const directory = await mkdtemp(join(tmpdir(), "mybot-project-context-"));
+const directory = await mkdtemp(join(tmpdir(), "com.zoffl.android.bot-project-context-"));
 const cwd = join(directory, "project");
 const originalAgentDirectory = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = join(directory, "agent");

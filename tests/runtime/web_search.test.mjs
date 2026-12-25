@@ -102,7 +102,7 @@ async function run(args, socketPath = '') {
 }
 
 test('search CLI fetches current settings and calls the selected provider API', async t => {
-  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\mybot-search-${randomUUID()}` : path.join(os.tmpdir(), `search-${randomUUID()}.sock`);
+  const socketPath = process.platform === 'win32' ? `\\\\.\\pipe\\com.zoffl.android.bot-search-${randomUUID()}` : path.join(os.tmpdir(), `search-${randomUUID()}.sock`);
   const received = [];
   let settings = { engine: 'braveapi', apiKey: 'brave-key' };
   const server = net.createServer(socket => {

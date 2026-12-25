@@ -10,24 +10,22 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.util.Log
-import com.zoffl.mybot.BuildConfig
-import com.zoffl.mybot.R
-import com.zoffl.mybot.gateway.runtime.AgentHostGateway
-import com.zoffl.mybot.gateway.runtime.HostRetentionId
-import com.zoffl.mybot.service.SessionNotification
-import com.zoffl.mybot.service.SessionNotificationTracker
-import com.zoffl.mybot.service.device.DeviceSocketServer
-import com.zoffl.mybot.stateful.AppVisibility
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.stateful.device.AndroidDeviceControl
-import com.zoffl.mybot.stateful.device.VirtualScreenSettings
-import com.zoffl.mybot.stateful.projects.ProjectChats
-import com.zoffl.mybot.stateful.settings.ProviderModelsClient
-import com.zoffl.mybot.stateful.settings.ScreenCredentials
-import com.zoffl.mybot.util.AppDispatchers
-import com.zoffl.mybot.util.captureResult
-import com.zoffl.mybot.util.getOrElse
-import com.zoffl.mybot.util.handleFailure
+import com.zoffl.android.bot.gateway.runtime.AgentHostGateway
+import com.zoffl.android.bot.gateway.runtime.HostRetentionId
+import com.zoffl.android.bot.service.SessionNotification
+import com.zoffl.android.bot.service.SessionNotificationTracker
+import com.zoffl.android.bot.service.device.DeviceSocketServer
+import com.zoffl.android.bot.stateful.AppVisibility
+import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
+import com.zoffl.android.bot.stateful.device.AndroidDeviceControl
+import com.zoffl.android.bot.stateful.device.VirtualScreenSettings
+import com.zoffl.android.bot.stateful.projects.ProjectChats
+import com.zoffl.android.bot.stateful.settings.ProviderModelsClient
+import com.zoffl.android.bot.stateful.settings.ScreenCredentials
+import com.zoffl.android.bot.util.AppDispatchers
+import com.zoffl.android.bot.util.captureResult
+import com.zoffl.android.bot.util.getOrElse
+import com.zoffl.android.bot.util.handleFailure
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -52,7 +50,7 @@ class SessionService(
     private val visibility: AppVisibility,
 ) : Service() {
     companion object {
-        const val RECOVER_DEVICE_CONTROL = "com.zoffl.mybot.RECOVER_DEVICE_CONTROL"
+        const val RECOVER_DEVICE_CONTROL = "com.zoffl.android.bot.RECOVER_DEVICE_CONTROL"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.mainImmediate)
@@ -116,7 +114,7 @@ class SessionService(
     }
 
     private fun handleStopAction(intent: Intent?) {
-        if (intent?.action == "com.zoffl.mybot.STOP_DEVICE_CONTROL") deviceControl.stop()
+        if (intent?.action == "com.zoffl.android.bot.STOP_DEVICE_CONTROL") deviceControl.stop()
     }
 
     private fun isRecoveryStart(intent: Intent?): Boolean =
@@ -185,7 +183,7 @@ class SessionService(
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (deviceActive) {
             val stop = PendingIntent.getService(
-                this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.mybot.STOP_DEVICE_CONTROL"),
+                this, 1, Intent(this, SessionService::class.java).setAction("com.zoffl.android.bot.STOP_DEVICE_CONTROL"),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             builder.addAction(Notification.Action.Builder(null, getString(R.string.device_control_stop), stop).build())

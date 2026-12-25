@@ -111,7 +111,7 @@ class InspectionResultTest(unittest.TestCase):
             'level': level,
             'message': {'text': message},
             'locations': [{'physicalLocation': {
-                'artifactLocation': {'uri': 'androidApp/src/main/kotlin/com/zoffl/mybot/gateway/runtime/SessionEvent.kt'},
+                'artifactLocation': {'uri': 'androidApp/src/main/kotlin/com/zoffl/android/bot/gateway/runtime/SessionEvent.kt'},
                 'region': {'startLine': 3},
             }}],
         }
@@ -134,10 +134,10 @@ class InspectionResultTest(unittest.TestCase):
         return status, output.getvalue()
 
     def test_sanity_errors_fail_a_completed_analysis(self):
-        unresolved = self.finding('error', 'Unresolved reference com.zoffl.mybot.BuildConfig')
+        unresolved = self.finding('error', 'Unresolved reference com.zoffl.android.bot.BuildConfig')
         status, output = self.inspect_report([], [unresolved])
         self.assertEqual(1, status)
-        self.assertIn('Unresolved reference com.zoffl.mybot.BuildConfig', output)
+        self.assertIn('Unresolved reference com.zoffl.android.bot.BuildConfig', output)
         self.assertIn('Inspections: 1 errors, 0 warnings, 0 notes.', output)
 
     def test_advisories_and_unchanged_errors_preserve_the_gate_policy(self):

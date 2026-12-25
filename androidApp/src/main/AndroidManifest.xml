@@ -19,7 +19,7 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <application
-        android:name="com.zoffl.android.bot.MyBotApplication"
+        android:name="com.zoffl.android.bot.BotApplication"
         android:appComponentFactory="com.zoffl.android.bot.AndroidComponentFactory"
         tools:replace="android:appComponentFactory"
         android:allowBackup="true"

@@ -1,0 +1,140 @@
+package com.zoffl.android.bot
+
+import com.zoffl.android.bot.stateful.search.SearchPreferences
+
+import com.zoffl.android.bot.util.Result
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.pressBack
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.action.ViewActions
+import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isRoot
+import com.zoffl.android.bot.stateful.chat.ChatState
+import com.zoffl.android.bot.stateful.projects.Project
+import com.zoffl.android.bot.stateful.projects.ProjectsState
+import com.zoffl.android.bot.TestApp as App
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class ProjectsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private fun closeDialogKeyboard() {
+        onView(isRoot()).inRoot(isDialog()).perform(ViewActions.closeSoftKeyboard())
+    }
+
+    @Test
+    fun defaultBackDismissesTheNewProjectAndItCanBeOpenedAgain() {
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
+                    device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
+                    providers = fixtureProvider(authenticatedModelCatalog()))),
+                onSend = {}, loadProviders = { Result.Success(authenticatedModelCatalog()) },
+            )
+        }
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        closeDialogKeyboard()
+        pressBack()
+        compose.onNodeWithText("Project name").assertDoesNotExist()
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Project name").assertDoesNotExist()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").assertIsDisplayed()
+        closeDialogKeyboard()
+        pressBack()
+        compose.onNodeWithText("Open chat").assertIsDisplayed()
+    }
+
+    @Test
+    fun backCannotDismissProjectCreationWhileItIsWriting() {
+        val created = CompletableDeferred<Unit>()
+        val project = Project("Created project", "created")
+        var projects by mutableStateOf(ProjectsState())
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(),
+                    device = fixtureDevice(true), credentialStatus = storedScreenCredential(),
+                    providers = fixtureProvider(authenticatedModelCatalog()), projects = projects)),
+                onSend = {},
+                onCreateProject = onCreateProject@{ _, _ ->
+                    Result.Success(run {
+                        created.await()
+                        projects = ProjectsState(listOf(project), project.folder)
+                        project.folder
+                    })
+                },
+            )
+        }
+        try {
+            compose.onNodeWithContentDescription("New project").performClick()
+            compose.onNodeWithText("Project name").performTextInput("Created project")
+            compose.onNodeWithText("Folder name").performTextInput("created")
+            compose.onNodeWithText("Create").performClick()
+            closeDialogKeyboard()
+            pressBack()
+            compose.onNodeWithText("Project name").assertIsDisplayed()
+            compose.runOnIdle { created.complete(Unit) }
+            compose.onNodeWithText("Created project").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+            compose.onNodeWithText("Project name").assertDoesNotExist()
+        } finally { created.cancel() }
+    }
+
+    @Test
+    fun createAndSelectProjects() {
+        val first = Project("First project", "first")
+        var projects by mutableStateOf(ProjectsState(listOf(first)))
+        compose.setContent {
+            App(
+                components = rememberComponents(TestComponentState(searchSettings = fixtureSearch("fixture"), chat = ChatState.Ready(), device = fixtureDevice(true), credentialStatus = storedScreenCredential(), projects = projects, providers = fixtureProvider(authenticatedModelCatalog()))),
+                onSend = {},
+                loadProviders = loadProviders@{ Result.Success(authenticatedModelCatalog()) },
+                onSelectProject = onSelectProject@{
+                    projects = projects.copy(selectedFolder = it)
+                    Result.Success(Unit)
+                },
+                onCreateProject = onCreateProject@{ name, folder ->
+                    Result.Success(run {
+                        assertEquals("Second project", name)
+                        assertEquals("second", folder)
+                        val second = Project(name, folder)
+                        projects = ProjectsState(projects.projects + second, second.folder)
+                        second.folder
+                    })
+                },
+            )
+        }
+        compose.onNodeWithContentDescription("New project").performClick()
+        compose.onNodeWithText("Project name").performTextInput("Second project")
+        compose.onNodeWithText("Folder name").performTextInput("second")
+        compose.onNodeWithText("Create").performClick()
+        compose.onNodeWithText("Second project").assertIsDisplayed()
+        compose.onNodeWithText("Project mode").assertDoesNotExist()
+        compose.onNodeWithText("Ready").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Back").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Settings").assertDoesNotExist()
+        compose.onNodeWithText("New").assertDoesNotExist()
+        closeSoftKeyboard()
+        pressBack()
+        compose.onNodeWithText("First project").performClick()
+        compose.runOnIdle { assertEquals(first.folder, projects.selectedFolder) }
+    }
+}

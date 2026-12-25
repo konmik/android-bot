@@ -35,7 +35,7 @@ function createLazyImageProcessor() {
 
 function promptExtension(loader) {
   return defineExtension({
-    name: "mybot-prompt",
+    name: "com.zoffl.android.bot-prompt",
     sections: [
       section("preamble", () => loader.getSystemPrompt() ?? "", { tag: false }),
       section("tools", ({ agent }) => agent.tools.map(tool => `${tool.name}: ${tool.description}`).join("\n")),

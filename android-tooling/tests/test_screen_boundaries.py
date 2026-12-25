@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'checks'))
 from check_screen_boundaries import check
 
 
-UI = 'com.zoffl.mybot.ui'
+UI = 'com.zoffl.android.bot.ui'
 
 
 class ScreenBoundaryTest(unittest.TestCase):
@@ -78,9 +78,9 @@ class ScreenBoundaryTest(unittest.TestCase):
         self.assertTrue(self.errors(files))
 
     def test_shared_components_and_domain_contracts_are_allowed(self):
-        files = {'main/kotlin/FirstScreen.kt': self.screen('first', f'import {UI}.components.Card\nimport com.zoffl.mybot.projects.ProjectRepository\nval repository: ProjectRepository? = null\nfun content() = Card()'),
+        files = {'main/kotlin/FirstScreen.kt': self.screen('first', f'import {UI}.components.Card\nimport com.zoffl.android.bot.projects.ProjectRepository\nval repository: ProjectRepository? = null\nfun content() = Card()'),
                  'main/kotlin/Card.kt': f'package {UI}.components\nfun Card() {{}}',
-                 'main/kotlin/ProjectRepository.kt': 'package com.zoffl.mybot.projects\nclass ProjectRepository'}
+                 'main/kotlin/ProjectRepository.kt': 'package com.zoffl.android.bot.projects\nclass ProjectRepository'}
         self.assertEqual([], self.errors(files))
 
     def test_appstate_contains_no_screen_state_or_routes(self):
@@ -101,12 +101,12 @@ class ScreenBoundaryTest(unittest.TestCase):
             with self.subTest(usage=usage):
                 self.assertTrue(self.errors({'main/kotlin/FirstScreen.kt': first, 'main/kotlin/SecondScreen.kt': self.screen('second', usage)}))
         files = {'main/kotlin/FirstScreen.kt': first,
-                 'main/kotlin/Alias.kt': f'package com.zoffl.mybot.shared\nimport {UI}.first.Container\ntypealias Alias = Container.Draft',
-                 'main/kotlin/SecondScreen.kt': self.screen('second', 'import com.zoffl.mybot.shared.Alias\nval draft: Alias? = null')}
+                 'main/kotlin/Alias.kt': f'package com.zoffl.android.bot.shared\nimport {UI}.first.Container\ntypealias Alias = Container.Draft',
+                 'main/kotlin/SecondScreen.kt': self.screen('second', 'import com.zoffl.android.bot.shared.Alias\nval draft: Alias? = null')}
         self.assertTrue(self.errors(files))
 
     def test_literals_comments_and_test_sources_are_ignored(self):
-        source = self.screen('second', 'val text = "com.zoffl.mybot.ui.first.Draft"\n/* outer /* nested */ com.zoffl.mybot.ui.first.Draft */')
+        source = self.screen('second', 'val text = "com.zoffl.android.bot.ui.first.Draft"\n/* outer /* nested */ com.zoffl.android.bot.ui.first.Draft */')
         files = {'main/kotlin/FirstScreen.kt': self.screen('first', 'class Draft'), 'main/kotlin/SecondScreen.kt': source,
                  'test/kotlin/Fixture.kt': f'package fixture\nimport {UI}.first.Draft\nval value: Draft? = null'}
         self.assertEqual([], self.errors(files))
@@ -115,8 +115,8 @@ class ScreenBoundaryTest(unittest.TestCase):
 
     def test_composition_root_and_activity_wiring_are_allowed(self):
         files = {'main/kotlin/FirstScreen.kt': self.screen('first', 'class FirstViewModel'),
-                 'main/kotlin/Module.kt': f'package com.zoffl.mybot.di\nimport {UI}.first.FirstViewModel\nfun create() = FirstViewModel()',
-                 'main/kotlin/MainActivity.kt': f'package com.zoffl.mybot\nimport androidx.activity.ComponentActivity\nimport {UI}.first.FirstViewModel\nclass MainActivity(val model: FirstViewModel) : ComponentActivity()'}
+                 'main/kotlin/Module.kt': f'package com.zoffl.android.bot.di\nimport {UI}.first.FirstViewModel\nfun create() = FirstViewModel()',
+                 'main/kotlin/MainActivity.kt': f'package com.zoffl.android.bot\nimport androidx.activity.ComponentActivity\nimport {UI}.first.FirstViewModel\nclass MainActivity(val model: FirstViewModel) : ComponentActivity()'}
         self.assertEqual([], self.errors(files))
 
     def test_di_segment_and_shared_components_do_not_hide_screen_contracts(self):
@@ -129,15 +129,15 @@ class ScreenBoundaryTest(unittest.TestCase):
 
     def test_aliased_and_qualified_navigation_hosts_keep_domain_operations_out(self):
         for imports, name in (('import androidx.navigation3.ui.NavDisplay as Host', 'Host'), ('', 'androidx.navigation3.ui.NavDisplay')):
-            files = {'main/kotlin/Api.kt': 'package com.zoffl.mybot.work\nclass Api',
-                     'main/kotlin/SettingsScreen.kt': f'package {UI}.settings\nimport androidx.compose.runtime.Composable\nimport com.zoffl.mybot.work.Api\n{imports}\n@Composable fun SettingsScreen() {{ val api = Api(); {name}() }}'}
+            files = {'main/kotlin/Api.kt': 'package com.zoffl.android.bot.work\nclass Api',
+                     'main/kotlin/SettingsScreen.kt': f'package {UI}.settings\nimport androidx.compose.runtime.Composable\nimport com.zoffl.android.bot.work.Api\n{imports}\n@Composable fun SettingsScreen() {{ val api = Api(); {name}() }}'}
             with self.subTest(name=name):
                 self.assertTrue(self.errors(files))
 
     def test_callback_aliases_and_return_values_cannot_carry_screen_data(self):
         for signature in ('typealias OnSelect = (String) -> Unit', 'typealias OnSelect = () -> String'):
-            files = {'main/kotlin/Contract.kt': f'package com.zoffl.mybot.shared\n{signature}',
-                     'main/kotlin/HomeScreen.kt': f'package {UI}.home\nimport androidx.compose.runtime.Composable\nimport com.zoffl.mybot.shared.OnSelect\n@Composable fun HomeScreen(onSelect: OnSelect) {{}}'}
+            files = {'main/kotlin/Contract.kt': f'package com.zoffl.android.bot.shared\n{signature}',
+                     'main/kotlin/HomeScreen.kt': f'package {UI}.home\nimport androidx.compose.runtime.Composable\nimport com.zoffl.android.bot.shared.OnSelect\n@Composable fun HomeScreen(onSelect: OnSelect) {{}}'}
             with self.subTest(signature=signature):
                 self.assertTrue(self.errors(files))
         files = {'main/kotlin/Destination.kt': self.routes(),

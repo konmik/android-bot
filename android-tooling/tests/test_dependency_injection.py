@@ -24,7 +24,7 @@ class DependencyInjectionTest(unittest.TestCase):
             if compose:
                 source = 'import androidx.compose.runtime.Composable\n' + source
             if name.startswith('di/'):
-                source = 'package com.zoffl.mybot.di\n' + source
+                source = 'package com.zoffl.android.bot.di\n' + source
             path.write_text(source, encoding='utf-8')
             return INJECTION.check(root)
 

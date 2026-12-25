@@ -31,7 +31,7 @@ gradle.projectsEvaluated {
             jvmArgs("-XX:TieredStopAtLevel=1", "-XX:ActiveProcessorCount=3")
             classpath = classpath.filter { it.extension == "jar" } + classpath.filter { it.extension != "jar" }
             extensions.configure<JacocoTaskExtension> {
-                includes = listOf("com.zoffl.mybot.*", "com.zoffl.android.bot.*")
+                includes = listOf("com.zoffl.android.bot.*")
             }
         }
     }

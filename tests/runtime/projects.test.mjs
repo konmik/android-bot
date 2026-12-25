@@ -27,7 +27,7 @@ async function run(args, socketPath = '') {
 
 test('project commands send authenticated operations and preserve project names and paths', async t => {
   const socketPath = process.platform === 'win32'
-    ? `\\\\.\\pipe\\mybot-projects-${randomUUID()}`
+    ? `\\\\.\\pipe\\com.zoffl.android.bot-projects-${randomUUID()}`
     : path.join(os.tmpdir(), `projects-${randomUUID()}.sock`);
   const received = [];
   let project = { id: 'daily-news', name: 'Daily news', folder: 'daily-news', cwd: '/projects/daily-news' };

@@ -7,8 +7,8 @@ import android.hardware.HardwareBuffer
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
-import com.zoffl.mybot.gateway.device.PreviewSurfaceGateway
-import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.android.bot.gateway.device.PreviewSurfaceGateway
+import com.zoffl.android.bot.util.AppDispatchers
 import kotlinx.coroutines.runBlocking
 
 class PreviewFrameProvider(

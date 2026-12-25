@@ -74,7 +74,7 @@ dependencies {
 android {
     sourceSets.getByName("test").kotlin.srcDir("src/testSupport/kotlin")
     sourceSets.getByName("androidTest").kotlin.srcDir("src/testSupport/kotlin")
-    namespace = "com.zoffl.mybot"
+    namespace = "com.zoffl.android.bot"
     compileSdk {
         version = release(libs.versions.android.compileSdk.get().toInt()) {
             minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
@@ -119,9 +119,9 @@ configurations.matching { it.name.endsWith("UnitTestRuntimeClasspath") }.configu
 tasks.withType<Test>().configureEach {
     maxHeapSize = "2g"
     maxParallelForks = (Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 10)
-    systemProperty("org.robolectric.packagesToNotAcquire", "io.mockk,com.zoffl.mybot.util.Result")
+    systemProperty("org.robolectric.packagesToNotAcquire", "io.mockk,com.zoffl.android.bot.util.Result")
     useJUnitPlatform {
-        if (name == "testSlowUnitTest") includeTags("com.zoffl.mybot.SlowTest")
-        else excludeTags("com.zoffl.mybot.SlowTest")
+        if (name == "testSlowUnitTest") includeTags("com.zoffl.android.bot.SlowTest")
+        else excludeTags("com.zoffl.android.bot.SlowTest")
     }
 }

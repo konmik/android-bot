@@ -11,13 +11,12 @@ import android.content.pm.ServiceInfo
 import android.os.IBinder
 import android.provider.Settings
 import androidx.core.net.toUri
-import com.zoffl.mybot.R
-import com.zoffl.mybot.stateful.device.AdbPairing
-import com.zoffl.mybot.stateful.device.AndroidAdbSetup
-import com.zoffl.mybot.stateful.device.PairingStatus
-import com.zoffl.mybot.stateful.device.messageRes
-import com.zoffl.mybot.stateful.device.replyToken
-import com.zoffl.mybot.util.AppDispatchers
+import com.zoffl.android.bot.stateful.device.AdbPairing
+import com.zoffl.android.bot.stateful.device.AndroidAdbSetup
+import com.zoffl.android.bot.stateful.device.PairingStatus
+import com.zoffl.android.bot.stateful.device.messageRes
+import com.zoffl.android.bot.stateful.device.replyToken
+import com.zoffl.android.bot.util.AppDispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -120,7 +119,7 @@ class AdbPairingService(
         val flag = if (mutable) PendingIntent.FLAG_MUTABLE else PendingIntent.FLAG_IMMUTABLE
         val intent = Intent(this, AdbPairingService::class.java)
             .setAction(action)
-            .setData("mybot-adb://setup/$replyToken".toUri())
+            .setData("com.zoffl.android.bot.adb://setup/$replyToken".toUri())
         return PendingIntent.getService(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or flag)
     }
 
@@ -168,9 +167,9 @@ class AdbPairingService(
     }
 
     companion object {
-        const val START = "com.zoffl.mybot.adb.START"
-        const val REPLY = "com.zoffl.mybot.adb.REPLY"
-        const val CANCEL = "com.zoffl.mybot.adb.CANCEL"
+        const val START = "com.zoffl.android.bot.adb.START"
+        const val REPLY = "com.zoffl.android.bot.adb.REPLY"
+        const val CANCEL = "com.zoffl.android.bot.adb.CANCEL"
         const val CODE = "pairing_code"
         private const val CHANNEL = "adb_pairing"
         private const val NOTIFICATION = 3

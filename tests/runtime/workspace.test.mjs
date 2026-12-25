@@ -8,7 +8,7 @@ import { prepareWorkspace } from "../../scripts/runtime/environment/workspace.mj
 const bundledInstructions = new URL("../../agent/workspace/AGENTS.md", import.meta.url);
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), "mybot-workspace-"));
+  const root = await mkdtemp(join(tmpdir(), "com.zoffl.android.bot-workspace-"));
   t.after(async () => {
     assert.equal(dirname(await realpath(root)), await realpath(tmpdir()));
     await rm(root, { recursive: true, force: true });

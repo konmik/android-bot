@@ -125,20 +125,20 @@ class FailureResultTest(unittest.TestCase):
             configure(root)
             path = root / 'app/src/main/kotlin/AtomicFileWrite.kt'
             path.parent.mkdir(parents=True)
-            path.write_text('package com.zoffl.mybot.storage\n' + source, encoding='utf-8')
+            path.write_text('package com.zoffl.android.bot.storage\n' + source, encoding='utf-8')
             self.assertEqual([], check(root))
             for invalid in (
                 'package other\n' + source,
-                'package com.zoffl.mybot.storage\nfun writeAtomically() { startWrite() }',
-                'package com.zoffl.mybot.storage\nimport android.util.AtomicFile\nclass Other { fun AtomicFile.writeAtomically() { startWrite() } }',
-                'package com.zoffl.mybot.storage\nimport android.util.AtomicFile\nfun wrapper() { fun AtomicFile.writeAtomically() { startWrite() } }',
+                'package com.zoffl.android.bot.storage\nfun writeAtomically() { startWrite() }',
+                'package com.zoffl.android.bot.storage\nimport android.util.AtomicFile\nclass Other { fun AtomicFile.writeAtomically() { startWrite() } }',
+                'package com.zoffl.android.bot.storage\nimport android.util.AtomicFile\nfun wrapper() { fun AtomicFile.writeAtomically() { startWrite() } }',
             ):
                 path.write_text(invalid, encoding='utf-8')
                 self.assertTrue(check(root))
         self.assertTrue(self.errors('fun save() { val stream = file.startWrite(); file.finishWrite(stream) }'))
 
     def test_atomic_writer_owns_only_exclusive_private_helpers(self):
-        header = 'package com.zoffl.mybot.storage\nimport android.util.AtomicFile\n'
+        header = 'package com.zoffl.android.bot.storage\nimport android.util.AtomicFile\n'
         writer = 'fun AtomicFile.writeAtomically() { startWrite(); rollback() }\n'
         helper = 'private fun AtomicFile.rollback() { failWrite(stream) }\n'
         with tempfile.TemporaryDirectory() as directory:
@@ -178,15 +178,15 @@ class FailureResultTest(unittest.TestCase):
             other.write_text(header + helper, encoding='utf-8')
             self.assertTrue(check(root))
             other.unlink()
-            path.write_text((header + writer + helper).replace('com.zoffl.mybot.storage', 'other'), encoding='utf-8')
+            path.write_text((header + writer + helper).replace('com.zoffl.android.bot.storage', 'other'), encoding='utf-8')
             self.assertTrue(check(root))
 
     def test_result_cannot_disable_must_use_checking(self):
         for source in (
-            'import com.zoffl.mybot.result.Result\n@IgnorableReturnValue fun save(): Result<Unit, String> = Result.Success(Unit)',
-            'import com.zoffl.mybot.result.Result as Outcome\n@IgnorableReturnValue fun save(): Outcome<Unit, String> = Outcome.Success(Unit)',
-            '@kotlin.IgnorableReturnValue fun save(): com.zoffl.mybot.result.Result<Unit, String> = com.zoffl.mybot.result.Result.Success(Unit)',
-            'import com.zoffl.mybot.result.Result\ntypealias Outcome<T, E> = Result<T, E>\n@IgnorableReturnValue fun save(): Outcome<Unit, String> = Outcome.Success(Unit)',
+            'import com.zoffl.android.bot.result.Result\n@IgnorableReturnValue fun save(): Result<Unit, String> = Result.Success(Unit)',
+            'import com.zoffl.android.bot.result.Result as Outcome\n@IgnorableReturnValue fun save(): Outcome<Unit, String> = Outcome.Success(Unit)',
+            '@kotlin.IgnorableReturnValue fun save(): com.zoffl.android.bot.result.Result<Unit, String> = com.zoffl.android.bot.result.Result.Success(Unit)',
+            'import com.zoffl.android.bot.result.Result\ntypealias Outcome<T, E> = Result<T, E>\n@IgnorableReturnValue fun save(): Outcome<Unit, String> = Outcome.Success(Unit)',
             '@IgnorableReturnValue fun save() = Result.Success(Unit)',
             '@Suppress("RETURN_VALUE_NOT_USED") fun save() {}',
             '@Suppress("ALL") fun save() {}',
@@ -199,7 +199,7 @@ class FailureResultTest(unittest.TestCase):
 
     def test_wildcard_imports_preserve_contract_identity(self):
         self.assertEqual([], self.errors('import java.io.*\nimport kotlinx.coroutines.*\nval stream = object : OutputStream() { override fun write(value: Int) { throw IOException("closed") } }\nfun stop() { try { read() } catch (cancelled: CancellationException) { throw cancelled } }'))
-        self.assertEqual([], self.errors('import com.zoffl.mybot.result.*\nfun load(): Result<Int, String> = Result.Failure("missing")'))
+        self.assertEqual([], self.errors('import com.zoffl.android.bot.result.*\nfun load(): Result<Int, String> = Result.Failure("missing")'))
         self.assertTrue(self.errors('import kotlin.*\nfun fail() = require(false)'))
 
     def test_coroutine_exception_handler_is_rejected(self):
@@ -217,7 +217,7 @@ class FailureResultTest(unittest.TestCase):
             with self.subTest(source=source):
                 errors = self.errors(source)
                 self.assertTrue(errors)
-                self.assertTrue(all('Return com.zoffl.mybot.result.Result instead of using CoroutineExceptionHandler.' in error for error in errors))
+                self.assertTrue(all('Return com.zoffl.android.bot.result.Result instead of using CoroutineExceptionHandler.' in error for error in errors))
         for source in (
             'val text = "CoroutineExceptionHandler"',
             '/* CoroutineExceptionHandler */ val value = 1',
@@ -231,8 +231,8 @@ class FailureResultTest(unittest.TestCase):
 
     def test_literals_members_result_values_and_test_fakes_are_allowed(self):
         for source in (
-            'import com.zoffl.mybot.result.Result\nfun read(): Result<Int, String> = Result.Failure("broken")',
-            'import com.zoffl.mybot.result.Result as Outcome\nfun read(): Outcome<Int, String> = Outcome.Success(1)',
+            'import com.zoffl.android.bot.result.Result\nfun read(): Result<Int, String> = Result.Failure("broken")',
+            'import com.zoffl.android.bot.result.Result as Outcome\nfun read(): Outcome<Int, String> = Outcome.Success(1)',
             'val text = "throw IllegalArgumentException()"',
             '/* throw IllegalArgumentException() */ val value = 1',
             'val value = logger.error("message")',

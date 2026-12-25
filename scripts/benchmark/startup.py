@@ -56,20 +56,20 @@ def runtime(arguments):
         overlay = "files/linux/data/tmp/startup-bundle-overlay"
         adb(arguments, "shell", "run-as", arguments.package, "mkdir", "-p", overlay)
         for name in [".agents", "extensions", "workspace", "node_modules"]:
-            adb(arguments, "shell", "run-as", arguments.package, "ln", "-sfn", "/opt/mybot-base/" + name, overlay + "/" + name)
+            adb(arguments, "shell", "run-as", arguments.package, "ln", "-sfn", "/opt/com.zoffl.android.bot-base/" + name, overlay + "/" + name)
         for local in sorted(arguments.bundle_directory.iterdir()):
             if not local.is_file() or local.suffix not in [".mjs", ".wasm"]:
                 continue
             name = local.name
             target = overlay + "/" + name
-            transfer = "/data/local/tmp/mybot-startup-" + name
+            transfer = "/data/local/tmp/com.zoffl.android.bot-startup-" + name
             adb(arguments, "push", str(local), transfer)
             adb(arguments, "shell", "run-as", arguments.package, "cp", transfer, target)
             adb(arguments, "shell", "rm", transfer)
             size = adb(arguments, "shell", "run-as", arguments.package, "stat", "-c", "%s", target).strip()
             if int(size) != local.stat().st_size:
                 raise RuntimeError("The benchmark bundle transfer was incomplete.")
-        launcher[1:1] = ["-b", command[root_index] + "/opt/mybot:/opt/mybot-base", "-b", f"/data/user/0/{arguments.package}/{overlay}:/opt/mybot"]
+        launcher[1:1] = ["-b", command[root_index] + "/opt/com.zoffl.android.bot:/opt/com.zoffl.android.bot-base", "-b", f"/data/user/0/{arguments.package}/{overlay}:/opt/com.zoffl.android.bot"]
     driver = launcher + ["/usr/local/bin/node", "/tmp/startup-benchmark.mjs"]
     shell = "cd /data/user/0/" + arguments.package + " && exec /system/bin/env " + shlex.join(environment + ["/system/bin/setsid"] + driver)
     result = subprocess.run([executable, "-s", arguments.serial, "shell", "-T", "run-as", arguments.package, "sh", "-c", shlex.quote(shell)], input=json.dumps(configuration), capture_output=True, text=True, timeout=arguments.runs * 180)

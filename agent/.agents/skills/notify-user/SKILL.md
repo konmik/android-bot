@@ -6,7 +6,7 @@ description: Send the user an Android notification with a title and body through
 Resolve `scripts/notify.mjs` from this skill's directory and use its absolute path.
 
 ```sh
-node /opt/mybot/.agents/skills/notify-user/scripts/notify.mjs --title 'Task finished' --body 'Your report is ready.'
+node /opt/com.zoffl.android.bot/.agents/skills/notify-user/scripts/notify.mjs --title 'Task finished' --body 'Your report is ready.'
 ```
 
 Supply both a nonempty title and body. Quote both values to preserve spaces and line breaks.

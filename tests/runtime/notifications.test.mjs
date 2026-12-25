@@ -26,7 +26,7 @@ async function run(args, socketPath = '') {
 
 async function bridge(t, handler) {
   const socketPath = process.platform === 'win32'
-    ? `\\\\.\\pipe\\mybot-notifications-${randomUUID()}`
+    ? `\\\\.\\pipe\\com.zoffl.android.bot-notifications-${randomUUID()}`
     : path.join(os.tmpdir(), `notifications-${randomUUID()}.sock`);
   const sockets = new Set();
   const server = net.createServer(socket => {

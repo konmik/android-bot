@@ -1,27 +1,27 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <activity android:name="com.zoffl.mybot.VirtualControlActivity" android:exported="true" android:resizeableActivity="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+        <activity android:name="com.zoffl.android.bot.VirtualControlActivity" android:exported="true" android:resizeableActivity="true" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity
-            android:name="com.zoffl.mybot.UnlockProbeActivity"
+            android:name="com.zoffl.android.bot.UnlockProbeActivity"
             android:exported="true"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity
-            android:name="com.zoffl.mybot.IntentProbeActivity"
+            android:name="com.zoffl.android.bot.IntentProbeActivity"
             android:exported="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-        <receiver android:name="com.zoffl.mybot.ScheduleProbeReceiver" android:exported="true" />
+        <receiver android:name="com.zoffl.android.bot.ScheduleProbeReceiver" android:exported="true" />
         <activity
-            android:name="com.zoffl.mybot.HiddenLaunchActivity"
+            android:name="com.zoffl.android.bot.HiddenLaunchActivity"
             android:exported="true"
             android:label="Hidden launch fixture"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity
-            android:name="com.zoffl.mybot.SlowAccessibilityActivity"
+            android:name="com.zoffl.android.bot.SlowAccessibilityActivity"
             android:exported="true"
             android:process=":slow_accessibility"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
-    <activity android:name="com.zoffl.mybot.AdbControlActivity" android:exported="true" android:taskAffinity="${applicationId}.adbcontrol" android:label="ADB control fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
+    <activity android:name="com.zoffl.android.bot.AdbControlActivity" android:exported="true" android:taskAffinity="${applicationId}.adbcontrol" android:label="ADB control fixture" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
     </application>
 </manifest>
