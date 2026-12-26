@@ -242,6 +242,32 @@ class TestAppDependencies(val service: TestComponents, initial: TestAppActions, 
                 }
             }
         }
+        coEvery { cancel(any()) } coAnswers {
+            val id = firstArg<String>()
+            val current = scheduleState.value
+            if (current is ScheduleState.Ready) {
+                val task = current.tasks[id]
+                if (task != null) {
+                    val updated = task.copy(
+                        status = "cancelled",
+                        nextRunAt = null,
+                        lastRun = task.lastRun?.let {
+                            if (it.status == "running") it.copy(status = "cancelled") else it
+                        },
+                    )
+                    scheduleState.value = current.copy(tasks = current.tasks + (id to updated))
+                }
+            }
+            Result.Success(Unit)
+        }
+        coEvery { delete(any()) } coAnswers {
+            val id = firstArg<String>()
+            val current = scheduleState.value
+            if (current is ScheduleState.Ready) {
+                scheduleState.value = current.copy(tasks = current.tasks - id)
+            }
+            Result.Success(Unit)
+        }
         coEvery { deleteForDirectory(any()) } returns Result.Success(Unit)
     }
     val store = mockk<ProjectStore> {

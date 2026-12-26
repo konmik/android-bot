@@ -48,6 +48,14 @@ class AndroidScheduleAlarms(private val app: Application, private val dispatcher
 
     fun currentTime(): Instant = Instant.now()
 
+    fun openExactAlarmSettings(): Result<Unit, String> = captureResult("Could not open alarm settings.") {
+        val intent = Intent(
+            Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+            "package:${app.packageName}".toUri(),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        app.startActivity(intent)
+    }
+
     suspend fun canSchedule(): Result<Boolean, String> = withContext(dispatchers.io) {
         captureResult("Could not check exact alarm permission.") { manager.canScheduleExactAlarms() }
     }

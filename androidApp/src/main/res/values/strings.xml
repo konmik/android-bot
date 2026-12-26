@@ -191,6 +191,8 @@
     <string name="settings_edit_search_engine_title">Edit search engine</string>
     <string name="settings_device_control_title">Device control</string>
     <string name="settings_screen_unlock_title">Screen unlock</string>
+    <string name="settings_schedule_title">Schedule</string>
+    <string name="settings_schedule_history_title">History</string>
     <string name="settings_connection_title">Connection</string>
     <string name="settings_app_information_title">App information</string>
     <string name="settings_data_policy_title">Data policy</string>
@@ -200,6 +202,13 @@
     <string name="settings_home_category_connections">Connections</string>
     <string name="settings_home_web_search_summary">Search engines and API keys</string>
     <string name="settings_home_screen_unlock_summary">Screen PIN or password</string>
+    <string name="settings_home_category_automation">Automation</string>
+    <string name="settings_home_schedule_unavailable">Could not load scheduled tasks</string>
+    <string name="settings_home_schedule_empty">No active scheduled tasks</string>
+    <plurals name="settings_home_schedule_active">
+        <item quantity="one">%1$d active</item>
+        <item quantity="other">%1$d active</item>
+    </plurals>
     <string name="settings_home_category_backup">Backup</string>
     <string name="settings_home_back_up_now">Back up now</string>
     <string name="settings_home_backup_summary_default">Conversations and projects</string>
@@ -472,4 +481,71 @@
     <string name="projects_error_read_folder">Could not read the project folder.</string>
     <string name="projects_error_read_folder_sessions">Could not read folder sessions.</string>
     <string name="projects_error_save_folder_sessions">Could not save folder sessions.</string>
+
+    <string name="schedule_section_running">Running now</string>
+    <string name="schedule_section_upcoming">Upcoming</string>
+    <string name="schedule_section_past">Past tasks</string>
+    <string name="schedule_section_recent_runs">Recent runs</string>
+    <string name="schedule_empty_title">No active scheduled tasks</string>
+    <string name="schedule_empty_body">Ask a bot to schedule a reminder or repeating task and it will appear here.</string>
+    <string name="schedule_footer_note">Scheduled tasks run automatically in the background.</string>
+    <string name="schedule_history_empty_title">No past tasks or runs yet</string>
+    <string name="schedule_history_empty_body">Completed, cancelled, and recent task runs will appear here.</string>
+    <string name="schedule_history_row_empty">No past tasks or runs</string>
+    <plurals name="schedule_history_tasks_count">
+        <item quantity="one">%1$d past task</item>
+        <item quantity="other">%1$d past tasks</item>
+    </plurals>
+    <plurals name="schedule_history_runs_count">
+        <item quantity="one">%1$d recent run</item>
+        <item quantity="other">%1$d recent runs</item>
+    </plurals>
+    <string name="schedule_history_summary_both">%1$s, %2$s</string>
+    <string name="schedule_error_load">Could not load scheduled tasks.</string>
+    <string name="schedule_retry">Try again</string>
+    <string name="schedule_permission_title">Allow exact alarms</string>
+    <string name="schedule_permission_body">Allow exact alarms in Android Settings so scheduled tasks run on time.</string>
+    <string name="schedule_permission_action">Allow</string>
+    <string name="schedule_status_running">Running</string>
+    <string name="schedule_status_scheduled">Scheduled</string>
+    <string name="schedule_status_failed">Failed</string>
+    <string name="schedule_status_completed">Completed</string>
+    <string name="schedule_status_interrupted">Stopped</string>
+    <string name="schedule_status_cancelled">Cancelled</string>
+    <string name="schedule_cadence_one_time">One time</string>
+    <string name="schedule_cadence_one_time_at">One time, %1$s</string>
+    <plurals name="schedule_cadence_every_minutes">
+        <item quantity="one">Every minute</item>
+        <item quantity="other">Every %1$d minutes</item>
+    </plurals>
+    <string name="schedule_cadence_hourly">Every hour at :%1$s</string>
+    <string name="schedule_cadence_daily">Every day at %1$s</string>
+    <string name="schedule_cadence_weekdays">Weekdays at %1$s</string>
+    <string name="schedule_cadence_repeating">Repeating</string>
+    <string name="schedule_next_run">Next: %1$s</string>
+    <string name="schedule_action_command_title">Scheduled command</string>
+    <string name="schedule_action_app_title">App action</string>
+    <string name="schedule_action_command_description">Runs a saved action on this device.</string>
+    <string name="schedule_action_app_description">Opens an app action on this device.</string>
+    <string name="schedule_run_failed_summary">The last run could not finish.</string>
+    <string name="schedule_run_interrupted_summary">The run stopped before finishing.</string>
+    <string name="schedule_run_running_summary">Running now.</string>
+    <string name="schedule_run_cancelled_summary">Cancelled.</string>
+    <string name="schedule_run_completed_summary">Completed successfully.</string>
+    <string name="schedule_detail_schedule">Schedule</string>
+    <string name="schedule_detail_task">Task</string>
+    <string name="schedule_detail_project">Project</string>
+    <string name="schedule_detail_last_run">Last run</string>
+    <string name="schedule_action_cancel">Cancel schedule</string>
+    <string name="schedule_action_delete">Delete</string>
+    <string name="schedule_confirm_cancel_title">Cancel schedule?</string>
+    <string name="schedule_confirm_cancel_message">This stops future runs for %1$s.</string>
+    <string name="schedule_confirm_cancel_action">Cancel schedule</string>
+    <string name="schedule_confirm_delete_title">Delete task?</string>
+    <string name="schedule_confirm_delete_message">This permanently removes %1$s and its run history.</string>
+    <string name="schedule_confirm_delete_action">Delete</string>
+    <string name="schedule_error_cancel">Could not cancel the scheduled task.</string>
+    <string name="schedule_error_delete">Could not delete the scheduled task.</string>
+    <string name="schedule_expand_details">Show details for %1$s</string>
+    <string name="schedule_collapse_details">Hide details for %1$s</string>
 </resources>

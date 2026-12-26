@@ -101,8 +101,8 @@ class ViewModelGraphTest {
                 ),
                 home.state.value.backup,
             )
-            assertEquals(null, home.state.value.defaultModelSummary)
-            assertEquals(false, home.state.value.deviceConnected)
+            assertEquals(null, home.state.value.connections.defaultModelSummary)
+            assertEquals(false, home.state.value.connections.deviceConnected)
             assertEquals(owner.packageManager.getPackageInfo(owner.packageName, 0).versionName,
                 information.state.value.version?.resolve(owner))
             assertSame(koin.get<ProjectBackup>(), koin.get<ProjectBackup>())
