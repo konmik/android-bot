@@ -97,6 +97,7 @@ private fun HistoryReadyContent(
                 ScheduleEmptyCard(
                     title = stringResource(R.string.schedule_history_empty_title),
                     body = stringResource(R.string.schedule_history_empty_body),
+                    icon = ImageVector.vectorResource(R.drawable.ic_history),
                 )
             }
         }

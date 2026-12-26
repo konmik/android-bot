@@ -503,9 +503,10 @@
     <string name="schedule_history_summary_both">%1$s, %2$s</string>
     <string name="schedule_error_load">Could not load scheduled tasks.</string>
     <string name="schedule_retry">Try again</string>
+    <string name="schedule_permission_eyebrow">Permission required</string>
     <string name="schedule_permission_title">Allow exact alarms</string>
     <string name="schedule_permission_body">Allow exact alarms in Android Settings so scheduled tasks run on time.</string>
-    <string name="schedule_permission_action">Allow</string>
+    <string name="schedule_permission_action">Allow exact alarms</string>
     <string name="schedule_status_running">Running</string>
     <string name="schedule_status_scheduled">Scheduled</string>
     <string name="schedule_status_failed">Failed</string>

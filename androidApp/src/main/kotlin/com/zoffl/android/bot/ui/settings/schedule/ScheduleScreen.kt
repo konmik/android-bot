@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -143,13 +141,21 @@ private fun ScheduleReadyContent(
             }
         }
         if (state.running.isEmpty() && state.upcoming.isEmpty()) {
-            item(key = "empty") { ScheduleEmptyActiveContent() }
+            item(key = "empty") {
+                ScheduleEmptyCard(
+                    title = stringResource(R.string.schedule_empty_title),
+                    body = stringResource(R.string.schedule_empty_body),
+                )
+            }
         }
         item(key = "history") {
             ScheduleHistoryNavigationRow(
                 history = state.history,
                 onClick = onOpenHistory,
             )
+        }
+        item(key = "footer") {
+            ScheduleFooterNote(stringResource(R.string.schedule_footer_note))
         }
     }
 
@@ -265,22 +271,6 @@ private fun ScheduleTaskSection(
 }
 
 @Composable
-private fun ScheduleEmptyActiveContent() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ScheduleEmptyCard(
-            title = stringResource(R.string.schedule_empty_title),
-            body = stringResource(R.string.schedule_empty_body),
-        )
-        Text(
-            stringResource(R.string.schedule_footer_note),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
-    }
-}
-
-@Composable
 private fun ScheduleHistoryNavigationRow(
     history: ScheduleHistorySummary,
     onClick: () -> Unit,
@@ -306,18 +296,13 @@ private fun ScheduleHistoryNavigationRow(
                         historyIcon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(stringResource(R.string.settings_schedule_history_title), style = MaterialTheme.typography.bodyLarge)
                     Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
