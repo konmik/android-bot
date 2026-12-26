@@ -15,6 +15,17 @@ CACHE = ROOT / "build/dependencies"
 DEPENDENCY_FILES = ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml")
 
 
+def win_long_path(path):
+    resolved = str(Path(path).resolve())
+    if os.name == "nt" and not resolved.startswith("\\\\?\\"):
+        return "\\\\?\\" + resolved
+    return resolved
+
+
+def raise_walk_error(error):
+    raise error
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
@@ -70,7 +81,7 @@ def host_tools_complete(install):
 def dependencies():
     inputs = {name: digest(SETUP / "dependencies" / name) for name in DEPENDENCY_FILES}
     inputs["acquire_environment.py"] = digest(Path(__file__))
-    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
     install = CACHE / "dependencies" / key
     install.mkdir(parents=True, exist_ok=True)
     target = install / "dependencies.tar.gz"
@@ -94,8 +105,11 @@ def dependencies():
         tarfile.open(fileobj=compressed, mode="w") as archive,
     ):
         paths = []
+        install_root = Path(win_long_path(install))
         for directory, directories, files in os.walk(
-            install / "node_modules", followlinks=False
+            win_long_path(install / "node_modules"),
+            followlinks=False,
+            onerror=raise_walk_error,
         ):
             links = [
                 name
@@ -108,7 +122,7 @@ def dependencies():
             ]
             paths.extend(Path(directory) / name for name in files + links)
         for path in sorted(paths):
-            relative = path.relative_to(install).as_posix()
+            relative = path.relative_to(install_root).as_posix()
             if (
                 relative
                 in (

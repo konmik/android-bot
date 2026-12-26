@@ -65,15 +65,13 @@ private fun layoutBounds(layout: LayoutInfo): Rect =
     (layout.getModifierInfo().firstOrNull()?.coordinates ?: layout.coordinates).boundsInRoot()
 
 fun ComposeContentTestRule.assertComposerActionGap() {
+    val editor = onNode(hasSetTextAction()).fetchSemanticsNode().layoutInfo
+    val attach = onNodeWithContentDescription("Attach image").fetchSemanticsNode().layoutInfo
+    val send = onNodeWithContentDescription("Send").fetchSemanticsNode().layoutInfo
+    val sendParents = generateSequence(send) { it.parentInfo }.toList()
+    val buttons = generateSequence(attach) { it.parentInfo }.first { parent -> sendParents.any { it === parent } }
     val expected = with(density) { 8.dp.roundToPx().toFloat() }
-    val gap = runOnIdle {
-        val editor = onNode(hasSetTextAction()).fetchSemanticsNode().boundsInRoot
-        val attach = onNodeWithContentDescription("Attach image").fetchSemanticsNode().layoutInfo
-        val send = onNodeWithContentDescription("Send").fetchSemanticsNode().layoutInfo
-        val sendParents = generateSequence(send) { it.parentInfo }.toList()
-        val buttons = generateSequence(attach) { it.parentInfo }.first { parent -> sendParents.any { it === parent } }
-        layoutBounds(buttons).top - editor.bottom
-    }
+    val gap = runOnIdle { layoutBounds(buttons).top - layoutBounds(editor).bottom }
     assertEquals("Gap between chat input and buttons", expected, gap, 1f)
 }
 
