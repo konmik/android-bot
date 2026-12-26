@@ -117,7 +117,8 @@ class HiddenServerCoverage private constructor(app: Context, private val dumpOnE
         val output = File(checkNotNull(InstrumentationRegistry.getArguments().getString("additionalTestOutputDir")))
         check(output.isDirectory || output.mkdirs()) { "Could not create coverage output directory." }
         val helperClass = HiddenAppServer::class.java.name.replace('.', '/')
-        output.resolve("hidden-helper-$id-${UUID.randomUUID()}.ec").outputStream().use { data ->
+        val suffix = UUID.randomUUID().toString().replace("-", "").take(16)
+        output.resolve("hidden-helper-$suffix.ec").outputStream().use { data ->
             val writer = ExecutionDataWriter(data)
             var helperCovered = false
             active.reader.setSessionInfoVisitor(writer)
