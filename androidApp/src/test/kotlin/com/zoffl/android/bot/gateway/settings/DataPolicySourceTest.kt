@@ -32,7 +32,7 @@ class DataPolicySourceTest {
 
         assertEquals("zoffl.com", document.developer)
         assertEquals("support@zoffl.com", document.contact)
-        assertEquals("2026-12-24", document.effectiveDate)
+        assertEquals("2026-12-26", document.effectiveDate)
         assertEquals(3, document.shortVersion.size)
         assertTrue(document.shortVersion.all { it.isNotBlank() })
         assertEquals(
@@ -44,6 +44,10 @@ class DataPolicySourceTest {
 
         val allTexts = document.shortVersion + document.sections.flatMap { section -> section.items.map { it.text } }
         assertFalse(allTexts.any { it.contains("{{APP_NAME}}") || it.contains("{{PACKAGE_NAME}}") })
+
+        val leavesSection = document.sections.first { it.id == "leaves" }
+        assertTrue(leavesSection.items.any { it.label == "Firebase Analytics (Google)" })
+        assertTrue(leavesSection.items.any { it.label == "Firebase Crashlytics (Google)" })
 
         val contactSection = document.sections.first { it.id == "contact" }
         assertTrue(
